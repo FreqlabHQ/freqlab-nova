@@ -249,6 +249,11 @@ mod linux {
         if let Ok(program) = open_program(&path, bytes) {
             return Ok(program);
         }
+        // `write_atomically` writes through a link to the file it names; a link in the
+        // program's place is removed instead, so the program is written in the folder.
+        if fs::symlink_metadata(&path).is_ok_and(|found| found.file_type().is_symlink()) {
+            fs::remove_file(&path)?;
+        }
         nova_files::write_atomically(&path, bytes)?;
         // Made runnable through its descriptor, which a file of someone else's refuses.
         open_no_follow(&path)?.set_permissions(fs::Permissions::from_mode(0o700))?;
