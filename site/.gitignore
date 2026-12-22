@@ -1,0 +1,6 @@
+# Built by `pnpm --filter site assets` (scripts/build-assets.mjs) and by Rspress.
+/public/demos/
+/public/api/
+/.cache/
+/dist/
+/doc_build/

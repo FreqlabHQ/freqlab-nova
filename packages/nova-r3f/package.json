@@ -1,0 +1,47 @@
+{
+  "name": "@freqlab/nova-r3f",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Freqlab Nova for React Three Fiber: visibility-aware canvas, quality modes, context-loss recovery, signal textures and uniforms",
+  "license": "MIT OR Apache-2.0",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    },
+    "./quality": {
+      "types": "./src/quality.ts",
+      "import": "./src/quality.ts"
+    },
+    "./testing": {
+      "types": "./src/testing.ts",
+      "import": "./src/testing.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --max-warnings 0",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@freqlab/nova-core": "workspace:*",
+    "@freqlab/nova-react": "workspace:*"
+  },
+  "peerDependencies": {
+    "@react-three/fiber": ">=9 <10",
+    "react": ">=19 <20",
+    "three": ">=0.160"
+  },
+  "devDependencies": {
+    "@react-three/fiber": "9.8.2",
+    "@types/react": "19.3.0",
+    "@types/three": "0.187.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "three": "0.187.0",
+    "typescript": "5.9.3",
+    "vitest": "4.1.12"
+  }
+}

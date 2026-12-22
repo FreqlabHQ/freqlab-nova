@@ -1,0 +1,51 @@
+[package]
+name = "nova_au_common"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "What Freqlab Nova's AU v2 and AUv3 backends share: parameters, ClassInfo state, MIDI conversion, channel layouts, the host event queue, and the engine that runs the plugin"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+# The parameter table, swapped whole under readers on any thread.
+arc-swap = { workspace = true }
+# The render context observer AU hosts call is an Objective-C block.
+block2 = { workspace = true }
+log = { workspace = true }
+nova_log = { workspace = true }
+nova_format_runtime = { workspace = true }
+nova_host_context = { workspace = true }
+nova_midi = { workspace = true }
+nova_plugin_api = { workspace = true }
+# The AU channel layout tags and their speakers, shared with Nova's plugin host.
+nova_speakers = { workspace = true }
+nova_sync = { workspace = true }
+# AudioToolbox, CoreAudio types, CoreMIDI and CoreFoundation as generated from Apple's
+# headers (MIT OR Apache-2.0 OR Zlib), only the parts the backends use.
+objc2-audio-toolbox = { workspace = true, features = ["std", "AUComponent", "AudioComponent", "AudioUnitProperties", "AudioFormat", "objc2-core-audio-types", "objc2-core-foundation", "objc2-core-midi"] }
+objc2-core-audio-types = { workspace = true, features = ["std", "CoreAudioBaseTypes"] }
+objc2-core-foundation = { workspace = true, features = ["std", "CFArray", "CFBase", "CFData", "CFDictionary", "CFNumber", "CFString"] }
+objc2-core-midi = { workspace = true, features = ["std", "MIDIServices"] }
+objc2-foundation = { workspace = true, features = ["std", "NSThread"] }
+parking_lot = { workspace = true }
+
+[lints]
+workspace = true
+
+[features]
+# `testing`: the fault-test plugin as an AU entry and a host's buffers, for the backends'
+# own tests.
+testing = ["nova_format_runtime/testing"]
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dev-dependencies]
+nova_au_common = { path = ".", features = ["testing"] }
+# The plugin's host requests are made inside a no-allocation scope.
+nova_alloc_check = { workspace = true }
+
+# Runs its own `main`: the hop tests need the main thread to run the main run loop.
+[[test]]
+name = "main_hop"
+harness = false
+required-features = ["testing"]

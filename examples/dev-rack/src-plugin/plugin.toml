@@ -1,0 +1,12 @@
+# Racks to try plugins under development in a DAW: an effect, an instrument and a MIDI
+# effect rack in one bundle. Each hosts one plugin of any format (installed, or a build it
+# watches and hot-reloads), at the layouts the host picks, behind a fixed bank of 128
+# macros.
+schema = 1
+
+[bundle]
+name = "Nova Dev Rack"
+id = "com.freqlab.nova-dev-rack"
+plugins = ["fx", "instrument", "midi_fx"]
+description = "Freqlab Nova: host a plugin under development in any DAW, with hot reload"
+copyright = "Copyright 2026 Freqlab"

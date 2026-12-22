@@ -1,0 +1,33 @@
+[package]
+name = "nova_midi_device"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "MIDI ports for Freqlab Nova's standalone app: CoreMIDI (MIDI 1.0 and UMP), WinMM and the ALSA sequencer, with stable port IDs, timestamps and hot-plug"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+log = { workspace = true }
+nova_format_runtime = { workspace = true }
+# UMP packet sizes, and MIDI 2.0 channel voice messages as MIDI 1.0 for the APIs that take
+# only that.
+nova_midi = { workspace = true }
+parking_lot = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Received packets arrive in an Objective-C block.
+block2 = { workspace = true }
+# CoreMIDI as generated from Apple's headers (MIT OR Apache-2.0 OR Zlib).
+objc2-core-midi = { workspace = true, features = ["std", "block2", "objc2", "objc2-core-foundation", "MIDIServices"] }
+objc2-core-foundation = { workspace = true, features = ["std", "CFBase", "CFString"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Foundation", "Win32_Media", "Win32_Media_Audio", "Win32_Media_Multimedia", "Win32_Security", "Win32_System_Performance", "Win32_System_Threading"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,29 @@
+[package]
+name = "nova_space_delay"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "Freqlab Nova showcase: ping-pong delay with a 3D echo scene"
+license.workspace = true
+repository = "https://github.com/FreqlabHQ/freqlab-nova"
+publish = false
+build = "build.rs"
+
+[lib]
+# `rlib` for tests/ (they use the crate); `nova build` builds only the cdylib (CLAP) and
+# staticlib (wrapped formats) with `cargo rustc --crate-type`, so release LTO applies.
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[dependencies]
+nova = { workspace = true, features = ["editor"] }
+
+[dev-dependencies]
+# The CLAP test host for tests/, and WAV writing for examples/make_recording.rs.
+nova = { workspace = true, features = ["testing", "audio-io"] }
+serde_json = { workspace = true }
+
+[build-dependencies]
+nova = { workspace = true, features = ["build"] }
+
+[lints]
+workspace = true

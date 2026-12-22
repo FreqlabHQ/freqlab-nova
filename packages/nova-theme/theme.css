@@ -1,0 +1,825 @@
+/* @freqlab/nova-theme: the Freqlab palette and type for Nova editors.
+ *
+ * Light is the default; dark is a choice (<html data-theme="dark">). Scopes, spectrums
+ * and scenes stay dark in both. Roughly 70 % warm grey, 20 % charcoal, 10 % oxblood or
+ * less: oxblood is a marker, a number or the glyph, never a background. */
+
+@import "./tokens.css";
+
+@font-face {
+  font-family: "Archivo";
+  src: url("./fonts/Archivo.woff2") format("woff2");
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: block;
+}
+@font-face {
+  font-family: "Familjen Grotesk";
+  src: url("./fonts/Familjen.woff2") format("woff2");
+  font-weight: 400 700;
+  font-display: block;
+}
+@font-face {
+  font-family: "Chivo Mono";
+  src: url("./fonts/ChivoMono.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: block;
+}
+
+/* Editor frame. */
+
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  /* A resize never rubber-bands or scrolls the editor itself; lists scroll inside it. */
+  overscroll-behavior: none;
+  background: var(--nova-bg);
+  color: var(--nova-text);
+  font-family: var(--nova-ui);
+  font-size: 14px;
+  /* Plugin UIs don't select text on drag, except inside fields. */
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+.nova-editor {
+  display: grid;
+  grid-template-rows: 44px minmax(0, 1fr) auto;
+  height: 100%;
+}
+
+.nova-topbar {
+  container: nova-topbar / inline-size;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--nova-border);
+  white-space: nowrap;
+}
+
+/* Controls keep their size; the meta text gives way first, then the product name, both
+ * with an ellipsis. */
+.nova-topbar > * {
+  flex-shrink: 0;
+}
+
+.nova-topbar > .nova-product {
+  flex-shrink: 1;
+  min-width: 2em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Topbar items that can go when the bar runs short of room: `nova-hide-narrow` under
+ * 700 px (the glyph stands in for a product name), `nova-hide-compact` under 520 px. */
+@container nova-topbar (max-width: 700px) {
+  .nova-hide-narrow {
+    display: none !important;
+  }
+}
+
+@container nova-topbar (max-width: 520px) {
+  .nova-hide-compact {
+    display: none !important;
+  }
+}
+
+/* Container queries arrived in Safari 16. On the WebKit macOS 12 shipped with, the window
+ * is measured instead: the top bar spans the editor. */
+@supports not (container-type: inline-size) {
+  @media (max-width: 700px) {
+    .nova-topbar .nova-hide-narrow {
+      display: none !important;
+    }
+  }
+
+  @media (max-width: 520px) {
+    .nova-topbar .nova-hide-compact {
+      display: none !important;
+    }
+  }
+}
+
+.nova-glyph {
+  height: 18px;
+  width: auto;
+  flex: 0 0 auto;
+  fill: var(--nova-oxblood);
+}
+
+/* Product names: Archivo, expanded, black, uppercase. Never for paragraphs. */
+.nova-product {
+  font-family: var(--nova-display);
+  font-weight: 900;
+  font-stretch: 125%;
+  text-transform: uppercase;
+  font-size: 15px;
+  letter-spacing: 0.01em;
+  line-height: 1;
+}
+
+.nova-meta {
+  font-family: var(--nova-mono);
+  font-size: 12px;
+  color: var(--nova-text-2);
+}
+
+.nova-topbar > .nova-meta {
+  /* Gives way long before the product name does. */
+  flex-shrink: 1000;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nova-topbar > .nova-spacer,
+.nova-spacer {
+  flex: 1 1 auto;
+}
+
+/* The dark inset where scenes, scopes and spectrums live. */
+.nova-scope {
+  position: relative;
+  margin: 10px 12px 0;
+  overflow: hidden;
+  border-radius: var(--nova-radius);
+  background: var(--nova-scope);
+  color: var(--nova-scope-text);
+}
+
+.nova-scope canvas {
+  display: block;
+}
+
+.nova-scope-label {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  font-family: var(--nova-mono);
+  font-size: 12px;
+  color: var(--nova-scope-text);
+  pointer-events: none;
+}
+
+.nova-controls {
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 6px var(--nova-gap);
+  padding: 12px 12px 14px;
+}
+
+.nova-sheet {
+  margin: 10px 12px 12px;
+  padding: 12px 14px;
+  overflow: auto;
+  background: var(--nova-elevated);
+  border: 1px solid var(--nova-border);
+  border-radius: var(--nova-radius);
+}
+
+/* Controls. */
+
+.nova-tabs {
+  display: inline-flex;
+  border: 1px solid var(--nova-border);
+  border-radius: var(--nova-radius);
+  overflow: hidden;
+}
+
+.nova-tabs button {
+  max-width: 18ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: 0;
+  white-space: nowrap;
+  padding: 4px 10px;
+  background: transparent;
+  color: var(--nova-text-2);
+  font-family: var(--nova-mono);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.nova-tabs button + button {
+  border-left: 1px solid var(--nova-border);
+}
+
+.nova-tabs button[aria-checked="true"],
+.nova-tabs button[aria-selected="true"],
+.nova-tabs button[aria-pressed="true"] {
+  background: var(--nova-charcoal);
+  color: var(--nova-bg);
+}
+
+.nova-button {
+  border: 1px solid var(--nova-border);
+  border-radius: var(--nova-radius);
+  padding: 4px 10px;
+  background: var(--nova-elevated);
+  color: var(--nova-text);
+  font-family: var(--nova-mono);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.nova-button:hover {
+  border-color: var(--nova-text-2);
+}
+
+/* Knob: an SVG arc. Track in border grey, value arc and marker in oxblood. Its size
+ * follows --nova-knob-size. */
+.nova-knob {
+  container-type: inline-size;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  width: var(--nova-control-width);
+  min-width: 0;
+}
+
+/* The value text grows with the knob's column: "3.20 kHz" fits the narrowest (64 px).
+ * Without container units (before Safari 16) it stays at the size that always fits. */
+.nova-knob .nova-value,
+.nova-knob .nova-value-input {
+  font-size: 12px;
+  font-size: clamp(12px, 16cqi, 14px);
+}
+
+.nova-knob-dial {
+  width: var(--nova-knob-size);
+  height: var(--nova-knob-size);
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.nova-knob-dial svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.nova-knob-dial:focus-visible {
+  outline: 2px solid var(--nova-oxblood);
+  outline-offset: 2px;
+  border-radius: 50%;
+}
+
+.nova-knob-track {
+  fill: none;
+  stroke: var(--nova-border);
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+
+.nova-knob-value-arc {
+  fill: none;
+  stroke: var(--nova-oxblood);
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+
+.nova-knob-cap {
+  fill: var(--nova-elevated);
+  stroke: var(--nova-border);
+}
+
+.nova-knob-pointer {
+  stroke: var(--nova-charcoal);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.nova-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--nova-mono);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--nova-text-2);
+}
+
+.nova-value,
+.nova-value-input {
+  width: 100%;
+  max-width: 96px;
+  height: 24px;
+  padding: 0 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: var(--nova-radius);
+  text-align: center;
+  font-family: var(--nova-mono);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.nova-value {
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: text;
+}
+
+.nova-value:hover {
+  border-color: var(--nova-border);
+}
+
+.nova-value-input {
+  border: 1px solid var(--nova-oxblood);
+  background: var(--nova-elevated);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* Fast parameter view (ParamPanel): name, control, value. Names give way with an
+ * ellipsis (the full name is the tooltip); the sheet around it scrolls. */
+.nova-param-row {
+  display: grid;
+  grid-template-columns: minmax(64px, 1fr) minmax(96px, 2fr) minmax(72px, 96px);
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+}
+
+.nova-param-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nova-param-row > progress,
+.nova-param-row > input[type="range"],
+.nova-param-row > select {
+  width: 100%;
+  min-width: 0;
+}
+
+.nova-param-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: text;
+}
+
+.nova-param-input {
+  width: 100%;
+  min-width: 0;
+}
+
+.nova-params [data-param] {
+  border-bottom: 1px solid var(--nova-border);
+  font-family: var(--nova-ui);
+  font-size: 14px;
+}
+
+.nova-params [data-param]:last-child {
+  border-bottom: 0;
+}
+
+.nova-params input[type="range"] {
+  accent-color: var(--nova-oxblood);
+}
+
+.nova-params input[type="checkbox"] {
+  accent-color: var(--nova-oxblood);
+  width: 16px;
+  height: 16px;
+}
+
+.nova-params [data-param] > button,
+.nova-params [data-param] > input:not([type]) {
+  font-family: var(--nova-mono);
+  font-size: 13px;
+}
+
+/* Stats and readouts. */
+.nova-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.nova-stat {
+  padding: 6px 8px;
+  border: 1px solid var(--nova-border);
+  border-radius: var(--nova-radius);
+}
+
+.nova-stat-value {
+  font-family: var(--nova-mono);
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.nova-stat-label {
+  font-family: var(--nova-mono);
+  font-size: 12px;
+  color: var(--nova-text-2);
+}
+
+.nova-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+}
+
+/* Components from @freqlab/nova-react. */
+.nova-toggle,
+.nova-ab button,
+.nova-undo button,
+.nova-presets button,
+.nova-presets select,
+.nova-presets input,
+.nova-choice-select select {
+  font: 500 12px/1 var(--nova-ui);
+  color: var(--nova-text);
+  background: var(--nova-elevated);
+  border: 1px solid var(--nova-border);
+  border-radius: var(--nova-radius);
+  padding: 5px 9px;
+}
+
+.nova-toggle[aria-checked="true"],
+.nova-ab button[aria-pressed="true"] {
+  background: var(--nova-oxblood);
+  border-color: var(--nova-oxblood);
+  color: #fff;
+}
+
+.nova-undo button:disabled,
+.nova-presets button:disabled {
+  opacity: 0.45;
+}
+
+.nova-ab,
+.nova-undo,
+.nova-presets,
+.nova-presets-save {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.nova-choice-select {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nova-slider {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 4px;
+  width: clamp(96px, 26vmin, 280px);
+  min-width: 0;
+}
+
+.nova-slider-vertical {
+  width: auto;
+  align-items: center;
+}
+
+.nova-slider-track {
+  position: relative;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--nova-border);
+  touch-action: none;
+  cursor: pointer;
+}
+
+.nova-slider-vertical .nova-slider-track {
+  width: 6px;
+  height: var(--nova-meter-length);
+}
+
+.nova-slider-fill {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--nova-oxblood);
+}
+
+.nova-slider-vertical .nova-slider-fill {
+  width: 100%;
+}
+
+.nova-slider-track:focus-visible,
+.nova-xy:focus-visible {
+  outline: 2px solid var(--nova-oxblood);
+  outline-offset: 2px;
+}
+
+.nova-number {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nova-xy {
+  position: relative;
+  width: var(--nova-xy-size);
+  height: var(--nova-xy-size);
+  border-radius: var(--nova-radius);
+  background: var(--nova-scope);
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.nova-xy-dot {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  margin: 0 0 -6px -6px;
+  border-radius: 50%;
+  background: var(--nova-oxblood);
+}
+
+.nova-meter {
+  position: relative;
+  width: var(--nova-meter-length);
+  height: 6px;
+  border-radius: 3px;
+  background: var(--nova-border);
+  overflow: hidden;
+}
+
+.nova-meter-vertical {
+  width: 6px;
+  height: var(--nova-meter-length);
+  display: flex;
+  align-items: flex-end;
+}
+
+.nova-meter-bar {
+  width: 100%;
+  height: 100%;
+  background: var(--nova-text);
+  transform-origin: left bottom;
+  transform: scaleX(0);
+}
+
+.nova-meter-vertical .nova-meter-bar {
+  transform: scaleY(0);
+}
+
+/* Meter peakHold: the leading edge of a meter-sized box that slides back from full. */
+.nova-meter-peak {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  border-right: 2px solid var(--nova-oxblood);
+  transform: translateX(-100%);
+  pointer-events: none;
+}
+
+.nova-meter-vertical .nova-meter-peak {
+  border-right: 0;
+  border-top: 2px solid var(--nova-oxblood);
+  transform: translateY(100%);
+}
+
+/* ResizeHandle: a grip in the bottom-right corner of the editor window. */
+.nova-resize-handle {
+  position: fixed;
+  z-index: 10;
+  right: 0;
+  bottom: 0;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  touch-action: none;
+  color: var(--nova-text-2);
+  opacity: 0.5;
+  background: linear-gradient(
+    135deg,
+    transparent 0 45%,
+    currentColor 45% 52%,
+    transparent 52% 65%,
+    currentColor 65% 72%,
+    transparent 72% 85%,
+    currentColor 85% 92%,
+    transparent 92%
+  );
+}
+
+.nova-resize-handle:hover {
+  opacity: 1;
+}
+
+.nova-scope-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  color: var(--nova-oxblood);
+}
+
+.nova-keyboard {
+  flex-shrink: 0;
+  width: 100%;
+  height: var(--nova-keyboard-height);
+  touch-action: none;
+}
+
+.nova-key-white {
+  fill: #eeeeec;
+  stroke: #2b3545;
+  stroke-width: 0.5;
+}
+
+.nova-key-black {
+  fill: #2b3545;
+}
+
+.nova-key[data-on] {
+  fill: var(--nova-oxblood);
+}
+
+/* The default focus ring is replaced by the marks below, which need `:focus-visible`:
+ * where the engine lacks it (macOS 12's WebKit), the default ring stays. */
+@supports selector(:focus-visible) {
+  .nova-keyboard:focus,
+  .nova-image-control:focus {
+    outline: none;
+  }
+}
+
+/* The note keyboard focus is on (Left/Right to move, Enter to play). */
+.nova-keyboard:focus-visible .nova-key[data-focus] {
+  stroke: var(--nova-oxblood);
+  stroke-width: 2;
+}
+
+/* Image-based controls and skins (nova-react's images module). Their pictures are the
+ * images you give them; the theme only removes button chrome and marks keyboard focus. */
+.nova-image-control {
+  display: block;
+  padding: 0;
+  border: 0;
+  background-color: transparent;
+  touch-action: none;
+}
+
+.nova-filmstrip-knob,
+.nova-svg-knob {
+  cursor: ns-resize;
+}
+
+.nova-filmstrip-slider[aria-orientation="horizontal"] {
+  cursor: ew-resize;
+}
+
+.nova-filmstrip-slider[aria-orientation="vertical"] {
+  cursor: ns-resize;
+}
+
+.nova-image-switch,
+.nova-image-button {
+  cursor: pointer;
+}
+
+.nova-image-control:focus-visible {
+  outline: 2px solid var(--nova-oxblood);
+  outline-offset: 2px;
+}
+
+/* Skin: the design is centred in its parent and scaled with a transform (set from a
+ * ResizeObserver). No will-change: a promoted layer would be scaled as a bitmap and blur. */
+.nova-skin {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.nova-skin-design {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform-origin: center;
+  transform: translate(-50%, -50%);
+}
+
+.nova-skin-background {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* EditorKeysToggle: pressed while the editor has the keyboard. */
+.nova-keys-toggle {
+  border: 1px solid var(--nova-border);
+  border-radius: var(--nova-radius);
+  padding: 4px 8px;
+  background: transparent;
+  color: var(--nova-text-2);
+  font-family: var(--nova-mono);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.nova-keys-toggle[aria-pressed="true"] {
+  background: var(--nova-charcoal);
+  border-color: var(--nova-charcoal);
+  color: var(--nova-bg);
+}
+
+.nova-keys-toggle:disabled {
+  cursor: default;
+}
+
+.nova-keys-toggle:focus-visible {
+  outline: 2px solid var(--nova-oxblood);
+  outline-offset: 2px;
+}
+
+/* FaultBanner: across the top of the editor, over it, while the processor is stopped. */
+.nova-fault-banner {
+  position: fixed;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 1000;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 10px 14px;
+  border-left: 4px solid var(--nova-oxblood);
+  background: var(--nova-charcoal);
+  color: var(--nova-bg);
+  font-family: var(--nova-ui);
+  font-size: 13px;
+}
+
+.nova-fault-status {
+  flex: 1 1 16em;
+  margin: 0;
+}
+
+.nova-fault-message {
+  flex: 1 1 100%;
+  order: 1;
+  max-height: 8em;
+  margin: 0;
+  overflow: auto;
+  font-family: var(--nova-mono);
+  font-size: 11px;
+  white-space: pre-wrap;
+}
+
+.nova-fault-reload {
+  border: 1px solid var(--nova-bg);
+  border-radius: var(--nova-radius);
+  padding: 4px 12px;
+  background: transparent;
+  color: var(--nova-bg);
+  font-family: var(--nova-mono);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.nova-fault-reload:hover {
+  background: var(--nova-bg);
+  color: var(--nova-charcoal);
+}
+
+.nova-fault-reload:focus-visible {
+  outline: 2px solid var(--nova-oxblood);
+  outline-offset: 2px;
+}

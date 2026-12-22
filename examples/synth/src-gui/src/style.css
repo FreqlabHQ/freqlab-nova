@@ -1,0 +1,74 @@
+/* Layout only. Colours and type come from @freqlab/nova-theme. */
+.synth-scope {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  --synth-line: #ca5849;
+}
+
+.synth-wave {
+  color: var(--synth-line);
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: block;
+}
+
+.synth-keys {
+  flex: 0 0 auto;
+  width: 100%;
+}
+
+/* Eight knobs in one row from the 600 px minimum up: knobs size with the window's width
+ * as well as its height, and the gaps shrink before anything wraps. */
+.synth-controls {
+  --nova-knob-size: clamp(40px, min(12vmin, 7vw), 96px);
+  --nova-control-width: max(64px, calc(var(--nova-knob-size) + 20px));
+  --synth-group-gap: clamp(10px, 3vw - 8px, 28px);
+  justify-content: space-between;
+  gap: var(--synth-group-gap);
+}
+
+.synth-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.synth-group + .synth-group {
+  border-left: 1px solid var(--nova-border);
+  padding-left: var(--synth-group-gap);
+}
+
+.synth-group-title {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.synth-group-knobs {
+  display: flex;
+  gap: clamp(4px, 1vw - 2px, 12px);
+}
+
+.wave button {
+  min-width: 56px;
+}
+
+.synth-voices {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.synth-keys {
+  cursor: pointer;
+  touch-action: none;
+}
+
+/* Below the editor's minimum width (a phone showing the web build) the header's controls
+ * don't fit: it scrolls sideways rather than cutting off the view tabs. */
+.nova-editor > .nova-topbar {
+  overflow-x: auto;
+  scrollbar-width: none;
+}

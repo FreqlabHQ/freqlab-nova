@@ -1,0 +1,7 @@
+# Nova's packages are linked from the checkout (see src-gui/package.json); their
+# dependencies come from the checkout's node_modules.
+packages:
+  - src-gui
+# esbuild needs its install script; allowing it keeps pnpm from warning.
+onlyBuiltDependencies:
+  - esbuild

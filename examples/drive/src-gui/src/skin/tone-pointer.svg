@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- Tone's pointer layer, turned by SvgKnob: a line and an amber tip. -->
+  <path d="M32 31V14" stroke="#f4f1ea" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="32" cy="5" r="2.2" fill="#ffa23a"/>
+</svg>

@@ -1,0 +1,12 @@
+[package]
+name = "nova_host_context"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Host and wrapper-format detection for Freqlab Nova plugins"
+license = "MIT"
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true

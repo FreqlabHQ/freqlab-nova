@@ -1,0 +1,339 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Hand-written test fixture for nova_export's Ableton template engine. NOT saved by
+  Ableton Live and NOT a Live file: it only has the elements the engine substitutes, laid
+  out like Live's Rack files, so the engine can be tested
+  without committing an Ableton-produced file. Its Creator marks it as a fixture, which
+  `nova export ableton` refuses; only the engine's tests accept it.
+-->
+<Ableton MajorVersion="5" MinorVersion="12.0_0" Creator="Nova test fixture (hand-written, not saved by Live)" Revision="">
+	<GroupDevicePreset>
+		<OverwriteProtectionNumber Value="2816" />
+		<Device>
+			<AudioEffectGroupDevice Id="0">
+				<UserName Value="" />
+				<NumVisibleMacroControls Value="9"/>
+				<MacroControls.0>
+					<LomId Value="0" />
+					<ArrangerAutomation>
+						<Events>
+							<FloatEvent Time="-63072000" Value="0"/>
+						</Events>
+					</ArrangerAutomation>
+					<Manual Value="0"/>
+					<MidiControllerRange>
+						<Min Value="0" />
+						<Max Value="127" />
+					</MidiControllerRange>
+				</MacroControls.0>
+				<MacroControls.1>
+					<LomId Value="0" />
+					<ArrangerAutomation>
+						<Events>
+							<FloatEvent Time="-63072000" Value="25.400000000000002"/>
+						</Events>
+					</ArrangerAutomation>
+					<Manual Value="25.400000000000002"/>
+					<MidiControllerRange>
+						<Min Value="0" />
+						<Max Value="127" />
+					</MidiControllerRange>
+				</MacroControls.1>
+				<MacroControls.2>
+					<LomId Value="0" />
+					<ArrangerAutomation>
+						<Events>
+							<FloatEvent Time="-63072000" Value="0"/>
+						</Events>
+					</ArrangerAutomation>
+					<Manual Value="0"/>
+					<MidiControllerRange>
+						<Min Value="0" />
+						<Max Value="127" />
+					</MidiControllerRange>
+				</MacroControls.2>
+				<MacroControls.3>
+					<LomId Value="0" />
+					<ArrangerAutomation>
+						<Events>
+							<FloatEvent Time="-63072000" Value="0" />
+						</Events>
+					</ArrangerAutomation>
+					<Manual Value="0" />
+					<MidiControllerRange>
+						<Min Value="0" />
+						<Max Value="127" />
+					</MidiControllerRange>
+				</MacroControls.3>
+				<MacroControls.4>
+					<LomId Value="0" />
+					<ArrangerAutomation>
+						<Events>
+							<FloatEvent Time="-63072000" Value="0" />
+						</Events>
+					</ArrangerAutomation>
+					<Manual Value="0" />
+					<MidiControllerRange>
+						<Min Value="0" />
+						<Max Value="127" />
+					</MidiControllerRange>
+				</MacroControls.4>
+				<MacroControls.5>
+					<LomId Value="0" />
+					<ArrangerAutomation>
+						<Events>
+							<FloatEvent Time="-63072000" Value="0" />
+						</Events>
+					</ArrangerAutomation>
+					<Manual Value="0" />
+					<MidiControllerRange>
+						<Min Value="0" />
+						<Max Value="127" />
+					</MidiControllerRange>
+				</MacroControls.5>
+				<MacroControls.6>
+					<LomId Value="0" />
+					<ArrangerAutomation>
+						<Events>
+							<FloatEvent Time="-63072000" Value="0" />
+						</Events>
+					</ArrangerAutomation>
+					<Manual Value="0" />
+					<MidiControllerRange>
+						<Min Value="0" />
+						<Max Value="127" />
+					</MidiControllerRange>
+				</MacroControls.6>
+				<MacroControls.7>
+					<LomId Value="0" />
+					<ArrangerAutomation>
+						<Events>
+							<FloatEvent Time="-63072000" Value="101.60000000000001"/>
+						</Events>
+					</ArrangerAutomation>
+					<Manual Value="101.60000000000001"/>
+					<MidiControllerRange>
+						<Min Value="0" />
+						<Max Value="127" />
+					</MidiControllerRange>
+				</MacroControls.7>
+				<MacroControls.8>
+					<LomId Value="0" />
+					<ArrangerAutomation>
+						<Events>
+							<FloatEvent Time="-63072000" Value="63.5"/>
+						</Events>
+					</ArrangerAutomation>
+					<Manual Value="63.5"/>
+					<MidiControllerRange>
+						<Min Value="0" />
+						<Max Value="127" />
+					</MidiControllerRange>
+				</MacroControls.8>
+				<MacroControls.9>
+					<LomId Value="0" />
+					<ArrangerAutomation>
+						<Events>
+							<FloatEvent Time="-63072000" Value="0" />
+						</Events>
+					</ArrangerAutomation>
+					<Manual Value="0" />
+					<MidiControllerRange>
+						<Min Value="0" />
+						<Max Value="127" />
+					</MidiControllerRange>
+				</MacroControls.9>
+				<MacroControls.10>
+					<LomId Value="0" />
+					<ArrangerAutomation>
+						<Events>
+							<FloatEvent Time="-63072000" Value="0" />
+						</Events>
+					</ArrangerAutomation>
+					<Manual Value="0" />
+					<MidiControllerRange>
+						<Min Value="0" />
+						<Max Value="127" />
+					</MidiControllerRange>
+				</MacroControls.10>
+				<MacroControls.11>
+					<LomId Value="0" />
+					<ArrangerAutomation>
+						<Events>
+							<FloatEvent Time="-63072000" Value="0" />
+						</Events>
+					</ArrangerAutomation>
+					<Manual Value="0" />
+					<MidiControllerRange>
+						<Min Value="0" />
+						<Max Value="127" />
+					</MidiControllerRange>
+				</MacroControls.11>
+				<MacroControls.12>
+					<LomId Value="0" />
+					<ArrangerAutomation>
+						<Events>
+							<FloatEvent Time="-63072000" Value="0" />
+						</Events>
+					</ArrangerAutomation>
+					<Manual Value="0" />
+					<MidiControllerRange>
+						<Min Value="0" />
+						<Max Value="127" />
+					</MidiControllerRange>
+				</MacroControls.12>
+				<MacroControls.13>
+					<LomId Value="0" />
+					<ArrangerAutomation>
+						<Events>
+							<FloatEvent Time="-63072000" Value="0" />
+						</Events>
+					</ArrangerAutomation>
+					<Manual Value="0" />
+					<MidiControllerRange>
+						<Min Value="0" />
+						<Max Value="127" />
+					</MidiControllerRange>
+				</MacroControls.13>
+				<MacroControls.14>
+					<LomId Value="0" />
+					<ArrangerAutomation>
+						<Events>
+							<FloatEvent Time="-63072000" Value="0" />
+						</Events>
+					</ArrangerAutomation>
+					<Manual Value="0" />
+					<MidiControllerRange>
+						<Min Value="0" />
+						<Max Value="127" />
+					</MidiControllerRange>
+				</MacroControls.14>
+				<MacroControls.15>
+					<LomId Value="0" />
+					<ArrangerAutomation>
+						<Events>
+							<FloatEvent Time="-63072000" Value="0" />
+						</Events>
+					</ArrangerAutomation>
+					<Manual Value="0" />
+					<MidiControllerRange>
+						<Min Value="0" />
+						<Max Value="127" />
+					</MidiControllerRange>
+				</MacroControls.15>
+				<MacroDisplayNames.0 Value="Cut"/>
+				<MacroDisplayNames.1 Value="Res"/>
+				<MacroDisplayNames.2 Value="Type"/>
+				<MacroDisplayNames.3 Value="Macro 4" />
+				<MacroDisplayNames.4 Value="Macro 5" />
+				<MacroDisplayNames.5 Value="Macro 6" />
+				<MacroDisplayNames.6 Value="Macro 7" />
+				<MacroDisplayNames.7 Value="Level"/>
+				<MacroDisplayNames.8 Value="Depth"/>
+				<MacroDisplayNames.9 Value="Macro 10" />
+				<MacroDisplayNames.10 Value="Macro 11" />
+				<MacroDisplayNames.11 Value="Macro 12" />
+				<MacroDisplayNames.12 Value="Macro 13" />
+				<MacroDisplayNames.13 Value="Macro 14" />
+				<MacroDisplayNames.14 Value="Macro 15" />
+				<MacroDisplayNames.15 Value="Macro 16" />
+				<MacroDefaults.0 Value="-1" />
+				<MacroDefaults.1 Value="-1" />
+				<MacroDefaults.2 Value="-1" />
+				<MacroDefaults.3 Value="-1" />
+				<MacroDefaults.4 Value="-1" />
+				<MacroDefaults.5 Value="-1" />
+				<MacroDefaults.6 Value="-1" />
+				<MacroDefaults.7 Value="-1" />
+				<MacroDefaults.8 Value="-1" />
+				<MacroDefaults.9 Value="-1" />
+				<MacroDefaults.10 Value="-1" />
+				<MacroDefaults.11 Value="-1" />
+				<MacroDefaults.12 Value="-1" />
+				<MacroDefaults.13 Value="-1" />
+				<MacroDefaults.14 Value="-1" />
+				<MacroDefaults.15 Value="-1" />
+			</AudioEffectGroupDevice>
+		</Device>
+		<BranchPresets>
+			<AudioEffectBranchPreset Id="0">
+				<Name Value="" />
+				<DevicePresets>
+					<Vst3Preset Id="0">
+						<OverwriteProtectionNumber Value="2816" />
+						<ParameterSettings>
+							<PluginParameterSettings>
+								<Index Value="0" />
+								<VisualIndex Value="0" />
+								<Id Value="1801646368" />
+								<Type Value="PluginFloatParameter" />
+								<MacroControlIndex Value="0"/>
+								<MidiControllerRange><Min Value="0.33333333333333337"/><Max Value="0.8673533304426542"/></MidiControllerRange>
+								<LomId Value="0" />
+							</PluginParameterSettings>
+							<PluginParameterSettings>
+								<Index Value="1" />
+								<VisualIndex Value="1" />
+								<Id Value="958726815" />
+								<Type Value="PluginFloatParameter" />
+								<MacroControlIndex Value="1"/>
+								<MidiControllerRange><Min Value="0"/><Max Value="1"/></MidiControllerRange>
+								<LomId Value="0" />
+							</PluginParameterSettings>
+							<PluginParameterSettings>
+								<Index Value="2" />
+								<VisualIndex Value="2" />
+								<Id Value="1819205650" />
+								<Type Value="PluginFloatParameter" />
+								<MacroControlIndex Value="2"/>
+								<MidiControllerRange><Min Value="0"/><Max Value="1"/></MidiControllerRange>
+								<LomId Value="0" />
+							</PluginParameterSettings>
+							<PluginParameterSettings>
+								<Index Value="3" />
+								<VisualIndex Value="3" />
+								<Id Value="2121637610" />
+								<Type Value="PluginFloatParameter" />
+								<MacroControlIndex Value="8"/>
+								<MidiControllerRange><Min Value="0.19999999999999996"/><Max Value="0.8"/></MidiControllerRange>
+								<LomId Value="0" />
+							</PluginParameterSettings>
+							<PluginParameterSettings>
+								<Index Value="4" />
+								<VisualIndex Value="4" />
+								<Id Value="463071197" />
+								<Type Value="PluginFloatParameter" />
+								<MacroControlIndex Value="7"/>
+								<MidiControllerRange>
+									<Min Value="0"/>
+									<Max Value="1"/>
+								</MidiControllerRange>
+								<LomId Value="0" />
+							</PluginParameterSettings>
+							<PluginParameterSettings>
+								<Index Value="5" />
+								<VisualIndex Value="5" />
+								<Id Value="1573592237" />
+								<Type Value="PluginFloatParameter" />
+								<MacroControlIndex Value="-1"/>
+								<MidiControllerRange />
+								<LomId Value="0" />
+							</PluginParameterSettings>
+						</ParameterSettings>
+						<IsOn Value="true" />
+						<Name Value="" />
+						<ProcessorState>
+							7B226E6F7661223A312C22706C7567696E223A22636F6D2E6E6F76612D74657374732E6578706F72
+							74222C2276657273696F6E223A322C22706172616D73223A7B22627970617373223A302E302C2263
+							75746F6666223A3135302E302C226465707468223A35302E302C226C6576656C223A302E302C226D
+							6F6465223A302E302C227265736F6E616E6365223A302E327D2C22656469746F72223A7B226E6F76
+							61223A7B22707265736574223A2230322D6461726B227D7D2C226578747261223A7B7D2C2263686F
+							69636573223A7B226D6F6465223A226C70227D7D
+						</ProcessorState>
+						<ControllerState></ControllerState>
+					</Vst3Preset>
+				</DevicePresets>
+			</AudioEffectBranchPreset>
+		</BranchPresets>
+	</GroupDevicePreset>
+</Ableton>

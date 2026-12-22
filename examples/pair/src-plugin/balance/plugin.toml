@@ -1,0 +1,34 @@
+# The bundle's second plugin: stereo balance.
+schema = 1
+
+[plugin]
+id = "com.freqlab.nova-pair.balance"
+name = "Nova Balance"
+vendor = "Freqlab"
+kind = "effect"
+description = "Freqlab Nova example: stereo balance (Nova Pair bundle)"
+url = "https://github.com/FreqlabHQ/freqlab-nova"
+copyright = "Copyright 2026 Freqlab"
+formats = ["clap", "vst3", "au"]
+development_only = ["clap", "vst3", "au"]
+clap_features = ["utility"]
+standalone_audio_input = false
+
+[ids]
+au_manufacturer = "Frql"
+au_subtype = "NvBl"
+vst3_component = "5473545d-3bc0-4875-99f4-d49a83445b2e"
+
+[audio]
+layouts = ["stereo"]
+
+[ui]
+option = "none"
+
+[[param]]
+key = "balance"
+name = "Balance"
+range = [-1.0, 1.0]
+default = 0.0
+precision = 2
+smoothing_ms = 20.0

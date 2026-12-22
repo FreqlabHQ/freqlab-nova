@@ -1,0 +1,34 @@
+[package]
+name = "nova_params"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Freqlab Nova parameter runtime: specs, tapers, formatting, lock-free store and versioned state"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# Feature-gated items are documented and labelled with the feature they need.
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+serde = { workspace = true }
+# float_roundtrip: saved parameter values must parse back bit for bit (state recall,
+# clap-validator state-reproducibility-binary).
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+# Optional state compression (zlib, pure Rust).
+miniz_oxide = { workspace = true }
+
+[dev-dependencies]
+divan = { workspace = true }
+nova_alloc_check = { workspace = true }
+proptest = { version = "1", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true
+
+[[bench]]
+name = "state"
+harness = false

@@ -1,0 +1,34 @@
+---
+title: Nova Synth
+---
+
+import { PluginDemo } from "@theme";
+
+# Nova Synth
+
+<p className="nova-meta">instrument · ui = "dom" · examples/synth</p>
+
+A small polyphonic subtractive synth built from Nova's parts. Each voice is a band-limited
+`Oscillator` (sine, saw or square), an `Adsr` envelope and a resonant `Svf` low-pass;
+`Polyphony` does the voice management: stealing, MPE, CLAP note expressions and
+per-voice modulation.
+
+<PluginDemo slug="synth" name="Nova Synth" width={720} height={420} kind="instrument" />
+
+The keyboard at the bottom of the editor plays the synth and lights the notes the DSP
+reports through its `notes` signal; the scope above it draws the output waveform.
+
+## How it's built
+
+- [`src-plugin/plugin.toml`](https://github.com/FreqlabHQ/freqlab-nova/blob/main/examples/synth/src-plugin/plugin.toml):
+  oscillator, envelope and filter parameters in groups, `[midi]` with 16 voices and MPE,
+  and a second stereo output with the voices before the filter.
+- [`src-plugin/src/lib.rs`](https://github.com/FreqlabHQ/freqlab-nova/blob/main/examples/synth/src-plugin/src/lib.rs): the voice
+  and the `Dsp` implementation.
+- [`src-plugin/presets/`](https://github.com/FreqlabHQ/freqlab-nova/tree/main/examples/synth/src-plugin/presets): factory
+  presets (Warm Pad, Pluck, Sub Bass), plain values by parameter key; hosts list them.
+- [`src-gui/src/App.tsx`](https://github.com/FreqlabHQ/freqlab-nova/blob/main/examples/synth/src-gui/src/App.tsx): knobs, a
+  `Scope` and `<PianoKeyboard signal="notes" />`.
+
+The [polyphonic synth recipe](/guides/cookbook#a-polyphonic-synth) walks through
+the same parts.

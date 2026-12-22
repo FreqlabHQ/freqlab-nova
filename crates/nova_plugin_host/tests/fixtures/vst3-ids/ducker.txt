@@ -1,0 +1,7 @@
+0x1036ae7e "Release" flags=0x0020 default=0.565412 unit=""
+0x3b3b76a6 "Listen to Sidechain" flags=0x10021 default=0.000000 unit=""
+0x41121e84 "Ratio" flags=0x0020 default=0.462756 unit=""
+0x4595b8fd "Attack" flags=0x0020 default=0.566323 unit=""
+0x4939f3f8 "Threshold" flags=0x0020 default=0.600000 unit=""
+0x5dcb1cad "Bypass" flags=0x10031 default=0.000000 unit=""
+0x6f904512 "Gain Reduction" flags=0x0008 default=1.000000 unit=""

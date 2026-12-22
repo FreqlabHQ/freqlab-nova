@@ -1,0 +1,6 @@
+dist
+dist.zip
+node_modules
+
+# Rendered alongside recordings; regenerate with the make_recording example.
+public/recordings/*.wav

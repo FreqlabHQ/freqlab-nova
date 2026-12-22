@@ -1,0 +1,264 @@
+/* The settings page: the Nova palette in the system's fonts, in one scrolling column of
+ * sections. */
+
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+  background: var(--nova-bg);
+  color: var(--nova-text);
+  font-family: var(--nova-ui);
+  font-size: 13px;
+}
+
+#root {
+  overflow: auto;
+  overscroll-behavior: none;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+.settings {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 14px 16px 20px;
+}
+
+.settings-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--nova-border);
+}
+
+.settings-header h1 {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.nova-glyph {
+  height: 18px;
+  width: auto;
+  flex: 0 0 auto;
+  fill: var(--nova-oxblood);
+}
+
+.settings-plugin {
+  font-weight: 700;
+}
+
+.settings-title {
+  color: var(--nova-text-2);
+  font-weight: 500;
+}
+
+.settings-section {
+  margin-top: 14px;
+  padding: 12px 14px;
+  background: var(--nova-elevated);
+  border: 1px solid var(--nova-border);
+  border-radius: var(--nova-radius);
+}
+
+.settings-section h2,
+.settings-section legend,
+.settings-sublabel {
+  font-family: var(--nova-mono);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--nova-text-2);
+}
+
+.settings-section h2 {
+  margin: 0 0 10px;
+  color: var(--nova-oxblood-small);
+}
+
+.settings-row {
+  display: grid;
+  grid-template-columns: minmax(96px, 9.5em) minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 12px;
+  padding: 3px 0;
+}
+
+.settings-control {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.settings-control select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+select,
+.settings input[type="text"] {
+  min-height: 26px;
+  padding: 3px 6px;
+  background: var(--nova-bg);
+  border: 1px solid var(--nova-border);
+  border-radius: var(--nova-radius);
+}
+
+.settings input[type="text"] {
+  width: 7ch;
+  font-family: var(--nova-mono);
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.settings input[aria-invalid="true"] {
+  border-color: var(--nova-oxblood);
+}
+
+select:focus-visible,
+input:focus-visible,
+.settings button:focus-visible {
+  outline: 2px solid var(--nova-oxblood);
+  outline-offset: 1px;
+}
+
+.settings-aside,
+.settings-note,
+.settings-status,
+.settings-loading {
+  color: var(--nova-text-2);
+}
+
+.settings-aside {
+  font-family: var(--nova-mono);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.settings-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.settings-check input {
+  margin: 0;
+  accent-color: var(--nova-oxblood);
+}
+
+.settings-note {
+  margin: 2px 0 6px;
+  font-size: 12px;
+}
+
+.settings-status {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--nova-border);
+  font-family: var(--nova-mono);
+  font-size: 12px;
+}
+
+.settings-status p {
+  margin: 2px 0;
+}
+
+.settings-status [role="status"] {
+  color: var(--nova-text);
+}
+
+.settings-status [data-running="false"],
+.settings-failure,
+.settings-invalid {
+  color: var(--nova-oxblood-small);
+}
+
+.settings-failure {
+  margin: 10px 0 0;
+}
+
+.settings-ports {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+}
+
+.settings-ports fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.settings-ports legend {
+  padding: 0;
+  margin-bottom: 4px;
+}
+
+.settings-transport {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 10px 24px;
+}
+
+.settings-tempo,
+.settings-timesig > span:not(.settings-slash) {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.settings-timesig {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.settings-slash {
+  padding-bottom: 4px;
+  font-family: var(--nova-mono);
+}
+
+.settings-invalid {
+  max-width: 24ch;
+  font-size: 12px;
+}
+
+.settings-buttons {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.settings button {
+  min-width: 72px;
+  padding: 4px 10px;
+  border: 1px solid var(--nova-border);
+  border-radius: var(--nova-radius);
+  background: var(--nova-bg);
+  cursor: pointer;
+}
+
+.settings button:hover {
+  border-color: var(--nova-text-2);
+}

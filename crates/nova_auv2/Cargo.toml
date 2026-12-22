@@ -1,0 +1,41 @@
+[package]
+name = "nova_auv2"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Freqlab Nova's native Audio Unit v2 backend: drives the plugin core (nova_plugin_api) as an AU v2 component, without Apple's C++ AudioUnitSDK"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The parameter table, swapped on a rescan while hosts read it from any thread, the
+# render's included: a lock-free load never fails or waits.
+arc-swap = { workspace = true }
+# The render context observer AU hosts call is an Objective-C block.
+block2 = { workspace = true }
+log = { workspace = true }
+nova_au_common = { workspace = true }
+nova_format_runtime = { workspace = true }
+nova_host_context = { workspace = true }
+nova_log = { workspace = true }
+nova_plugin_api = { workspace = true }
+nova_sync = { workspace = true }
+objc2 = { workspace = true }
+# AudioToolbox, CoreAudio types, CoreMIDI and CoreFoundation as generated from Apple's
+# headers (MIT OR Apache-2.0 OR Zlib), only the parts the backend uses.
+objc2-audio-toolbox = { workspace = true, features = ["std", "AUComponent", "AudioComponent", "AudioUnitProperties", "AudioFormat", "MusicDevice", "objc2-core-audio-types", "objc2-core-foundation", "objc2-core-midi"] }
+objc2-core-audio-types = { workspace = true, features = ["std", "CoreAudioBaseTypes"] }
+objc2-core-foundation = { workspace = true, features = ["std", "CFArray", "CFBase", "CFBundle", "CFData", "CFDictionary", "CFNumber", "CFRunLoop", "CFString", "CFURL"] }
+objc2-core-midi = { workspace = true, features = ["std", "MIDIServices"] }
+objc2-app-kit = { workspace = true, features = ["std", "NSResponder", "NSView"] }
+objc2-foundation = { workspace = true, features = ["std", "NSBundle", "NSGeometry", "NSString", "NSThread", "NSURL"] }
+parking_lot = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# The plugin that panics on request and a host's buffers, for the fault tests.
+nova_au_common = { workspace = true, features = ["testing"] }
+nova_format_runtime = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

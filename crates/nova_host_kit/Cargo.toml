@@ -1,0 +1,100 @@
+[package]
+name = "nova_host_kit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Building blocks for plugins and apps that host plugins (racks, multi-effects, test hosts): a plugin catalog with favourites, a fixed macro bank, channel-mapping nodes, a slot that swaps and hot-reloads plugins with a crossfade, a bundle watcher, diagnostics, a state format that survives missing plugins, and (feature `rack`) the Nova Dev Rack's plugin runtime"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+# VST3 hosting; needs the vst3sdk submodule.
+vst3 = ["nova_plugin_host/vst3"]
+# The plugin API's transport as a graph's (`transport`), for a plugin that hosts plugins.
+plugin-api = ["dep:nova_plugin_api"]
+# The rack plugin runtime: a nova_plugin_api plugin instance hosting one plugin in a slot,
+# with a WebView editor (`rack` module).
+rack = [
+    "plugin-api",
+    "dep:nova_webview_editor",
+    "dep:nova_alloc_check",
+    "dep:novonotes_run_loop",
+    "dep:objc2",
+    "dep:objc2-app-kit",
+    "dep:objc2-foundation",
+]
+
+[dependencies]
+log = { workspace = true }
+nova_files = { workspace = true }
+nova_graph = { workspace = true }
+nova_midi = { workspace = true }
+nova_plugin_host = { workspace = true }
+nova_speakers = { workspace = true }
+raw-window-handle = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+nova_alloc_check = { workspace = true, optional = true }
+nova_webview_editor = { workspace = true, optional = true }
+nova_plugin_api = { workspace = true, optional = true }
+# The WebView's command dispatch runs on the GUI thread's run loop.
+novonotes_run_loop = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The rack's editor: the WebView strip and the hosted editor side by side in the host's view.
+objc2 = { workspace = true, optional = true }
+objc2-app-kit = { workspace = true, optional = true, features = ["std", "NSResponder", "NSView", "NSWindow", "NSScrollView", "NSClipView", "NSScreen", "NSGraphics"] }
+objc2-foundation = { workspace = true, optional = true, features = ["std", "NSGeometry", "NSArray"] }
+
+[target.'cfg(unix)'.dependencies]
+# dladdr: the hosting binary's own path, to find the helper next to it.
+libc = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+# GetModuleFileNameW: the hosting DLL's own path, to find the helper in its bundle.
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
+
+[dev-dependencies]
+clap-sys = { workspace = true }
+nova_alloc_check = { workspace = true }
+nova_plugin_api = { workspace = true, features = ["testing"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2 = { workspace = true }
+objc2-app-kit = { workspace = true, features = ["std", "NSApplication", "NSResponder", "NSView", "NSWindow", "NSGraphics"] }
+objc2-foundation = { workspace = true, features = ["std", "NSGeometry", "NSDate", "NSRunLoop", "NSArray"] }
+
+# Two CLAP plugins with editors of known sizes (fixed, and resizing itself), for the
+# rack's editor tests.
+[[example]]
+name = "sized_editor_plugin"
+crate-type = ["cdylib"]
+
+# A CLAP effect that changes everything but its type between builds (parameters, buses,
+# note ports, latency, state format), for the hot-reload tests.
+[[example]]
+name = "mutant_plugin"
+crate-type = ["cdylib"]
+
+# AppKit needs the main thread, so the rack test runs without libtest's harness.
+[[test]]
+name = "rack"
+harness = false
+required-features = ["rack"]
+
+[[test]]
+name = "rack_state_threads"
+required-features = ["rack"]
+
+[[test]]
+name = "rack_layouts"
+required-features = ["rack"]
+
+[lints]
+workspace = true

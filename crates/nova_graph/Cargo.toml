@@ -1,0 +1,28 @@
+[package]
+name = "nova_graph"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "An audio processor graph for Nova: nodes, audio and event connections, cycle checks, latency compensation, bypass, and lock-free hand-over of rebuilt render sequences to the audio thread"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+nova_sync = { workspace = true }
+nova_dsp = { workspace = true, optional = true }
+
+[features]
+# `nodes::Mono`: nova_dsp mono processors and chains as nodes.
+dsp = ["dep:nova_dsp"]
+
+[dev-dependencies]
+nova_alloc_check = { workspace = true }
+nova_dsp = { workspace = true }
+
+[lints]
+workspace = true

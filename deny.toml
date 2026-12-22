@@ -1,0 +1,89 @@
+# cargo-deny: licences, security advisories, duplicate crates and dependency sources.
+# CI runs `cargo deny check`. Exceptions need a reason here.
+
+[graph]
+# Every target Nova builds for: macOS, Windows, Linux (beta) and the web
+# build (`nova web`), which compiles the runtime and the DSP to WebAssembly.
+targets = [
+  "aarch64-apple-darwin",
+  "x86_64-apple-darwin",
+  "x86_64-pc-windows-msvc",
+  "aarch64-pc-windows-msvc",
+  "x86_64-unknown-linux-gnu",
+  "aarch64-unknown-linux-gnu",
+  "wasm32-unknown-unknown",
+]
+# Every feature, so opt-in codecs (`opus`, `mp3-encoder`), `osc`, `testing` and the
+# adapter's `raw-forwarding` are checked as well as the defaults.
+all-features = true
+# Dev-dependencies (test and example code of vendored crates) never ship in a plugin.
+exclude-dev = true
+
+[advisories]
+# RustSec database: fail on vulnerabilities, unmaintained crates are reported.
+yanked = "deny"
+ignore = [
+  # Both come with the GTK 3 bindings (gtk 0.18) under the vendored wry, on Linux only,
+  # where the WebView runs in the editor helper process. The fixes are in glib 0.20, which
+  # needs GTK 4 bindings.
+  { id = "RUSTSEC-2024-0429", reason = "glib 0.18's VariantStrIter, which neither Nova nor wry uses" },
+  { id = "RUSTSEC-2024-0370", reason = "proc-macro-error, a build-time dependency of gtk 0.18's macros" },
+]
+
+[licenses]
+# Licences compatible with shipping closed or open plugins. Anything else must be added
+# here with a reason.
+allow = [
+  "Apache-2.0",
+  # target-lexicon, a build-time dependency of the GTK bindings' system-deps (Linux).
+  "Apache-2.0 WITH LLVM-exception",
+  # opus-pure and libvorbis (vorbis_rs), behind nova_audio_io's `opus` and
+  # `vorbis-encoder` features.
+  "BSD-3-Clause",
+  "CC0-1.0",
+  "ISC",
+  "MIT",
+  "MIT-0",
+  "Unicode-3.0",
+  "Unlicense",
+  "Zlib",
+]
+confidence-threshold = 0.9
+exceptions = [
+  # MPL-2.0 is file-level copyleft: met by using the crates unmodified and listing them in
+  # the bundle's notices. Allowed per crate, so a new MPL-2.0 dependency is reviewed here.
+  # option-ext, through dirs-sys under dirs (nova_plugin's settings and log folders).
+  { crate = "option-ext", allow = ["MPL-2.0"] },
+  # symphonia, nova_audio_io's decoders.
+  { crate = "symphonia", allow = ["MPL-2.0"] },
+  { crate = "symphonia-bundle-flac", allow = ["MPL-2.0"] },
+  { crate = "symphonia-bundle-mp3", allow = ["MPL-2.0"] },
+  { crate = "symphonia-codec-aac", allow = ["MPL-2.0"] },
+  { crate = "symphonia-codec-alac", allow = ["MPL-2.0"] },
+  { crate = "symphonia-codec-pcm", allow = ["MPL-2.0"] },
+  { crate = "symphonia-codec-vorbis", allow = ["MPL-2.0"] },
+  { crate = "symphonia-common", allow = ["MPL-2.0"] },
+  { crate = "symphonia-core", allow = ["MPL-2.0"] },
+  { crate = "symphonia-format-caf", allow = ["MPL-2.0"] },
+  { crate = "symphonia-format-isomp4", allow = ["MPL-2.0"] },
+  { crate = "symphonia-format-ogg", allow = ["MPL-2.0"] },
+  { crate = "symphonia-format-riff", allow = ["MPL-2.0"] },
+  { crate = "symphonia-metadata", allow = ["MPL-2.0"] },
+  # examples/egui-gain only: egui's built-in fonts (Ubuntu Light, Noto Emoji,
+  # emoji-icon-font) and egui-baseview's Windows clipboard, both under licences that allow
+  # shipping them.
+  { crate = "epaint_default_fonts", allow = ["OFL-1.1", "Ubuntu-font-1.0"] },
+  { crate = "clipboard-win", allow = ["BSL-1.0"] },
+  { crate = "error-code", allow = ["BSL-1.0"] },
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Path dependencies inside the workspace are fine.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+# No git dependencies: everything comes from crates.io or the repository itself.
+unknown-git = "deny"

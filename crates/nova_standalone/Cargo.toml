@@ -1,0 +1,77 @@
+[package]
+name = "nova_standalone"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Freqlab Nova's native standalone app: the plugin core driven by Nova's own audio and MIDI devices, in a window with the plugin's editor, menus, the Audio/MIDI settings and a transport"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[features]
+# The Audio/MIDI settings as a WebView page (`settings-ui`) in a window of its own, rather
+# than native menus. `nova_plugin`'s `editor` feature turns it on, so only an app whose
+# plugin has a web editor (and loads WebKit or WebView2 for it anyway) has it.
+webview-settings = ["dep:nova_webview_editor", "dep:nova_webview", "dep:wxp"]
+# ASIO devices on Windows (`nova_audio_device`'s `asio`). Opt-in: shipping it means
+# accepting Steinberg's ASIO licence.
+asio = ["nova_audio_device/asio"]
+
+[dependencies]
+dirs = { workspace = true }
+log = { workspace = true }
+nova_audio_device = { workspace = true }
+# Atomic writes of the settings and the plugin's state.
+nova_files = { workspace = true }
+# The shared block limits (`MAX_BLOCK_EVENTS`, `MAX_SYSEX_BYTES`) and the editor's
+# create and attach sequence.
+nova_format_runtime = { workspace = true }
+nova_log = { workspace = true }
+# UMP packet sizes.
+nova_midi = { workspace = true }
+nova_midi_device = { workspace = true }
+nova_plugin_api = { workspace = true }
+nova_sync = { workspace = true }
+parking_lot = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+# The settings page's WebView, with `webview-settings`.
+[target.'cfg(not(any(target_os = "linux", target_family = "wasm")))'.dependencies]
+nova_webview_editor = { workspace = true, optional = true }
+nova_webview = { workspace = true, optional = true }
+wxp = { workspace = true, features = ["webview"], optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The microphone permission request's completion handler is a block.
+block2 = { workspace = true }
+objc2 = { workspace = true }
+objc2-app-kit = { workspace = true, features = ["std", "NSAlert", "NSApplication", "NSButton", "NSCell", "NSControl", "NSEvent", "NSGraphics", "NSMenu", "NSMenuItem", "NSOpenPanel", "NSPanel", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSView", "NSWindow"] }
+objc2-foundation = { workspace = true, features = ["std", "NSArray", "NSGeometry", "NSNotification", "NSObject", "NSRunLoop", "NSString", "NSThread", "NSTimer", "NSURL"] }
+
+[target.'cfg(windows)'.dependencies]
+# The window, menus, file dialogs and COM apartment.
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Ole",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+libc = { workspace = true }
+# The plugin that panics on request, for the fault test.
+nova_format_runtime = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

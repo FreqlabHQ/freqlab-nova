@@ -1,0 +1,29 @@
+---
+title: Nova Drive
+---
+
+import { PluginDemo } from "@theme";
+
+# Nova Drive
+
+<p className="nova-meta">effect · ui = "dom", layout = "scale" · examples/drive</p>
+
+Soft, hard or folding saturation with a tone control. The DSP is ordinary; the point of
+this example is its editor, an image-based skin: filmstrip knobs, an SVG knob, a
+filmstrip fader and image switches over an SVG background, drawn at a fixed design size
+and scaled as the window resizes.
+
+<PluginDemo slug="drive" name="Nova Drive" width={480} height={300} kind="effect" />
+
+Turn Drive up and switch Mode between Soft, Hard and Fold; Tone darkens the result and Mix
+blends it with the dry signal. Open the demo in a new tab and resize the window to see the
+design scale with it.
+
+## How it's built
+
+- [`src-plugin/plugin.toml`](https://github.com/FreqlabHQ/freqlab-nova/blob/main/examples/drive/src-plugin/plugin.toml):
+  `[ui] layout = "scale"` with a 480 × 300 design, kept at its aspect ratio.
+- [`src-gui/src/skin/`](https://github.com/FreqlabHQ/freqlab-nova/tree/main/examples/drive/src-gui/src/skin): the images, each
+  at 1× and 2×.
+- [`src-gui/src/App.tsx`](https://github.com/FreqlabHQ/freqlab-nova/blob/main/examples/drive/src-gui/src/App.tsx): `Skin`,
+  `FilmstripKnob`, `SvgKnob`, `FilmstripSlider` and `ImageSwitch` from `@freqlab/nova-react`.

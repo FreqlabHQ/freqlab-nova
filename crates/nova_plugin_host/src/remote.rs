@@ -1,0 +1,899 @@
+//! Out-of-process hosting (Unix): a plugin in a helper process of its own, so a crash or
+//! hang takes down the helper, not the host.
+//!
+//! - The helper is any program that calls [`helper_main`](crate::helper_main)
+//!   first thing (the `nova-plugin-scanner` binary does): started with
+//!   [`REMOTE_ARG`], it loads one plugin of any format and serves it.
+//! - **Main thread**: parameters, state, port layouts, activation, polling and the editor
+//!   are requests over a Unix socket ([`crate::ipc::Channel`]), each with a time limit.
+//! - **Audio**: [`RemoteProcessor`] is a graph node. Each block's audio, events (notes,
+//!   MIDI, SysEx, parameter changes) and transport go through shared memory; the audio
+//!   thread bumps a counter, wakes the helper's audio thread only if it sleeps, and waits
+//!   for the answer (spinning briefly, then a futex-style wait with a deadline: see
+//!   [`crate::ipc`]). Nothing allocates, locks or makes a system call in the steady state
+//!   but those two wakes. A block the helper doesn't finish by the deadline is silent,
+//!   and the next blocks are silent until it catches up (a dropout, never a stall).
+//! - **Crashes**: a helper that dies, or doesn't finish a block for
+//!   [`RemoteOptions::hang_timeout`], is detected by [`RemotePlugin::poll`] (or the call
+//!   that found it). The processor goes silent and `poll` reports
+//!   [`HostRequest::Crashed`]; with [`OnCrash::Restart`] a new helper is started with the
+//!   last state, parameters, port layouts and activation, on the same shared memory, so
+//!   the node in the graph keeps working ([`HostRequest::Restarted`]).
+//! - **Editor**: on macOS the helper opens the plugin's editor in a window of its own
+//!   ([`RemotePlugin::open_editor`]): AppKit can't put one process's view inside another
+//!   process's window without private API.
+
+pub(crate) mod block;
+pub(crate) mod child;
+mod options;
+mod process;
+mod processor;
+pub(crate) mod protocol;
+
+use std::cell::RefCell;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::{Duration, Instant};
+
+use nova_graph::{EventBuffer, Node};
+
+use self::block::{Block, Layout};
+pub use self::options::{OnCrash, RemoteOptions};
+use self::process::{Process, io_error};
+use self::processor::AudioLink;
+pub use self::processor::RemoteProcessor;
+use self::protocol::{Reply, Request, recv, recv_if_started_within, send, timed_out};
+use crate::error::millis;
+use crate::format::HostedPlugin;
+use crate::ipc;
+use crate::{
+    CrashInfo, HostError, HostInfo, HostRequest, ParamInfo, PluginDescription, PortRequest,
+    PortShapes,
+};
+
+/// The argument that makes a program serve one plugin for a host.
+pub const REMOTE_ARG: &str = "--nova-host-plugin";
+
+/// How long a poll waits for a state snapshot's answer. A slower save is read by a later
+/// poll, which doesn't wait, so the main thread is never held for a snapshot. One still
+/// unanswered after [`RemoteOptions::call_timeout`] is a hung helper.
+const SNAPSHOT_WAIT: Duration = Duration::from_millis(50);
+
+/// A state snapshot that was asked for and whose answer hasn't been read.
+struct DueSnapshot {
+    /// The parameters set before asking, which that state will hold.
+    params: Vec<(u32, f64)>,
+    asked: Instant,
+}
+
+/// What looking for a due snapshot's answer found.
+enum Snapshot {
+    Taken,
+    /// The helper is still saving.
+    StillDue,
+    /// The helper was gone; the crash policy has run.
+    Lost(CrashInfo),
+}
+
+/// What the plugin was activated with, and the latency the node in the graph was made
+/// with.
+#[derive(Clone, Copy)]
+struct Activation {
+    sample_rate: f64,
+    max_block: u32,
+    latency: u32,
+}
+
+struct Inner {
+    options: RemoteOptions,
+    description: PluginDescription,
+    host: HostInfo,
+    process: Option<Process>,
+    name: String,
+    has_gui: bool,
+    link: Option<Arc<AudioLink>>,
+    activation: Option<Activation>,
+    /// What a restart restores: the port layouts asked for, the last state seen, and
+    /// parameters set since.
+    ports: Vec<PortRequest>,
+    state: Option<Vec<u8>>,
+    params_since: Vec<(u32, f64)>,
+    state_stale: bool,
+    state_read: Option<Instant>,
+    snapshot_due: Option<DueSnapshot>,
+    restarts: u32,
+    crashed: Option<CrashInfo>,
+    restarting: bool,
+    /// The block the helper has been working on, and since when.
+    stall: Option<(u32, Instant)>,
+    reports: Vec<HostRequest>,
+}
+
+impl Inner {
+    /// Starts a helper process and loads `description` in it.
+    fn load(
+        description: &PluginDescription,
+        host: &HostInfo,
+        options: RemoteOptions,
+    ) -> Result<Self, HostError> {
+        options.check()?;
+        ipc::prepare();
+        let mut plugin = Self {
+            options,
+            description: description.clone(),
+            host: host.clone(),
+            process: None,
+            name: description.name.clone(),
+            has_gui: false,
+            link: None,
+            activation: None,
+            ports: Vec::new(),
+            state: None,
+            params_since: Vec::new(),
+            state_stale: false,
+            state_read: None,
+            snapshot_due: None,
+            restarts: 0,
+            crashed: None,
+            restarting: false,
+            stall: None,
+            reports: Vec::new(),
+        };
+        // A failed first load is the caller's error, not a crash to recover from.
+        plugin.restarting = true;
+        let started = plugin.start();
+        plugin.restarting = false;
+        started?;
+        Ok(plugin)
+    }
+
+    fn start(&mut self) -> Result<(), HostError> {
+        self.process = Some(Process::spawn(&self.options)?);
+        let reply = self.call_with(
+            Request::Load {
+                description: Box::new(self.description.clone()),
+                host: self.host.clone(),
+            },
+            &[],
+            &[],
+            self.options.load_timeout,
+        )?;
+        if let (Reply::Loaded { name, has_gui }, _) = reply {
+            if !name.is_empty() {
+                self.name = name;
+            }
+            self.has_gui = has_gui;
+        }
+        Ok(())
+    }
+
+    fn call(&mut self, request: Request, payload: &[u8]) -> Result<(Reply, Vec<u8>), HostError> {
+        let timeout = self.options.call_timeout;
+        self.call_with(request, payload, &[], timeout)
+    }
+
+    fn call_with(
+        &mut self,
+        request: Request,
+        payload: &[u8],
+        fds: &[std::os::fd::RawFd],
+        timeout: Duration,
+    ) -> Result<(Reply, Vec<u8>), HostError> {
+        let name = request_name(&request);
+        // Answers come in the order of the requests: a snapshot's comes first.
+        if self.snapshot_due.is_some() {
+            match self.take_snapshot(timeout) {
+                Snapshot::Taken => {}
+                Snapshot::StillDue => {
+                    self.lost(true);
+                    return Err(HostError::TimedOut {
+                        call: name.into(),
+                        millis: millis(timeout),
+                    });
+                }
+                Snapshot::Lost(crash) => return Err(HostError::Crashed(crash)),
+            }
+        }
+        let Some(process) = &mut self.process else {
+            return Err(HostError::Crashed(self.crashed.clone().unwrap_or_default()));
+        };
+        let result = send(&mut process.channel, &request, payload, fds)
+            .and_then(|()| recv::<Reply>(&mut process.channel, Some(timeout)));
+        match result {
+            Ok((Reply::Error(message), _)) => Err(HostError::Remote(message)),
+            Ok((reply, frame)) => Ok((reply, frame.payload)),
+            Err(error) => {
+                let timed_out = timed_out(&error);
+                let crash = self.lost(timed_out);
+                Err(if timed_out {
+                    HostError::TimedOut {
+                        call: name.into(),
+                        millis: millis(timeout),
+                    }
+                } else {
+                    HostError::Crashed(crash)
+                })
+            }
+        }
+    }
+
+    /// The helper died or hung: stop it, silence the audio, and restart if allowed.
+    fn lost(&mut self, kill: bool) -> CrashInfo {
+        if let Some(link) = &self.link {
+            link.block.control().ready.store(0, Ordering::Release);
+        }
+        let info = self
+            .process
+            .take()
+            .map_or_else(CrashInfo::default, |process| process.end(kill));
+        log::warn!(target: "nova_plugin_host::remote", "{}: {info}", self.name);
+        if self.restarting {
+            // The restart's own helper went: the restart fails, and the crash it followed
+            // stays the one reported.
+            return info;
+        }
+        self.crashed = Some(info.clone());
+        self.stall = None;
+        // An answer that will never come: what was set before asking is restored again.
+        if let Some(due) = self.snapshot_due.take() {
+            let mut before = due.params;
+            before.append(&mut self.params_since);
+            self.params_since = before;
+        }
+        self.reports.push(HostRequest::Crashed(info.clone()));
+        if let OnCrash::Restart { max_restarts } = self.options.on_crash
+            && self.restarts < max_restarts
+        {
+            self.restarts += 1;
+            self.restarting = true;
+            let restarted = self.restore();
+            self.restarting = false;
+            match restarted {
+                Ok(latency) => {
+                    self.crashed = None;
+                    self.reports.push(HostRequest::Restarted);
+                    // The node in the graph still reports the latency it was made with;
+                    // as for a plugin in process, re-activating makes one with the new.
+                    if latency != self.activation.map(|activation| activation.latency) {
+                        self.reports.push(HostRequest::LatencyChanged);
+                    }
+                }
+                Err(error) => {
+                    log::warn!(
+                        target: "nova_plugin_host::remote",
+                        "{}: restart failed: {error}",
+                        self.name
+                    );
+                    if let Some(process) = self.process.take() {
+                        process.end(true);
+                    }
+                }
+            }
+        }
+        info
+    }
+
+    /// A new helper with the last state, parameters and activation. Returns the latency
+    /// the plugin has in that activation, which the restored state may have changed.
+    fn restore(&mut self) -> Result<Option<u32>, HostError> {
+        self.start()?;
+        if let Some(state) = self.state.clone() {
+            self.call(Request::LoadState, &state)?;
+        }
+        for (id, value) in self.params_since.clone() {
+            self.call(Request::SetParam(id, value), &[])?;
+        }
+        if !self.ports.is_empty() {
+            self.call(Request::ConfigurePorts(self.ports.clone()), &[])?;
+        }
+        let (Some(activation), Some(link)) = (self.activation, self.link.clone()) else {
+            return Ok(None);
+        };
+        let Activation {
+            sample_rate,
+            max_block,
+            ..
+        } = activation;
+        let (reply, _) = self.call(
+            Request::Activate {
+                sample_rate,
+                max_block,
+            },
+            &[],
+        )?;
+        let Reply::Activated {
+            inputs,
+            outputs,
+            latency,
+        } = reply
+        else {
+            return Err(HostError::Remote("unexpected answer to activate".into()));
+        };
+        if Layout::new(inputs as usize, outputs as usize, max_block as usize) != link.block.layout()
+        {
+            return Err(HostError::Remote(
+                "the restarted plugin has other audio ports".into(),
+            ));
+        }
+        // A child that exited by itself left its stop word set; the new one's audio
+        // thread would end at once.
+        link.block.control().stop.store(0, Ordering::Release);
+        let fd = link.block.memory().fd();
+        let timeout = self.options.call_timeout;
+        self.call_with(Request::Attach, &[], &[fd], timeout)?;
+        self.wait_ready(&link)?;
+        Ok(Some(latency))
+    }
+
+    /// Asks for the plugin's state without waiting long for it (see [`SNAPSHOT_WAIT`]).
+    fn ask_for_snapshot(&mut self) {
+        let Some(process) = &mut self.process else {
+            return;
+        };
+        if let Err(error) = send(&mut process.channel, &Request::SaveState, &[], &[]) {
+            // A helper that stopped reading is hung, not gone.
+            self.lost(timed_out(&error));
+            return;
+        }
+        let asked = Instant::now();
+        self.snapshot_due = Some(DueSnapshot {
+            params: std::mem::take(&mut self.params_since),
+            asked,
+        });
+        self.state_stale = false;
+        self.state_read = Some(asked);
+        self.take_snapshot(SNAPSHOT_WAIT);
+    }
+
+    /// Reads the answer to the due snapshot, waiting up to `wait` for it to start.
+    fn take_snapshot(&mut self, wait: Duration) -> Snapshot {
+        let Some(process) = &mut self.process else {
+            return Snapshot::Lost(self.crashed.clone().unwrap_or_default());
+        };
+        // The wait is for the answer to start; one that has is read whole, or the channel
+        // would be left out of step.
+        let rest = self.options.call_timeout;
+        match recv_if_started_within::<Reply>(&mut process.channel, wait, rest) {
+            Ok((reply, frame)) => {
+                let before = self
+                    .snapshot_due
+                    .take()
+                    .map_or_else(Vec::new, |due| due.params);
+                match reply {
+                    Reply::State => self.state = Some(frame.payload),
+                    // The plugin gave no state: the parameters stay to be restored.
+                    _ => {
+                        let since = std::mem::replace(&mut self.params_since, before);
+                        self.params_since.extend(since);
+                    }
+                }
+                Snapshot::Taken
+            }
+            Err(error) if timed_out(&error) => Snapshot::StillDue,
+            Err(_) => Snapshot::Lost(self.lost(false)),
+        }
+    }
+
+    /// Looks for the due snapshot's answer without waiting. True while the helper is
+    /// still saving: its main thread takes no other request until it has answered. A
+    /// save that outlasts a call's time limit is a hung helper.
+    fn snapshot_pending(&mut self) -> bool {
+        let Some(asked) = self.snapshot_due.as_ref().map(|due| due.asked) else {
+            return false;
+        };
+        // The shortest wait there is: a channel given none doesn't look at all.
+        match self.take_snapshot(Duration::from_micros(1)) {
+            Snapshot::Taken | Snapshot::Lost(_) => false,
+            Snapshot::StillDue if asked.elapsed() >= self.options.call_timeout => {
+                self.lost(true);
+                false
+            }
+            Snapshot::StillDue => true,
+        }
+    }
+
+    /// Waits for the helper's audio thread to say it's ready, which wakes this one.
+    fn wait_ready(&mut self, link: &AudioLink) -> Result<(), HostError> {
+        let ready = &link.block.control().ready;
+        let timeout = self.options.call_timeout;
+        let started = Instant::now();
+        while ready.load(Ordering::Acquire) == 0 {
+            let elapsed = started.elapsed();
+            if elapsed >= timeout {
+                return Err(HostError::TimedOut {
+                    call: "audio thread start".into(),
+                    millis: millis(timeout),
+                });
+            }
+            ipc::wait(ready, 0, timeout - elapsed);
+        }
+        Ok(())
+    }
+
+    fn watch(&mut self) {
+        if let Some(process) = &mut self.process
+            && let Ok(Some(_)) = process.child.try_wait()
+        {
+            self.lost(false);
+            return;
+        }
+        let Some(link) = self.link.clone() else {
+            return;
+        };
+        if !link.attached.load(Ordering::Acquire) {
+            self.link = None;
+            self.activation = None;
+            let _ = self.call(Request::Deactivate, &[]);
+            return;
+        }
+        let control = link.block.control();
+        let (request, done) = (
+            control.request.load(Ordering::Acquire),
+            control.done.load(Ordering::Acquire),
+        );
+        if control.ready.load(Ordering::Acquire) == 0 || request == done {
+            self.stall = None;
+            return;
+        }
+        match self.stall {
+            Some((seen, since)) if seen == request => {
+                if since.elapsed() >= self.options.hang_timeout {
+                    self.lost(true);
+                }
+            }
+            _ => self.stall = Some((request, Instant::now())),
+        }
+    }
+}
+
+fn request_name(request: &Request) -> &'static str {
+    match request {
+        Request::Load { .. } => "load",
+        Request::Params => "params",
+        Request::ParamValue(_) => "param_value",
+        Request::SetParam(..) => "set_param",
+        Request::ParamToText(..) => "param_to_text",
+        Request::SaveState => "save_state",
+        Request::LoadState => "load_state",
+        Request::ConfigurePorts(_) => "configure_ports",
+        Request::PortShapes => "port_shapes",
+        Request::Activate { .. } => "activate",
+        Request::Attach => "attach",
+        Request::Deactivate => "deactivate",
+        Request::Poll => "poll",
+        Request::OpenEditor { .. } => "open_editor",
+        Request::CloseEditor => "close_editor",
+        Request::PlaceEditor { .. } => "place_editor",
+    }
+}
+
+/// A plugin hosted in a helper process: the main-thread half. Implements
+/// [`HostedPlugin`], so it can stand in for an in-process instance.
+///
+/// Every call is a request to the helper, answered within
+/// [`RemoteOptions::call_timeout`]; one that isn't answered stops the helper
+/// ([`HostError::TimedOut`]), one that finds it dead returns [`HostError::Crashed`], and
+/// either way the crash policy runs (a restart happens inside the failing call).
+pub struct RemotePlugin {
+    // Requests need the channel mutably, also from `HostedPlugin`'s `&self` getters.
+    // Boxed, so the value is a pointer wide: hosts keep it in an enum beside a boxed
+    // in-process instance.
+    inner: Box<RefCell<Inner>>,
+}
+
+impl RemotePlugin {
+    /// Starts a helper process and loads `description` in it.
+    ///
+    /// # Errors
+    ///
+    /// - [`HostError::InvalidArgument`] if [`RemoteOptions::deadline`] isn't a positive
+    ///   number.
+    /// - [`HostError::Remote`] if the helper can't be started, or reports that loading
+    ///   failed (its [`HostError`] as text).
+    /// - [`HostError::TimedOut`] or [`HostError::Crashed`] if it doesn't answer within
+    ///   [`RemoteOptions::load_timeout`] or dies while loading.
+    pub fn load(
+        description: &PluginDescription,
+        host: &HostInfo,
+        options: RemoteOptions,
+    ) -> Result<Self, HostError> {
+        Ok(Self {
+            inner: Box::new(RefCell::new(Inner::load(description, host, options)?)),
+        })
+    }
+
+    /// The helper's process ID (while it runs).
+    pub fn process_id(&self) -> Option<u32> {
+        self.inner.borrow().process_id()
+    }
+
+    /// Whether the plugin has an editor (opened in the helper's own window).
+    pub fn has_gui(&self) -> bool {
+        self.inner.borrow().has_gui
+    }
+
+    /// Whether a restart would bring back the plugin as it is now: no change since the
+    /// last state the host read, and none still being read. [`poll`](HostedPlugin::poll)
+    /// keeps it so, about once a second.
+    pub fn state_is_current(&self) -> bool {
+        let inner = self.inner.borrow();
+        !inner.state_stale && inner.snapshot_due.is_none()
+    }
+
+    /// How the last process ended, while the plugin is down.
+    pub fn crash(&self) -> Option<CrashInfo> {
+        self.inner.borrow().crashed.clone()
+    }
+
+    /// Blocks the helper answered late, and blocks skipped while it caught up or was down,
+    /// in the current activation.
+    pub fn dropouts(&self) -> (u32, u32) {
+        self.inner.borrow().dropouts()
+    }
+
+    /// Offline rendering: the audio thread waits for every block (up to the hang
+    /// timeout) instead of dropping late ones.
+    pub fn set_offline(&mut self, offline: bool) {
+        self.inner.get_mut().set_offline(offline);
+    }
+
+    /// Opens the plugin's editor in a window the helper owns, titled `title`; returns its
+    /// size. The user closing it is reported as [`HostRequest::GuiClosed`].
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::TimedOut`] if the helper doesn't answer within
+    /// [`RemoteOptions::call_timeout`], [`HostError::Crashed`] if it is down or dies, and
+    /// [`HostError::Remote`] for the helper's own error.
+    pub fn open_editor(&mut self, title: &str) -> Result<(u32, u32), HostError> {
+        self.inner.get_mut().open_editor(title)
+    }
+
+    /// Closes the editor's window, if open.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::TimedOut`] if the helper doesn't answer within
+    /// [`RemoteOptions::call_timeout`], [`HostError::Crashed`] if it is down or dies, and
+    /// [`HostError::Remote`] for the helper's own error.
+    pub fn close_editor(&mut self) -> Result<(), HostError> {
+        self.inner
+            .get_mut()
+            .call(Request::CloseEditor, &[])
+            .map(drop)
+    }
+
+    /// Moves the editor's window (see [`open_editor`](Self::open_editor)) so its top-left
+    /// corner is at `x`, `y` in AppKit screen points (y up), bringing it to the front when
+    /// `focus`: a host keeps it over its own window this way, since another process's
+    /// window can't be a child of its own.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::TimedOut`] if the helper doesn't answer within
+    /// [`RemoteOptions::call_timeout`], [`HostError::Crashed`] if it is down or dies, and
+    /// [`HostError::Remote`] for the helper's own error.
+    pub fn place_editor(&mut self, x: f64, y: f64, focus: bool) -> Result<(), HostError> {
+        self.inner
+            .get_mut()
+            .call(Request::PlaceEditor { x, y, focus }, &[])
+            .map(drop)
+    }
+
+    /// Ends the helper as a crash would (to try an application's crash handling).
+    pub fn kill(&mut self) {
+        self.inner.get_mut().kill();
+    }
+}
+
+impl std::fmt::Debug for RemotePlugin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut debug = f.debug_struct("RemotePlugin");
+        // A `Debug` call made while a request holds the state shows less, not a panic.
+        if let Ok(inner) = self.inner.try_borrow() {
+            debug
+                .field("id", &inner.description.id)
+                .field("name", &inner.name)
+                .field("process_id", &inner.process_id())
+                .field("active", &inner.activation.is_some())
+                .field("restarts", &inner.restarts)
+                .field("crashed", &inner.crashed);
+        }
+        debug.finish_non_exhaustive()
+    }
+}
+
+impl HostedPlugin for RemotePlugin {
+    fn format(&self) -> crate::PluginFormat {
+        self.inner.borrow().description.format
+    }
+
+    fn name(&self) -> String {
+        self.inner.borrow().name.clone()
+    }
+
+    fn params(&self) -> Vec<ParamInfo> {
+        match self.inner.borrow_mut().call(Request::Params, &[]) {
+            Ok((Reply::Params(params), _)) => params,
+            _ => Vec::new(),
+        }
+    }
+
+    fn param_value(&self, id: u32) -> Option<f64> {
+        match self.inner.borrow_mut().call(Request::ParamValue(id), &[]) {
+            Ok((Reply::Value(value), _)) => value,
+            _ => None,
+        }
+    }
+
+    fn set_param(&mut self, id: u32, value: f64) -> Result<(), HostError> {
+        self.inner.get_mut().set_param(id, value)
+    }
+
+    fn param_to_text(&self, id: u32, value: f64) -> Option<String> {
+        match self
+            .inner
+            .borrow_mut()
+            .call(Request::ParamToText(id, value), &[])
+        {
+            Ok((Reply::Text(text), _)) => text,
+            _ => None,
+        }
+    }
+
+    fn save_state(&self) -> Result<Vec<u8>, HostError> {
+        self.inner.borrow_mut().save_state()
+    }
+
+    fn load_state(&mut self, bytes: &[u8]) -> Result<(), HostError> {
+        self.inner.get_mut().load_state(bytes)
+    }
+
+    fn is_active(&self) -> bool {
+        self.inner.borrow().is_active()
+    }
+
+    fn activate(&mut self, sample_rate: f64, max_block: u32) -> Result<Box<dyn Node>, HostError> {
+        self.inner.get_mut().activate(sample_rate, max_block)
+    }
+
+    fn poll(&mut self) -> Vec<HostRequest> {
+        self.inner.get_mut().poll()
+    }
+
+    fn configure_ports(&mut self, requests: &[PortRequest]) -> Result<(), HostError> {
+        self.inner.get_mut().configure_ports(requests)
+    }
+
+    fn port_shapes(&self) -> PortShapes {
+        match self.inner.borrow_mut().call(Request::PortShapes, &[]) {
+            Ok((Reply::Shapes(shapes), _)) => shapes,
+            _ => PortShapes::default(),
+        }
+    }
+}
+
+impl Inner {
+    fn process_id(&self) -> Option<u32> {
+        self.process.as_ref().map(|process| process.child.id())
+    }
+
+    fn dropouts(&self) -> (u32, u32) {
+        self.link.as_ref().map_or((0, 0), |link| {
+            (
+                link.late.load(Ordering::Relaxed),
+                link.skipped.load(Ordering::Relaxed),
+            )
+        })
+    }
+
+    fn set_offline(&mut self, offline: bool) {
+        if let Some(link) = &self.link {
+            link.offline.store(offline, Ordering::Relaxed);
+        }
+    }
+
+    fn open_editor(&mut self, title: &str) -> Result<(u32, u32), HostError> {
+        match self.call(
+            Request::OpenEditor {
+                title: title.into(),
+            },
+            &[],
+        )? {
+            (Reply::Editor { width, height }, _) => Ok((width, height)),
+            _ => Err(HostError::Remote("unexpected answer to open_editor".into())),
+        }
+    }
+
+    fn kill(&mut self) {
+        if let Some(process) = &mut self.process {
+            let _ = process.child.kill();
+        }
+    }
+
+    fn set_param(&mut self, id: u32, value: f64) -> Result<(), HostError> {
+        if !value.is_finite() {
+            return Err(HostError::InvalidArgument(format!(
+                "{value} for parameter {id}"
+            )));
+        }
+        self.call(Request::SetParam(id, value), &[])?;
+        self.params_since.retain(|(known, _)| *known != id);
+        self.params_since.push((id, value));
+        Ok(())
+    }
+
+    fn save_state(&mut self) -> Result<Vec<u8>, HostError> {
+        let (Reply::State, bytes) = self.call(Request::SaveState, &[])? else {
+            return Err(HostError::Remote("unexpected answer to save_state".into()));
+        };
+        self.state = Some(bytes.clone());
+        self.params_since.clear();
+        self.state_stale = false;
+        self.state_read = Some(Instant::now());
+        Ok(bytes)
+    }
+
+    fn configure_ports(&mut self, requests: &[PortRequest]) -> Result<(), HostError> {
+        if self.is_active() {
+            return Err(HostError::Active);
+        }
+        self.call(Request::ConfigurePorts(requests.to_vec()), &[])?;
+        // A restart asks again: each port as last asked for.
+        for request in requests {
+            self.ports.retain(|known| {
+                known.is_input != request.is_input || known.port_index != request.port_index
+            });
+            self.ports.push(request.clone());
+        }
+        Ok(())
+    }
+
+    fn load_state(&mut self, bytes: &[u8]) -> Result<(), HostError> {
+        self.call(Request::LoadState, bytes)?;
+        self.state = Some(bytes.to_vec());
+        self.params_since.clear();
+        Ok(())
+    }
+
+    fn is_active(&self) -> bool {
+        self.link
+            .as_ref()
+            .is_some_and(|link| link.attached.load(Ordering::Acquire))
+    }
+
+    fn activate(&mut self, sample_rate: f64, max_block: u32) -> Result<Box<dyn Node>, HostError> {
+        if self.is_active() {
+            return Err(HostError::Active);
+        }
+        crate::limits::check_format(sample_rate, max_block)?;
+        let (reply, _) = self.call(
+            Request::Activate {
+                sample_rate,
+                max_block,
+            },
+            &[],
+        )?;
+        let Reply::Activated {
+            inputs,
+            outputs,
+            latency,
+        } = reply
+        else {
+            return Err(HostError::Remote("unexpected answer to activate".into()));
+        };
+        // The helper's answer sizes the shared block and the graph's delay lines, and the
+        // helper may be compromised: it is held to the limits a plugin in process is.
+        let checked = crate::limits::check_channels(true, u64::from(inputs))
+            .and_then(|()| crate::limits::check_channels(false, u64::from(outputs)))
+            .and_then(|()| crate::limits::check_latency(latency, sample_rate));
+        if let Err(error) = checked {
+            // Best effort: the plugin is refused whether or not the helper answers.
+            let _ = self.call(Request::Deactivate, &[]);
+            return Err(error);
+        }
+        let attached = self.attach(inputs, outputs, max_block);
+        if attached.is_err() {
+            // The helper activated the plugin; without this it would stay active there
+            // and refuse the next activation.
+            let _ = self.call(Request::Deactivate, &[]);
+        }
+        let link = attached?;
+        self.link = Some(link.clone());
+        self.activation = Some(Activation {
+            sample_rate,
+            max_block,
+            latency,
+        });
+        Ok(Box::new(RemoteProcessor {
+            link,
+            inputs,
+            outputs,
+            latency,
+            sample_rate,
+            max_block: max_block as usize,
+            last: None,
+            reset: false,
+            name: self.name.clone(),
+            chunk_events: EventBuffer::default(),
+            mismatched: false,
+        }))
+    }
+
+    /// Makes the shared block for an activation the helper answered and waits for its
+    /// audio thread to serve it.
+    fn attach(
+        &mut self,
+        inputs: u32,
+        outputs: u32,
+        max_block: u32,
+    ) -> Result<Arc<AudioLink>, HostError> {
+        let layout = Layout::new(inputs as usize, outputs as usize, max_block as usize);
+        let block = Block::create(layout).map_err(io_error)?;
+        let fd = block.memory().fd();
+        let link = Arc::new(AudioLink {
+            block,
+            attached: AtomicBool::new(true),
+            offline: AtomicBool::new(false),
+            hang_timeout: self.options.hang_timeout,
+            deadline: self.options.deadline,
+            late: AtomicU32::new(0),
+            skipped: AtomicU32::new(0),
+            automated: AtomicBool::new(false),
+        });
+        let timeout = self.options.call_timeout;
+        self.call_with(Request::Attach, &[], &[fd], timeout)?;
+        self.wait_ready(&link)?;
+        Ok(link)
+    }
+
+    fn poll(&mut self) -> Vec<HostRequest> {
+        self.watch();
+        if !self.snapshot_pending()
+            && self.process.is_some()
+            && let Ok((Reply::Requests(requests), _)) = self.call(Request::Poll, &[])
+        {
+            if requests.iter().any(|request| {
+                matches!(
+                    request,
+                    HostRequest::StateDirty | HostRequest::ParamChanged { .. }
+                )
+            }) {
+                self.state_stale = true;
+            }
+            self.reports.extend(requests);
+        }
+        if self
+            .link
+            .as_ref()
+            .is_some_and(|link| link.automated.swap(false, Ordering::AcqRel))
+        {
+            self.state_stale = true;
+        }
+        // Keep what a restart restores close to what the plugin holds, without asking for
+        // its whole state on every poll.
+        if self.state_stale
+            && self.snapshot_due.is_none()
+            && self.process.is_some()
+            && self
+                .state_read
+                .is_none_or(|read| read.elapsed() >= Duration::from_secs(1))
+        {
+            self.ask_for_snapshot();
+        }
+        std::mem::take(&mut self.reports)
+    }
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        if let Some(link) = &self.link {
+            link.block.control().ready.store(0, Ordering::Release);
+        }
+        if let Some(process) = self.process.take() {
+            // Closing the socket ends the helper; a stuck one is killed after a moment.
+            let _ = process.channel.stream().shutdown(std::net::Shutdown::Both);
+            process.end(false);
+        }
+    }
+}

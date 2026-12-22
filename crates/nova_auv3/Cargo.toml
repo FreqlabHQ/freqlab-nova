@@ -1,0 +1,40 @@
+[package]
+name = "nova_auv3"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Freqlab Nova's native AUv3 backend: the plugin core (nova_plugin_api) as an AUAudioUnit in an app extension, on macOS and iOS"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+# The parameter table, swapped on a rescan while hosts read values from any thread.
+arc-swap = { workspace = true }
+# The render, parameter, string and context callbacks AUAudioUnit takes are blocks.
+block2 = { workspace = true }
+log = { workspace = true }
+nova_au_common = { workspace = true }
+nova_format_runtime = { workspace = true }
+nova_host_context = { workspace = true }
+nova_log = { workspace = true }
+nova_plugin_api = { workspace = true }
+nova_sync = { workspace = true }
+objc2 = { workspace = true }
+# AUAudioUnit, its buses, presets and parameter tree as generated from Apple's headers
+# (MIT OR Apache-2.0 OR Zlib). What they leave out (the render event union, the AVAudioFormat
+# and view controller calls) is declared in `sys.rs` or sent with `msg_send!`.
+objc2-audio-toolbox = { workspace = true, features = ["std", "block2", "AUAudioUnit", "AUAudioUnitImplementation", "AUComponent", "AUParameters", "AudioComponent", "AudioUnitProperties", "objc2-core-audio-types", "objc2-core-foundation", "objc2-core-midi"] }
+objc2-core-audio-types = { workspace = true, features = ["std", "CoreAudioBaseTypes"] }
+objc2-core-foundation = { workspace = true, features = ["std", "CFBase", "CFCGTypes", "CFDictionary", "CFRunLoop", "CFString"] }
+objc2-core-midi = { workspace = true, features = ["std", "MIDIServices"] }
+objc2-foundation = { workspace = true, features = ["std", "objc2-core-foundation", "NSArray", "NSDictionary", "NSError", "NSGeometry", "NSIndexSet", "NSString", "NSThread", "NSValue"] }
+parking_lot = { workspace = true }
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dev-dependencies]
+# The plugin that panics on request and a host's buffers, for the fault tests.
+nova_au_common = { workspace = true, features = ["testing"] }
+nova_format_runtime = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

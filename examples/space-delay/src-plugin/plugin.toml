@@ -1,0 +1,118 @@
+# A stereo ping-pong delay whose echoes travel through a 3D space.
+schema = 1
+
+[plugin]
+id = "com.freqlab.space-delay"
+name = "Space Delay"
+vendor = "Freqlab"
+kind = "effect"
+description = "Ping-pong delay with damping and drift; echoes move through a 3D scene"
+url = "https://github.com/FreqlabHQ/freqlab-nova"
+copyright = "Copyright 2026 Freqlab"
+formats = ["clap", "vst3", "au"]
+clap_features = ["delay"]
+vst3_subcategories = "Fx|Delay"
+standalone_audio_input = false
+
+[ids]
+au_manufacturer = "Frql"
+au_subtype = "SpDl"
+vst3_component = "c4bfcfeb-3e15-48b5-89f9-d9e6eb6642f3"
+
+[state]
+version = 1
+
+[ui]
+# Painted before the editor draws (no white flash): nova-theme's page background.
+background = "#d2d1cb"
+option = "r3f-hybrid"
+size = [760, 480]
+min_size = [600, 400]
+max_size = [1600, 1000]
+
+[[group]]
+key = "echo"
+name = "Echo"
+
+[[group]]
+key = "tone"
+name = "Tone"
+
+[[param]]
+key = "time"
+name = "Time"
+range = [20.0, 2000.0]
+default = 380.0
+unit = "ms"
+taper = "log"
+group = "echo"
+smoothing_ms = 80.0
+
+[[param]]
+key = "feedback"
+name = "Feedback"
+range = [0.0, 0.95]
+default = 0.55
+unit = "%"
+group = "echo"
+smoothing_ms = 20.0
+
+[[param]]
+key = "mix"
+name = "Mix"
+range = [0.0, 1.0]
+default = 0.35
+unit = "%"
+# VST3 hosts can map their own dry/wet control to it.
+role = "dry-wet"
+smoothing_ms = 20.0
+
+[[param]]
+key = "spread"
+name = "Spread"
+range = [0.0, 1.0]
+default = 0.6
+unit = "%"
+group = "echo"
+smoothing_ms = 40.0
+
+[[param]]
+key = "damping"
+name = "Damping"
+range = [800.0, 18000.0]
+default = 6500.0
+unit = "Hz"
+taper = "log"
+group = "tone"
+smoothing_ms = 20.0
+
+[[param]]
+key = "drift"
+name = "Drift"
+range = [0.0, 1.0]
+default = 0.25
+unit = "%"
+group = "tone"
+smoothing_ms = 50.0
+
+[[signal]]
+key = "input.peak"
+kind = "peak"
+
+[[signal]]
+key = "output.peak"
+kind = "peak"
+
+[[signal]]
+key = "output.rms"
+kind = "rms"
+
+[[signal]]
+key = "output.spectrum"
+kind = "fft"
+bins = 256
+
+[[signal]]
+key = "output.waveform"
+kind = "waveform"
+points = 128

@@ -1,0 +1,31 @@
+[package]
+name = "nova_build_ops"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Typed build, validation and bundle operations behind the nova CLI"
+license = "MIT"
+repository.workspace = true
+publish = false
+
+[dependencies]
+cargo_metadata = { workspace = true }
+clap = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+# Verifies downloaded validator archives against pinned digests.
+sha2 = "0.10"
+nova_files = { workspace = true }
+nova_log = { workspace = true }
+nova_manifest = { workspace = true }
+# The name of the variable the plugin build script embeds the Linux editor helper from.
+nova_build = { workspace = true }
+nova_codegen = { workspace = true }
+nova_workflow = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+# Stops a timed-out validator together with the programs it started.
+libc = { workspace = true }
+
+[lints]
+workspace = true

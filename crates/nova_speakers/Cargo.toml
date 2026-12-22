@@ -1,0 +1,17 @@
+[package]
+name = "nova_speakers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Speaker positions and ambisonic formats, and how VST3 speaker arrangements and Audio Unit channel layouts spell them: the one table Freqlab Nova's plugin backends and its plugin host both translate through"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# AudioToolbox answers which speakers a channel layout tag holds.
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+objc2-audio-toolbox = { workspace = true, features = ["std", "AudioFormat", "objc2-core-audio-types"] }
+objc2-core-audio-types = { workspace = true, features = ["std", "CoreAudioBaseTypes"] }
+
+[lints]
+workspace = true

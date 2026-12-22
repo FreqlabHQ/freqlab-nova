@@ -1,0 +1,2 @@
+0x1b5426fe "Gain" flags=0xc8a00011 clump=0 min=0 max=1 default=0.8333333
+0x5dcb1cad "Bypass" flags=0xc8a00011 clump=0 min=0 max=1 default=0

@@ -1,0 +1,30 @@
+[package]
+name = "nova_widener"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "Freqlab Nova example: mono-to-stereo widener with no editor"
+license.workspace = true
+repository = "https://github.com/FreqlabHQ/freqlab-nova"
+publish = false
+build = "build.rs"
+
+[lib]
+# `rlib` for tests/ (they use the crate); `nova build` builds only the cdylib (CLAP) and
+# staticlib (wrapped formats) with `cargo rustc --crate-type`, so release LTO applies.
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+# The one example that names Nova's crates themselves instead of the `nova` facade: each
+# stays usable on its own, and this shows the manifest that takes.
+[dependencies]
+nova_plugin = { workspace = true }
+
+[dev-dependencies]
+# The CLAP test host for tests/.
+nova_plugin = { workspace = true, features = ["testing"] }
+
+[build-dependencies]
+nova_build = { workspace = true }
+
+[lints]
+workspace = true

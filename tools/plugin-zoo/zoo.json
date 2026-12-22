@@ -1,0 +1,149 @@
+{
+  "plugins": [
+    {
+      "name": "surge-xt",
+      "title": "Surge XT (and Surge XT Effects)",
+      "framework": "JUCE (CLAP through clap-juce-extensions)",
+      "version": "1.3.4",
+      "url": "https://github.com/surge-synthesizer/releases-xt/releases/download/1.3.4/surge-xt-macos-1.3.4-pluginsonly.zip",
+      "sha256": "37d8d809693adc86587b7bc75a2384fc4e905f259aa9b9a21777749d36fbf8aa",
+      "licence": "GPL-3.0",
+      "source": "https://github.com/surge-synthesizer/surge",
+      "formats": ["clap", "vst3", "au"],
+      "note": "The plugins-only zip has no factory data (patches, wavetables), so Surge runs on its built-in init patch."
+    },
+    {
+      "name": "dexed",
+      "title": "Dexed",
+      "framework": "JUCE (CLAP through clap-juce-extensions)",
+      "version": "1.1.0",
+      "url": "https://github.com/asb2m10/dexed/releases/download/v1.1.0/Dexed-1.1.0-macOS.zip",
+      "sha256": "d6576d064313327e216cec9d6f62caa650b44746bc7c8d4b010df7f55d9b8ae3",
+      "licence": "GPL-3.0",
+      "source": "https://github.com/asb2m10/dexed",
+      "formats": ["clap", "vst3", "au"]
+    },
+    {
+      "name": "airwindows-consolidated",
+      "title": "Airwindows Consolidated",
+      "framework": "JUCE (CLAP through clap-juce-extensions)",
+      "version": "2026-11-15-59a227e",
+      "url": "https://github.com/baconpaul/airwin2rack/releases/download/DAWPlugin/airwindows-consolidated-macOS-2026-11-15-59a227e.dmg",
+      "sha256": "ca48c320070f1a05da5b2ff4c0549ded2de21af0f68123195780c94efac834d2",
+      "licence": "MIT",
+      "source": "https://github.com/baconpaul/airwin2rack",
+      "formats": ["clap", "vst3", "au"],
+      "note": "Published under the rolling DAWPlugin tag: a newer build replaces this asset, so the URL stops working when upstream rebuilds. Pick the new asset and pin its hash then."
+    },
+    {
+      "name": "odin2",
+      "title": "Odin 2",
+      "framework": "JUCE (CLAP through a 2022 clap-juce-extensions)",
+      "version": "2.4.1",
+      "url": "https://github.com/TheWaveWarden/odin2/releases/download/NightlyDevel/Odin2.4.1MacInstaller.pkg",
+      "sha256": "9541a2551b85e6e50a4dcc74905d5edcf66c4f6c25ee91fa500b32738c67cd7f",
+      "licence": "GPL-3.0 (font: OFL-1.1)",
+      "source": "https://github.com/TheWaveWarden/odin2",
+      "formats": ["clap", "vst3", "au"]
+    },
+    {
+      "name": "chowtapemodel",
+      "title": "ChowTapeModel",
+      "framework": "JUCE with chowdsp (CLAP through clap-juce-extensions)",
+      "version": "2.11.4",
+      "url": "https://github.com/jatinchowdhury18/AnalogTapeModel/releases/download/v2.11.4/ChowTapeModel-Mac-2.11.4.dmg",
+      "sha256": "9b37e2b6cb6c0a839ee9c65e1a958834ca647b3edfc4bd144115c483b4d64f82",
+      "licence": "GPL-3.0",
+      "source": "https://github.com/jatinchowdhury18/AnalogTapeModel",
+      "formats": ["clap", "vst3", "au"]
+    },
+    {
+      "name": "dragonfly-reverb",
+      "title": "Dragonfly Reverb",
+      "framework": "DPF",
+      "version": "3.2.10",
+      "url": "https://github.com/michaelwillis/dragonfly-reverb/releases/download/3.2.10/dragonfly-reverb-3.2.10-macos-universal.dmg",
+      "sha256": "e0b854b92a4e51ce5851320fb1a9f91ab1a4309f997de070e175b3e5cab4adaf",
+      "licence": "GPL-3.0",
+      "source": "https://github.com/michaelwillis/dragonfly-reverb",
+      "formats": ["clap", "vst3"],
+      "note": "Four plugins (Hall, Room, Plate, Early Reflections); the macOS image carries no AU."
+    },
+    {
+      "name": "six-sines",
+      "title": "Six Sines",
+      "framework": "CLAP-first (clap-wrapper for VST3 and AU, JUCE for the editor only)",
+      "version": "1.2.1",
+      "url": "https://github.com/baconpaul/six-sines/releases/download/v1.2.1/six-sines-macOS-2026-07-20-18ecb36.dmg",
+      "sha256": "2da3de486551da88e06162a90ef917019c46a25c01d1ec0cdf5e0416b7394d6c",
+      "licence": "MIT",
+      "source": "https://github.com/baconpaul/six-sines",
+      "formats": ["clap", "vst3", "au"]
+    },
+    {
+      "name": "nih-plug",
+      "title": "nih-plug plugins (Diopser, Spectral Compressor, Crisp, Buffr Glitch)",
+      "framework": "nih-plug (Rust)",
+      "version": "latest-builds 2026-09-03-170927",
+      "url": "https://github.com/robbert-vdh/nih-plug/releases/download/latest-builds/nih-plugs-macos-universal.zip",
+      "sha256": "0bdecd41c6187aa1ccd2952914088052c3c4d2592c5bccf5b90701a5686c159c",
+      "licence": "GPL-3.0-or-later (these plugins; the framework itself is ISC)",
+      "source": "https://github.com/robbert-vdh/nih-plug",
+      "formats": ["clap", "vst3"],
+      "include": ["Diopser", "Spectral Compressor", "Crisp", "Buffr Glitch"],
+      "note": "nih-plug publishes only a rolling latest-builds pre-release; the asset is replaced on every build, so expect a hash mismatch when upstream rebuilds. nih-plug builds no AU."
+    },
+    {
+      "name": "synth1x",
+      "title": "Synth1X (Synth2)",
+      "framework": "iPlug2",
+      "version": "0.1.8",
+      "url": "https://github.com/yasuyuki-baba/synth1x/releases/download/v0.1.8/Synth2-macos.tar.gz",
+      "sha256": "4b8a3dc688f19f6f9ba650ccf423c28f2226b8e2c1cbea61cf0445998bc94be3",
+      "licence": "GPL-3.0-or-later",
+      "source": "https://github.com/yasuyuki-baba/synth1x",
+      "formats": ["clap", "vst3", "au"],
+      "note": "Apple Silicon only and unsigned (ad hoc), as its INSTALL.md says; the hash matches the release's SHA256SUMS."
+    },
+    {
+      "name": "element",
+      "title": "Element (a plugin host as a plugin)",
+      "framework": "JUCE",
+      "version": "1.1.1",
+      "url": "https://github.com/kushview/element/releases/download/1.1.1/element-1.1.1-macos.dmg",
+      "sha256": "f59c2f22137d36f4bcc6c16b2293904c7d559011c70fdd9a0dda23537989cb03",
+      "licence": "GPL-3.0-or-later (REUSE annotations; Lua MIT, fonts Apache-2.0)",
+      "source": "https://github.com/kushview/element",
+      "formats": ["clap", "vst3", "au"],
+      "note": "1.2.0 is tagged but has no binaries; 1.1.1 is the latest with a macOS image (an installer package with App, AU, CLAP, LV2, VST2 and VST3 parts; only the plugin formats are taken). The free tier is identical to the paid ones."
+    }
+  ],
+  "nest": {
+    "host_bundle": "element/clap/KV-Element-FX.clap",
+    "host_slug": "CLAP-net.kushview.ElementFX",
+    "child_format": "VST3",
+    "child_bundle": "dragonfly-reverb/vst3/DragonflyHallReverb.vst3"
+  },
+  "excluded": [
+    {
+      "name": "Vital",
+      "reason": "Not open source as distributed: the macOS binaries from vital.audio come under Vital's own end-user licence behind an account download. The GPL-3.0 source (github.com/mtytel/vital) has no official macOS release; the GPL fork Vitalium ships Linux builds only."
+    },
+    {
+      "name": "LSP Plugins",
+      "reason": "LGPL-3.0, but release 1.2.37 ships Linux and FreeBSD builds only (no macOS bundles; the upstream build targets LV2/LADSPA/CLAP/VST2/VST3 on Linux, FreeBSD and Windows)."
+    },
+    {
+      "name": "Carla",
+      "reason": "GPL-2.0-or-later and has a macOS image (2.5.10), but Carla as a plugin is VST2/LV2 only, neither of which Nova hosts. Element covers the plugin-inside-a-plugin case instead."
+    },
+    {
+      "name": "HISSTools Granular / Freeze",
+      "reason": "BSD-3-Clause iPlug2 plugins with macOS VST3/AU in nested zips (2023). Left out to stay within the disk cap since Synth1X already covers iPlug2 with all three formats."
+    },
+    {
+      "name": "Neural Amp Modeler",
+      "reason": "MIT iPlug2 plugin, but its GitHub releases carry no binaries (downloads come from the author's site as installers); Synth1X covers iPlug2."
+    }
+  ]
+}

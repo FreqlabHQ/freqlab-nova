@@ -1,0 +1,54 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "build-nova-gain-standalone",
+			"type": "process",
+			"command": "cargo",
+			"args": [
+				"xtask",
+				"build",
+				"-p",
+				"nova_gain",
+				"--target",
+				"standalone"
+			],
+			"group": "build",
+			"presentation": {
+				"reveal": "always",
+				"panel": "new",
+				"close": true
+			},
+			"problemMatcher": "$rustc"
+		},
+		{
+			"label": "open-nova-gain-standalone",
+			"type": "process",
+			"command": "cargo",
+			"args": [
+				"xtask",
+				"launch",
+				"-p",
+				"nova_gain"
+			],
+			"presentation": {
+				"reveal": "always",
+				"panel": "new",
+				"close": true
+			}
+		},
+		{
+			"label": "build-and-open-nova-gain-standalone",
+			"dependsOrder": "sequence",
+			"dependsOn": [
+				"build-nova-gain-standalone",
+				"open-nova-gain-standalone"
+			],
+			"presentation": {
+				"reveal": "always",
+				"panel": "new",
+				"close": true
+			}
+		}
+	]
+}

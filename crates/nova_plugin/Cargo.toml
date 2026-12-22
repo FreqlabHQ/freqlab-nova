@@ -1,0 +1,148 @@
+[package]
+name = "nova_plugin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Freqlab Nova plugin framework: write DSP and a plugin.toml; Nova provides every plugin format, parameters, state, signals and the editor"
+license = "MIT"
+repository.workspace = true
+publish = false
+
+# Feature-gated items are documented and labelled with the feature they need
+# (`cargo xtask ci --only docs-rs` builds this). The list is every feature except `aax`, whose
+# bindings are generated from the developer's own AAX SDK, and the Windows-only
+# `standalone-asio`.
+[package.metadata.docs.rs]
+features = ["editor", "native-editor", "audio-io", "audio-io-opus", "audio-io-vorbis-encoder", "audio-io-mp3-encoder", "graph", "osc", "testing", "standalone"]
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+base64 = { workspace = true }
+nova_alloc_check = { workspace = true }
+log = { workspace = true }
+nova_clap_adapter = { workspace = true }
+nova_plugin_api = { workspace = true }
+nova_clap_host = { workspace = true, optional = true }
+# The CLAP types the test host's API uses, for tests that name them.
+clap-sys = { workspace = true, optional = true }
+nova_audio_io = { workspace = true, optional = true }
+nova_osc = { workspace = true, optional = true }
+nova_dsp = { workspace = true }
+nova_graph = { workspace = true, optional = true }
+nova_midi = { workspace = true }
+nova_log = { workspace = true }
+nova_params = { workspace = true }
+nova_signal = { workspace = true }
+nova_sync = { workspace = true }
+parking_lot = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+try-lock = "0.2.5"
+
+# The plugin itself: the run loop, the WebView editor and DSP hot reload. Not on
+# WebAssembly, where the web build (`nova web`) runs the DSP in an AudioWorklet instead.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+# DSP hot reload; only debug builds load anything with it.
+libloading = { workspace = true }
+# Presets and recordings are replaced whole.
+nova_files = { workspace = true }
+# The native VST3 backend, exported instead of CLAP when the crate is built for VST3
+# (`--cfg nova_format_vst3`, set by `nova build`).
+nova_vst3 = { workspace = true }
+# The user's folders for `nova_plugin::paths`.
+dirs = { workspace = true }
+# The editor host every editor runs in, and the native editor's API types (its parent
+# window and sizes), which a plugin can name on every native target.
+nova_gui_host = { workspace = true, optional = true }
+raw-window-handle = { workspace = true, optional = true }
+# The panic guard the C editor's host functions run in.
+nova_format_runtime = { workspace = true, optional = true }
+# The native standalone app, compiled only into a plugin built as one (the `standalone`
+# feature, which `nova build` turns on with `--cfg nova_format_standalone`).
+nova_standalone = { workspace = true, optional = true }
+# The editors: the WebView (`editor`) and the plugin's own native view (`native-editor`).
+# On Linux the WebView runs in a helper process, so the plugin links no GTK or WebKit:
+# wxp without its `webview` feature.
+nova_webview_editor = { workspace = true, optional = true }
+run_loop_timer = { workspace = true, optional = true }
+wxp = { workspace = true, optional = true }
+
+# The native AU v2 backend, exported instead of CLAP when the crate is built for AU
+# (`--cfg nova_format_au`, set by `nova build`).
+[target.'cfg(target_os = "macos")'.dependencies]
+nova_auv2 = { workspace = true }
+
+# The native AAX backend, exported instead of CLAP when the crate is built for AAX
+# (`--cfg nova_format_aax` with the `aax` feature, both set by `nova build`). Optional:
+# its bindings are generated from the developer's own AAX SDK.
+[target.'cfg(not(target_family = "wasm"))'.dependencies.nova_aax]
+workspace = true
+optional = true
+
+# The native AUv3 backend, the app extension's program when the crate is built for AUv3
+# (`--cfg nova_format_auv3`, set by `nova build`).
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+nova_auv3 = { workspace = true }
+
+# The editors' run loop (the WebView `editor` and the plugin's own native view,
+# `native-editor`); Linux always has it, below.
+[target.'cfg(not(any(target_family = "wasm", target_os = "linux")))'.dependencies]
+novonotes_run_loop = { workspace = true, optional = true }
+
+# Linux: the host drives Nova's run loop (`run_loop_driver`), editor or not.
+[target.'cfg(target_os = "linux")'.dependencies]
+novonotes_run_loop = { workspace = true }
+libc = { workspace = true }
+
+# `paths::plugin_binary` asks the loader which module the plugin's code is in.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
+
+[features]
+# Headless: the DSP runtime, parameters, state and every format, with no GUI code. A plugin
+# turns on the editor it has (`editor` for the WebView).
+default = []
+# The native standalone app's code (`nova_standalone`). `nova build` turns it on for the
+# standalone build only; plugin crates don't list it.
+standalone = ["dep:nova_standalone"]
+# The standalone app with ASIO devices on Windows. `nova build` turns it on instead of
+# `standalone` when `NOVA_STANDALONE_ASIO=1`.
+standalone-asio = ["standalone", "nova_standalone?/asio"]
+# The native AAX backend (`nova_aax`). `nova build` turns it on for the AAX build only,
+# with the AAX SDK configured; plugin crates don't list it.
+aax = ["dep:nova_aax"]
+# The WebView editor (wry, WebKit/WebView2) and native file dialogs, for plugin.toml's
+# web options (`dom`, `r3f-hybrid`, `r3f-full`). Without it no WebView code is compiled or
+# linked, and the standalone app shows its Audio/MIDI settings as native menus.
+editor = ["dep:nova_webview_editor", "dep:nova_gui_host", "dep:wxp", "dep:novonotes_run_loop", "dep:run_loop_timer", "dep:rfd", "nova_standalone?/webview-settings"]
+# The plugin's own native editor, for `[ui] option = "native"`: `Dsp::editor` returns an
+# `Editor` that opens a child view in the host's window (AppKit, Win32; any toolkit that
+# takes a raw window handle). No WebView code is compiled.
+native-editor = ["dep:nova_gui_host", "dep:raw-window-handle", "dep:novonotes_run_loop", "dep:run_loop_timer", "dep:nova_format_runtime"]
+# Decoding audio files (WAV, AIFF, FLAC, MP3, Ogg Vorbis, CAF, M4A) and resampling them,
+# for samplers and impulse responses, and writing the lossless formats:
+# `nova_plugin::audio_io`.
+audio-io = ["dep:nova_audio_io"]
+# The codecs `audio-io` leaves out, each opt-in (they imply `audio-io`): Ogg Opus reading
+# and writing, Ogg Vorbis writing (compiles libvorbis; native targets only), MP3 writing.
+audio-io-opus = ["audio-io", "nova_audio_io?/opus"]
+audio-io-vorbis-encoder = ["audio-io", "nova_audio_io?/vorbis-encoder"]
+audio-io-mp3-encoder = ["audio-io", "nova_audio_io?/mp3-encoder"]
+# `nova_plugin::graph::DspNode`: this plugin's `Dsp` as a node of a `nova_graph` processor
+# graph, on the engine the plugin's processor uses, without building or loading a plugin.
+graph = ["dep:nova_graph"]
+# Open Sound Control over UDP: `nova_plugin::osc`. A plugin that uses it opens a socket
+# (127.0.0.1 unless it picks another address).
+osc = ["dep:nova_osc"]
+# The in-process CLAP test host (`testing::ClapTestHost`, `test_host!`) for plugin
+# tests. Enable it under [dev-dependencies] only, so shipped plugins don't build the test
+# host.
+testing = ["dep:nova_clap_host", "dep:clap-sys", "nova_plugin_api/testing"]
+
+# Native file dialogs for the editor (nova.dialog.*). No default features: those are Linux
+# portal backends, and Nova ships on macOS and Windows.
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+rfd = { version = "0.17.2", default-features = false, optional = true }
+
+[lints]
+workspace = true

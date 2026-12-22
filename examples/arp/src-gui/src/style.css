@@ -1,0 +1,63 @@
+/* Layout only. Colours and type come from @freqlab/nova-theme. */
+.arp-scope {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+}
+
+.arp-pattern {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.arp-grid {
+  flex: 1;
+  display: grid;
+  gap: 2px;
+}
+
+.arp-cell {
+  border: 0;
+  border-radius: 1px;
+  background: #1f2632;
+  padding: 0;
+  cursor: pointer;
+}
+
+.arp-cell[data-rest] {
+  background: #191f29;
+}
+
+.arp-cell[aria-pressed="true"] {
+  background: #ca5849;
+}
+
+.arp-length {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #abb0ba;
+}
+
+/* In the flow above the keyboard (not over it), centred in the space left. */
+.arp-hint {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  font-family: var(--nova-mono);
+  font-size: 12px;
+  color: var(--nova-scope-text);
+}
+
+.synth-keys {
+  flex: 0 0 auto;
+  width: 100%;
+}
+
+.arp-controls {
+  align-items: center;
+}

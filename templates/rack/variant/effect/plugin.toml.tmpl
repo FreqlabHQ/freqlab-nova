@@ -1,0 +1,52 @@
+# {{NAME}}: a rack hosting one effect of any format, stereo or mono, with a sidechain.
+# The 32 macros take the hosted plugin's names; their IDs never change, so automation
+# survives swaps.
+schema = 1
+
+[plugin]
+id = "{{ID}}"
+name = "{{NAME}}"
+vendor = "{{VENDOR}}"
+kind = "effect"
+description = "{{NAME}}: hosts a plugin"
+url = ""
+copyright = "Copyright {{YEAR}} {{VENDOR}}"
+formats = ["clap", "vst3", "au"]
+clap_features = ["utility"]
+vst3_subcategories = "Fx|Tools"
+
+[ids]
+au_manufacturer = "{{AU_MANUFACTURER}}"
+au_subtype = "{{AU_SUBTYPE}}"
+vst3_component = "{{VST3_COMPONENT}}"
+
+# The host picks one; the hosted plugin is asked for the same, and the routing converts
+# when it refuses.
+[audio]
+layouts = ["stereo", "mono"]
+
+[midi]
+# MIDI goes on to the hosted plugin, and what it sends comes back out.
+input = true
+output = true
+
+# Takes any of the layouts above, as the host asks.
+[[bus]]
+key = "sidechain"
+name = "Sidechain"
+direction = "input"
+channels = 2
+
+[ui]
+option = "dom"
+size = [820, 560]
+min_size = [360, 240]
+max_size = [8192, 8192]
+background = "#17191d"
+
+[[param]]
+key = "macro"
+name = "Macro {n}"
+range = [0.0, 1.0]
+default = 0.5
+count = 32

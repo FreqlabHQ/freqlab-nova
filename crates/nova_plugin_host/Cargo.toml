@@ -1,0 +1,125 @@
+[package]
+name = "nova_plugin_host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Hosting CLAP, VST3 and AU plugins from Nova: search paths, out-of-process scanning, a cached plugin list, instances with parameters, state, latency, tail, note ports, editor embedding, and real-time processing as graph nodes"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# Feature-gated items are documented and labelled with the feature they need.
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+build = "build.rs"
+
+[features]
+# VST3 hosting: builds a C++ shim over the vendored VST3 SDK's hosting helpers, which
+# needs the vst3sdk submodule. Opt-in, as in `nova` (`hosting-vst3`).
+vst3 = []
+# The plugin's side of a VST3 context menu, compiled into the shim for this crate's tests
+# (`Vst3Instance::emulate_plugin_context_menu`). Not for products.
+vst3-test-support = ["vst3"]
+
+[[bin]]
+# The child process `OutOfProcessScanner` runs: ship it next to a host that scans.
+name = "nova-plugin-scanner"
+path = "src/bin/nova-plugin-scanner.rs"
+
+[dependencies]
+clap-sys = { workspace = true }
+libloading = { workspace = true }
+log = { workspace = true }
+nova_files = { workspace = true }
+nova_graph = { workspace = true }
+nova_midi = { workspace = true }
+# How VST3 speaker arrangements and AU channel layouts spell a port's speakers: the same
+# table Nova's plugin backends use, so a layout asked for here is one they offer.
+nova_speakers = { workspace = true }
+nova_sync = { workspace = true }
+plist = { workspace = true }
+raw-window-handle = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+# posix-fd-support: polling the file descriptors plugins register.
+libc = { workspace = true }
+# The out-of-process host's channel, shared memory and wait/wake (`ipc`).
+nova_ipc = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The AU's UMP MIDI output (kAudioUnitProperty_MIDIOutputEventListCallback) is a block.
+block2 = { workspace = true }
+# Audio Unit editors are Cocoa views.
+objc2 = { workspace = true, features = ["relax-void-encoding"] }
+objc2-app-kit = { workspace = true, features = ["std", "NSApplication", "NSEvent", "NSGraphics", "NSResponder", "NSRunningApplication", "NSView", "NSWindow"] }
+objc2-foundation = { workspace = true, features = ["std", "NSBundle", "NSDate", "NSGeometry", "NSRunLoop", "NSString"] }
+
+[build-dependencies]
+cc = { workspace = true }
+
+[dev-dependencies]
+nova_alloc_check = { workspace = true }
+nova_export = { workspace = true }
+
+# The Linux editor test's parent window and its look at the X server.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+host_window = { workspace = true }
+x11 = { version = "2.21", features = ["xlib"] }
+
+[lints]
+workspace = true
+
+# Embeds a real plugin editor in an offscreen window: AppKit needs the process's main
+# thread, which only a test without the libtest harness runs on.
+[[test]]
+name = "editor"
+harness = false
+
+# Plugins inside plugins (Nova Rack), with the child's editor embedded through the rack's:
+# on the main thread for AppKit, so without the libtest harness too.
+[[test]]
+name = "nesting"
+harness = false
+
+# CLAP plugins that misbehave on purpose (crash, hang, bad answers), loaded by the
+# robustness tests.
+[[example]]
+name = "misbehaving_plugin"
+crate-type = ["cdylib"]
+
+# Runs installed plugins of every format, VST3 among them.
+[[example]]
+name = "plugin_zoo"
+required-features = ["vst3"]
+
+# The VST3 tests are nothing without the shim: naming one without the feature is an error
+# instead of a run of no tests.
+[[test]]
+name = "vst3"
+required-features = ["vst3"]
+
+[[test]]
+name = "vst3_parity"
+required-features = ["vst3"]
+
+[[test]]
+name = "vst3_presets"
+required-features = ["vst3"]
+
+# A v3 unit's completion can come through the main run loop and its view controller is
+# AppKit: the test runs on the main thread, without libtest's harness.
+[[test]]
+name = "auv3"
+harness = false
+
+[[test]]
+name = "auv3_parity"
+harness = false
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-app-kit = { workspace = true, features = ["std", "NSApplication", "NSEvent", "NSResponder", "NSView", "NSWindow", "NSGraphics"] }
+objc2-foundation = { workspace = true, features = ["std", "NSArray", "NSDate", "NSGeometry", "NSRunLoop", "NSString"] }

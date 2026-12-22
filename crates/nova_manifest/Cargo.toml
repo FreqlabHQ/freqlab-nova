@@ -1,0 +1,22 @@
+[package]
+name = "nova_manifest"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Manifest parser for Freqlab Nova plugins (plugin.toml)"
+license = "MIT"
+repository.workspace = true
+publish = false
+
+# Feature-gated items are documented and labelled with the feature they need.
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+nova_params = { workspace = true }
+serde = { workspace = true }
+toml = { workspace = true }
+
+[lints]
+workspace = true

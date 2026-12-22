@@ -1,0 +1,30 @@
+[package]
+name = "nova_sync"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Freqlab Nova lock-free primitives shared by the audio thread and other threads: single-producer single-consumer queues, a boxed-value hand-off, a sequence counter and an overwriting sample ring. No dependencies, so Miri and loom can check all of it."
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[package.metadata.docs.rs]
+all-features = true
+
+# Model checking only: `RUSTFLAGS="--cfg loom" cargo test -p nova_sync --test loom --release`.
+# Never part of a normal build.
+[target.'cfg(loom)'.dependencies]
+loom = "0.7"
+
+# Randomized schedule testing for what loom's exhaustive search can't reach (more
+# operations, multi-lap rings): `RUSTFLAGS="--cfg shuttle" cargo test -p nova_sync --test
+# shuttle --release`. Never part of a normal build.
+[target.'cfg(shuttle)'.dependencies]
+shuttle = "0.9"
+
+[lints]
+workspace = true
+
+[[bench]]
+name = "ring"
+harness = false

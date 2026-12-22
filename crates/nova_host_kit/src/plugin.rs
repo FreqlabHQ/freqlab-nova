@@ -1,0 +1,620 @@
+//! A hosted plugin in either isolation mode, behind one main-thread type: in process (any
+//! format, with its editor embedded in the host's window) or out of process (a helper
+//! process per plugin: a crash can't take the host down, and on macOS its editor floats in
+//! a window of its own).
+
+use std::path::PathBuf;
+
+use nova_graph::Node;
+use nova_plugin_host::nesting::{HostingChain, load_nested};
+use nova_plugin_host::{
+    CrashInfo, HostError, HostInfo, HostRequest, HostedPlugin, InProcessPlugin, ParamInfo,
+    PluginDescription, PluginFormat, PortRequest, PortShapes, Tail,
+};
+use raw_window_handle::RawWindowHandle;
+use serde::{Deserialize, Serialize};
+
+use crate::copies::BundleCopy;
+use crate::helper::HelperError;
+use crate::sizing::{ResizeHints, Size};
+
+/// Where a hosted plugin runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Isolation {
+    /// In the host's process: lowest overhead and an embedded editor, but a crash in the
+    /// plugin ends the host (the DAW).
+    InProcess,
+    /// In a helper process: crashes and hangs are contained and reported; on macOS the
+    /// editor is a separate window.
+    #[default]
+    OutOfProcess,
+}
+
+/// How to load.
+#[derive(Debug, Clone)]
+pub struct LoadOptions {
+    /// Where the plugin runs.
+    pub isolation: Isolation,
+    /// What the host tells the plugin about itself (name, vendor, version).
+    pub host: HostInfo,
+    /// The hosting plugin's own recursion-guard chain; loads it refuses are refused.
+    pub chain: Option<HostingChain>,
+    /// The helper program for out-of-process loads, or why there is none (shown when a
+    /// load needs it).
+    pub helper: Result<PathBuf, HelperError>,
+    /// Out of process: how many times a crashed plugin's process is restarted by itself
+    /// (with its last state). 0 keeps it silent until the user reloads it, so a crash is
+    /// seen rather than hidden.
+    pub restarts_after_crash: u32,
+    /// For in-process loads: copy the bundle here and load the copy, which is deleted with
+    /// the [`LoadedPlugin`]. A loaded library stays cached under its path (dlopen, the VST3
+    /// module cache), so a rebuild at the same path would load as the old code. A folder
+    /// shared with other processes should be a [`ProcessFolder`](crate::copies::ProcessFolder).
+    pub shadow_dir: Option<PathBuf>,
+}
+
+impl Default for LoadOptions {
+    fn default() -> Self {
+        Self {
+            isolation: Isolation::OutOfProcess,
+            host: HostInfo::default(),
+            chain: None,
+            helper: crate::helper::locate_helper(),
+            restarts_after_crash: 0,
+            shadow_dir: None,
+        }
+    }
+}
+
+/// The hosted plugin's editor, if open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditorState {
+    /// No editor open.
+    Closed,
+    /// Embedded in a window the host gave.
+    Embedded,
+    /// In a window of its own (out of process on macOS).
+    Floating,
+}
+
+/// Where the plugin runs. What differs between formats is `InProcessPlugin`'s business.
+enum Instance {
+    Local(Box<InProcessPlugin>),
+    #[cfg(unix)]
+    Remote(nova_plugin_host::RemotePlugin),
+}
+
+/// A loaded plugin (main thread only).
+pub struct LoadedPlugin {
+    instance: Instance,
+    description: PluginDescription,
+    editor: EditorState,
+    /// Kept alive while the instance is: the chain its host extension answers.
+    _chain: Option<std::sync::Arc<HostingChain>>,
+    /// The copy the instance was loaded from (see [`LoadOptions::shadow_dir`]). Declared
+    /// after the instance, so it is deleted once the instance is gone.
+    _copy: Option<BundleCopy>,
+}
+
+fn size((width, height): (u32, u32)) -> Size {
+    Size::new(width, height)
+}
+
+impl std::fmt::Debug for LoadedPlugin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoadedPlugin")
+            .field("name", &self.description.name)
+            .field("identifier", &self.description.identifier())
+            .field("isolation", &self.isolation())
+            .field("editor", &self.editor)
+            .field("copy", &self._copy)
+            .finish_non_exhaustive()
+    }
+}
+
+impl LoadedPlugin {
+    /// Loads `description`. Refused by the recursion guard when `options.chain` refuses
+    /// its ID, in either mode.
+    ///
+    /// # Errors
+    ///
+    /// - [`HostError::Recursion`]: the recursion guard refused it.
+    /// - [`HostError::InvalidArgument`]: out of process with no helper, or the bundle couldn't
+    ///   be copied to `options.shadow_dir`.
+    /// - [`HostError::Unsupported`]: out of process on a platform without it (Windows).
+    /// - Whatever loading, creating or initialising the plugin returned, in process or in the
+    ///   helper.
+    pub fn load(description: &PluginDescription, options: &LoadOptions) -> Result<Self, HostError> {
+        if let Some(chain) = &options.chain {
+            chain.child(&description.id).map_err(HostError::Recursion)?;
+        }
+        let loaded = |instance, chain, copy| Self {
+            instance,
+            description: description.clone(),
+            editor: EditorState::Closed,
+            _chain: chain,
+            _copy: copy,
+        };
+        if options.isolation == Isolation::OutOfProcess {
+            #[cfg(unix)]
+            {
+                let helper = options.helper.clone().map_err(|error| {
+                    HostError::InvalidArgument(format!(
+                        "no helper to run the plugin out of process: {error}"
+                    ))
+                })?;
+                let mut remote_options = nova_plugin_host::RemoteOptions::new(helper);
+                // The recursion guard continues in the helper: a plugin that hosts plugins
+                // there (a rack) reads its chain from the environment.
+                if let Some(chain) = &options.chain {
+                    let child = chain.child(&description.id).map_err(HostError::Recursion)?;
+                    remote_options.envs.push((
+                        nova_plugin_host::nesting::HOSTING_CHAIN_ENV.into(),
+                        child.to_env_text().into(),
+                    ));
+                }
+                remote_options.on_crash = match options.restarts_after_crash {
+                    0 => nova_plugin_host::OnCrash::Silence,
+                    max_restarts => nova_plugin_host::OnCrash::Restart { max_restarts },
+                };
+                let remote = nova_plugin_host::RemotePlugin::load(
+                    description,
+                    &options.host,
+                    remote_options,
+                )?;
+                return Ok(loaded(Instance::Remote(remote), None, None));
+            }
+            #[cfg(not(unix))]
+            return Err(HostError::Unsupported(
+                "out-of-process hosting on this platform",
+            ));
+        }
+        let copy = match (&options.shadow_dir, description.path.as_os_str().is_empty()) {
+            (Some(dir), false) => {
+                Some(BundleCopy::make(&description.path, dir).map_err(|error| {
+                    HostError::InvalidArgument(format!("couldn't copy the bundle: {error}"))
+                })?)
+            }
+            _ => None,
+        };
+        let path = copy
+            .as_ref()
+            .map_or(description.path.as_path(), BundleCopy::path);
+        // A CLAP with a hosting chain is loaded with the host extension that hands the
+        // chain on; everything else as its format loads it.
+        let (plugin, chain) = match (&description.format, &options.chain) {
+            (PluginFormat::Clap, Some(chain)) => {
+                let nested = load_nested(path, &description.id, &options.host, chain)?;
+                (InProcessPlugin::from(nested.instance), Some(nested.chain))
+            }
+            _ => (
+                InProcessPlugin::load_from(path, description, &options.host)?,
+                None,
+            ),
+        };
+        let instance = Instance::Local(Box::new(plugin));
+        Ok(loaded(instance, chain, copy))
+    }
+
+    /// The plugin as it was described when loaded.
+    pub fn description(&self) -> &PluginDescription {
+        &self.description
+    }
+
+    /// Where it runs.
+    pub fn isolation(&self) -> Isolation {
+        #[cfg(unix)]
+        if matches!(self.instance, Instance::Remote(_)) {
+            return Isolation::OutOfProcess;
+        }
+        Isolation::InProcess
+    }
+
+    /// The plugin behind the format-independent interface.
+    pub fn hosted(&self) -> &dyn HostedPlugin {
+        match &self.instance {
+            Instance::Local(plugin) => plugin.hosted(),
+            #[cfg(unix)]
+            Instance::Remote(plugin) => plugin,
+        }
+    }
+
+    /// The plugin behind the format-independent interface, mutably.
+    pub fn hosted_mut(&mut self) -> &mut dyn HostedPlugin {
+        match &mut self.instance {
+            Instance::Local(plugin) => plugin.hosted_mut(),
+            #[cfg(unix)]
+            Instance::Remote(plugin) => plugin,
+        }
+    }
+
+    /// The plugin's display name, as it reports it now.
+    pub fn name(&self) -> String {
+        self.hosted().name()
+    }
+
+    /// The plugin's parameters, read from it on each call.
+    pub fn params(&self) -> Vec<ParamInfo> {
+        self.hosted().params()
+    }
+
+    /// A parameter's current value, in the format's own units; `None` for an unknown ID.
+    pub fn param_value(&self, id: u32) -> Option<f64> {
+        self.hosted().param_value(id)
+    }
+
+    /// A value (in the format's own units, as [`param_value`](Self::param_value)) as the
+    /// plugin displays it: `"440 Hz"`.
+    pub fn param_to_text(&self, id: u32, value: f64) -> Option<String> {
+        self.hosted().param_to_text(id, value)
+    }
+
+    /// Sets a parameter (in the format's own units); while active it reaches the audio
+    /// half at its next block.
+    ///
+    /// # Errors
+    ///
+    /// As [`HostedPlugin::set_param`]; out of process also [`HostError::Crashed`] or
+    /// [`HostError::TimedOut`] when the helper is down or doesn't answer.
+    pub fn set_param(&mut self, id: u32, value: f64) -> Result<(), HostError> {
+        self.hosted_mut().set_param(id, value)
+    }
+
+    /// The plugin's state, as bytes [`load_state`](Self::load_state) takes back.
+    ///
+    /// # Errors
+    ///
+    /// As [`HostedPlugin::save_state`]; out of process also [`HostError::Crashed`] or
+    /// [`HostError::TimedOut`] when the helper is down or doesn't answer.
+    pub fn save_state(&self) -> Result<Vec<u8>, HostError> {
+        self.hosted().save_state()
+    }
+
+    /// Restores state from [`save_state`](Self::save_state).
+    ///
+    /// # Errors
+    ///
+    /// As [`HostedPlugin::load_state`]; out of process also [`HostError::Crashed`] or
+    /// [`HostError::TimedOut`] when the helper is down or doesn't answer.
+    pub fn load_state(&mut self, bytes: &[u8]) -> Result<(), HostError> {
+        self.hosted_mut().load_state(bytes)
+    }
+
+    /// Asks for audio port layouts, all or none (inactive only); ports not named keep
+    /// theirs. Read [`port_shapes`](Self::port_shapes) after for what the plugin took.
+    ///
+    /// # Errors
+    ///
+    /// As [`HostedPlugin::configure_ports`]; out of process also [`HostError::Crashed`] or
+    /// [`HostError::TimedOut`] when the helper is down or doesn't answer, and the plugin's
+    /// own refusal as [`HostError::Remote`].
+    pub fn configure_ports(&mut self, requests: &[PortRequest]) -> Result<(), HostError> {
+        self.hosted_mut().configure_ports(requests)
+    }
+
+    /// Every audio port's channel count and layout, read from the plugin on each call
+    /// (none while an out-of-process plugin's helper is down).
+    pub fn port_shapes(&self) -> PortShapes {
+        self.hosted().port_shapes()
+    }
+
+    /// Activates the plugin at `sample_rate` (Hz) for blocks up to `max_block` frames and
+    /// returns its audio half as a graph node; dropping the node deactivates it.
+    ///
+    /// # Errors
+    ///
+    /// As [`HostedPlugin::activate`]; out of process also [`HostError::Crashed`] or
+    /// [`HostError::TimedOut`] when the helper is down or doesn't answer.
+    pub fn activate(
+        &mut self,
+        sample_rate: f64,
+        max_block: u32,
+    ) -> Result<Box<dyn Node>, HostError> {
+        self.hosted_mut().activate(sample_rate, max_block)
+    }
+
+    /// Runs the plugin's main-thread work and returns what it asked of the host. Call it
+    /// regularly on the main thread.
+    pub fn poll(&mut self) -> Vec<HostRequest> {
+        self.hosted_mut().poll()
+    }
+
+    /// The tail, where the format reports it outside processing.
+    pub fn tail(&self, sample_rate: f64) -> Option<Tail> {
+        match &self.instance {
+            Instance::Local(plugin) => plugin.tail(sample_rate),
+            #[cfg(unix)]
+            Instance::Remote(_) => None,
+        }
+    }
+
+    /// CLAP thread-rule violations the host caught (in-process CLAP, debug builds).
+    pub fn thread_violations(&self) -> u32 {
+        match &self.instance {
+            Instance::Local(plugin) => plugin.thread_violations(),
+            #[cfg(unix)]
+            Instance::Remote(_) => 0,
+        }
+    }
+
+    /// How the helper process ended, while it is down.
+    pub fn crash(&self) -> Option<CrashInfo> {
+        match &self.instance {
+            Instance::Local(_) => None,
+            #[cfg(unix)]
+            Instance::Remote(plugin) => plugin.crash(),
+        }
+    }
+
+    /// Late and skipped blocks of an out-of-process plugin in this activation.
+    pub fn dropouts(&self) -> (u32, u32) {
+        match &self.instance {
+            Instance::Local(_) => (0, 0),
+            #[cfg(unix)]
+            Instance::Remote(plugin) => plugin.dropouts(),
+        }
+    }
+
+    /// The process the plugin runs in: this one in process, the helper's out of process
+    /// (`None` while it is down).
+    pub fn process_id(&self) -> Option<u32> {
+        match &self.instance {
+            Instance::Local(_) => Some(std::process::id()),
+            #[cfg(unix)]
+            Instance::Remote(plugin) => plugin.process_id(),
+        }
+    }
+
+    /// Ends an out-of-process plugin's helper as a crash would (testing crash handling).
+    pub fn kill(&mut self) {
+        #[cfg(unix)]
+        if let Instance::Remote(plugin) = &mut self.instance {
+            plugin.kill();
+        }
+    }
+
+    /// Whether the plugin has an editor.
+    pub fn has_editor(&self) -> bool {
+        match &self.instance {
+            Instance::Local(plugin) => plugin.has_editor(),
+            #[cfg(unix)]
+            Instance::Remote(plugin) => plugin.has_gui(),
+        }
+    }
+
+    /// Whether the editor is open, and how.
+    pub fn editor_state(&self) -> EditorState {
+        self.editor
+    }
+
+    /// Whether the editor can be embedded in the host's window (in process; out of process
+    /// only where windows cross processes, which on macOS they don't).
+    pub fn can_embed_editor(&self) -> bool {
+        self.isolation() == Isolation::InProcess
+    }
+
+    /// Embeds the editor in `parent` (in process); returns its size.
+    ///
+    /// # Errors
+    ///
+    /// - [`HostError::Unsupported`]: out of process, or the plugin has no editor.
+    /// - [`HostError::InvalidArgument`]: the editor can't be embedded in a window of
+    ///   `parent`'s kind.
+    /// - [`HostError::Refused`] or [`HostError::Status`]: the plugin refused to create,
+    ///   parent or size it.
+    pub fn embed_editor(&mut self, parent: RawWindowHandle) -> Result<Size, HostError> {
+        self.close_editor();
+        let opened = match &mut self.instance {
+            Instance::Local(plugin) => plugin.open_editor(parent).map(size),
+            #[cfg(unix)]
+            Instance::Remote(_) => Err(HostError::Unsupported(
+                "embedding an out-of-process editor on this platform",
+            )),
+        };
+        if opened.is_ok() {
+            self.editor = EditorState::Embedded;
+        }
+        opened
+    }
+
+    /// Opens the editor in a window of its own: the helper's, out of process.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::Unsupported`] in process; otherwise the helper's error, or
+    /// [`HostError::Crashed`] or [`HostError::TimedOut`] when it is down or doesn't answer.
+    pub fn open_floating_editor(&mut self, title: &str) -> Result<Size, HostError> {
+        self.close_editor();
+        match &mut self.instance {
+            #[cfg(unix)]
+            Instance::Remote(plugin) => {
+                let opened = plugin.open_editor(title).map(size)?;
+                self.editor = EditorState::Floating;
+                Ok(opened)
+            }
+            _ => {
+                let _ = title;
+                Err(HostError::Unsupported(
+                    "a floating editor for an in-process plugin",
+                ))
+            }
+        }
+    }
+
+    /// Moves a floating editor's window (AppKit screen points, y up) and raises it when
+    /// `focus`. Does nothing unless a floating editor is open.
+    ///
+    /// # Errors
+    ///
+    /// The helper's error, or [`HostError::Crashed`] or [`HostError::TimedOut`] when it is
+    /// down or doesn't answer.
+    pub fn place_floating_editor(&mut self, x: f64, y: f64, focus: bool) -> Result<(), HostError> {
+        match &mut self.instance {
+            #[cfg(unix)]
+            Instance::Remote(plugin) if self.editor == EditorState::Floating => {
+                plugin.place_editor(x, y, focus)
+            }
+            _ => {
+                let _ = (x, y, focus);
+                Ok(())
+            }
+        }
+    }
+
+    /// The embedded editor, when one is open.
+    fn embedded(&self) -> Option<&InProcessPlugin> {
+        match &self.instance {
+            Instance::Local(plugin) if self.editor == EditorState::Embedded => {
+                Some(plugin.as_ref())
+            }
+            _ => None,
+        }
+    }
+
+    /// The embedded editor's current size.
+    pub fn editor_size(&self) -> Option<Size> {
+        self.embedded()?.editor_size().map(size)
+    }
+
+    /// How the embedded editor resizes.
+    pub fn resize_hints(&self) -> ResizeHints {
+        self.embedded()
+            .and_then(InProcessPlugin::editor_resize_hints)
+            .map_or(ResizeHints::FIXED, |hints| ResizeHints {
+                horizontal: hints.horizontal,
+                vertical: hints.vertical,
+                aspect: hints.aspect,
+            })
+    }
+
+    /// The nearest size the editor accepts (CLAP `adjust_size`; others as asked).
+    pub fn adjust_editor_size(&self, wanted: Size) -> Size {
+        match &self.instance {
+            Instance::Local(plugin) => size(plugin.adjust_editor_size(wanted.width, wanted.height)),
+            #[cfg(unix)]
+            Instance::Remote(_) => wanted,
+        }
+    }
+
+    /// Resizes the embedded editor to `wanted` (after the host resized its parent); ask
+    /// [`adjust_editor_size`](Self::adjust_editor_size) first for a size it accepts.
+    ///
+    /// # Errors
+    ///
+    /// - [`HostError::Unsupported`]: out of process, or the editor won't take the size.
+    /// - [`HostError::Refused`]: the editor won't take the size.
+    /// - [`HostError::InvalidArgument`]: no CLAP editor is open.
+    pub fn set_editor_size(&mut self, wanted: Size) -> Result<(), HostError> {
+        match &mut self.instance {
+            Instance::Local(plugin) => plugin.set_editor_size(wanted.width, wanted.height),
+            #[cfg(unix)]
+            Instance::Remote(_) => Err(HostError::Unsupported("sizing a floating editor")),
+        }
+    }
+
+    /// Passes the host's display scale down. macOS editors work in points and read the
+    /// backing scale from their window, so nothing is passed there.
+    pub fn set_editor_scale(&mut self, scale: f64) -> bool {
+        if cfg!(target_os = "macos") {
+            return false;
+        }
+        match &mut self.instance {
+            Instance::Local(plugin) => plugin.set_editor_scale(scale),
+            #[cfg(unix)]
+            Instance::Remote(_) => false,
+        }
+    }
+
+    /// Closes the editor, embedded or floating; nothing when none is open.
+    pub fn close_editor(&mut self) {
+        if std::mem::replace(&mut self.editor, EditorState::Closed) == EditorState::Closed {
+            return;
+        }
+        match &mut self.instance {
+            Instance::Local(plugin) => plugin.close_editor(),
+            #[cfg(unix)]
+            Instance::Remote(plugin) => {
+                if let Err(error) = plugin.close_editor() {
+                    log::debug!("closing the floating editor: {error}");
+                }
+            }
+        }
+    }
+
+    /// A floating editor the user closed.
+    pub(crate) fn editor_closed(&mut self) {
+        if self.editor == EditorState::Floating {
+            self.editor = EditorState::Closed;
+        }
+    }
+}
+
+impl Drop for LoadedPlugin {
+    fn drop(&mut self) {
+        self.close_editor();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_out_of_process_load_without_a_helper_says_how_to_get_one() {
+        let description = PluginDescription {
+            format: PluginFormat::Clap,
+            id: "x".into(),
+            name: "X".into(),
+            vendor: String::new(),
+            version: String::new(),
+            description: String::new(),
+            url: String::new(),
+            manual_url: String::new(),
+            support_url: String::new(),
+            features: Vec::new(),
+            path: "/nowhere/X.clap".into(),
+            index: 0,
+            clap_version: String::new(),
+            modified: None,
+            ports: None,
+        };
+        let options = LoadOptions {
+            helper: Err(HelperError::Missing),
+            ..LoadOptions::default()
+        };
+        let error = LoadedPlugin::load(&description, &options).err().unwrap();
+        assert!(error.to_string().contains("nova-plugin-scanner"), "{error}");
+        // A helper that was found and refused is named, with the reason.
+        let refused = crate::helper::UntrustedHelper {
+            path: "/shared/nova-plugin-scanner".into(),
+            reason: "writable by other users (mode 777, group 20)".into(),
+        };
+        let options = LoadOptions {
+            helper: Err(HelperError::Untrusted(vec![refused])),
+            ..LoadOptions::default()
+        };
+        let error = LoadedPlugin::load(&description, &options).err().unwrap();
+        assert!(
+            error.to_string().ends_with(
+                "no helper to run the plugin out of process: /shared/nova-plugin-scanner \
+                 isn't used: writable by other users (mode 777, group 20)"
+            ),
+            "{error}"
+        );
+        // The recursion guard refuses before anything loads.
+        let chain = HostingChain::default()
+            .child("x")
+            .unwrap()
+            .child("x")
+            .unwrap();
+        let options = LoadOptions {
+            chain: Some(chain),
+            ..options
+        };
+        assert!(matches!(
+            LoadedPlugin::load(&description, &options),
+            Err(HostError::Recursion(_))
+        ));
+    }
+}

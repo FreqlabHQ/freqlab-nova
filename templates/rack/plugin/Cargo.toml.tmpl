@@ -1,0 +1,18 @@
+[package]
+name = "{{CRATE}}"
+version = "0.1.0"
+edition = "2024"
+description = "{{NAME}}"
+publish = false
+build = "build.rs"
+
+[lib]
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[dependencies]
+# `hosting-vst3` lets the rack host VST3 plugins (it builds the VST3 SDK from the Nova
+# checkout's vst3sdk submodule); without it the rack hosts CLAP and AU.
+nova = { workspace = true, features = ["rack", "hosting-vst3"] }
+
+[build-dependencies]
+nova = { workspace = true, features = ["build"] }

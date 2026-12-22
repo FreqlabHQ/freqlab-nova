@@ -1,0 +1,71 @@
+# An arpeggiator: the note-effect kind (MIDI in and out, no audio), host tempo, program
+# change, SysEx pass-through and plugin data (a custom step pattern).
+schema = 1
+
+[plugin]
+id = "com.freqlab.nova-arp"
+name = "Nova Arp"
+vendor = "Freqlab"
+kind = "note-effect"
+description = "Freqlab Nova example: arpeggiator"
+url = "https://github.com/FreqlabHQ/freqlab-nova"
+copyright = "Copyright 2026 Freqlab"
+formats = ["clap", "vst3", "au"]
+
+[ids]
+au_manufacturer = "Frql"
+au_subtype = "NvAr"
+vst3_component = "7a085fd6-d76b-40d4-8b19-b8183bbd6633"
+
+[state]
+version = 1
+
+[ui]
+# Painted before the editor draws (no white flash): nova-theme's page background.
+background = "#d2d1cb"
+option = "dom"
+size = [640, 360]
+min_size = [560, 320]
+max_size = [1200, 800]
+
+[[param]]
+key = "mode"
+name = "Mode"
+kind = "choice"
+choices = ["Up", "Down", "Up/Down", "Pattern"]
+# Saved with the state, so a mode added later in the list doesn't shift saved sessions.
+choice_keys = ["up", "down", "up-down", "pattern"]
+default = 0.0
+
+[[param]]
+key = "rate"
+name = "Rate"
+kind = "choice"
+choices = ["1/4", "1/8", "1/16", "1/32"]
+default = 2.0
+
+[[param]]
+key = "gate"
+name = "Gate"
+range = [0.05, 1.0]
+default = 0.5
+unit = "%"
+
+[[param]]
+key = "octaves"
+name = "Octaves"
+kind = "int"
+range = [1.0, 4.0]
+default = 1.0
+
+[[param]]
+key = "tempo"
+name = "Tempo"
+range = [40.0, 240.0]
+default = 120.0
+unit = "BPM"
+precision = 0
+
+[[signal]]
+key = "notes"
+kind = "notes"

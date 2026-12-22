@@ -1,0 +1,36 @@
+{
+  "name": "freqlab-nova",
+  "private": true,
+  "description": "Freqlab Nova pnpm workspace root. Builds the vendored webview-bridge, the frontend runtime and example GUIs from source.",
+  "license": "MIT OR Apache-2.0",
+  "packageManager": "pnpm@10.27.0",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "typecheck": "pnpm -r --if-present run typecheck",
+    "test": "pnpm -r --filter \"!nova-browser-tests\" --if-present run test",
+    "test:browser": "pnpm --filter nova-browser-tests test",
+    "lint": "pnpm -r --if-present run lint && eslint templates eslint.config.mjs --max-warnings 0",
+    "prettier": "prettier \"{packages,site,templates,tests/browser}/**/*.{ts,tsx,mjs,css}\" \"examples/*/src-gui/**/*.{ts,tsx,mjs,css}\" \"crates/nova_standalone/settings-ui/**/*.{ts,tsx,mjs,css}\" \"*.mjs\"",
+    "format": "pnpm run prettier --write",
+    "format:check": "pnpm run prettier --check"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ],
+    "overrides": {
+      "vite": "7.3.8"
+    }
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.15.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "globals": "17.14.0",
+    "prettier": "3.10.1",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.73.0"
+  }
+}

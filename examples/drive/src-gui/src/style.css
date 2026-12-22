@@ -1,0 +1,49 @@
+/* The skin draws the panel; this styles the text laid over it (design pixels,
+ * scaled with the skin). */
+html,
+body,
+#root {
+  /* The letterbox around the design matches plugin.toml's [ui] background. */
+  background: #1b1d22;
+}
+
+.drive-title {
+  font-family: var(--nova-display);
+  font-weight: 900;
+  font-stretch: 125%;
+  font-size: 17px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #e9e5dc;
+  white-space: nowrap;
+}
+
+.drive-caption {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+}
+
+.drive-label,
+.drive-modes {
+  font-family: var(--nova-mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #9ea3ab;
+  white-space: nowrap;
+}
+
+.drive-modes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  text-align: center;
+}
+
+.drive-value {
+  font-family: var(--nova-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #ffa23a;
+  white-space: nowrap;
+}

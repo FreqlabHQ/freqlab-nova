@@ -1,0 +1,11 @@
+BYPASS 0 0 0
+<CLAP "CLAP: Export Test (Nova Tests)" com.nova-tests.export ""
+  CFG 4 0 0 ""
+  <STATE
+    eyJub3ZhIjoxLCJwbHVnaW4iOiJjb20ubm92YS10ZXN0cy5leHBvcnQiLCJ2ZXJzaW9uIjoyLCJwYXJhbXMiOnsiYnlwYXNzIjowLjAsImN1dG9mZiI6MjAwMC4wLCJk
+    ZXB0aCI6NzAuMCwibGV2ZWwiOi0zLjAsIm1vZGUiOjEuMCwicmVzb25hbmNlIjowLjg1fSwiZWRpdG9yIjp7Im5vdmEiOnsicHJlc2V0IjoiMDEtYWNpZCJ9fSwiZXh0
+    cmEiOnsibGZvIjoidHJpYW5nbGUifSwiY2hvaWNlcyI6eyJtb2RlIjoiYnAifX0=
+  >
+>
+FXID {1122BDA7-6A29-5564-84C5-09E0B61B1E7B}
+WAK 0 0

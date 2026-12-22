@@ -1,0 +1,256 @@
+# The instrument rack: hosts one instrument behind notes in, a main output at any
+# speaker or ambisonic layout and 31 stereo aux outputs (for multi-out instruments), with
+# one audio input (vocoders, sidechained synths). Parameters as the FX rack's.
+schema = 1
+
+[plugin]
+id = "com.freqlab.nova-dev-rack.instrument"
+name = "Nova Dev Rack Instrument"
+vendor = "Freqlab"
+kind = "instrument"
+description = "Freqlab Nova: hosts an instrument under development, with hot reload"
+url = "https://github.com/FreqlabHQ/freqlab-nova"
+copyright = "Copyright 2026 Freqlab"
+formats = ["clap", "vst3", "au"]
+clap_features = ["instrument", "synthesizer"]
+vst3_subcategories = "Instrument|Synth"
+
+[ids]
+au_manufacturer = "Frql"
+au_subtype = "NvDI"
+vst3_component = "96b8ad17-1128-4ad1-a320-ff6e772a2bcc"
+
+# The main output's layouts: every one Nova knows, discrete widths after the named ones (a
+# host giving only a count gets the first listed). Stereo first: what a host that asks for
+# none gets.
+[audio]
+layouts = [
+    "stereo", "mono", "lcr", "lcrs", "quad", "5.0", "5.1", "6.0", "6.1", "7.0", "7.1",
+    "5.1.2", "7.0.2", "7.1.2", "5.1.4", "7.0.4", "7.1.4", "7.1.6", "ambisonic-1",
+    "ambisonic-2", "ambisonic-3", "ambisonic-4", "ambisonic-5", "ambisonic-6",
+    "ambisonic-7",
+    "discrete-1", "discrete-2", "discrete-3", "discrete-4", "discrete-5", "discrete-6",
+    "discrete-7", "discrete-8", "discrete-9", "discrete-10", "discrete-11", "discrete-12",
+    "discrete-13", "discrete-14", "discrete-15", "discrete-16", "discrete-17",
+    "discrete-18", "discrete-19", "discrete-20", "discrete-21", "discrete-22",
+    "discrete-23", "discrete-24", "discrete-25", "discrete-26", "discrete-27",
+    "discrete-28", "discrete-29", "discrete-30", "discrete-31", "discrete-32",
+    "discrete-33", "discrete-34", "discrete-35", "discrete-36", "discrete-37",
+    "discrete-38", "discrete-39", "discrete-40", "discrete-41", "discrete-42",
+    "discrete-43", "discrete-44", "discrete-45", "discrete-46", "discrete-47",
+    "discrete-48", "discrete-49", "discrete-50", "discrete-51", "discrete-52",
+    "discrete-53", "discrete-54", "discrete-55", "discrete-56", "discrete-57",
+    "discrete-58", "discrete-59", "discrete-60", "discrete-61", "discrete-62",
+    "discrete-63", "discrete-64",
+]
+
+[midi]
+# What the hosted instrument sends (an arpeggiator's notes, MIDI out) comes back out.
+output = true
+
+# The audio input takes any of the layouts above; stereo until the host asks.
+[[bus]]
+key = "audio_in"
+name = "Audio In"
+direction = "input"
+channels = 2
+
+[[bus]]
+key = "aux_1"
+name = "Aux 1"
+direction = "output"
+channels = 2
+
+[[bus]]
+key = "aux_2"
+name = "Aux 2"
+direction = "output"
+channels = 2
+
+[[bus]]
+key = "aux_3"
+name = "Aux 3"
+direction = "output"
+channels = 2
+
+[[bus]]
+key = "aux_4"
+name = "Aux 4"
+direction = "output"
+channels = 2
+
+[[bus]]
+key = "aux_5"
+name = "Aux 5"
+direction = "output"
+channels = 2
+
+[[bus]]
+key = "aux_6"
+name = "Aux 6"
+direction = "output"
+channels = 2
+
+[[bus]]
+key = "aux_7"
+name = "Aux 7"
+direction = "output"
+channels = 2
+
+[[bus]]
+key = "aux_8"
+name = "Aux 8"
+direction = "output"
+channels = 2
+
+[[bus]]
+key = "aux_9"
+name = "Aux 9"
+direction = "output"
+channels = 2
+
+[[bus]]
+key = "aux_10"
+name = "Aux 10"
+direction = "output"
+channels = 2
+
+[[bus]]
+key = "aux_11"
+name = "Aux 11"
+direction = "output"
+channels = 2
+
+[[bus]]
+key = "aux_12"
+name = "Aux 12"
+direction = "output"
+channels = 2
+
+[[bus]]
+key = "aux_13"
+name = "Aux 13"
+direction = "output"
+channels = 2
+
+[[bus]]
+key = "aux_14"
+name = "Aux 14"
+direction = "output"
+channels = 2
+
+[[bus]]
+key = "aux_15"
+name = "Aux 15"
+direction = "output"
+channels = 2
+
+[[bus]]
+key = "aux_16"
+name = "Aux 16"
+direction = "output"
+channels = 2
+
+[[bus]]
+key = "aux_17"
+name = "Aux 17"
+direction = "output"
+channels = 2
+
+[[bus]]
+key = "aux_18"
+name = "Aux 18"
+direction = "output"
+channels = 2
+
+[[bus]]
+key = "aux_19"
+name = "Aux 19"
+direction = "output"
+channels = 2
+
+[[bus]]
+key = "aux_20"
+name = "Aux 20"
+direction = "output"
+channels = 2
+
+[[bus]]
+key = "aux_21"
+name = "Aux 21"
+direction = "output"
+channels = 2
+
+[[bus]]
+key = "aux_22"
+name = "Aux 22"
+direction = "output"
+channels = 2
+
+[[bus]]
+key = "aux_23"
+name = "Aux 23"
+direction = "output"
+channels = 2
+
+[[bus]]
+key = "aux_24"
+name = "Aux 24"
+direction = "output"
+channels = 2
+
+[[bus]]
+key = "aux_25"
+name = "Aux 25"
+direction = "output"
+channels = 2
+
+[[bus]]
+key = "aux_26"
+name = "Aux 26"
+direction = "output"
+channels = 2
+
+[[bus]]
+key = "aux_27"
+name = "Aux 27"
+direction = "output"
+channels = 2
+
+[[bus]]
+key = "aux_28"
+name = "Aux 28"
+direction = "output"
+channels = 2
+
+[[bus]]
+key = "aux_29"
+name = "Aux 29"
+direction = "output"
+channels = 2
+
+[[bus]]
+key = "aux_30"
+name = "Aux 30"
+direction = "output"
+channels = 2
+
+[[bus]]
+key = "aux_31"
+name = "Aux 31"
+direction = "output"
+channels = 2
+
+[ui]
+option = "dom"
+size = [820, 560]
+min_size = [360, 240]
+max_size = [8192, 8192]
+background = "#17191d"
+
+[[param]]
+key = "macro"
+name = "Macro {n}"
+range = [0.0, 1.0]
+default = 0.5
+count = 128

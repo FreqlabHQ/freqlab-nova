@@ -1,0 +1,38 @@
+{
+	"name": "@novonotes/webview-bridge",
+	"version": "0.1.0-alpha.1",
+	"description": "WXP WebView IPC bridge",
+	"main": "src/index.ts",
+	"module": "src/index.ts",
+	"types": "src/index.ts",
+	"scripts": {
+		"typecheck": "tsc --noEmit"
+	},
+	"keywords": [
+		"wxp",
+		"webview",
+		"plugin",
+		"bridge",
+		"ipc"
+	],
+	"author": "NovoNotes",
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/novonotes/wxp.git",
+		"directory": "packages/webview-bridge"
+	},
+	"devDependencies": {
+		"typescript": "5.9.3"
+	},
+	"files": [
+		"src"
+	],
+	"exports": {
+		".": {
+			"types": "./src/index.ts",
+			"import": "./src/index.ts"
+		}
+	},
+	"private": true
+}

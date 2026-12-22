@@ -1,0 +1,11 @@
+# Two plugins from one crate. This file lists them; each plugin's own settings are in
+# <name>/plugin.toml, with its params.lock beside it.
+# One library, so one Nova Pair.clap / .vst3 / .component lists both.
+schema = 1
+
+[bundle]
+name = "Nova Pair"
+id = "com.freqlab.nova-pair"
+plugins = ["trim", "balance"]
+description = "Freqlab Nova example: two small utilities from one crate"
+copyright = "Copyright 2026 Freqlab"

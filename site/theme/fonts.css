@@ -1,0 +1,25 @@
+/* The Freqlab type, from @freqlab/nova-theme (SIL Open Font License 1.1; see
+ * packages/nova-theme/fonts/OFL.txt). Unlike the editors, a page of text shouldn't wait
+ * for its fonts: swap rather than block. */
+
+@font-face {
+  font-family: "Archivo";
+  src: url("../../packages/nova-theme/fonts/Archivo.woff2") format("woff2");
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Familjen Grotesk";
+  src: url("../../packages/nova-theme/fonts/Familjen.woff2") format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Chivo Mono";
+  src: url("../../packages/nova-theme/fonts/ChivoMono.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}

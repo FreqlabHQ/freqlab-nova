@@ -1,0 +1,15 @@
+[package]
+name = "nova_ipc"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Freqlab Nova's process-to-process pieces (Unix): framed messages that carry file descriptors, shared memory, and a wait/wake on a word in it"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[lints]
+workspace = true

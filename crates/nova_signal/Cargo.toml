@@ -1,0 +1,30 @@
+[package]
+name = "nova_signal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Freqlab Nova signal channel: lock-free taps, analysis, latest-frame batching and transports"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# Feature-gated items are documented and labelled with the feature they need.
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+nova_params = { workspace = true }
+nova_sync = { workspace = true }
+base64 = { workspace = true }
+log = { workspace = true }
+parking_lot = { workspace = true }
+realfft = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+nova_alloc_check = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,6 @@
+{
+  "name": "Pluck",
+  "category": "pluck",
+  "tags": ["Bright", "Short", "Percussive"],
+  "params": { "wave": 2, "attack": 1, "decay": 250, "sustain": 0.0, "release": 300, "cutoff": 4200, "resonance": 0.4 }
+}

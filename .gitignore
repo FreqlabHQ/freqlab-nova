@@ -1,0 +1,67 @@
+/.DS_Store
+**/.DS_Store
+.log/
+/target/
+/AGENTS.md
+/.claude/
+/.playwright-mcp/
+# Local notes and prototypes.
+/extras/
+
+# JavaScript
+**/node_modules/
+**/dist/
+**/dist.zip
+*.tsbuildinfo
+
+# Rust
+**/src-plugin/target/
+
+# ---------------------------------------------------------------------------
+# Local settings, SDKs and credentials. None of these may ever be committed.
+# Paths to private SDKs are read from .env (see .env.example).
+# ---------------------------------------------------------------------------
+.env
+.env.*
+!.env.example
+*.local.toml
+.cargo/config.local.toml
+
+# AAX SDK, AAX Validator / DSH and PACE (Eden) tooling and material.
+/aax-sdk*/
+/AAX_SDK*/
+/aax-validator*/
+/target/tools/
+**/*aax-sdk*.zip
+**/*aax-validator*.tar.gz
+**/*dsh*.tar.gz
+*.wraptool
+*.wcguid
+*.ilok
+/pace/
+/PACE/
+/eden/
+
+# Signing credentials and certificates (Apple, Windows Authenticode, notarisation).
+*.p12
+*.pfx
+*.cer
+*.pem
+*.key
+*.p8
+*.keychain
+*.keychain-db
+*.mobileprovision
+*.provisionprofile
+*.spc
+*.pvk
+notarytool*.json
+/signing/
+/credentials/
+
+# Playwright
+**/test-results/
+**/playwright-report/
+
+# Third-party source checked out for reading (cargo xtask references). Never committed.
+/reference/

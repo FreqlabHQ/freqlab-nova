@@ -1,0 +1,15 @@
+# {{NAME}}: a Freqlab Nova plugin. Build and validate with `nova validate`.
+[workspace]
+resolver = "3"
+members = ["src-plugin"]
+
+# Nova from your checkout ({{NOVA_PATH}}). Move the checkout and update this path, or set
+# it to a git dependency. src-plugin/Cargo.toml picks the features it needs.
+[workspace.dependencies]
+nova = { path = "{{NOVA_PATH}}/crates/nova", default-features = false }
+
+# Whole-program optimization for the DSP loops. Keep `panic = "unwind"` (the default):
+# Nova catches panics at the plugin boundary.
+[profile.release]
+lto = "fat"
+codegen-units = 1

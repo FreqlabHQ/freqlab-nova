@@ -1,0 +1,36 @@
+/* Layout only. Colours and type come from @freqlab/nova-theme. */
+.ducker-scope {
+  display: flex;
+  align-items: flex-end;
+  gap: 24px;
+  padding: 16px 24px;
+}
+
+.ducker-meter {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+}
+
+.ducker-meter .nova-meter-vertical {
+  flex: 1;
+  width: 18px;
+  height: auto;
+  background: #2b3545;
+  border-radius: 2px;
+}
+
+.ducker-meter .nova-meter-bar {
+  background: #ca5849;
+}
+
+.ducker-scope .nova-label {
+  color: #abb0ba;
+}
+
+.ducker-scope .nova-toggle {
+  margin-left: auto;
+  align-self: center;
+}

@@ -1,0 +1,55 @@
+//! A rack hosting one plugin (installed, or a build it watches), with crossfaded swaps,
+//! hot reload, crash isolation, macros, routing and diagnostics. Make it yours in `setup`.
+
+nova::include_generated!();
+
+use nova::host_kit::plugin::Isolation;
+use nova::host_kit::rack::{
+    RackAudio, RackEntry, RackKind, RackNetwork, RackSetup, RackSpec, UiSource,
+};
+use nova::host_kit::slot::LatencyMode;
+use nova::plugin_api::LogConfig;
+
+#[cfg(debug_assertions)]
+#[global_allocator]
+static ALLOCATOR: nova::alloc_check::CheckingAllocator = nova::alloc_check::CheckingAllocator;
+
+nova::include_descriptors!();
+
+#[cfg(not(debug_assertions))]
+const UI: UiSource = UiSource::Bundle(include_bytes!(concat!(env!("OUT_DIR"), "/nova_ui.zip")));
+#[cfg(debug_assertions)]
+const UI: UiSource = UiSource::DevServer("http://127.0.0.1:5173/");
+
+/// Your additions to the rack: `setup.sources` (plugin sources besides the installed ones,
+/// such as a catalogue), `setup.gate` (may refuse a load, such as a licence check),
+/// `setup.policy` (acts on the output, such as a trial limiter) and `setup.badge` (text for
+/// the strip). By default the rack has none of them.
+fn setup(_setup: &mut RackSetup) {}
+
+static SPECS: [RackSpec; 1] = [RackSpec {
+    plugin_id: nova_generated::PLUGIN.id,
+    name: nova_generated::PLUGIN.name,
+    kind: RackKind::{{RACK_KIND}},
+    // Its buses, as plugin.toml declares them.
+    audio: {{RACK_AUDIO}},
+    macro_ids: &nova_generated::param::MACRO,
+    bypass_id: nova_generated::param::BYPASS,
+    ui: UI,
+    product: nova_generated::PLUGIN.name,
+    setup: Some(setup),
+    network: RackNetwork::OFFLINE,
+    isolation: Isolation::OutOfProcess,
+    latency: LatencyMode::{{RACK_LATENCY}},
+}];
+
+static ENTRY: RackEntry = RackEntry::new(
+    descriptors::PLUGIN_DESCRIPTORS,
+    &SPECS,
+    LogConfig::new(nova_generated::PLUGIN.name, nova::dev_log_directory!()),
+);
+
+// CLAP, or the native VST3 or AU when `nova build` builds that.
+nova::export_entry! {
+    entry: &crate::ENTRY,
+}

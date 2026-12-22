@@ -1,0 +1,6 @@
+{
+  "name": "Boost +6 dB",
+  "category": "utility",
+  "tags": ["Clean"],
+  "params": { "gain": 6 }
+}

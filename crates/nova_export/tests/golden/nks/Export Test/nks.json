@@ -1,0 +1,192 @@
+{
+  "format": "nova-nks-bundle",
+  "pages": [
+    {
+      "controls": [
+        {
+          "choices": [],
+          "default": 1000.0,
+          "id": 1801646368,
+          "kind": "float",
+          "label": "Cut",
+          "max": 20000.0,
+          "min": 20.0,
+          "name": "Cutoff",
+          "param": "cutoff",
+          "range": [
+            200.0,
+            8000.0
+          ],
+          "range_normalized": [
+            0.33333333333333337,
+            0.8673533304426542
+          ],
+          "unit": "Hz"
+        },
+        {
+          "choices": [],
+          "default": 0.2,
+          "id": 958726815,
+          "kind": "float",
+          "label": "Res",
+          "max": 1.0,
+          "min": 0.0,
+          "name": "Resonance",
+          "param": "resonance",
+          "range": [
+            0.0,
+            1.0
+          ],
+          "range_normalized": [
+            0.0,
+            1.0
+          ],
+          "unit": ""
+        },
+        {
+          "choices": [
+            "Low",
+            "Band",
+            "High"
+          ],
+          "default": 0.0,
+          "id": 1819205650,
+          "kind": "choice",
+          "label": "Type",
+          "max": 2.0,
+          "min": 0.0,
+          "name": "Mode",
+          "param": "mode",
+          "range": [
+            0.0,
+            2.0
+          ],
+          "range_normalized": [
+            0.0,
+            1.0
+          ],
+          "unit": ""
+        },
+        null,
+        null,
+        null,
+        null,
+        {
+          "choices": [],
+          "default": 0.0,
+          "id": 463071197,
+          "kind": "float",
+          "label": "Level",
+          "max": 6.0,
+          "min": -24.0,
+          "name": "Level",
+          "param": "level",
+          "range": [
+            -24.0,
+            6.0
+          ],
+          "range_normalized": [
+            0.0,
+            1.0
+          ],
+          "unit": "dB"
+        }
+      ],
+      "id": 1957281943,
+      "key": "Filter",
+      "name": "Filter",
+      "section": "Main"
+    },
+    {
+      "controls": [
+        {
+          "choices": [],
+          "default": 50.0,
+          "id": 2121637610,
+          "kind": "float",
+          "label": "Depth",
+          "max": 100.0,
+          "min": 0.0,
+          "name": "Depth",
+          "param": "depth",
+          "range": [
+            80.0,
+            20.0
+          ],
+          "range_normalized": [
+            0.19999999999999996,
+            0.8
+          ],
+          "unit": "%"
+        },
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "id": 1604219523,
+      "key": "mod",
+      "name": "Modulation",
+      "section": ""
+    }
+  ],
+  "plugin": {
+    "au": {
+      "manufacturer": "NvTs",
+      "subtype": "ExTs",
+      "type": "aufx"
+    },
+    "bundle_name": "Export Test",
+    "id": "com.nova-tests.export",
+    "kind": "effect",
+    "name": "Export Test",
+    "vendor": "Nova Tests",
+    "vst3_class_id": "3F1B2C4D5E6F4A7B8C9D0E1F2A3B4C5D"
+  },
+  "presets": [
+    {
+      "author": "Nova Test Team",
+      "category": "Synth Lead|Analog",
+      "comment": "Resonant band-pass <for> \"303\" lines",
+      "key": "01-acid",
+      "name": "Acid & Squelch",
+      "state": "states/01-acid.bin",
+      "tags": [
+        "Squelchy",
+        "Analog",
+        "Bright"
+      ],
+      "values": {
+        "bypass": 0.0,
+        "cutoff": 2000.0,
+        "depth": 70.0,
+        "level": -3.0,
+        "mode": 1.0,
+        "resonance": 0.85
+      }
+    },
+    {
+      "author": "Ann",
+      "category": "filter",
+      "comment": "",
+      "key": "02-dark",
+      "name": "Dark",
+      "state": "states/02-dark.bin",
+      "tags": [
+        "Dark"
+      ],
+      "values": {
+        "bypass": 0.0,
+        "cutoff": 150.0,
+        "depth": 50.0,
+        "level": 0.0,
+        "mode": 0.0,
+        "resonance": 0.2
+      }
+    }
+  ],
+  "version": 1
+}

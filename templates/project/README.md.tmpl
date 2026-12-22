@@ -1,0 +1,15 @@
+# {{NAME}}
+
+A [Freqlab Nova](https://github.com/FreqlabHQ/freqlab-nova) plugin: {{EDITOR_SUMMARY}}.
+
+| Command | What it does |
+| --- | --- |
+| `nova build` | Debug CLAP, VST3 and AU builds |
+| `nova validate` | Builds, then clap-validator, the VST3 validator, auval and pluginval |
+| `nova install --release` | Installs release builds for your DAWs |{{EDITOR_COMMAND_ROWS}}
+| `nova codegen` | Regenerates parameter bindings after editing `src-plugin/plugin.toml` |
+
+Add `--json` to any command for machine-readable output.
+
+- `src-plugin/plugin.toml`: parameters, signals, buses, MIDI, editor size.
+- `src-plugin/src/lib.rs`: the DSP. It runs on the audio thread: no allocation, locks or I/O.{{README_EDITOR}}

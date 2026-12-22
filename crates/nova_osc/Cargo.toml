@@ -1,0 +1,22 @@
+[package]
+name = "nova_osc"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Open Sound Control for Nova plugins, opt-in and with no dependencies outside Nova: OSC 1.0 messages and bundles (encode, decode without allocating), address pattern matching, a UDP receiver thread feeding a lock-free queue the audio thread drains, and a sender. Using it makes the plugin open a UDP socket (127.0.0.1 unless another address is chosen)."
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+nova_sync = { workspace = true }
+
+[dev-dependencies]
+nova_alloc_check = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,24 @@
+[package]
+name = "nova_log"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Freqlab Nova logging: the `log` facade written to a file off the calling thread, and allocation-free macros for the audio thread"
+license = "MIT"
+repository.workspace = true
+publish = false
+
+# Feature-gated items are documented and labelled with the feature they need.
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+# No regex filters, colour or jiff timestamps: plain `RUST_LOG` directives are enough in a
+# plugin, and `write_record` formats the timestamp with `time`.
+env_logger = { version = "0.11", default-features = false }
+log = { workspace = true }
+time = { version = "0.3", features = ["formatting", "macros"] }
+
+[lints]
+workspace = true

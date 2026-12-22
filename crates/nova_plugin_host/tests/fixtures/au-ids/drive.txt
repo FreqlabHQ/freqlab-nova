@@ -1,0 +1,6 @@
+0x1faee677 "Drive" flags=0xc8a00011 clump=0 min=0 max=1 default=0.33333334
+0x578f5b61 "Mix" flags=0xc8a00011 clump=0 min=0 max=1 default=1
+0x5c714e81 "Tone" flags=0xc8a00011 clump=0 min=0 max=1 default=0.69413465
+0x5dcb1cad "Bypass" flags=0xc8a00011 clump=0 min=0 max=1 default=0
+0x6c6ee012 "Mode" flags=0xc8a00011 clump=0 min=0 max=2 default=0
+0x79a94f04 "Output" flags=0xc8a00011 clump=0 min=0 max=1 default=0.5

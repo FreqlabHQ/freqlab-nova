@@ -1,0 +1,7 @@
+{
+  "name": "Unity",
+  "category": "utility",
+  "description": "No change in level",
+  "tags": ["Clean"],
+  "params": { "gain": 0 }
+}

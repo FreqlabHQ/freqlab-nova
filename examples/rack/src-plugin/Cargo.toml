@@ -1,0 +1,35 @@
+[package]
+name = "nova_rack"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "Freqlab Nova example: hosts another plugin inside a plugin"
+license.workspace = true
+repository = "https://github.com/FreqlabHQ/freqlab-nova"
+publish = false
+build = "build.rs"
+
+[lib]
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[dependencies]
+# `plugin` for the generated bindings (parameters, descriptors) only: no WebView editor.
+# `plugin-api` is the plugin core under it, for state, editor and lifecycle hooks `Dsp`
+# doesn't offer (see src/lib.rs). `host-kit` is CLAP hosting, the graph and the kit's
+# pieces this rack takes (`MainCell`, `transport::graph_transport`); the kit's own rack,
+# with its WebView editor, isn't. Hosting Nova plugins doesn't need `hosting-vst3`.
+nova = { workspace = true, features = ["plugin", "plugin-api", "alloc-check", "host-kit"] }
+log = { workspace = true }
+raw-window-handle = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+# `NativeTestHost`, which drives the rack through the plugin core with no format between.
+nova = { workspace = true, features = ["testing"] }
+
+[build-dependencies]
+nova = { workspace = true, features = ["build"] }
+
+[lints]
+workspace = true

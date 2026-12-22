@@ -1,0 +1,371 @@
+# Cookbook
+
+Short recipes for common tasks when building an effect or instrument. In the DSP code,
+`p` is `nova_generated::param_index`. [plugin-toml.md](plugin-toml.md) covers every
+manifest field used here, and [cli.md](cli.md) every command.
+
+## Add a parameter
+
+Declare the parameter in plugin.toml:
+
+```toml
+[[param]]
+key = "cutoff"
+range = [20.0, 20000.0]
+default = 2000.0
+unit = "Hz"
+taper = "log"
+```
+
+Read it in the DSP:
+
+```rust
+fn process(&mut self, block: &mut Block<'_>) {
+    let cutoff = block.param(p::CUTOFF);            // plain Hz, constant for this block
+    self.filter.set(cutoff, 0.7, block.sample_rate());  // self.filter: nova::plugin::dsp::Svf
+    // ...or per sample, smoothed over smoothing_ms (10 ms by default for floats):
+    // let cutoff = block.smoothed(p::CUTOFF);
+}
+```
+
+And add a control to the editor:
+
+```tsx
+<Knob param="cutoff" />
+```
+
+`nova check` regenerates the bindings, so a wrong key shows up as a type error in the
+editor.
+
+## Show your own parameter text
+
+Set `custom_text = true` and the plugin formats and parses the value text itself:
+
+```toml
+[[param]]
+key = "time"
+range = [1.0, 2000.0]
+unit = "ms"
+center = 250.0       # 250 ms at the middle of the knob
+step = 1.0           # whole milliseconds
+custom_text = true
+```
+
+```rust
+impl Dsp for Delay {
+    type Sample = f32;
+
+    // ...
+    fn format_param(index: usize, plain: f64) -> Option<String> {
+        (index == p::TIME && plain == 500.0).then(|| "1/4 at 120".to_string())
+    }
+
+    fn parse_param(index: usize, text: &str) -> Option<f64> {
+        (index == p::TIME && text.trim() == "1/4 at 120").then_some(500.0)
+    }
+}
+```
+
+Return `None` to fall back to Nova's own text, such as "250 ms".
+
+## A level meter
+
+Add a signal, then draw it in the editor:
+
+```toml
+[[signal]]
+key = "output.peak"
+kind = "peak"
+```
+
+```tsx
+<Meter signal="output.peak" decibels />
+```
+
+The plugin only measures while the editor shows the meter. For a meter the host shows,
+such as gain reduction, use a read-only parameter: set `readonly = true` in plugin.toml
+and call `block.set_output(p::REDUCTION, db)` in `process`.
+
+## A spectrum
+
+An `fft` signal gives you a spectrum to draw:
+
+```toml
+[[signal]]
+key = "output.spectrum"
+kind = "fft"
+bins = 512
+```
+
+```tsx
+useSignalFrame("output.spectrum", (spectrum) => {
+  // spectrum.data: Float32Array of 512 bands, log-spaced from 20 Hz to Nyquist, 0..1 over
+  // -90..0 dBFS. Draw on a canvas or upload to a texture.
+});
+```
+
+## A sidechain input
+
+Declare an input bus, then read it in `process`:
+
+```toml
+[[bus]]
+key = "sidechain"
+name = "Sidechain"
+direction = "input"
+```
+
+```rust
+for frame in 0..block.len() {
+    let key = block.aux_input(0, 0).map_or(0.0, |sidechain| sidechain[frame]);
+    let gain = self.compressor.next_gain(key);
+    for channel in 0..block.channel_count() {
+        if let Some(samples) = block.channel_mut(channel) {
+            samples[frame] *= gain;
+        }
+    }
+}
+```
+
+Buses are numbered in the order you declare them. `aux_input` returns `None` when the host
+has switched the bus off. `examples/ducker` is a complete sidechain plugin.
+
+## Oversampled distortion
+
+Oversampling adds latency. Report it to the host from `Dsp::latency`, and delay the dry
+signal to match:
+
+```rust
+use nova::plugin::dsp::{DryWetMixer, MixCurve, Oversampler, soft_clip};
+
+// Dsp::new
+let oversampler = Oversampler::new(2, context.max_block);          // 4x
+let latency = oversampler.latency();                                // whole samples
+let mixer = DryWetMixer::new(latency, context.max_block, MixCurve::EqualPower);
+
+// Dsp::process (one oversampler and mixer per channel)
+self.mixer.set_mix(block.param(p::MIX) * 0.01);
+let drive = block.param(p::DRIVE);
+if let Some(samples) = block.channel_mut(0) {
+    self.mixer.push_dry(samples);
+    self.oversampler.process_block(samples, |up| {
+        for sample in up {
+            *sample = soft_clip::tanh(*sample * drive);
+        }
+    });
+    self.mixer.mix_wet(samples);
+}
+
+// Dsp::latency
+fn latency(&self) -> u32 { self.latency }
+```
+
+## A tempo-synced delay
+
+Get the delay time from the host's tempo, with a fallback for when there isn't one:
+
+```rust
+use nova::plugin::NoteModifier;
+
+let samples = block
+    .transport()
+    .and_then(|transport| transport.note_division(1, 8, NoteModifier::Dotted, block.sample_rate()))
+    .unwrap_or(0.375 * block.sample_rate());
+let delayed = self.line.read_hermite(samples as f32);
+```
+
+## Handle MIDI notes
+
+Each event has a sample offset in the block (`time`) and what happened (`kind`):
+
+```rust
+use nova::prelude::{Event, EventKind};
+for event in block.events() {
+    match event.kind {
+        EventKind::NoteOn { key, velocity, .. } => { /* a note starts at event.time */ }
+        EventKind::NoteOff { key: Some(key), .. } => { /* and ends */ }
+        EventKind::Control { controller: 1, value, .. } => { /* the mod wheel, 0..=1 */ }
+        _ => {}
+    }
+}
+block.send_note(Event::note_on(0, 60, 0.8));    // needs `[midi] output = true`
+```
+
+## A polyphonic synth
+
+Make the plugin an instrument, and add a `notes` signal for the editor's keyboard:
+
+```toml
+[plugin]
+kind = "instrument"
+
+[midi]
+voices = 16
+
+[[signal]]
+key = "notes"
+kind = "notes"
+```
+
+Implement `Voice` and let `Polyphony` handle voice allocation, as the instrument template
+does:
+
+```rust
+impl Voice for SynthVoice {
+    fn start(&mut self, note: NoteStart) { /* key, velocity: reset the envelope */ }
+    fn release(&mut self) { /* start the release */ }
+    fn stop(&mut self) { /* silence now */ }
+    fn is_finished(&self) -> bool { /* release done */ }
+}
+
+// Dsp::new: Polyphony::new(voices)
+// Dsp::process:
+self.poly.process(block, |span, _block| {
+    let range = span.range();
+    span.for_each(|voice, expression, bend| {
+        let pitch = voice.key as f32 + bend + expression.tuning;
+        // render frames `range` into a mix buffer
+    });
+}, |_other_event| {});
+```
+
+```tsx
+<PianoKeyboard signal="notes" />
+```
+
+Mono, legato, unison and glide are settings on the same `Polyphony`, such as
+`set_mode(VoiceMode::Mono)` and `set_unison(n)`. For MPE, set `[midi] mpe = true` and
+create it with `Polyphony::new(voices).with_mpe(Mpe::default())`. `examples/synth` is a
+complete instrument.
+
+## Presets
+
+Factory presets are JSON files in `src-plugin/presets/`, with parameter values by key.
+Users save their own from the editor:
+
+```tsx
+<PresetBrowser />   {/* factory and user presets, with Save */}
+<ABToggle />
+<UndoButtons keys />
+```
+
+Undo covers parameter changes, `setData` changes and the editor's own actions. A
+transaction groups several into one named step:
+
+```ts
+client.history.beginTransaction("Add Point");
+client.history.perform({ redo: () => points.push(p), undo: () => points.pop() });
+client.setData({ points: points.length });
+client.history.endTransaction();
+```
+
+[plugin-toml.md](plugin-toml.md#factory-presets) has the preset file format.
+
+## Send data between the editor and the DSP
+
+`sendMessage(name, numbers)` sends up to 8 floats. For more, such as a drawn wavetable,
+send bytes, and use `request` to ask the DSP for an answer:
+
+```rust
+use nova::plugin::Reply;
+use nova::prelude::{Block, message_tag};
+
+const TABLE: u32 = message_tag("table");
+const PEAKS: u32 = message_tag("peaks");
+
+impl nova::plugin::Dsp for MyDsp {
+    type Sample = f32;
+
+    // Runs on the audio thread at the start of a block. Copy into storage you
+    // allocated in `new`.
+    fn message_bytes(&mut self, tag: u32, data: &[u8], reply: &mut Reply<'_>) {
+        match tag {
+            TABLE => self.table.copy_from_le_bytes(data), // your own decoding
+            // A request: the editor's promise resolves with what's written here.
+            PEAKS if reply.is_request() => {
+                reply.write_f32s(&self.peaks);
+            }
+            _ => {}
+        }
+    }
+    fn process(&mut self, block: &mut Block<'_>) {
+        // ...
+        block.send_bytes_to_editor(message_tag("scope"), &self.scope_bytes);
+    }
+    // ...
+}
+```
+
+```tsx
+const nova = useNova();
+await nova.sendBytes("table", new Float32Array(table).buffer);
+const answer = await nova.request("peaks"); // rejects after 2 s without an answer
+const peaks = new Float32Array(answer.buffer);
+useBytes("scope", (bytes) => drawScope(bytes));
+```
+
+Messages of each kind arrive in order, but floats and bytes aren't ordered with each
+other.
+
+## MIDI learn
+
+Set `learn = true` in `[midi]` and users can assign a MIDI controller to any parameter.
+The editor starts learning with `client.learnMidi(key)`, and mappings are saved with the
+session.
+
+To handle it yourself, listen to the MIDI the DSP receives:
+
+```tsx
+const nova = useNova();
+const [learning, setLearning] = useState<string | null>(null); // a parameter key
+useMidiInput(([status, controller]) => {
+  if (learning && (status & 0xf0) === 0xb0) {
+    nova.setEditorState({ [`cc${controller}`]: learning }); // saved with the session
+    nova.sendMessage("learn", [controller]); // and told to the DSP
+    setLearning(null);
+  }
+});
+```
+
+## Test your plugin
+
+Test the DSP alone with `OfflineRunner`, or through the real CLAP entry with
+`test_host!`:
+
+```rust
+// `input` is one channel: a Vec<f32>.
+let stereo = vec![input.clone(), input];
+
+// The DSP alone (fast)
+let mut runner = OfflineRunner::<MyDsp>::new(&nova_generated::PLUGIN, 48_000.0, 256, 2);
+runner.set_param("cutoff", 500.0);
+let (output, _) = runner.render(&stereo, &[], false);
+
+// Through the CLAP entry, as a DAW drives it (in tests/)
+use nova::plugin::testing::TestEvent;
+let mut host = nova::test_host!(my_plugin);
+let out = host.process(256, &stereo, &[TestEvent::note_on(0, 60, 1.0, 1)], None);
+assert!(nova::plugin::testing::peak(&out.audio[0]) > 0.0);
+```
+
+In debug builds, `OfflineRunner` aborts if `process` allocates. From the command line:
+
+```sh
+nova check                                              # bindings, tests, editor types
+nova render --input loop.wav --out out.wav --param cutoff=500Hz
+nova render --notes riff.mid --out synth.wav            # instruments
+nova validate                                           # every validator
+```
+
+## Hot reload the DSP
+
+Install a debug build once, then let `nova dev --hot` rebuild the DSP each time you save:
+
+```sh
+nova install
+nova dev --hot
+```
+
+The plugin in your DAW picks up the new code the next time the host restarts it, keeping
+its parameter values. [cli.md](cli.md#dsp-hot-reload) explains what reloads and what
+doesn't.

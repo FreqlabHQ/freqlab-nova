@@ -1,0 +1,22 @@
+[package]
+name = "{{CRATE}}"
+version = "0.1.0"
+edition = "2024"
+description = "{{NAME}}"
+publish = false
+build = "build.rs"
+
+[lib]
+# `rlib` for tests/ (they use the crate); `nova build` builds only the cdylib (CLAP) and
+# staticlib (wrapped formats) with `cargo rustc --crate-type`, so release LTO applies.
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[dependencies]
+nova = { workspace = true, features = ["{{NOVA_FEATURE}}"] }{{NATIVE_EDITOR_DEPENDENCIES}}
+
+[dev-dependencies]
+# The CLAP test host for tests/ (not built into the plugin).
+nova = { workspace = true, features = ["testing"] }
+
+[build-dependencies]
+nova = { workspace = true, features = ["build"] }

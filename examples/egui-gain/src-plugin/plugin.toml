@@ -1,0 +1,38 @@
+# A gain with an egui editor embedded in the host's window through baseview
+# (`[ui] option = "native"`).
+schema = 1
+
+[plugin]
+id = "com.freqlab.nova-egui-gain"
+name = "Nova Egui Gain"
+vendor = "Freqlab"
+kind = "effect"
+description = "Freqlab Nova example: gain with an egui editor"
+url = "https://github.com/FreqlabHQ/freqlab-nova"
+copyright = "Copyright 2026 Freqlab"
+formats = ["clap", "vst3", "au"]
+clap_features = ["utility"]
+vst3_subcategories = "Fx|Tools"
+standalone_audio_input = false
+
+[ids]
+au_manufacturer = "Frql"
+au_subtype = "NvEg"
+vst3_component = "baf472d3-3df4-466b-9b9b-02e6975b0812"
+
+[state]
+version = 1
+
+[ui]
+option = "native"
+size = [320, 220]
+min_size = [200, 140]
+max_size = [960, 660]
+
+[[param]]
+key = "gain"
+name = "Gain"
+range = [-60.0, 12.0]
+default = 0.0
+unit = "dB"
+precision = 1

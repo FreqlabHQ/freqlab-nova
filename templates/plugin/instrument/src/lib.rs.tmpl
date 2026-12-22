@@ -1,0 +1,197 @@
+//! A 16-voice synth with band-limited oscillators, an attack/release envelope and
+//! per-note expression (CLAP note expressions and MPE). `Polyphony` splits the block at
+//! note events, allocates and steals voices, applies expressions and tells the host when
+//! notes end; each voice only renders itself.
+//!
+//! `process` runs on the audio thread. Allocate in `new`, never in `process`; debug builds
+//! abort on an allocation there (set `NOVA_ALLOC_CHECK=report` to log instead).
+
+nova::include_generated!();
+
+use nova::plugin::dsp::{Oscillator, Waveform, pitch::note_to_hz};
+use nova::plugin::{Mpe, NoteStart, Polyphony, Voice};
+use nova::prelude::{Block, Dsp, DspContext, Smoother, Tail, db_to_gain};
+use nova_generated::param_index as p;
+
+const VOICES: usize = 16;
+/// Below this the release is over.
+const SILENT: f32 = 1.0e-4;
+
+struct SynthVoice {
+    osc: Oscillator,
+    key: u8,
+    velocity: f32,
+    level: f32,
+    attacking: bool,
+    releasing: bool,
+}
+
+impl Voice for SynthVoice {
+    fn start(&mut self, note: NoteStart) {
+        self.key = note.key;
+        self.velocity = note.velocity;
+        self.level = 0.0;
+        self.attacking = true;
+        self.releasing = false;
+        self.osc.set_phase(0.0);
+    }
+
+    fn release(&mut self) {
+        self.releasing = true;
+    }
+
+    fn stop(&mut self) {
+        self.level = 0.0;
+        self.attacking = false;
+        self.releasing = true;
+    }
+
+    fn is_finished(&self) -> bool {
+        self.releasing && self.level < SILENT
+    }
+}
+
+pub struct Instrument {
+    sample_rate: f64,
+    poly: Polyphony<SynthVoice>,
+    /// Linear gain: the parameter is in dB, so this smooths the converted value. A
+    /// parameter used as given needs no smoother of its own (`block.smoothed(p::…)`).
+    level: Smoother,
+    release_ms: f32,
+    /// One block of mono voice output, allocated once.
+    mix: Vec<f32>,
+}
+
+impl Dsp for Instrument {
+    type Sample = f32;
+
+    fn new(context: &DspContext, params: &[f32]) -> Self {
+        let sr = context.sample_rate;
+        let voices = (0..VOICES)
+            .map(|_| SynthVoice {
+                osc: Oscillator::new(Waveform::Saw),
+                key: 0,
+                velocity: 0.0,
+                level: 0.0,
+                attacking: false,
+                releasing: true,
+            })
+            .collect();
+        Self {
+            sample_rate: sr,
+            poly: Polyphony::new(voices).with_mpe(Mpe::default()),
+            level: Smoother::for_param(
+                &nova_generated::PARAMS[p::LEVEL],
+                db_to_gain(params[p::LEVEL]),
+                sr,
+            ),
+            release_ms: params[p::RELEASE],
+            mix: vec![0.0; context.max_block],
+        }
+    }
+
+    // The dB conversion runs when the level changes, not every block.
+    fn param_changed(&mut self, index: usize, value: f32) {
+        if index == p::LEVEL {
+            self.level.set_target(db_to_gain(value));
+        }
+    }
+
+    fn process(&mut self, block: &mut Block<'_>) {
+        let sr = self.sample_rate;
+        self.release_ms = block.param(p::RELEASE);
+        // Choice parameters come as generated enums (nova_generated::choice).
+        let waveform = match block.choice::<nova_generated::choice::Wave>(p::WAVE) {
+            nova_generated::choice::Wave::Sine => Waveform::Sine,
+            nova_generated::choice::Wave::Triangle => Waveform::Triangle,
+            nova_generated::choice::Wave::Saw => Waveform::Saw,
+        };
+        let samples = |ms: f32| (f64::from(ms) * 0.001 * sr).max(1.0) as f32;
+        let attack = 1.0 / samples(block.param(p::ATTACK));
+        // Down to -80 dB over the release time.
+        let release = 1.0 - (-9.2 / samples(self.release_ms)).exp();
+        let mix = &mut self.mix;
+        mix[..block.len()].fill(0.0);
+        self.poly.process(
+            block,
+            |span, _block| {
+                let range = span.range();
+                span.for_each(|voice, expression, bend| {
+                    voice.osc.set_waveform(waveform);
+                    let pitch = voice.key as f32 + bend + expression.tuning;
+                    voice.osc.set_frequency(note_to_hz(pitch), sr);
+                    let gain = voice.velocity * expression.volume;
+                    for out in &mut mix[range.clone()] {
+                        if voice.releasing {
+                            voice.level -= voice.level * release;
+                        } else if voice.attacking {
+                            voice.level = (voice.level + attack).min(1.0);
+                            voice.attacking = voice.level < 1.0;
+                        }
+                        *out += voice.osc.next_sample() * voice.level * gain;
+                    }
+                });
+            },
+            // Other events (controllers, program changes) would be handled here.
+            |_event| {},
+        );
+        // The voices render mono; every output channel gets the same.
+        if let Some(out) = block.channel_mut(0) {
+            for (out, voice_sum) in out.iter_mut().zip(&self.mix) {
+                *out = voice_sum * self.level.next_value() * 0.25;
+            }
+        }
+        block.duplicate_channel(0);
+    }
+
+    fn tail(&self) -> Tail {
+        Tail::Samples((f64::from(self.release_ms) * 0.001 * self.sample_rate * 2.0) as u32)
+    }
+
+    fn reset(&mut self) {
+        self.poly.reset();
+        self.level.snap_to_target();
+    }{{DSP_EDITOR}}
+}
+
+nova::export_plugin!(Instrument);{{EDITOR_MODULE}}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nova::plugin::offline::OfflineRunner;
+    use nova::plugin::testing::peak;
+    use nova::prelude::Event;
+
+    /// A note plays, releases to silence, and `process` never allocates (debug builds
+    /// abort on an allocation inside it).
+    #[test]
+    fn a_note_sounds_then_releases() {
+        let mut runner =
+            OfflineRunner::<Instrument>::new(&nova_generated::PLUGIN, 48_000.0, 256, 2);
+        let mut audio = vec![vec![0.0_f32; 256]; 2];
+        runner.process_block(&mut audio, &[Event::note_on(0, 60, 1.0)]);
+        let mut loudest = 0.0_f32;
+        for _ in 0..20 {
+            runner.process_block(&mut audio, &[]);
+            loudest = loudest.max(peak(&audio[0]));
+        }
+        assert!(loudest > 0.01, "the note sounds: {loudest}");
+        runner.process_block(&mut audio, &[Event::note_off(0, 60)]);
+        // The release (300 ms by default) dies away.
+        for _ in 0..(48_000 / 256) {
+            runner.process_block(&mut audio, &[]);
+        }
+        assert!(
+            peak(&audio[0]) < 1e-3,
+            "released to silence: {}",
+            peak(&audio[0])
+        );
+        // A block of NaN or infinity comes back silent, so silence alone wouldn't show it.
+        assert_eq!(
+            runner.silenced_blocks(),
+            0,
+            "the DSP output NaN or infinity"
+        );
+    }
+}

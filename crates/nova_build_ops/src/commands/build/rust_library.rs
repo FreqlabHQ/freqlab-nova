@@ -1,0 +1,271 @@
+//! The plugin crate's cargo build: the dynamic library (the CLAP plugin) and the static
+//! library the clap-wrapper formats link.
+//!
+//! Built with `cargo rustc --crate-type`, so only those two, not the `rlib` plugin crates
+//! also list for their tests (`test_host!`, `use my_plugin::...`). With an `rlib` among
+//! a crate's types cargo applies no LTO to it at all, so the profile's `lto = "fat"`
+//! would do nothing for shipped plugins.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::Result;
+use crate::context::BuildContext;
+use crate::paths::ensure_exists;
+use crate::paths::remove_inside;
+use crate::process::run;
+use crate::profile::BuildProfile;
+use crate::settings::macos_deployment_target;
+use crate::targets::Platform;
+
+/// One build of the plugin crate's libraries, each in a target directory of its own.
+#[derive(Debug, Clone, Copy)]
+pub enum RustPluginBuild {
+    /// The libraries the CLAP bundle, the native formats and the plugin wrappers use, in
+    /// the plugin's target directory.
+    Default,
+    /// The static library the clap-wrapper standalone apps link, under
+    /// `nova/cargo/standalone`.
+    Standalone,
+}
+
+impl RustPluginBuild {
+    /// Its name in task labels and its folder name (`"default"`, `"standalone"`).
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Standalone => "standalone",
+        }
+    }
+
+    fn cargo_target_dir(self, ctx: &BuildContext) -> PathBuf {
+        match self {
+            Self::Default => ctx.target_dir.clone(),
+            Self::Standalone => ctx.nova_dir().join("cargo").join(self.label()),
+        }
+    }
+
+    pub(super) fn dynamic_library(self, ctx: &BuildContext, profile: BuildProfile) -> PathBuf {
+        ctx.cargo_output_dir(&self.cargo_target_dir(ctx), profile)
+            .join(
+                ctx.platform
+                    .dynamic_library_name(&ctx.metadata.package_name),
+            )
+    }
+
+    pub(super) fn static_library(self, ctx: &BuildContext, profile: BuildProfile) -> PathBuf {
+        ctx.cargo_output_dir(&self.cargo_target_dir(ctx), profile)
+            .join(ctx.platform.static_library_name(&ctx.metadata.package_name))
+    }
+}
+
+/// `cargo rustc` arguments for the libraries a plugin ships: the CLAP's dynamic library,
+/// and the static library where clap-wrapper formats exist.
+pub(crate) fn shipped_crate_types(platform: Platform) -> Vec<&'static str> {
+    let mut types = vec!["--crate-type", "cdylib"];
+    if platform.supports_wrappers() {
+        types.extend(["--crate-type", "staticlib"]);
+    }
+    types
+}
+
+/// `nova build --symbols`: line tables in the release build, and on macOS the object
+/// files kept where `dsymutil` finds them (rustc deletes them after linking by default).
+pub(crate) fn symbols_env(command: &mut Command, ctx: &BuildContext, profile: BuildProfile) {
+    if !ctx.symbols || profile != BuildProfile::Release {
+        return;
+    }
+    command.env("CARGO_PROFILE_RELEASE_DEBUG", "line-tables-only");
+    if ctx.platform == Platform::Macos {
+        command.env("CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO", "unpacked");
+    }
+}
+
+/// `cargo rustc` for the plugin crate's library with `crate_types`, in `build`'s target
+/// directory, with the environment every plugin build sets.
+pub(super) fn plugin_cargo_command(
+    ctx: &BuildContext,
+    profile: BuildProfile,
+    build: RustPluginBuild,
+    crate_types: &[&str],
+) -> Command {
+    let mut command = Command::new("cargo");
+    command
+        .args(["rustc", "--lib"])
+        .args(crate_types)
+        .arg("--target-dir")
+        .arg(build.cargo_target_dir(ctx))
+        .arg("--manifest-path")
+        .arg(ctx.plugin_manifest());
+    if !ctx.cargo_features.is_empty() {
+        command.arg("--features").arg(ctx.cargo_features.join(","));
+    }
+    if let Some(flag) = profile.cargo_flag() {
+        command.arg(flag);
+    }
+    if let Some(triple) = ctx.windows_arch.rust_target() {
+        command.arg("--target").arg(triple);
+    }
+    // Always derived from the manifest, never inherited, so a value left in
+    // the shell by another product can't make two products share Objective-C classes.
+    command.env(
+        crate::metadata::WRY_OBJC_SUFFIX_ENV,
+        ctx.metadata.objc_class_suffix(),
+    );
+    if ctx.platform == Platform::Macos {
+        // A value set by CI or the user wins.
+        command.env("MACOSX_DEPLOYMENT_TARGET", macos_deployment_target());
+    }
+    symbols_env(&mut command, ctx, profile);
+    super::editor_helper::editor_helper_env(&mut command, ctx, profile);
+    command.current_dir(&ctx.root);
+    command
+}
+
+pub(crate) fn build_rust_plugin(
+    ctx: &BuildContext,
+    profile: BuildProfile,
+    build: RustPluginBuild,
+) -> Result<()> {
+    let types = shipped_crate_types(ctx.platform);
+    let mut command = plugin_cargo_command(ctx, profile, build, &types);
+    if ctx.platform.supports_wrappers() {
+        print_native_libraries(ctx, &mut command, &build.static_library(ctx, profile))?;
+    }
+    run(&mut command)?;
+
+    ensure_exists(
+        &build.dynamic_library(ctx, profile),
+        "dynamic plugin library",
+    )?;
+    if ctx.platform.supports_wrappers() {
+        // clap-wrapper links the static library directly rather than loading the CLAP bundle.
+        let static_library = build.static_library(ctx, profile);
+        ensure_exists(&static_library, "static plugin library")?;
+        ensure_exists(
+            &native_libraries_file(&static_library),
+            "static plugin library's native library list",
+        )?;
+    }
+    Ok(())
+}
+
+/// The file beside `static_library` that rustc writes the native libraries and frameworks
+/// it needs to (`--print native-static-libs`): a static library doesn't carry them, so the
+/// wrapper link adds them (see [`native_link_libraries`]).
+pub(crate) fn native_libraries_file(static_library: &Path) -> PathBuf {
+    let mut name = static_library
+        .file_name()
+        .unwrap_or_default()
+        .to_os_string();
+    name.push(".native-static-libs");
+    static_library.with_file_name(name)
+}
+
+/// Adds `--print native-static-libs=<file>` to a `cargo rustc` that builds `static_library`.
+/// rustc writes the file only when it compiles the crate, and cargo skips that while the
+/// library is up to date, so a library from before the list existed is removed first to
+/// make cargo rebuild it.
+pub(crate) fn print_native_libraries(
+    ctx: &BuildContext,
+    command: &mut Command,
+    static_library: &Path,
+) -> Result<()> {
+    let file = native_libraries_file(static_library);
+    if !file.is_file() {
+        remove_inside(&ctx.target_dir, static_library)?;
+    }
+    let mut print = std::ffi::OsString::from("native-static-libs=");
+    print.push(&file);
+    command.arg("--").arg("--print").arg(print);
+    Ok(())
+}
+
+/// What the wrapper link adds for the static library: rustc's list from
+/// `--print native-static-libs` (in `file`), as CMake link items. A macOS framework stays
+/// one item (`-framework AudioToolbox`), and repeats go (Apple's linker warns about them).
+/// On Windows the C runtime choices (`/defaultlib:`) are the wrapper's own, and
+/// `windows.0.*.lib` (the `windows-targets` crate's import library, found through a search
+/// path the static library doesn't carry) is left to the Windows SDK libraries the wrapper
+/// links, which export the same functions.
+pub(crate) fn native_link_libraries(file: &Path) -> Result<Vec<String>> {
+    let text = std::fs::read_to_string(file).map_err(|error| {
+        format!(
+            "can't read the static library's native library list {}: {error}",
+            file.display()
+        )
+    })?;
+    Ok(parse_native_libraries(&text))
+}
+
+fn parse_native_libraries(text: &str) -> Vec<String> {
+    let mut items = Vec::new();
+    let mut tokens = text.split_whitespace();
+    while let Some(token) = tokens.next() {
+        let item = match token {
+            "-framework" | "-weak_framework" => match tokens.next() {
+                Some(framework) => format!("{token} {framework}"),
+                None => break,
+            },
+            _ if token.to_ascii_lowercase().starts_with("/defaultlib:") => continue,
+            _ if token.starts_with("windows.0.") && token.ends_with(".lib") => continue,
+            _ => token.to_string(),
+        };
+        // A repeat keeps its last place: a library later on a GNU ld command line also
+        // resolves what the ones before it need.
+        items.retain(|existing| *existing != item);
+        items.push(item);
+    }
+    items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_libraries_keep_frameworks_whole_and_drop_repeats() {
+        assert_eq!(
+            parse_native_libraries(
+                "-framework AudioToolbox -lSystem -framework CoreFoundation -lc -lm -lSystem\n"
+            ),
+            [
+                "-framework AudioToolbox",
+                "-framework CoreFoundation",
+                "-lc",
+                "-lm",
+                "-lSystem"
+            ]
+        );
+        assert_eq!(
+            parse_native_libraries("-lgcc_s -lutil -lrt -lpthread -lm -ldl -lc"),
+            [
+                "-lgcc_s",
+                "-lutil",
+                "-lrt",
+                "-lpthread",
+                "-lm",
+                "-ldl",
+                "-lc"
+            ]
+        );
+    }
+
+    #[test]
+    fn windows_runtime_choices_and_windows_targets_import_libraries_are_left_out() {
+        assert_eq!(
+            parse_native_libraries(
+                "windows.0.52.0.lib ole32.lib kernel32.lib ntdll.lib /defaultlib:msvcrt"
+            ),
+            ["ole32.lib", "kernel32.lib", "ntdll.lib"]
+        );
+    }
+
+    #[test]
+    fn the_list_lives_beside_its_library() {
+        assert_eq!(
+            native_libraries_file(Path::new("/t/release/libnova_gain.a")),
+            Path::new("/t/release/libnova_gain.a.native-static-libs")
+        );
+    }
+}

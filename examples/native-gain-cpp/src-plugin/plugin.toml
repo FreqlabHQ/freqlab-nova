@@ -1,0 +1,38 @@
+# A gain with its editor in plain C++ over nova_editor.h: AppKit, Win32 and Xlib child
+# windows, no toolkit and no web code.
+schema = 1
+
+[plugin]
+id = "com.freqlab.nova-native-gain-cpp"
+name = "Nova Native Gain Cpp"
+vendor = "Freqlab"
+kind = "effect"
+description = "Freqlab Nova example: gain with a native editor in C++"
+url = "https://github.com/FreqlabHQ/freqlab-nova"
+copyright = "Copyright 2026 Freqlab"
+formats = ["clap", "vst3", "au"]
+clap_features = ["utility"]
+vst3_subcategories = "Fx|Tools"
+standalone_audio_input = false
+
+[ids]
+au_manufacturer = "Frql"
+au_subtype = "NvNc"
+vst3_component = "7c0f6e35-58a1-4f9e-9d0b-2b6a3c1f4e81"
+
+[state]
+version = 1
+
+[ui]
+option = "native"
+size = [320, 220]
+min_size = [200, 140]
+max_size = [960, 660]
+
+[[param]]
+key = "gain"
+name = "Gain"
+range = [-60.0, 12.0]
+default = 0.0
+unit = "dB"
+precision = 1

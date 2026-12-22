@@ -1,0 +1,31 @@
+---
+title: Nova Gain
+---
+
+import { PluginDemo } from "@theme";
+
+# Nova Gain
+
+<p className="nova-meta">effect · ui = "r3f-hybrid" · examples/gain</p>
+
+The smallest Nova plugin: one gain parameter, smoothed, and four signals for the editor
+(spectrum, peak, RMS and waveform). The editor draws the spectrum in a React Three Fiber
+scene, with the controls in plain DOM around it.
+
+<PluginDemo slug="gain" name="Nova Gain" width={640} height={420} kind="effect" />
+
+Try the Gain knob: drag it, or click its value and type "-6 dB". The Parameters tab
+lists every parameter, Bypass included.
+
+## How it's built
+
+- [`src-plugin/plugin.toml`](https://github.com/FreqlabHQ/freqlab-nova/blob/main/examples/gain/src-plugin/plugin.toml): the
+  `gain` parameter (dB) and the four `[[signal]]` taps. Bypass is added by Nova.
+- [`src-plugin/src/lib.rs`](https://github.com/FreqlabHQ/freqlab-nova/blob/main/examples/gain/src-plugin/src/lib.rs): the whole
+  DSP, about 40 lines. A `Smoother` fills one block of gain and every channel is multiplied
+  by it, whatever the layout.
+- [`src-gui/src/`](https://github.com/FreqlabHQ/freqlab-nova/tree/main/examples/gain/src-gui/src): the editor. The 3D scene is
+  code-split, so the controls work before three.js has loaded.
+
+The same code builds the CLAP, VST3 and AU plugins (the formats its plugin.toml lists)
+and this page.

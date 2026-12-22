@@ -1,0 +1,25 @@
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  // React Compiler memoises components and hooks at build time.
+  plugins: [react({ babel: { plugins: ["babel-plugin-react-compiler"] } })],
+  resolve: {
+    // Nova's packages are linked from the checkout: keep one copy of each of these.
+    dedupe: ["react", "react-dom", "zustand", "three", "@react-three/fiber"],
+  },
+  server: {
+    // Debug plugins load the editor from 127.0.0.1; `localhost` may bind only to IPv6.
+    host: "127.0.0.1",
+    port: 5173,
+    strictPort: true,
+    // Let the dev server read the linked Nova packages.
+    fs: { allow: [".", "{{NOVA_PATH}}"] },
+  },
+  build: {
+    outDir: "dist",
+    emptyOutDir: true,
+    // macOS 12 ships Safari 15's WebKit, the oldest WKWebView Nova targets.
+    target: "safari15",
+  },
+});

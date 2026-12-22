@@ -1,0 +1,1 @@
+{"nova":1,"plugin":"com.nova-tests.export","version":2,"params":{"bypass":0.0,"cutoff":2000.0,"depth":70.0,"level":-3.0,"mode":1.0,"resonance":0.85},"editor":{"nova":{"preset":"01-acid"}},"extra":{"lfo":"triangle"},"choices":{"mode":"bp"}}

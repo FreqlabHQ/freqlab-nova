@@ -1,0 +1,8 @@
+{
+  "name": "Acid & Squelch",
+  "category": "Synth Lead|Analog",
+  "description": "Resonant band-pass <for> \"303\" lines",
+  "tags": ["Squelchy", "Analog", "Bright"],
+  "params": { "cutoff": 2000, "resonance": 0.85, "mode": 1, "depth": 70, "level": -3 },
+  "data": { "lfo": "triangle" }
+}

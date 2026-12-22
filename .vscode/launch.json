@@ -1,0 +1,26 @@
+{
+	"version": "0.2.0",
+	"configurations": [
+		{
+			"name": "Debug gain plugin standalone",
+			"type": "lldb",
+			"request": "launch",
+			"program": "${workspaceFolder}/target/nova-plugins/gain/nova/standalone/debug/Nova Gain Standalone.app/Contents/MacOS/Nova Gain Standalone",
+			"osx": {
+				"request": "attach",
+				"program": "${workspaceFolder}/target/nova-plugins/gain/nova/standalone/debug/Nova Gain Standalone.app/Contents/MacOS/Nova Gain Standalone",
+				"preLaunchTask": "build-and-open-nova-gain-standalone"
+			},
+			"windows": {
+				"program": "${workspaceFolder}/target/nova-plugins/gain/nova/standalone/debug/Nova Gain Standalone.exe"
+			},
+			"args": [],
+			"cwd": "${workspaceFolder}",
+			"env": {
+				"RUST_BACKTRACE": "1"
+			},
+			"terminal": "console",
+			"preLaunchTask": "build-nova-gain-standalone"
+		}
+	]
+}

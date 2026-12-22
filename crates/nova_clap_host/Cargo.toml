@@ -1,0 +1,18 @@
+[package]
+name = "nova_clap_host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "A minimal in-process CLAP host for Nova's plugin tests"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+clap-sys = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[lints]
+workspace = true

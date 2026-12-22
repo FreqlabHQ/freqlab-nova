@@ -1,0 +1,208 @@
+# Windows test run: real x64 Windows, started by hand only.
+#
+# Builds the chosen plugins, runs the validators with pluginval's editor tests on (the
+# regular CI skips them), then loads every plugin in REAPER: a track per plugin with a
+# test tone or MIDI notes, the editor opened in a floating window, screenshots, and each
+# track rendered and checked for audible, finite audio. Reports, renders, screenshots
+# and logs are uploaded as the "windows-test" artifact.
+#
+# Manual only: start it from the Actions tab ("Windows test") or
+# `gh workflow run windows-test.yml --ref <branch>`.
+#
+# REAPER is downloaded at a pinned version and checked against its SHA-256. It runs
+# under REAPER's evaluation licence; nothing from it is stored in the repository.
+
+name: Windows test
+
+on:
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: Plugin packages to test, separated by spaces
+        default: nova_gain nova_synth nova_ducker
+        type: string
+      reaper:
+        description: Load the plugins in REAPER (editor, screenshots, renders)
+        default: true
+        type: boolean
+      standalone_asio:
+        description: Also build each standalone app with ASIO (RtAudio) and check it lists the ASIO api
+        default: true
+        type: boolean
+
+concurrency:
+  group: windows-test-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_HTTP_MULTIPLEXING: false
+  REAPER_URL: https://www.reaper.fm/files/7.x/reaper786_x64-install.exe
+  REAPER_SHA256: 02af50cc5c5417b92efde1e8fbdb4f37564e8545c3da409782ecbe7c0e90df76
+  NOVA_LOG_DIR: ${{ github.workspace }}\target\windows-test\logs
+  # Inputs reach scripts through the environment, never pasted into a command.
+  PACKAGES: ${{ inputs.packages }}
+
+# The job reads the repository and nothing else.
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows x64 (validators with editors, REAPER)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: recursive
+      - name: Add msbuild to PATH
+        uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce # v2
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 10.27.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install UI dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Tool versions
+        run: |
+          rustup show
+          cmake --version
+          python --version
+          reg query "HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" /v pv || echo "WebView2 runtime version not found in the registry"
+      - name: Check the package list
+        run: |
+          for package in $PACKAGES; do
+            [[ "$package" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "::error::bad package name: $package"; exit 1; }
+          done
+      - name: Cargo fetch
+        run: bash .github/scripts/retry.sh cargo fetch --locked
+
+      - name: Build
+        run: |
+          mkdir -p "target/windows-test/logs"
+          for package in $PACKAGES; do
+            cargo xtask build -p "$package" --release --target=clap,vst3
+          done
+
+      # The standalone with RtAudio's ASIO next to WASAPI
+      # (NOVA_STANDALONE_ASIO → -DRTAUDIO_API_ASIO=ON). RtAudio carries Steinberg's ASIO SDK
+      # sources; since October 2025 the ASIO SDK is dual-licensed (Steinberg's proprietary
+      # agreement or GPLv3), so a shipped plugin needs one of the two. This only builds and
+      # checks the app lists the ASIO api (no ASIO driver is needed on the runner).
+      - name: Standalone with ASIO
+        if: inputs.standalone_asio
+        id: asio
+        continue-on-error: true
+        env:
+          NOVA_STANDALONE_ASIO: "1"
+        run: |
+          status=0
+          for package in $PACKAGES; do
+            cargo xtask build -p "$package" --release --target=standalone || status=1
+            name=$(cargo run --locked -q -p nova_cli -- inspect -p "$package" --json | python -c "import json,sys; print(json.load(sys.stdin)['result']['plugin']['name'])")
+            app=$(find target/nova-plugins -path "*/standalone/release/$name Standalone.exe" | head -1)
+            [[ -n "$app" ]] || { echo "::error::$name standalone not built"; status=1; continue; }
+            # ASIO compiled in: the driver list is asked of RtAudio's ASIO api
+            "$app" --list-audio-devices > "target/windows-test/logs/$package-audio-devices.txt" 2>&1 || true
+            grep -qi "asio" "target/windows-test/logs/$package-audio-devices.txt" || { echo "::error::$name standalone lists no ASIO api"; status=1; }
+          done
+          exit $status
+
+      # pluginval opens each editor here (no --skip-gui-tests). Kept going on failure so
+      # the REAPER run still happens; the last step fails the job.
+      - name: Validators, with editor tests
+        id: validate
+        continue-on-error: true
+        run: |
+          status=0
+          for package in $PACKAGES; do
+            cargo xtask validate -p "$package" --release --target=clap,vst3 || status=1
+          done
+          exit $status
+
+      - name: Install the plugins
+        if: inputs.reaper
+        id: install
+        run: |
+          clap_dir="/c/Program Files/Common Files/CLAP"
+          vst3_dir="/c/Program Files/Common Files/VST3"
+          mkdir -p "$clap_dir" "$vst3_dir"
+          entries=""
+          for package in $PACKAGES; do
+            info=$(cargo run --locked -q -p nova_cli -- inspect -p "$package" --json)
+            name=$(echo "$info" | python -c "import json,sys; print(json.load(sys.stdin)['result']['plugin']['name'])")
+            kind=$(echo "$info" | python -c "import json,sys; k=json.load(sys.stdin)['result']['plugin']['kind']; print('instrument' if k == 'instrument' else 'effect')")
+            clap=$(find target/nova-plugins -path "*/plugins/release/$name.clap" | head -1)
+            vst3=$(find target/nova-plugins -path "*/plugins/release/$name.vst3" -prune | head -1)
+            if [[ -z "$clap" || -z "$vst3" ]]; then
+              echo "::error::release bundles for $name not found"
+              exit 1
+            fi
+            cp -R "$clap" "$clap_dir/"
+            cp -R "$vst3" "$vst3_dir/"
+            entries+="$kind|VST3:$name;$kind|CLAP:$name;"
+          done
+          echo "plugins=$entries" >> "$GITHUB_OUTPUT"
+          ls -la "$clap_dir" "$vst3_dir"
+
+      - name: Install REAPER
+        if: inputs.reaper
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP "reaper-install.exe"
+          Invoke-WebRequest -Uri $env:REAPER_URL -OutFile $installer
+          $hash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:REAPER_SHA256) { throw "REAPER installer digest $hash doesn't match the pinned one" }
+          Start-Process -FilePath $installer -ArgumentList "/S" -Wait
+          if (-not (Test-Path "C:\Program Files\REAPER (x64)\reaper.exe")) { throw "REAPER didn't install" }
+
+      - name: REAPER smoke test
+        if: inputs.reaper
+        id: reaper
+        continue-on-error: true
+        shell: pwsh
+        env:
+          SMOKE_PLUGINS: ${{ steps.install.outputs.plugins }}
+        run: >
+          ./.github/windows-test/reaper_smoke.ps1
+          -Reaper "C:\Program Files\REAPER (x64)\reaper.exe"
+          -Plugins $env:SMOKE_PLUGINS
+          -Out (Join-Path $env:GITHUB_WORKSPACE "target\windows-test\reaper")
+
+      - name: Collect logs
+        if: always()
+        shell: pwsh
+        run: |
+          $logs = $env:NOVA_LOG_DIR
+          New-Item -ItemType Directory -Force -Path $logs | Out-Null
+          $reaperConfig = Join-Path $env:APPDATA "REAPER"
+          if (Test-Path $reaperConfig) {
+            Copy-Item -Force -ErrorAction SilentlyContinue (Join-Path $reaperConfig "reaper-vstplugins64.ini"), (Join-Path $reaperConfig "reaper-clap-win64.ini") $logs
+          }
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-test
+          path: |
+            target/nova-plugins/*/validation/
+            target/windows-test/
+          if-no-files-found: ignore
+
+      - name: Result
+        if: always()
+        run: |
+          echo "validators: ${{ steps.validate.outcome }}"
+          echo "REAPER: ${{ steps.reaper.outcome }}"
+          echo "standalone with ASIO: ${{ steps.asio.outcome }}"
+          [[ "${{ steps.validate.outcome }}" == "success" ]] || exit 1
+          [[ "${{ steps.asio.outcome }}" == "success" || "${{ steps.asio.outcome }}" == "skipped" ]] || exit 1
+          [[ "${{ steps.reaper.outcome }}" == "success" || "${{ steps.reaper.outcome }}" == "skipped" ]] || exit 1

@@ -1,0 +1,84 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>nova signal bench</title>
+<body style="margin:0;background:#111;color:#ccc;font:12px system-ui">
+<div id="status">waiting</div>
+<script>
+// Decoder for nova_signal batch format v1. Mirrors packages/nova-core/src/signals.ts.
+const FRAMES = __FRAMES__;
+const WARMUP = 60;
+const latencies = [], decodes = [];
+let received = 0, lastSeq = -1, outOfOrder = 0, sink = 0, finished = false;
+// Page clock minus native clock, in microseconds, from the native ping calibration.
+let clockOffset = 0;
+const nowMicros = () => (performance.timeOrigin + performance.now()) * 1000;
+window.__novaPing = (nativeMicros) => window.ipc.postMessage(JSON.stringify({ pong: nativeMicros, page: nowMicros() }));
+window.__novaClockOffset = (offset) => { clockOffset = offset; };
+
+function consume(frames) {
+  // Touch the data the way a scene would, so the decode isn't optimised away.
+  for (const f of frames) { let s = 0; for (let i = 0; i < f.data.length; i += 16) s += f.data[i]; sink += s; }
+}
+function decodeBinary(buffer) {
+  const view = new DataView(buffer);
+  if (view.getUint32(0, true) !== 0x4253564e) throw new Error("bad magic");
+  const count = view.getUint16(6, true);
+  const frames = [];
+  let offset = 8;
+  for (let i = 0; i < count; i++) {
+    const id = view.getUint32(offset, true);
+    const n = view.getUint32(offset + 8, true);
+    const seq = Number(view.getBigUint64(offset + 16, true));
+    const pos = Number(view.getBigUint64(offset + 24, true));
+    offset += 32;
+    frames.push({ id, seq, pos, data: new Float32Array(buffer, offset, n) });
+    offset += n * 4;
+  }
+  return frames;
+}
+function base64ToBuffer(text) {
+  const raw = atob(text);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  return bytes.buffer;
+}
+function record(frames, decodeStart) {
+  const decodeMs = performance.now() - decodeStart;
+  consume(frames);
+  const first = frames[0];
+  latencies.push((nowMicros() - clockOffset - first.pos) / 1000);
+  decodes.push(decodeMs);
+  if (first.seq < lastSeq) outOfOrder++;
+  lastSeq = first.seq;
+  received++;
+  if (received % 60 === 0) document.getElementById("status").textContent = `${received}/${FRAMES}`;
+  if (received >= FRAMES && !finished) { finished = true; report(); }
+}
+function pct(values, p) {
+  const sorted = values.slice(WARMUP).sort((a, b) => a - b);
+  if (!sorted.length) return null;
+  return +sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))].toFixed(3);
+}
+function mean(values) {
+  const v = values.slice(WARMUP);
+  return v.length ? +(v.reduce((a, b) => a + b, 0) / v.length).toFixed(3) : null;
+}
+function report() {
+  window.ipc.postMessage(JSON.stringify({
+    latencyMean: mean(latencies), decodeMean: mean(decodes), clockOffset,
+    received, outOfOrder,
+    latencyP50: pct(latencies, 0.5), latencyP99: pct(latencies, 0.99), latencyMax: pct(latencies, 1),
+    decodeP50: pct(decodes, 0.5), decodeP99: pct(decodes, 0.99),
+  }));
+}
+window.__novaSignals = (encoding, payload) => {
+  const t0 = performance.now();
+  try {
+    if (encoding === "base64") record(decodeBinary(base64ToBuffer(payload)), t0);
+    else if (encoding === "number-array") record(payload.map(([id, kind, seq, pos, sr, data]) => ({ id, seq, pos, data: Float32Array.from(data) })), t0);
+    else if (encoding === "fetch") fetch(payload).then(r => r.arrayBuffer()).then(b => record(decodeBinary(b), t0))
+      .catch(e => window.ipc.postMessage(JSON.stringify({ error: String(e) })));
+  } catch (e) { window.ipc.postMessage(JSON.stringify({ error: String(e) })); }
+};
+window.ipc.postMessage("ready");
+</script>

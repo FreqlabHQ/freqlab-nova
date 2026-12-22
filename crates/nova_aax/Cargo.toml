@@ -1,0 +1,36 @@
+[package]
+name = "nova_aax"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Freqlab Nova's native AAX backend: drives the plugin core (nova_plugin_api) as an AAX Native plug-in over ACF, in Rust, with bindings generated at build time from the developer's own AAX SDK"
+license.workspace = true
+repository.workspace = true
+publish = false
+build = "build.rs"
+
+[dependencies]
+log = { workspace = true }
+nova_host_context = { workspace = true }
+nova_format_runtime = { workspace = true }
+nova_log = { workspace = true }
+nova_midi = { workspace = true }
+nova_plugin_api = { workspace = true }
+nova_sync = { workspace = true }
+parking_lot = { workspace = true }
+
+[build-dependencies]
+nova_aax_gen = { workspace = true }
+
+[dev-dependencies]
+# The fake Pro Tools host loads built bundles; the parity tests render the CLAP and
+# native VST3 builds of the same example through Nova's plugin host.
+clap-sys = { workspace = true }
+libloading = { workspace = true }
+nova_graph = { workspace = true }
+# The meter kinds plugin.toml names, which the describe phase's codes are held to.
+nova_manifest = { workspace = true }
+nova_plugin_host = { workspace = true, features = ["vst3"] }
+
+[lints]
+workspace = true

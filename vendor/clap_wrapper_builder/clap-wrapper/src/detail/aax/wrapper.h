@@ -1,0 +1,499 @@
+#pragma once
+/*
+    CLAP as AAX
+
+    Copyright (c) 2024 Timo Kaluza (defiantnerd)
+
+    This file is part of the clap-wrappers project which is released under MIT License.
+    See file LICENSE or go to https://github.com/free-audio/clap-wrapper for full license details.
+    
+    This AAX opens a CLAP plugin and matches all corresponding AAX calls to it.
+    For the AAX Host it is a AAX plugin, for the CLAP plugin it is a CLAP host.
+
+*/
+
+// clang-format off
+
+#ifdef WIN32
+#pragma warning(disable: 5033)  // \aax-sdk-2-8-1\Interfaces\AAX_Atomic.h(191,26): warning C5033: 'register' is no longer a supported storage class
+#endif
+
+// clang-format on
+
+// AAX headers
+//
+// Parent class
+#include "AAX_CEffectParameters.h"
+// #include "Topology/AAX_CMonolithicParameters.h" <- no!
+
+//
+// Describe
+#include "AAX_IEffectDescriptor.h"
+#include "AAX_IComponentDescriptor.h"
+#include "AAX_IPropertyMap.h"
+//
+// Utilities
+#include "AAX_CAtomicQueue.h"
+#include "AAX_IParameter.h"
+#include "AAX_IString.h"
+
+// Wrapper
+#include "detail/os/osutil.h"
+#include "detail/clap/automation.h"
+#include "detail/shared/spinlock.h"
+#include "clap_proxy.h"
+#include "parameter.h"
+#include "process.h"
+#include "audioconfig.h"
+
+// cpp stuff
+#include <map>
+#include <string>
+#include <mutex>
+#include <vector>
+
+#include "../clap/automation.h"
+
+#include "util.h"
+
+class AAX_ICollection;
+class Wrapped_AAX_GUI;
+class ClapAsAAX;
+
+constexpr uint32_t gAAXMinBlockSizeInSamples = (1 << AAX_eAudioBufferLengthNative_Min);
+constexpr uint32_t gAAXMaxBlockSizeInSamples = (1 << AAX_eAudioBufferLengthNative_Max);
+
+// How the AAX stems of an instance meet the CLAP audio ports. Built on the main
+// thread in activatePlugin(), read by the render thread.
+struct AAXProcessLayout
+{
+  // Channels in the AAX main input and output stems of this instance.
+  uint32_t aaxInChannels = 0;
+  uint32_t aaxOutChannels = 0;
+  // The CLAP input port the AAX side-chain feeds, or -1 when none was described.
+  int32_t sidechainPort = -1;
+  // Channel n of the main input (output) port is AAX channel map[n]; empty when the
+  // plugin uses the AAX order. See clap_plugin_aax_stem_channel_maps_t.
+  std::vector<uint8_t> channelMapIn;
+  std::vector<uint8_t> channelMapOut;
+  // The aux output stems, from AAX channel aaxOutChannels on; empty in
+  // AudioSuite, which has none.
+  struct AuxOutput
+  {
+    uint32_t channels = 0;
+    uint32_t ordinal = 0;  // fed by the ordinal-th non-main CLAP output port
+  };
+  std::vector<AuxOutput> auxOutputs;
+  // The host meters, in AddMeters() order: tap k shows meters[k].
+  struct Meter
+  {
+    clap_id id = CLAP_INVALID_ID;
+    double min = 0.0;
+    double max = 1.0;
+    double defaultValue = 0.0;  // shown until the plugin sends a value
+    // [Freqlab Nova] A gain-reduction meter (CLGain, EGGain) reads its parameter's distance
+    // from the default, which Nova puts at one end of the range: min and max are swapped
+    // when the default is the maximum, so no reduction always reads 0.
+    bool reduction = false;
+  };
+  std::vector<Meter> meters;
+};
+
+class AAXProcessAdapter
+{
+ public:
+  typedef union clap_multi_event
+  {
+    clap_event_header_t header;
+    clap_event_note_t note;
+    clap_event_midi_t midi;
+    clap_event_midi_sysex_t sysex;
+    clap_event_param_value_t param;
+    clap_event_note_expression_t noteexpression;
+  } clap_multi_event_t;
+
+  clap_process_t _process;  // process_t for clap
+
+  ~AAXProcessAdapter();
+  void applyBusSetting(const clap_plugin_t *plugin, const char *buslayout,
+                       const clap_plugin_configurable_audio_ports_t *ext);
+  void setupProcessing(const clap_plugin_t *plugin, double samplerate,
+                       const clap_plugin_params_t *ext_param, const clap_plugin_audio_ports *ext_audio,
+                       Clap::IAutomation *automation, std::vector<clap_id> &gesturedParameters,
+                       ParamChangeQueue &inqueue,
+                       std::shared_ptr<AAXWrappedParameterInfo_t> bypassParameter, uint32_t midiportid,
+                       bool preferMIDI, bool midiInputNode, bool midiOutputNode,
+                       uint32_t placeholderInChannels, uint32_t placeholderOutChannels,
+                       const AAXProcessLayout &layout);
+  void process(SAAX_Wrapper_AlgorithmicContext *context);
+  // Zero every output channel of this render context. Used in place of
+  // process() when CLAP does not allow the plugin to be rendered.
+  void silenceOutputs(SAAX_Wrapper_AlgorithmicContext *context);
+  // Whether Pro Tools is recording, for the next process() call.
+  void setRecording(bool recording)
+  {
+    _recording = recording;
+  }
+  // The number of AAX output channels process() writes, counted from channel 0.
+  uint32_t outputChannelCount() const;
+  void flush();
+
+ private:
+  // the plugin
+  const clap_plugin_t *_plugin = nullptr;
+  const clap_plugin_params_t *_ext_param = nullptr;
+  // for automation gestures
+  std::vector<clap_id> *_gesturedparameters = nullptr;
+
+  Clap::IAutomation *_automation = nullptr;
+
+  // for Note Expressions - check if we need that
+  struct ActiveNote
+  {
+    bool used = false;
+    int32_t note_id;  // -1 if unspecified, otherwise >=0
+    int16_t port_index;
+    int16_t channel;  // 0..15
+    int16_t key;      // 0..127
+  };
+  std::vector<ActiveNote> _activeNotes;
+
+  // raw pointer for compatibility with C API
+  clap_audio_buffer_t *_input_ports = nullptr;
+  clap_audio_buffer_t *_output_ports = nullptr;
+  clap_event_transport_t _transport = {};
+  clap_input_events_t _in_events = {};
+  clap_output_events_t _out_events = {};
+  clap_process_t _proc;
+
+  std::vector<clap_multi_event_t> _events;
+  std::vector<size_t> _eventindices;
+  double _samplerate = 44100;
+  float *_silent_input = nullptr;
+  float *_silent_output = nullptr;
+
+  ParamChangeQueue *_inqueue;
+  std::shared_ptr<AAXWrappedParameterInfo_t> _bypassParameter;
+  int _lastBypassState = -1;
+
+  void sortEventIndices();
+  // Ends a process() cycle whether or not the plugin ran: placeholder-stem
+  // passthrough and releasing the per-cycle MIDI output node.
+  void finishProcessCycle(SAAX_Wrapper_AlgorithmicContext *context);
+
+  static bool output_events_try_push(const struct clap_output_events *list,
+                                     const clap_event_header_t *event);
+
+  bool enqueueOutputEvent(const clap_event_header_t *event);
+  void addToActiveNotes(const clap_event_note *note);
+  void removeFromActiveNotes(const clap_event_note *note);
+
+  // Post a single MIDI 1.0 message (up to 3 bytes) to the AAX local MIDI
+  // output node, filtered to the channel-voice messages Pro Tools routes out
+  // of a plug-in. No-op when the plugin declares no MIDI out (node is a
+  // placeholder / nullptr). Called from enqueueOutputEvent while the plugin
+  // is inside process() and _outputNode is valid.
+  void postMIDI1(uint32_t timestamp, const uint8_t *bytes, uint32_t length);
+
+  // Post a (possibly long) SysEx message as a series of <=4-byte AAX packets
+  // sharing one timestamp. Best-effort: Pro Tools does not route plug-in SysEx.
+  void postSysEx(uint32_t timestamp, const uint8_t *data, uint32_t size);
+
+  // the functions for the event list callback
+  static uint32_t CLAP_ABI input_events_size(const struct clap_input_events *list);
+  static const clap_event_header_t *CLAP_ABI input_events_get(const struct clap_input_events *list,
+                                                              uint32_t index);
+
+  // MIDI
+  uint32_t _midi_first_portid = CLAP_INVALID_ID;
+  bool _midi_prefer_mididialect = true;
+
+  // Whether the context's local MIDI input/output fields were described as MIDI
+  // nodes. Otherwise the descriptor filled them with private data to keep the
+  // context free of gaps, and that block must never be used as an AAX_IMIDINode.
+  bool _midiInputNode = false;
+  bool _midiOutputNode = false;
+
+  // Local MIDI output node for the current process() call, captured from the
+  // AAX algorithm context. Only valid for the duration of process(); reset to
+  // nullptr afterwards so a stale node can never be posted to.
+  AAX_IMIDINode *_outputNode = nullptr;
+
+  // Placeholder-stem passthrough: a pure-MIDI CLAP (no audio ports) is wrapped
+  // as an AAX MIDI-effect component that still carries a Mono/Stereo audio bus.
+  // When these are non-zero the CLAP has no audio ports, so process() copies the
+  // AAX audio input straight to the output (matching DemoMIDI_Transpose) instead
+  // of leaving the output uninitialised. Zero for normal audio plugins.
+  uint32_t _placeholderInChannels = 0;
+  uint32_t _placeholderOutChannels = 0;
+
+  bool _recording = false;
+
+  // Stem routing. Every CLAP port gets its own channel-pointer array, filled
+  // each block by routeAudio(): the main ports from the AAX stems, every other
+  // port (AAX has no stem for it) from a silent buffer or a scratch buffer
+  // nothing reads, never from past the end of the AAX channel arrays.
+  void routeAudio(SAAX_Wrapper_AlgorithmicContext *context);
+  // Zeroes the AAX output channels no CLAP channel writes.
+  void silenceUnwrittenOutputs(SAAX_Wrapper_AlgorithmicContext *context);
+
+  AAXProcessLayout _layout;
+  int32_t _mainInputPort = -1;
+  int32_t _mainOutputPort = -1;
+  int32_t _sidechainPort = -1;
+  std::vector<std::vector<float *>> _inputPointers;
+  std::vector<std::vector<float *>> _outputPointers;
+  std::vector<std::vector<std::vector<float>>> _outputScratch;  // [port][channel][frame]
+  std::vector<float> _silence;
+  std::vector<uint32_t> _unwrittenOutputs;  // AAX output channels no CLAP channel writes
+  uint32_t _totalOutChannels = 0;           // the main output stem and every aux output stem
+
+  struct AuxRoute
+  {
+    int32_t port = -1;  // the CLAP output port, or -1 when the plugin has too few
+    uint32_t firstChannel = 0;
+    uint32_t channels = 0;
+  };
+  std::vector<AuxRoute> _auxRoutes;
+
+  // Meter taps: the plugin's last value for each meter parameter, normalized.
+  // Written by enqueueOutputEvent() (render thread, or main thread in a flush),
+  // read by the render thread.
+  static float meterValue(const AAXProcessLayout::Meter &meter, double value);
+  bool updateMeter(const clap_event_param_value_t *event);
+  void postMeters(SAAX_Wrapper_AlgorithmicContext *context, bool silence);
+  std::vector<std::atomic<float>> _meterValues;
+};
+
+AAX_Result GetEffectDescriptions(AAX_ICollection *outDescriptions);
+AAX_CEffectParameters *AAX_CALLBACK ClapAsAAX_Create();
+AAX_CEffectParameters *AAX_CALLBACK ClapAsAAX_Create_WithConfig(const char *effect_id, int busconfig);
+
+class ClapAsAAX : public AAX_CEffectParameters,
+                  public Clap::IHost,
+                  public Clap::IAutomation,
+                  public os::IPlugObject
+{
+ public:
+  friend class Wrapped_AAX_GUI;
+  ClapAsAAX();
+  ClapAsAAX(const char *effectid, int busconfig);
+  virtual ~ClapAsAAX();
+  AAX_Result EffectInit() override;
+  AAX_Result ResetFieldData(AAX_CFieldIndex iFieldIndex, void *oData, uint32_t iDataSize) const override;
+  AAX_Result TimerWakeup() override;
+  AAX_Result GetParameterIsAutomatable(AAX_CParamID iParameterID, AAX_CBoolean *itIs) const override;
+  AAX_Result GetParameterNumberOfSteps(AAX_CParamID iParameterID, int32_t *aNumSteps) const override;
+  AAX_Result GetParameterValueString(AAX_CParamID iParameterID, AAX_IString *oValueString,
+                                     int32_t iMaxLength) const override;
+  AAX_Result GetParameterValueFromString(AAX_CParamID iParameterID, double *oValuePtr,
+                                         const AAX_IString &iValueString) const override;
+  AAX_Result GetParameterStringFromValue(AAX_CParamID iParameterID, double value,
+                                         AAX_IString *valueString, int32_t maxLength) const override;
+  AAX_Result GetParameterName(AAX_CParamID iParameterID, AAX_IString *oName) const override;
+  AAX_Result GetParameterNameOfLength(AAX_CParamID iParameterID, AAX_IString *oName,
+                                      int32_t iNameLength) const override;
+
+  // override to catch value changes and pass it to the local queue
+  AAX_Result UpdateParameterNormalizedValue(AAX_CParamID iParameterID, double iValue,
+                                            AAX_EUpdateSource iSource) override;
+
+  //---The Clunky Chunk-------------------------------------------------------------------
+  AAX_Result GetNumberOfChunks(int32_t *oNumChunks) const override;
+  AAX_Result GetChunkIDFromIndex(int32_t iIndex, AAX_CTypeID *oChunkID) const override;
+  AAX_Result GetChunkSize(AAX_CTypeID iChunkID, uint32_t *oSize) const override;
+  AAX_Result GetChunk(AAX_CTypeID iChunkID, AAX_SPlugInChunk *oChunk) const override;
+
+  // [Freqlab Nova] Response curves from NOVA_PLUGIN_RESPONSE_CURVE, through GetCurveData.
+  AAX_Result GetCurveData(AAX_CTypeID iCurveType, const float *iValues, uint32_t iNumValues,
+                          float *oValues) const override;
+  AAX_Result GetCurveDataDisplayRange(AAX_CTypeID iCurveType, float *oXMin, float *oXMax, float *oYMin,
+                                      float *oYMax) const override;
+  AAX_Result SetChunk(AAX_CTypeID iChunkID, const AAX_SPlugInChunk *iChunk) override;
+
+  AAX_Result NotificationReceived(/* AAX_ENotificationEvent */ AAX_CTypeID inNotificationType,
+                                  const void *inNotificationData,
+                                  uint32_t inNotificationDataSize) override;
+
+  //---Clap::IHost------------------------------------------------------------------------
+
+  void setupWrapperSpecifics(const clap_plugin_t *plugin) override;
+
+  void setupAudioBusses(const clap_plugin_t *plugin,
+                        const clap_plugin_audio_ports_t *audioports) override;
+  void setupMIDIBusses(const clap_plugin_t *plugin, const clap_plugin_note_ports_t *noteports) override;
+  void setupParameters(const clap_plugin_t *plugin, const clap_plugin_params_t *params) override;
+
+  void param_rescan(clap_param_rescan_flags flags) override;
+  void param_clear(clap_id param, clap_param_clear_flags flags) override;
+  void param_request_flush() override;
+
+  bool gui_can_resize() override;
+  bool gui_request_resize(uint32_t width, uint32_t height) override;
+  bool gui_request_show() override;
+  bool gui_request_hide() override;
+
+  void latency_changed() override;
+
+  void tail_changed() override;
+
+  void mark_dirty() override;
+
+  void restartPlugin() override;
+
+  void request_process() override;
+
+  void request_callback() override;
+
+  // clap_timer support
+  bool register_timer(uint32_t period_ms, clap_id *timer_id) override;
+  bool unregister_timer(clap_id timer_id) override;
+
+  bool track_info_get(clap_track_info_t *info) override;
+  const char *host_get_name() override;
+  const char *wrapper_flavor() const override
+  {
+    return CLAP_WRAPPER_HOST_FLAVOR_AAX;
+  }
+  const char *underlying_host_name() const override
+  {
+    return _underlying_hostname.empty() ? nullptr : _underlying_hostname.c_str();
+  }
+
+  bool supportsContextMenu() const override;
+  // context_menu
+  bool context_menu_populate(const clap_context_menu_target_t *target,
+                             const clap_context_menu_builder_t *builder) override;
+  bool context_menu_perform(const clap_context_menu_target_t *target, clap_id action_id) override;
+  bool context_menu_can_popup() override;
+  bool context_menu_popup(const clap_context_menu_target_t *target, int32_t screen_index, int32_t x,
+                          int32_t y) override;
+
+  // [Freqlab Nova] Control clicks to AAX_IViewContainer::HandleParameterMouseDown.
+  bool nova_takes_param_control_clicks() const override
+  {
+    return true;
+  }
+  bool nova_param_control_click(clap_id param_id, uint32_t flags) override;
+
+  void onIdle() override;
+
+  // Pro Tools adding and removing the algorithm instance. Serialized with
+  // restarts so that a restart cannot bring back a plugin the host removed.
+  void addInstance();
+  void removeInstance();
+
+  // Returns false when the plugin refused to activate, in which case it is left
+  // deactivated and must not be started.
+  bool activatePlugin();
+  void deactivatePlugin();
+  void startProcessing();
+  void stopProcessing();
+
+  void process(SAAX_Wrapper_AlgorithmicContext *context);
+
+ protected:
+  // Reports the plugin's current latency to Pro Tools when it differs from the
+  // last value Pro Tools accepted.
+  void publishLatency();
+  void restartIfRequested();
+  void silenceAllOutputs(SAAX_Wrapper_AlgorithmicContext *context) const;
+
+  Clap::Library *_library = nullptr;
+  std::shared_ptr<Clap::Plugin> _plugin;
+  Clap::MainThreadAttachment _mainThreadAttachment;
+
+  void *_creationcontext = nullptr;  // context from the CLAP library
+  os::State _os_attached;
+
+  std::string _wrapper_hostname = "CLAP-As-AAX-Wrapper";
+  std::string _underlying_hostname;
+
+  // _parameterMap maps the AAX CParamID to the wrapped parameter
+  std::map<std::string, std::shared_ptr<AAXWrappedParameterInfo_t>> _parameterMap;
+  std::map<uint32_t, std::shared_ptr<AAXWrappedParameterInfo_t>> _parameterMapCLAP;
+  std::shared_ptr<AAXWrappedParameterInfo_t> _bypassParameter;
+  std::string _aaxMasterBypassID;
+
+  Wrapped_AAX_GUI *_aax_view = nullptr;
+
+  AAX_IController *_aax_ctrl = nullptr;
+
+  mutable Clap::StateMemento _state;
+
+  std::atomic<bool> _activated{false};
+  std::atomic<bool> _processing{false};
+  std::atomic<bool> _wants_on_main_thread = false;
+  std::atomic<bool> _flushRequested = false;
+  // Set from AAX_eNotificationEvent_TransportStateChanged (main thread).
+  std::atomic<bool> _isRecording = false;
+  // The latency Pro Tools last accepted through SetSignalLatency().
+  uint32_t _latency = 0;
+
+  std::unique_ptr<AAXProcessAdapter> _processAdapter;
+
+  // Set by restartPlugin(), which may be called from any thread, and drained by
+  // onIdle(), which reactivates the plugin. See restartIfRequested().
+  std::atomic_bool _requestRestart{false};
+  // Held by process() for its whole body (with try_lock, so the render thread
+  // never waits) and by a restart only to open and close _restarting. While
+  // _restarting is set, process() leaves the plugin and the process adapter
+  // alone and outputs silence.
+  ClapWrapper::detail::shared::SpinLock _processLock;
+  bool _restarting = false;
+  // Output channels to silence when process() cannot use the process adapter.
+  // The AAX stem layout does not change across a restart, so the count taken at
+  // the first activation stays valid while the adapter is rebuilt.
+  std::atomic<uint32_t> _outputChannelCount{0};
+  // Serializes activation changes between the algorithm instance callbacks, the
+  // destructor and restarts, which AAX may call on different threads.
+  std::mutex _lifecycleMutex;
+  // Whether Pro Tools currently has the algorithm instance; guarded by
+  // _lifecycleMutex. A restart only reactivates a plugin while this is true.
+  bool _instanceAdded = false;
+
+  struct TimerObject
+  {
+    uint32_t period_ms = 0;  // 0 means unused / available for reuse
+    uint64_t nexttick = 0;
+    clap_id timer_id = 0;
+  };
+  std::vector<TimerObject> _timerObjects;
+
+  std::vector<clap_audio_port_configuration_request> _configuration_requests;
+
+  uint32_t _midi_first_portid = CLAP_INVALID_ID;
+  bool _midi_prefer_mididialect = true;
+
+  // Whether the component of this instance carries local MIDI input/output
+  // nodes, decided by the same rule getAvailableBusConfigs() described them by.
+  bool _midiInputNode = false;
+  bool _midiOutputNode = false;
+
+  // The CLAP input port the AAX side-chain feeds, or -1 (see CLAPAAX::getSidechainPort).
+  int32_t _sidechainPort = -1;
+
+  // The channel maps the plugin declared for this instance's stems, and the
+  // speaker lists the configuration requests point at.
+  std::vector<uint8_t> _channelMapIn, _channelMapOut;
+  std::vector<uint8_t> _requestDetailsIn, _requestDetailsOut;
+
+  // The host meters of this plugin; setupParameters() fills in their ranges.
+  std::vector<AAXProcessLayout::Meter> _meters;
+
+  // The aux output stems the components of this plugin describe.
+  std::vector<CLAPAAX::aux_output_t> _auxOutputs;
+
+  ParamChangeQueue _paramsToProcess;
+
+ private:
+  std::string _predetermined_effectid;
+  int _predetermined_busconfig = 0;
+
+  // from Clap::IAutomation
+  std::vector<clap_id> _gesturedparameters;
+
+  void onBeginEdit(clap_id id) override;
+  void onPerformEdit(const clap_event_param_value_t *value) override;
+  void onEndEdit(clap_id id) override;
+};

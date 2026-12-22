@@ -1,0 +1,44 @@
+Freqlab Nova
+Copyright 2026 Freqlab
+
+Licensed under either of the MIT license (LICENSE-MIT) or the Apache License, Version 2.0
+(LICENSE-APACHE), at your option.
+
+This product includes software developed by third parties under their own licenses.
+
+- WRAC plugin template (NovoNotes), MIT: licenses/WRAC-LICENSE-MIT.txt. These crates carry
+  code from it and are MIT only, each with the licence as LICENSE-MIT: nova_build,
+  nova_build_ops, nova_clap_adapter, nova_cli, nova_format_runtime, nova_gui_host,
+  nova_host_context, nova_log, nova_manifest, nova_plugin, nova_plugin_api,
+  nova_webview_editor, nova_workflow and packages/nova-frontend-runtime.
+- wxp (NovoNotes), MIT: licenses/wxp-LICENSE-MIT.txt
+- clap-wrapper v0.18.0, MIT: vendor/clap_wrapper_builder/clap-wrapper/LICENSE
+
+- The native VST3 backend (crates/nova_vst3) uses the `vst3` crate (coupler-rs, MIT OR
+  Apache-2.0), bindings generated from Steinberg's VST 3 SDK headers (MIT).
+
+- The native AU v2 backend (crates/nova_auv2) uses the objc2 framework crates
+  (objc2-audio-toolbox, objc2-core-audio-types, objc2-core-midi, objc2-core-foundation;
+  MIT OR Apache-2.0 OR Zlib), bindings generated from Apple's SDK headers. It reimplements
+  what it needs of Apple's AudioUnitSDK (Apache-2.0), read as a reference, without
+  copying it.
+
+- Git submodules under vendor/clap_wrapper_builder/, each under its own license:
+  CLAP (MIT), VST3 SDK (MIT), AudioUnitSDK (Apache-2.0).
+
+- Fonts in packages/nova-theme/fonts/ (Archivo, Familjen Grotesk, Chivo Mono): SIL Open
+  Font License 1.1, see packages/nova-theme/fonts/OFL.txt.
+
+The Freqlab name, wordmark and glyph (packages/nova-theme/glyph-*.svg) are marks of
+Freqlab. The licenses cover the code; they don't grant the right to use the
+marks to brand other products. Plugins built with Nova should replace @freqlab/nova-theme
+with their own brand.
+
+Rust crates and npm packages pulled in at build time keep their own licenses. `nova bundle`
+writes THIRD_PARTY_NOTICES.txt next to each packaged plugin: the Rust crates and npm
+packages built into it and the plugin-format SDKs, each with its license.
+
+- The Windows wrapper standalone (the default backend) built with `NOVA_STANDALONE_ASIO=1`
+  includes Steinberg's ASIO SDK (GPLv3 or Steinberg's proprietary licence). The native
+  standalone built with it includes Nova's own ASIO host and no Steinberg SDK code;
+  shipping it still needs Steinberg's ASIO licence agreement or GPLv3. See docs/setup.md.

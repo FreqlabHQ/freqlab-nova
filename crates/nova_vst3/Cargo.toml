@@ -1,0 +1,36 @@
+[package]
+name = "nova_vst3"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Freqlab Nova's native VST3 backend: drives the plugin core (nova_plugin_api) as a VST3 processor and controller"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+log = { workspace = true }
+nova_log = { workspace = true }
+nova_format_runtime = { workspace = true }
+nova_midi = { workspace = true }
+nova_plugin_api = { workspace = true }
+# The speaker arrangement table, shared with Nova's plugin host.
+nova_speakers = { workspace = true }
+nova_sync = { workspace = true }
+parking_lot = { workspace = true }
+# Bindings generated from the VST 3 SDK headers (MIT OR Apache-2.0), pinned exactly: the
+# backend's COM layout depends on them.
+vst3 = "=0.3.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[dev-dependencies]
+# `testing::FaultEntry`: the plugin the fault and lifecycle tests drive.
+nova_format_runtime = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

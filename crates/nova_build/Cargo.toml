@@ -1,0 +1,28 @@
+[package]
+name = "nova_build"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Build-script helpers for Freqlab Nova plugins"
+license = "MIT"
+repository.workspace = true
+publish = false
+
+# Feature-gated items are documented and labelled with the feature they need.
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+nova_codegen = { workspace = true }
+nova_manifest = { workspace = true }
+# Build time only. Deflate through flate2's miniz_oxide backend: no zopfli or zlib-rs.
+zip = { version = "9.4.0", default-features = false, features = ["deflate-flate2"] }
+flate2 = { workspace = true }
+
+[lints]
+workspace = true
+
+# flate2 is named only to choose its backend for `zip`.
+[package.metadata.cargo-machete]
+ignored = ["flate2"]

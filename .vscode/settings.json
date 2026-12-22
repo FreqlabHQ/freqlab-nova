@@ -1,0 +1,10 @@
+{
+  // Use the rust-analyzer that matches rust-toolchain.toml (rustup's proxy on PATH) rather
+  // than the extension's bundled one, which is newer than the pinned toolchain supports.
+  "rust-analyzer.server.path": "rust-analyzer",
+  // The fuzz targets are their own workspace and build on nightly only.
+  "rust-analyzer.files.exclude": ["fuzz"],
+  // Check into target/rust-analyzer, so the editor's background checks never race a
+  // command-line build over target/'s fingerprints.
+  "rust-analyzer.cargo.targetDir": true
+}

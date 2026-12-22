@@ -1,0 +1,35 @@
+[package]
+name = "nova_cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The nova command: new, dev, build, validate, bundle, record, replay, render"
+license = "MIT"
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "nova"
+path = "src/main.rs"
+
+[dependencies]
+clap = { workspace = true }
+# The VST3 class ID `nova new` gives a project.
+getrandom = "0.3"
+nova_build_ops = { workspace = true }
+nova_audio_io = { workspace = true }
+nova_graph = { workspace = true }
+# CLAP only: `nova render` loads the project's own CLAP build.
+nova_plugin_host = { workspace = true }
+nova_codegen = { workspace = true }
+nova_export = { workspace = true }
+nova_files = { workspace = true }
+nova_manifest = { workspace = true }
+nova_midi = { workspace = true }
+nova_signal = { workspace = true }
+nova_workflow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

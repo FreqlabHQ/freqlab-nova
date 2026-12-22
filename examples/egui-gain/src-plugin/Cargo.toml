@@ -1,0 +1,34 @@
+[package]
+name = "nova_egui_gain"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "Freqlab Nova example: gain with an egui editor (baseview)"
+license.workspace = true
+repository = "https://github.com/FreqlabHQ/freqlab-nova"
+publish = false
+build = "build.rs"
+
+[lib]
+# `rlib` for tests/ (they use the crate); `nova build` builds only the cdylib (CLAP) and
+# staticlib (wrapped formats) with `cargo rustc --crate-type`, so release LTO applies.
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[dependencies]
+nova = { workspace = true, features = ["native-editor"] }
+
+# The editor: egui drawn with OpenGL in a baseview child window (macOS, Windows, Linux).
+[target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
+egui = { workspace = true }
+egui-baseview = { workspace = true }
+log = { workspace = true }
+
+[dev-dependencies]
+# The CLAP test host for tests/.
+nova = { workspace = true, features = ["testing"] }
+
+[build-dependencies]
+nova = { workspace = true, features = ["build"] }
+
+[lints]
+workspace = true

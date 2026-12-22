@@ -1,0 +1,37 @@
+//! {{NAME}} through its real CLAP entry: the same path a DAW drives.
+
+use nova::plugin::testing::{TestEvent, peak};
+
+#[test]
+fn processes_through_the_clap_entry() {
+    // Activated at 48 kHz.
+    let mut host = nova::test_host!({{CRATE}});
+    let input = vec![vec![0.25_f32; 256]; host.input_channels() as usize];
+    let events = if host.input_channels() == 0 {
+        vec![TestEvent::note_on(0, 60, 1.0, 1)]
+    } else {
+        Vec::new()
+    };
+    let mut loudest = 0.0_f32;
+    for block in 0..8 {
+        // An instrument gets one note at the start.
+        let events = if block == 0 { &events[..] } else { &[] };
+        let out = host.process(256, &input, events, None);
+        loudest = out
+            .audio
+            .iter()
+            .map(|channel| peak(channel))
+            .fold(loudest, f32::max);
+    }
+    // A plugin gone silent by mistake fails here, and so does one that outputs NaN or
+    // infinity: Nova silences such blocks.
+    assert!(loudest > 0.01, "the plugin makes sound: peak {loudest}");
+}
+
+#[test]
+fn state_round_trips() {
+    let host = nova::test_host!({{CRATE}});
+    let saved = host.save_state();
+    assert!(host.load_state(&saved));
+    assert_eq!(host.save_state(), saved);
+}

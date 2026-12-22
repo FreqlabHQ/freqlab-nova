@@ -1,0 +1,30 @@
+[package]
+name = "nova_dsp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "DSP building blocks for Nova plugins: filters (biquad, SVF, ladder, crossovers, FIR), high-order IIR design (Butterworth, Chebyshev, Linkwitz-Riley), delays, interpolation and a sample player, oscillators and wavetables, envelopes, dynamics (compressor, gate, limiter), modulation effects, reverb, FFT/STFT (multi-channel, zero-padded, sidechain), oversampling (per-stage quality designs, integer latency), convolution with IR swapping, resampling and fixed-rate processing, portable SIMD, buffers and block views, sample conversion, panning, load metering"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+nova_sync = { workspace = true }
+realfft = { workspace = true }
+# Already in the tree under realfft (same version); used directly for complex FFTs.
+rustfft = "6.4"
+
+[dev-dependencies]
+divan = { workspace = true }
+nova_alloc_check = { workspace = true }
+
+[lints]
+workspace = true
+
+[[bench]]
+name = "dsp"
+harness = false

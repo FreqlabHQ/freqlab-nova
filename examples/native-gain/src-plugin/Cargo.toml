@@ -1,0 +1,44 @@
+[package]
+name = "nova_native_gain"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "Freqlab Nova example: gain with a native editor (AppKit, Win32, X11)"
+license.workspace = true
+repository = "https://github.com/FreqlabHQ/freqlab-nova"
+publish = false
+build = "build.rs"
+
+[lib]
+# `rlib` for tests/ (they use the crate); `nova build` builds only the cdylib (CLAP) and
+# staticlib (wrapped formats) with `cargo rustc --crate-type`, so release LTO applies.
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[dependencies]
+nova = { workspace = true, features = ["native-editor"] }
+
+# The editor's view: plain AppKit, looked up at run time (linked for the text attributes'
+# keys).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { workspace = true }
+objc2-app-kit = { workspace = true, features = ["std", "objc2-core-foundation", "NSAttributedString", "NSBezierPath", "NSColor", "NSEvent", "NSFont", "NSResponder", "NSStringDrawing", "NSView"] }
+objc2-foundation = { workspace = true, features = ["std", "NSDictionary", "NSGeometry", "NSString"] }
+
+# The editor's view: a Win32 child window painted with GDI.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+
+# The editor's view: an X11 child window drawn with Xlib, opened at run time (no X library
+# is linked, so the plugin loads on a machine without a display).
+[target.'cfg(target_os = "linux")'.dependencies]
+x11-dl = { workspace = true }
+
+[dev-dependencies]
+# The CLAP test host for tests/.
+nova = { workspace = true, features = ["testing"] }
+
+[build-dependencies]
+nova = { workspace = true, features = ["build"] }
+
+[lints]
+workspace = true

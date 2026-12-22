@@ -1,0 +1,31 @@
+[package]
+name = "nova_clap_adapter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Freqlab Nova's CLAP backend: drives the plugin core (nova_plugin_api) from the CLAP ABI"
+license = "MIT"
+repository.workspace = true
+readme = "README.md"
+publish = false
+
+[dependencies]
+clap-sys = { workspace = true }
+log = { workspace = true }
+parking_lot = { workspace = true }
+nova_host_context = { workspace = true }
+nova_plugin_api = { workspace = true }
+nova_log = { workspace = true }
+nova_format_runtime = { workspace = true }
+
+[dev-dependencies]
+# The plugin that panics on request, for the fault tests.
+nova_format_runtime = { workspace = true, features = ["testing"] }
+
+[features]
+# The host's `clap_process` and flush event lists, untranslated, in `ProcessContext::raw`
+# and `ParamFlushContext::raw`, for CLAP-to-CLAP proxies.
+raw-forwarding = ["nova_plugin_api/raw-forwarding"]
+
+[lints]
+workspace = true

@@ -1,0 +1,6 @@
+{
+  "name": "Sub Bass",
+  "category": "bass",
+  "tags": ["Dark", "Mono"],
+  "params": { "wave": 0, "attack": 2, "decay": 400, "sustain": 0.9, "release": 120, "cutoff": 600, "voices": 1, "level": -3 }
+}

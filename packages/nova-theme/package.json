@@ -1,0 +1,29 @@
+{
+  "name": "@freqlab/nova-theme",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Freqlab palette, type and glyph for Nova editors",
+  "license": "(MIT OR Apache-2.0) AND OFL-1.1",
+  "sideEffects": [
+    "*.css"
+  ],
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    },
+    "./theme.css": "./theme.css",
+    "./tokens.css": "./tokens.css",
+    "./glyph-oxblood.svg": "./glyph-oxblood.svg",
+    "./glyph-oxblood-dark.svg": "./glyph-oxblood-dark.svg",
+    "./glyph-charcoal.svg": "./glyph-charcoal.svg"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --max-warnings 0"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

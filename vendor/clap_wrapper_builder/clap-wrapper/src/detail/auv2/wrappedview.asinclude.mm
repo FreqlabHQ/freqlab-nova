@@ -1,0 +1,298 @@
+
+//
+//  wrapped view for clap-wrapper
+//
+//  created by Paul Walker (baconpaul) and Timo Kaluza (defiantnerd)
+//
+//  this file needs some macros to be defined before being included
+//  the wrapper's build-helper creates an intermediate file for this.
+//  for more information, take a look into wrappedview.mm
+
+#include <objc/runtime.h>
+#import <CoreFoundation/CoreFoundation.h>
+#import <AudioUnit/AUCocoaUIView.h>
+#import <AppKit/AppKit.h>
+
+#include "auv2_shared.h"
+#include <detail/os/osutil.h>
+#include <algorithm>  // [Freqlab Nova]
+#include <cmath>
+
+//#define CLAP_WRAPPER_UI_CLASSNAME_NSVIEW CLAP_WRAPPER_COCOA_CLASS_NSVIEW
+//#define CLAP_WRAPPER_UI_CLASSNAME_COCOAUI CLAP_WRAPPER_COCOA_CLASS
+
+@interface CLAP_WRAPPER_COCOA_CLASS_NSVIEW : NSView
+{
+  free_audio::auv2_wrapper::ui_connection ui;
+  uint32_t canary;
+  CFRunLoopTimerRef idleTimer;
+  float lastScale;
+  NSSize underlyingUISize;
+  bool setSizeByZoom;  // use this flag to see if resize comes from here or from external
+  bool settingFrame;   // [Freqlab Nova] inside -setFrame:, whose super calls -setFrameSize:
+}
+
+- (id)initWithAUv2:(free_audio::auv2_wrapper::ui_connection *)cont preferredSize:(NSSize)size;
+- (void)doIdle;
+- (void)startIdleTimer;
+- (void)stopIdleTimer;
+- (void)dealloc;
+- (void)setFrame:(NSRect)newSize;
+
+@end
+
+@interface CLAP_WRAPPER_COCOA_CLASS : NSObject <AUCocoaUIBase>
+{
+}
+- (NSString *)description;
+@end
+
+@implementation CLAP_WRAPPER_COCOA_CLASS
+
+- (NSView *)uiViewForAudioUnit:(AudioUnit)inAudioUnit withSize:(NSSize)inPreferredSize
+{
+  free_audio::auv2_wrapper::ui_connection uiconn;
+
+  // free_audio::auv2_wrapper::ui_connection connection;
+  // Remember we end up being called here because that's what AUCocoaUIView does in the initiation
+  // collaboration with hosts
+
+  UInt32 size = sizeof(free_audio::auv2_wrapper::ui_connection);
+  if (AudioUnitGetProperty(inAudioUnit, kAudioUnitProperty_ClapWrapper_UIConnection_id,
+                           kAudioUnitScope_Global, 0, &uiconn, &size) != noErr)
+    return nil;
+
+  return [[[CLAP_WRAPPER_COCOA_CLASS_NSVIEW alloc] initWithAUv2:&uiconn
+                                                  preferredSize:inPreferredSize] autorelease];
+  LOGINFO("[clap-wrapper] get ui View for AudioUnit");
+}
+
+- (unsigned int)interfaceVersion
+{
+  LOGINFO("[clap-wrapper] get interface version");
+  return 0;
+}
+
+- (NSString *)description
+{
+  LOGINFO("[clap-wrapper] get description: " CLAP_WRAPPER_EDITOR_NAME);
+  return [NSString stringWithUTF8String:CLAP_WRAPPER_EDITOR_NAME];
+}
+
+@end
+
+void CLAP_WRAPPER_TIMER_CALLBACK(CFRunLoopTimerRef timer, void *info)
+{
+  CLAP_WRAPPER_COCOA_CLASS_NSVIEW *view = (CLAP_WRAPPER_COCOA_CLASS_NSVIEW *)info;
+  [view doIdle];
+}
+
+@implementation CLAP_WRAPPER_COCOA_CLASS_NSVIEW
+
+- (id)initWithAUv2:(free_audio::auv2_wrapper::ui_connection *)cont preferredSize:(NSSize)size
+{
+  LOGINFO("[clap-wrapper] creating NSView");
+
+  // AppKit has to be finished with the view before the plugin's GUI exists: create() may
+  // call request_resize (#582), which lands in -setFrame: below, and that throws on a view
+  // whose -initWithFrame: has not run yet.
+  self = [super initWithFrame:NSMakeRect(0, 0, size.width, size.height)];
+  if (!self) return nil;
+
+  ui = *cont;
+  // The property lookup has returned, so editor calls need their own SDK entry guard.
+  const auto mainThreadMutex = ui._mainThreadMutex;
+  const ausdk::AUEntryGuard mainThreadGuard(mainThreadMutex.get());
+
+  if (ui._registerWindow)
+  {
+    ui._registerWindow((clap_window_t *)self, &canary);
+  }
+  ui._createWindow();
+  // Only now may -setFrame: hand a size back to the plugin: a resize requested from inside
+  // create() has already landed on the frame, and echoing it into set_size() would re-enter
+  // create().
+  canary = 0xbeebbeeb;
+
+  auto gui = ui._plugin->_ext._gui;
+
+  // actually, the host should send an appropriate size,
+  // yet, they actually just send utter garbage, so: don't care
+  // if (size.width == 0 || size.height == 0)
+  if (NSEqualSizes([self frame].size, size))
+  {
+    // create() did not ask for a size of its own, so the plugin's answer decides
+    uint32_t w, h;
+    if (gui->get_size(ui._plugin->_plugin, &w, &h))
+    {
+      size = {(double)w, (double)h};
+      [self setFrameSize:size];
+    }
+  }
+  else
+  {
+    // a request_resize from inside create() wins over get_size()
+    size = [self frame].size;
+  }
+
+  // gui->show(ui._plugin->_plugin);
+
+  clap_window_t m;
+  m.api = CLAP_WINDOW_API_COCOA;
+  m.ptr = self;
+
+  gui->set_parent(ui._plugin->_plugin, &m);
+  // gui->set_scale is intentionally not called because
+  // AUv2 gui always uses logical size
+
+  if (gui->can_resize(ui._plugin->_plugin))
+  {
+    clap_gui_resize_hints_t resize_hints{};
+    NSAutoresizingMaskOptions mask = 0;
+
+    if (gui->get_resize_hints(ui._plugin->_plugin, &resize_hints))
+    {
+      if (resize_hints.can_resize_horizontally) mask |= NSViewWidthSizable;
+      if (resize_hints.can_resize_vertically) mask |= NSViewHeightSizable;
+    }
+
+    [self setAutoresizingMask:mask];
+    gui->set_size(ui._plugin->_plugin, size.width, size.height);
+  }
+
+  idleTimer = nil;
+  [self startIdleTimer];
+
+  return self;
+}
+
+- (void)doIdle
+{
+  // auto gui = ui._plugin->_ext._gui;
+}
+- (void)startIdleTimer
+{
+  if (idleTimer) return;
+
+  CFTimeInterval TIMER_INTERVAL = .05;  // In SurgeGUISynthesizer.h it uses 50 ms
+  CFRunLoopTimerContext TimerContext = {0, self, NULL, NULL, NULL};
+  CFAbsoluteTime FireTime = CFAbsoluteTimeGetCurrent() + TIMER_INTERVAL;
+  idleTimer = CFRunLoopTimerCreate(kCFAllocatorDefault, FireTime, TIMER_INTERVAL, 0, 0,
+                                   CLAP_WRAPPER_TIMER_CALLBACK, &TimerContext);
+  if (idleTimer) CFRunLoopAddTimer(CFRunLoopGetMain(), idleTimer, kCFRunLoopCommonModes);
+}
+- (void)stopIdleTimer
+{
+  if (idleTimer)
+  {
+    CFRunLoopTimerInvalidate(idleTimer);
+    idleTimer = 0;
+  }
+}
+- (void)viewDidMoveToWindow
+{
+  const auto mainThreadMutex = ui._mainThreadMutex;
+  const ausdk::AUEntryGuard mainThreadGuard(mainThreadMutex.get());
+  if ([self window] == nil)
+  {
+    // Some AUv2 hosts temporarily detach the editor view while the plugin instance remains
+    // active. Destroying the CLAP GUI here leaves the host-owned NSView alive with no child
+    // WebView to redraw, which shows up as a blank editor on the next transport transition.
+    LOGINFO("[clap-wrapper] - view removed from a window; keeping CLAP GUI alive until dealloc");
+    [self stopIdleTimer];
+  }
+  else
+  {
+    [self startIdleTimer];
+  }
+  [super viewDidMoveToWindow];
+}
+
+- (void)dealloc
+{
+  // Super deallocation releases the C++ ivars before this scope unlocks the mutex.
+  const auto mainThreadMutex = ui._mainThreadMutex;
+  const ausdk::AUEntryGuard mainThreadGuard(mainThreadMutex.get());
+  LOGINFO("[clap-wrapper] NS View dealloc");
+  [self stopIdleTimer];
+  if (canary)
+  {
+    // Dealloc is the point where Cocoa proves the editor view itself is going away. Tie CLAP GUI
+    // teardown to this lifetime rather than to transient detach/Cleanup callbacks. The wrapper
+    // still verifies ownership because a host may create a replacement view before releasing this
+    // detached one.
+    LOGINFO("[clap-wrapper] NS View dealloc requests CLAP GUI teardown");
+    ui._destroyWindow((clap_window_t *)self, &canary, "CLAP_WRAPPER_COCOA_CLASS_NSVIEW::dealloc");
+  }
+  [super dealloc];
+}
+- (void)setFrame:(NSRect)newSize
+{
+  const auto mainThreadMutex = ui._mainThreadMutex;
+  const ausdk::AUEntryGuard mainThreadGuard(mainThreadMutex.get());
+  if (!canary)
+  {
+    [super setFrame:newSize];
+    return;
+  }
+  auto gui = ui._plugin->_ext._gui;
+  const auto *plugin = ui._plugin->_plugin;
+  // [Freqlab Nova] AU hosts resize the view without asking which sizes the plugin allows
+  // (Logic's window corner). Take the nearest allowed size instead - within the plugin's
+  // limits and on its aspect ratio; the host follows the view's frame.
+  if (gui->can_resize(plugin))
+  {
+    uint32_t width = (uint32_t)std::max(0.0, std::round(newSize.size.width));
+    uint32_t height = (uint32_t)std::max(0.0, std::round(newSize.size.height));
+    if (gui->adjust_size(plugin, &width, &height)) newSize.size = NSMakeSize(width, height);
+  }
+  settingFrame = true;
+  [super setFrame:newSize];
+  settingFrame = false;
+  // gui->set_scale is intentionally not called because
+  // AUv2 gui always uses logical size
+  gui->set_size(plugin, newSize.size.width, newSize.size.height);
+}
+
+// [Freqlab Nova] -setFrameSize: alone (a host that never calls -setFrame:) is constrained
+// the same way.
+- (void)setFrameSize:(NSSize)newSize
+{
+  if (!canary || settingFrame)
+  {
+    [super setFrameSize:newSize];
+    return;
+  }
+  NSRect frame = [self frame];
+  frame.size = newSize;
+  [self setFrame:frame];
+}
+
+@end
+
+bool CLAP_WRAPPER_FILL_AUCV(AudioUnitCocoaViewInfo *viewInfo)
+{
+  // now we are in m&m land..
+  auto bundle = [NSBundle bundleForClass:[CLAP_WRAPPER_COCOA_CLASS class]];
+
+  if (bundle)
+  {
+    // Get the URL for the main bundle
+    NSURL *url = [bundle bundleURL];
+    CFURLRef cfUrl = (__bridge CFURLRef)url;
+    CFRetain(cfUrl);
+
+#define ascf(x) CFSTR(#x)
+#define tocf(x) ascf(x)
+    CFStringRef className = tocf(CLAP_WRAPPER_COCOA_CLASS);
+#undef tocf
+#undef ascf
+
+    *viewInfo = {cfUrl, {className}};
+    LOGINFO("[clap-wrapper] created AudioUnitCocoaView: - class is \"{}\"",
+            CFStringGetCStringPtr(className, kCFStringEncodingUTF8));
+    return true;
+  }
+  LOGINFO("[clap-wrapper] create AudioUnitCocoaView failed: {}", __func__);
+  return false;
+}

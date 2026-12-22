@@ -1,0 +1,7 @@
+{
+  "name": "Pad -12 dB",
+  "category": "utility",
+  "description": "Twelve decibels down, for hot sources",
+  "tags": ["Clean", "Soft"],
+  "params": { "gain": -12 }
+}

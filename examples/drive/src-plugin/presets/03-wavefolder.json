@@ -1,0 +1,7 @@
+{
+  "name": "Wavefolder",
+  "category": "distortion",
+  "description": "Folded harmonics; pull Mix down to taste",
+  "tags": ["Distorted", "Metallic", "Digital"],
+  "params": { "drive": 28, "tone": 16000, "mix": 0.6, "output": -12, "mode": 2 }
+}

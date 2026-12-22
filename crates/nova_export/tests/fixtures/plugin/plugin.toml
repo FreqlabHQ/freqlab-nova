@@ -1,0 +1,78 @@
+# The exporters' test plugin: two pages (macros 1-16), a log taper, a reversed
+# parameter, a choice with keys, an output meter and two presets.
+schema = 1
+
+[plugin]
+id = "com.nova-tests.export"
+name = "Export Test"
+vendor = "Nova Tests"
+kind = "effect"
+vst3_subcategories = "Fx|Filter"
+
+[ids]
+au_manufacturer = "NvTs"
+au_subtype = "ExTs"
+vst3_component = "3f1b2c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+
+[state]
+version = 2
+
+[presets]
+author = "Nova Test Team"
+tags = ["Squelchy"]
+
+[[param]]
+key = "cutoff"
+range = [20.0, 20000.0]
+default = 1000.0
+unit = "Hz"
+taper = "log"
+
+[[param]]
+key = "resonance"
+range = [0.0, 1.0]
+default = 0.2
+short_name = "Res"
+
+[[param]]
+key = "mode"
+kind = "choice"
+choices = ["Low", "Band", "High"]
+choice_keys = ["lp", "bp", "hp"]
+
+[[param]]
+key = "depth"
+range = [0.0, 100.0]
+default = 50.0
+unit = "%"
+reversed = true
+
+[[param]]
+key = "level"
+range = [-24.0, 6.0]
+default = 0.0
+unit = "dB"
+
+[[param]]
+key = "meter"
+range = [0.0, 1.0]
+readonly = true
+
+[[remote_page]]
+name = "Filter"
+section = "Main"
+params = [
+  { param = "cutoff", label = "Cut", range = [200.0, 8000.0] },
+  "resonance",
+  { param = "mode", label = "Type" },
+  "",
+  "",
+  "",
+  "",
+  "level",
+]
+
+[[remote_page]]
+key = "mod"
+name = "Modulation"
+params = [{ param = "depth", range = [80.0, 20.0] }]

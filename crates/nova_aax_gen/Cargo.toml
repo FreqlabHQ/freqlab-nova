@@ -1,0 +1,18 @@
+[package]
+name = "nova_aax_gen"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Freqlab Nova's AAX binding generator: reads the developer's own AAX SDK at build time and writes Rust bindings into OUT_DIR (nothing from the SDK is committed)"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+# The SDK's C types, enums, constants and packed structs. libclang is loaded at run time
+# (the `runtime` feature), so this crate builds on machines without it; only generating
+# bindings needs it (the Xcode Command Line Tools on macOS, an LLVM install on Windows).
+bindgen = { version = "0.72.1", default-features = false, features = ["runtime", "prettyplease"] }
+
+[lints]
+workspace = true

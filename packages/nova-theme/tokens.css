@@ -1,0 +1,52 @@
+/* @freqlab/nova-theme tokens: the palette, type stacks and sizes as custom properties,
+ * without the fonts or any element styles. theme.css includes it; pages that use system
+ * fonts (the standalone app's settings) can take it alone. */
+
+:root {
+  --nova-bg: #d2d1cb;
+  --nova-bg-2: #cbcac3;
+  --nova-elevated: #deddd9;
+  --nova-text: #2d3748;
+  --nova-text-2: #454e5f;
+  --nova-oxblood: #9e3b2e;
+  --nova-oxblood-hover: #863227;
+  /* Oxblood for small text (labels, markers). The same as oxblood on light. */
+  --nova-oxblood-small: #9e3b2e;
+  --nova-border: #b8b6ad;
+  --nova-charcoal: #2d3748;
+  /* Scopes and scenes are dark in both themes. */
+  --nova-scope: #161a23;
+  --nova-scope-text: #abb0ba;
+  --nova-scope-line: #2b3545;
+  --nova-display: "Archivo", "Helvetica Neue", Arial, sans-serif;
+  --nova-ui: "Familjen Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --nova-mono: "Chivo Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --nova-radius: 3px;
+  /* Sizes that follow the editor window. A plugin's WebView viewport is its editor, so
+   * viewport units track the window as the host resizes it; clamp() keeps every size
+   * usable from plugin.toml's min_size to its max_size. Override any of them on :root or
+   * on a container. */
+  --nova-knob-size: clamp(44px, min(12vmin, 9vw), 96px);
+  /* A knob's column: wide enough for its label and value text. */
+  --nova-control-width: max(72px, calc(var(--nova-knob-size) + 24px));
+  --nova-gap: clamp(8px, 2.4vmin, 28px);
+  --nova-keyboard-height: clamp(44px, 11vmin, 104px);
+  --nova-xy-size: clamp(112px, 30vmin, 320px);
+  --nova-meter-length: clamp(64px, 18vmin, 220px);
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --nova-bg: #191f29;
+  --nova-bg-2: #1f2632;
+  --nova-elevated: #2b3545;
+  --nova-text: #eeeeec;
+  --nova-text-2: #abb0ba;
+  --nova-oxblood: #ca5849;
+  --nova-oxblood-hover: #d16e61;
+  /* On dark, oxblood under 16px uses the lighter tone so it stays readable. */
+  --nova-oxblood-small: #d16e61;
+  --nova-border: #2b3545;
+  --nova-charcoal: #eeeeec;
+  color-scheme: dark;
+}

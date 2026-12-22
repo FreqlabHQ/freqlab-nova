@@ -1,0 +1,144 @@
+// An in-memory rack with the same interface is in "@freqlab/nova-host-kit/mock".
+import type {
+  CatalogQuery,
+  CatalogResult,
+  ChangeSummary,
+  ChannelMatrix,
+  Diagnostics,
+  Isolation,
+  LatencyMode,
+  MacroInfo,
+  MappableParam,
+  MatrixInfo,
+  RackInfo,
+  RackStatus,
+} from "./types";
+
+/** Calls one of the plugin's commands with its arguments and resolves to its reply
+ * (`invoke` from `@freqlab/nova-frontend-runtime`). */
+export type Invoke = (command: string, args?: Record<string, unknown>) => Promise<unknown>;
+
+/** The rack's commands as typed calls, each resolving with the plugin's reply or rejecting
+ * with its error. */
+export type RackClient = {
+  /** What the rack is: its name, kind, macros and buses. */
+  hello(): Promise<RackInfo>;
+  /** The slot, the hosted plugin and the rack's settings. */
+  status(): Promise<RackStatus>;
+  /** Every source's entries that match `query`, and the installed plugins' scan. */
+  catalog(query: CatalogQuery): Promise<CatalogResult>;
+  /** Starts a scan of the installed plugins in the background: changed files only, or
+   * (`full`) every file again. Files in `retry` are unblocked first; a scan already
+   * running is left to finish. */
+  rescan(full?: boolean, retry?: string[]): Promise<void>;
+  /** Adds a plugin to the favourites, or removes it. */
+  setFavourite(identifier: string, favourite: boolean): Promise<void>;
+  /** Loads a plugin and swaps it in; with `source`, only that source may resolve it. */
+  load(identifier: string, source?: string): Promise<void>;
+  /** Reloads the hosted plugin from its source (a new build, or after a crash), with its
+   * state. */
+  reload(): Promise<void>;
+  /** Loads the last build that worked again, with its state and mapping. */
+  rollback(): Promise<void>;
+  /** What the last new build changed, or null. */
+  changes(): Promise<ChangeSummary | null>;
+  /** Unloads the hosted plugin, leaving the slot empty. */
+  unload(): Promise<void>;
+  /** Loads a missing plugin from its saved path: only inside the standard plugin folders
+   * or a bundle approved on this machine (a project alone never loads a file). */
+  loadPlaceholderPath(): Promise<void>;
+  /** Turns watching on or off: while on, the slot follows new builds of the hosted
+   * plugin's bundle. */
+  setWatch(on: boolean): Promise<void>;
+  /** Loads a bundle (a `nova build` output) and watches it. */
+  watchBundle(path: string): Promise<void>;
+  /** The `nova build` outputs of a project folder (the one holding `src-plugin`), newest
+   * first. */
+  devBuilds(project: string): Promise<string[]>;
+  /** Pins the plugin: while on, sources may not switch it. */
+  setPinned(on: boolean): Promise<void>;
+  /** Follow a source to another identity without asking. */
+  setAutoFollow(on: boolean): Promise<void>;
+  /** Follow the source to what it offers (from standby, or an offer). */
+  follow(): Promise<void>;
+  /** Stay with the current build: leaves standby, declines the offer. */
+  stay(): Promise<void>;
+  /** Sets the rack's bypass parameter, as the host would. */
+  setBypass(on: boolean): Promise<void>;
+  /** Hosts the plugin in `mode`, reloaded with its state. */
+  setIsolation(mode: Isolation): Promise<void>;
+  /** Sets how the rack reports latency; a fixed budget is at most 192000 samples. */
+  setLatency(mode: LatencyMode): Promise<void>;
+  /** The macros, and the hosted parameters they can drive. */
+  macros(): Promise<{ macros: MacroInfo[]; params: MappableParam[] }>;
+  /** Maps the macro at `index` to a hosted parameter; `null` unmaps it. */
+  mapMacro(index: number, paramId: number | null): Promise<void>;
+  /** Settles a flagged macro as suggested (its first candidate, or keeps the clamped value). */
+  acceptMacro(index: number): Promise<void>;
+  /** Maps every macro, in order, to the hosted plugin's mappable parameters, replacing any
+   * mapping. */
+  autoMapMacros(): Promise<void>;
+  /** The routing matrices around the hosted plugin and the buses they connect. */
+  matrix(): Promise<MatrixInfo>;
+  /** Sets the input matrix (`input` true) or the output one; `null` resets it to the
+   * default for the buses. */
+  setMatrix(input: boolean, matrix: ChannelMatrix | null): Promise<void>;
+  /** What the diagnostics panel shows about the hosted plugin. */
+  diagnostics(): Promise<Diagnostics>;
+  /** Brings a floating editor to the front. */
+  focusEditor(): Promise<void>;
+  /** Opens the hosted editor again, after the user closed it. */
+  openEditor(): Promise<void>;
+  /** Tells the plugin whether a drawer covers the hosted editor. */
+  setDrawer(open: boolean): Promise<void>;
+  /** Where the bypass button is, in CSS pixels from the editor's top-left corner (`null`
+   * when it isn't shown), so a host's "parameter under the mouse" (VST3 IParameterFinder)
+   * finds the bypass parameter there. */
+  reportBypassBox(box: ControlRect | null): Promise<void>;
+  /** Ends an out-of-process plugin's helper as a crash would, to try crash handling. */
+  kill(): Promise<void>;
+};
+
+/** The rectangle a control covers: `[x, y, width, height]` in CSS pixels. */
+export type ControlRect = readonly [x: number, y: number, width: number, height: number];
+
+/** A client over the plugin's commands (`invoke` from `@freqlab/nova-frontend-runtime`). */
+export function createRackClient(invoke: Invoke): RackClient {
+  const call = <T>(command: string, args?: Record<string, unknown>) => invoke(command, args) as Promise<T>;
+  const done = (command: string, args?: Record<string, unknown>) => call<unknown>(command, args).then(() => undefined);
+  return {
+    hello: () => call("rack.hello"),
+    status: () => call("rack.status"),
+    catalog: (query) => call("rack.catalog.query", { query }),
+    rescan: (full = false, retry = []) => done("rack.catalog.rescan", { full, retry }),
+    setFavourite: (identifier, favourite) => done("rack.catalog.favourite", { identifier, favourite }),
+    load: (identifier, source) => done("rack.load", { identifier, source: source ?? null }),
+    reload: () => done("rack.reload"),
+    rollback: () => done("rack.rollback"),
+    changes: () => call("rack.changes"),
+    unload: () => done("rack.unload"),
+    loadPlaceholderPath: () => done("rack.placeholder.loadPath"),
+    setWatch: (on) => done("rack.watch", { on }),
+    watchBundle: (path) => done("rack.watch.bundle", { path }),
+    devBuilds: (project) => call<{ bundles: string[] }>("rack.devBuilds", { project }).then((reply) => reply.bundles),
+    setPinned: (on) => done("rack.pin", { on }),
+    setAutoFollow: (on) => done("rack.autoFollow", { on }),
+    follow: () => done("rack.follow"),
+    stay: () => done("rack.stay"),
+    setBypass: (on) => done("rack.bypass", { on }),
+    setIsolation: (mode) => done("rack.isolation", { mode }),
+    setLatency: (mode) => done("rack.latency", { mode }),
+    macros: () => call("rack.macros"),
+    mapMacro: (index, paramId) => done("rack.macros.map", { index, paramId }),
+    acceptMacro: (index) => done("rack.macros.accept", { index }),
+    autoMapMacros: () => done("rack.macros.auto"),
+    matrix: () => call("rack.matrix"),
+    setMatrix: (input, matrix) => done("rack.matrix.set", { input, matrix }),
+    diagnostics: () => call("rack.diagnostics"),
+    focusEditor: () => done("rack.editor.focus"),
+    openEditor: () => done("rack.editor.open"),
+    setDrawer: (open) => done("rack.ui.drawer", { open }),
+    reportBypassBox: (box) => done("rack.controls", { bypass: box }),
+    kill: () => done("rack.kill"),
+  };
+}

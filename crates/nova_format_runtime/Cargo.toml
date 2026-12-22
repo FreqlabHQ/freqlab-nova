@@ -1,0 +1,35 @@
+[package]
+name = "nova_format_runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "What every Freqlab Nova format and device backend shares at its foreign boundary: the panic guard, the processor fault latch, the plugin entry's process-wide runtime, the gesture ledger, the editor attach sequence, the host clock and the shared limits"
+license = "MIT"
+repository.workspace = true
+publish = false
+
+[dependencies]
+log = { workspace = true }
+nova_log = { workspace = true }
+nova_plugin_api = { workspace = true }
+nova_sync = { workspace = true }
+parking_lot = { workspace = true }
+
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))'.dependencies]
+# The host clock: `clock_gettime`.
+libc = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# `system_library!`: libjack, libpipewire and libasound are opened at run time.
+libloading = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+# The host clock: the performance counter.
+windows-sys = { workspace = true, features = ["Win32_System_Performance"] }
+
+[features]
+# `testing::FaultEntry`: a plugin that panics on request, for the backends' fault tests.
+testing = []
+
+[lints]
+workspace = true

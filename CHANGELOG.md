@@ -1,0 +1,54 @@
+# Changelog
+
+Notable changes to Freqlab Nova, in the format of
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Released versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+Nothing has been released: every crate is `0.1.0`, unpublished, and its API may change
+without notice. This is what the repository holds.
+
+### Added
+
+- **Plugin runtime** (`nova_plugin`): the `Dsp` trait, sample-accurate parameter and event
+  handling, versioned state, presets, polyphony, MIDI 1.0 and 2.0, MPE, side-chains and
+  surround layouts, with generated parameter code for Rust and TypeScript from
+  `plugin.toml`.
+- **One dependency:** the `nova` crate re-exports the others as modules, each behind a
+  feature; the templates and examples depend on it alone (`examples/widener` names the
+  crates instead, to show that way).
+- **Formats:** CLAP, and VST3, AU v2, AUv3, AAX and a standalone app, each with a backend
+  written in Rust over one format-neutral core (`nova_plugin_api`). VST3, AU v2, AAX and
+  the standalone are built with clap-wrapper by default; their native backends are opt-in
+  and haven't been tried in a DAW.
+- **Editors:** a WebView editor (DOM, React Three Fiber with DOM controls, or full-canvas
+  R3F) with the `@freqlab/nova-*` packages, a plugin's own native view, or none.
+- **Building blocks:** `nova_dsp`, `nova_midi`, `nova_osc`, `nova_audio_io`,
+  `nova_params`, `nova_signal` and `nova_sync`, each usable without the plugin runtime.
+- **Hosting:** `nova_plugin_host` (CLAP, VST3 and AU, in or out of process),
+  `nova_graph` (a processor graph) and `nova_host_kit` (catalog, macros, hot-swapping
+  slots), with Nova Rack and the Dev Rack built on them.
+- **Tools:** the `nova` command (`new`, `dev`, `check`, `build`, `validate`, `install`,
+  `render`, `record`, `replay`, `export`, `web`, `bundle`, `doctor`), project templates,
+  DAW exporters, and a web build that runs a plugin's DSP in an AudioWorklet.
+- **Platforms:** macOS and Windows; Linux as a beta (X11, the editor in a helper process).
+- `cargo xtask ci`, which runs CI's checks locally.
+- `[ui] keep_alive` in plugin.toml (off by default): a closed web editor keeps running,
+  hidden, and reopens at once. macOS only.
+- `nova_editor_handle` in nova_editor.h: a C editor's parameter and message calls for any
+  thread, reference-counted and safe after the editor closes (`host->new_handle`).
+- A DSP that panicked is muted and reported in its editor, with a Reload that asks the
+  host for a restart: `FaultBanner` (over every `mountNovaEditor` editor), `useFault` and
+  `client.reload` in the web packages; `EditorContext::fault` and `request_reload` for
+  native editors, also in `nova_editor_host`. Debug builds show the panic's text.
+- `nova::plugin::testing::EditorTestHost`: a native editor's context with no host or
+  window, for unit tests of its logic in Rust or through `nova_editor_host`, with a
+  processor the test stops and restarts and a count of the editor's Reloads.
+- Every public item in every Nova crate is documented, with `# Errors` and `# Panics`
+  sections, and every public type implements `Debug`.
+- The documentation site's search finds Rust and TypeScript API items in an "API
+  reference" tab, each linking to its rustdoc or TypeDoc entry.
+- Needs Rust 1.96 or later.
+
+[Unreleased]: https://github.com/FreqlabHQ/freqlab-nova/commits/main

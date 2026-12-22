@@ -1,0 +1,30 @@
+[package]
+name = "nova_plugin_api"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Format-neutral plugin core for Freqlab Nova: the traits and types every format backend drives"
+license = "MIT"
+repository.workspace = true
+publish = false
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+nova_host_context = { workspace = true }
+nova_log = { workspace = true }
+nova_params = { workspace = true }
+nova_speakers = { workspace = true }
+
+[features]
+# `raw_forwarding()` on `ProcessContext` and `ParamFlushContext`: the backend's own process
+# data, for forwarding unchanged to another plugin of the same format. A backend that doesn't
+# attach it with `with_raw` still builds with this on.
+raw-forwarding = []
+# `testing::NativeTestHost`: drives a plugin through these traits with no format in between.
+testing = []
+
+[lints]
+workspace = true

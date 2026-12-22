@@ -1,0 +1,563 @@
+/* Every colour, font and size is a custom property: a product themes the kit by setting
+ * them (on :root or on .nhk-rack), and replaces any component.
+ * The strip is fixed at 36px (nova_host_kit::sizing::Chrome::DEFAULT); everything else
+ * reflows from a 360x240 window to a very large one. */
+
+:root {
+  --nhk-bg: #17191d;
+  --nhk-bg-2: #1f2228;
+  --nhk-elevated: #2a2e36;
+  --nhk-text: #e9e9e6;
+  --nhk-text-2: #a7abb3;
+  --nhk-accent: var(--nova-oxblood, #ca5849);
+  --nhk-border: #353a44;
+  --nhk-ok: #4caf72;
+  --nhk-warn: #e0a83a;
+  --nhk-error: #e0574a;
+  --nhk-font: var(--nova-ui, system-ui, -apple-system, "Segoe UI", sans-serif);
+  --nhk-mono: var(--nova-mono, ui-monospace, "SF Mono", Menlo, monospace);
+  --nhk-radius: 4px;
+  --nhk-strip-height: 36px;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--nhk-bg);
+  color: var(--nhk-text);
+  font: 13px/1.35 var(--nhk-font);
+  overflow: hidden;
+}
+
+.nhk-rack {
+  display: grid;
+  grid-template-rows: var(--nhk-strip-height) 1fr;
+  height: 100vh;
+  min-width: 0;
+}
+
+.nhk-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  background: var(--nhk-bg-2);
+  border-bottom: 1px solid var(--nhk-border);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.nhk-light {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--nhk-text-2);
+}
+.nhk-light-ok {
+  background: var(--nhk-ok);
+}
+.nhk-light-warn {
+  background: var(--nhk-warn);
+}
+.nhk-light-error {
+  background: var(--nhk-error);
+}
+
+.nhk-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  max-width: 45%;
+  padding: 3px 8px;
+  border: 1px solid var(--nhk-border);
+  border-radius: var(--nhk-radius);
+  background: var(--nhk-elevated);
+  color: var(--nhk-text);
+  font: inherit;
+  cursor: pointer;
+}
+.nhk-title-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.nhk-title-meta,
+.nhk-muted {
+  color: var(--nhk-text-2);
+}
+
+.nhk-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--nhk-accent);
+  color: #fff;
+  font-size: 11px;
+}
+.nhk-badge-quiet {
+  background: transparent;
+  border: 1px solid var(--nhk-border);
+  color: var(--nhk-text-2);
+}
+
+.nhk-strip-status {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--nhk-text-2);
+}
+
+.nhk-strip-actions {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
+.nhk-icon-button,
+.nhk-button,
+.nhk-chip,
+.nhk-star,
+.nhk-cell {
+  font: inherit;
+  color: var(--nhk-text);
+  background: var(--nhk-elevated);
+  border: 1px solid var(--nhk-border);
+  border-radius: var(--nhk-radius);
+  cursor: pointer;
+}
+.nhk-icon-button {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 26px;
+  padding: 0;
+}
+.nhk-icon-glyph {
+  width: 16px;
+  height: 16px;
+}
+.nhk-icon-button[aria-pressed="true"],
+.nhk-chip[aria-pressed="true"],
+.nhk-cell[aria-pressed="true"] {
+  background: var(--nhk-accent);
+  border-color: var(--nhk-accent);
+  color: #fff;
+}
+.nhk-button {
+  padding: 4px 10px;
+}
+.nhk-primary {
+  background: var(--nhk-accent);
+  border-color: var(--nhk-accent);
+  color: #fff;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Narrow windows: the status text goes first, then the title shrinks. */
+@media (max-width: 520px) {
+  .nhk-strip-status {
+    display: none;
+  }
+  .nhk-title {
+    max-width: none;
+    flex: 1;
+  }
+}
+
+.nhk-main {
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.nhk-area {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 100%;
+  padding: 16px;
+  box-sizing: border-box;
+  text-align: center;
+}
+.nhk-area h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.nhk-area-error h2 {
+  color: var(--nhk-error);
+}
+
+/* Focused when it opens, to put the keyboard inside it; it isn't a control, so no ring. */
+.nhk-drawer:focus {
+  outline: none;
+}
+.nhk-drawer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--nhk-bg);
+}
+.nhk-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--nhk-border);
+}
+.nhk-drawer-head h2 {
+  margin: 0;
+  font-size: 14px;
+}
+.nhk-drawer-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px;
+}
+
+.nhk-browser {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+}
+.nhk-browser-top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.nhk-search {
+  flex: 1 1 180px;
+  min-width: 0;
+  padding: 5px 8px;
+  background: var(--nhk-bg-2);
+  color: var(--nhk-text);
+  border: 1px solid var(--nhk-border);
+  border-radius: var(--nhk-radius);
+  font: inherit;
+}
+.nhk-scan {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.nhk-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.nhk-chip {
+  padding: 2px 8px;
+  font-size: 12px;
+}
+.nhk-select,
+.nhk-macro-list select {
+  background: var(--nhk-bg-2);
+  color: var(--nhk-text);
+  border: 1px solid var(--nhk-border);
+  border-radius: var(--nhk-radius);
+  font: inherit;
+  min-width: 0;
+}
+.nhk-browser-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(200px, 32%);
+  gap: 10px;
+  flex: 1;
+  min-height: 0;
+}
+/* Small windows: details below the list. */
+@media (max-width: 640px) {
+  .nhk-browser-body {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(120px, 1fr) auto;
+  }
+}
+/* The favourite stars and the list of plugins are two columns that scroll together; a
+ * fixed row height keeps each star beside its row. */
+.nhk-list {
+  --nhk-row-height: 26px;
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  align-content: start;
+  overflow: auto;
+  border: 1px solid var(--nhk-border);
+  border-radius: var(--nhk-radius);
+}
+.nhk-stars,
+.nhk-options {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.nhk-stars > li,
+.nhk-row {
+  box-sizing: border-box;
+  height: var(--nhk-row-height);
+  border-bottom: 1px solid var(--nhk-bg-2);
+}
+.nhk-stars > li {
+  display: grid;
+  place-items: center;
+}
+.nhk-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1.4fr) 48px 64px auto;
+  gap: 6px;
+  align-items: center;
+  padding: 0 6px;
+  cursor: pointer;
+}
+.nhk-row[aria-selected="true"],
+.nhk-stars > li[data-selected] {
+  background: var(--nhk-elevated);
+}
+/* Inside the row, so the list's scrolling doesn't clip the focus ring. */
+.nhk-row:focus-visible {
+  outline: 2px solid var(--nhk-accent);
+  outline-offset: -2px;
+}
+.nhk-row > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 520px) {
+  .nhk-row {
+    grid-template-columns: minmax(0, 1fr) 48px;
+  }
+  .nhk-vendor,
+  .nhk-io {
+    display: none;
+  }
+}
+.nhk-star {
+  border: none;
+  background: none;
+  color: var(--nhk-warn);
+  padding: 0;
+}
+.nhk-format,
+.nhk-io,
+.nhk-path,
+.nhk-log time {
+  font-family: var(--nhk-mono);
+  font-size: 11px;
+  color: var(--nhk-text-2);
+}
+.nhk-path {
+  word-break: break-all;
+}
+.nhk-details {
+  overflow: auto;
+  padding: 8px;
+  background: var(--nhk-bg-2);
+  border-radius: var(--nhk-radius);
+}
+.nhk-details h3 {
+  margin: 0 0 6px;
+}
+.nhk-icon {
+  width: 48px;
+  height: 48px;
+}
+.nhk-details dl,
+.nhk-diagnostics dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 10px;
+  margin: 0 0 10px;
+}
+.nhk-details dt,
+.nhk-diagnostics dt {
+  color: var(--nhk-text-2);
+}
+.nhk-details dd,
+.nhk-diagnostics dd {
+  margin: 0;
+  min-width: 0;
+}
+.nhk-empty {
+  padding: 16px;
+  color: var(--nhk-text-2);
+}
+.nhk-error {
+  color: var(--nhk-error);
+}
+.nhk-failures ul {
+  margin: 4px 0;
+  padding-left: 16px;
+}
+
+.nhk-routing {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.nhk-routing section {
+  overflow: auto;
+  max-width: 100%;
+  /* Wide buses (7.1.4, 32 outputs) scroll, with their labels kept in view. */
+  max-height: 70vh;
+}
+.nhk-routing h3 {
+  font-size: 13px;
+  margin: 0 0 6px;
+}
+.nhk-matrix {
+  border-collapse: collapse;
+}
+.nhk-matrix th {
+  font-weight: normal;
+  font-size: 11px;
+  color: var(--nhk-text-2);
+  padding: 2px 4px;
+  white-space: nowrap;
+  background: var(--nhk-bg);
+}
+.nhk-matrix thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.nhk-matrix tbody th {
+  position: sticky;
+  left: 0;
+}
+.nhk-cell {
+  width: 24px;
+  height: 22px;
+  padding: 0;
+}
+
+.nhk-macros {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.nhk-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.nhk-macro-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 4px 12px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.nhk-macro-list li {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) 60px;
+  gap: 6px;
+  align-items: center;
+}
+.nhk-macro-index {
+  color: var(--nhk-text-2);
+  text-align: right;
+}
+.nhk-missing select {
+  border-color: var(--nhk-warn);
+}
+.nhk-flagged-row select {
+  border-color: var(--nhk-warn);
+  border-style: dashed;
+}
+
+.nhk-source-actions {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  white-space: nowrap;
+}
+.nhk-source-actions .nhk-button {
+  padding-block: 2px;
+}
+
+.nhk-changes h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+.nhk-changes ul {
+  margin: 0 0 8px;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.nhk-flagged {
+  border: 1px solid var(--nhk-warn);
+  border-radius: var(--nhk-radius);
+  padding: 8px 10px;
+  margin-bottom: 12px;
+}
+.nhk-flagged h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: var(--nhk-warn);
+}
+.nhk-flagged ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.nhk-flagged li {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 4px 6px;
+  align-items: start;
+}
+.nhk-flagged li .nhk-row-actions {
+  grid-column: 2;
+}
+
+.nhk-log {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 12px;
+}
+.nhk-log-warning {
+  color: var(--nhk-warn);
+}
+.nhk-log-error {
+  color: var(--nhk-error);
+}
+
+.nhk-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 640px;
+}
+.nhk-setting {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}

@@ -1,0 +1,23 @@
+{
+  "name": "nova-browser-tests",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Playwright tests against the examples' browser mode",
+  "license": "MIT OR Apache-2.0",
+  "scripts": {
+    "test": "playwright test",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --max-warnings 0",
+    "install-browsers": "playwright install chromium"
+  },
+  "devDependencies": {
+    "@freqlab/nova-core": "workspace:*",
+    "@playwright/test": "1.65.0",
+    "@types/node": "20.19.43",
+    "@types/pngjs": "6.0.5",
+    "pngjs": "7.0.0",
+    "typescript": "5.9.3",
+    "vite": "7.3.8"
+  }
+}

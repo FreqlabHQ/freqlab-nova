@@ -1,0 +1,9 @@
+# Every package is built from source in this repository, the vendored webview-bridge
+# included.
+packages:
+  - vendor/webview-bridge
+  - packages/*
+  - examples/*/src-gui
+  - crates/nova_standalone/settings-ui
+  - tests/browser
+  - site

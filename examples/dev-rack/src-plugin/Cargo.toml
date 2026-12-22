@@ -1,0 +1,25 @@
+[package]
+name = "nova_dev_rack"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "Freqlab Nova Dev Rack: host a plugin under development in any DAW, with hot reload"
+license.workspace = true
+repository = "https://github.com/FreqlabHQ/freqlab-nova"
+publish = false
+build = "build.rs"
+
+[lib]
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[dependencies]
+# `rack` is the host kit's rack runtime and what a rack's crate names beside it (the
+# generated bindings, the plugin core, the allocation checker); the editor is the rack's
+# own. `hosting-vst3` lets it host VST3 plugins too.
+nova = { workspace = true, features = ["rack", "hosting-vst3"] }
+
+[build-dependencies]
+nova = { workspace = true, features = ["build"] }
+
+[lints]
+workspace = true

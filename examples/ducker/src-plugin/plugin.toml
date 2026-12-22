@@ -1,0 +1,105 @@
+# A sidechain compressor, showing an extra input bus.
+schema = 1
+
+[plugin]
+id = "com.freqlab.nova-ducker"
+name = "Nova Ducker"
+vendor = "Freqlab"
+kind = "effect"
+description = "Freqlab Nova example: ducks the main signal under a sidechain"
+url = "https://github.com/FreqlabHQ/freqlab-nova"
+copyright = "Copyright 2026 Freqlab"
+formats = ["clap", "vst3", "au"]
+clap_features = ["compressor"]
+vst3_subcategories = "Fx|Dynamics"
+
+[ids]
+au_manufacturer = "Frql"
+au_subtype = "NvDk"
+vst3_component = "dd299614-dc09-40e0-bfc4-ec0e53eb3fd2"
+
+[state]
+version = 1
+
+[ui]
+# Painted before the editor draws (no white flash): nova-theme's page background.
+background = "#d2d1cb"
+option = "dom"
+size = [560, 320]
+min_size = [480, 300]
+max_size = [1200, 800]
+
+[audio]
+# The main bus carries the music being ducked; the sidechain bus is named below.
+main_input_name = "Music In"
+main_output_name = "Music Out"
+
+[[bus]]
+key = "sidechain"
+name = "Sidechain"
+direction = "input"
+channels = 2
+
+[[param]]
+key = "threshold"
+name = "Threshold"
+range = [-60.0, 0.0]
+default = -24.0
+unit = "dB"
+precision = 1
+
+[[param]]
+key = "ratio"
+name = "Ratio"
+range = [1.0, 20.0]
+default = 4.0
+unit = ":1"
+taper = "log"
+precision = 1
+
+[[param]]
+key = "attack"
+name = "Attack"
+range = [0.1, 100.0]
+default = 5.0
+unit = "ms"
+taper = "log"
+
+[[param]]
+key = "release"
+name = "Release"
+range = [10.0, 2000.0]
+default = 200.0
+unit = "ms"
+taper = "log"
+
+[[param]]
+key = "listen"
+name = "Listen to Sidechain"
+short_name = "Listen"
+kind = "bool"
+default = 0.0
+
+# An output for host meters: the DSP writes it, hosts show it but can't set it.
+[[param]]
+key = "reduction"
+name = "Gain Reduction"
+range = [-60.0, 0.0]
+default = 0.0
+unit = "dB"
+precision = 1
+readonly = true
+# Pro Tools draws it as the plugin's gain-reduction meter (AAX; other formats ignore it).
+meter = "gain-reduction"
+labels = { "0" = "none" }
+# VST3 hosts can find it as the compressor gain reduction and draw their own meter.
+role = "gain-reduction"
+short_name = "GR"
+
+[[signal]]
+key = "input.peak"
+kind = "peak"
+
+[[signal]]
+key = "output.peak"
+kind = "peak"

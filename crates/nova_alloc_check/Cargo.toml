@@ -1,0 +1,29 @@
+[package]
+name = "nova_alloc_check"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Debug-build allocation checking for real-time code: abort (with a backtrace) or count when a guarded scope allocates"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+# Dev-only real-time sanitizer (`rtsan` feature; tools/rtsan.sh). Without RTSAN_ENABLE at
+# build time it compiles to nothing and links nothing. No default features: those download
+# a prebuilt runtime from the network; RTSAN_LIB_PATH points at one instead.
+rtsan-standalone = { version = "0.3", default-features = false, optional = true }
+
+[features]
+# Each `assert_no_alloc` scope is also a RealtimeSanitizer real-time context: with a build
+# made with RTSAN_ENABLE, locks, blocking syscalls, sleeps and file I/O inside it abort with
+# a report, besides allocation. Never for shipped plugins: tools/rtsan.sh turns it on for
+# tests only.
+rtsan = ["dep:rtsan-standalone"]
+
+[lints]
+workspace = true

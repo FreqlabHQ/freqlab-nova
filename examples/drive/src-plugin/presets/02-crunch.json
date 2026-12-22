@@ -1,0 +1,7 @@
+{
+  "name": "Crunch",
+  "category": "distortion",
+  "description": "Hard clipping for guitars and drums",
+  "tags": ["Distorted", "Bright"],
+  "params": { "drive": 20, "tone": 12000, "output": -9, "mode": 1 }
+}

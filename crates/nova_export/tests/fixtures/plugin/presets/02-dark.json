@@ -1,0 +1,7 @@
+{
+  "name": "Dark",
+  "category": "filter",
+  "author": "Ann",
+  "tags": ["Dark"],
+  "params": { "cutoff": 150 }
+}

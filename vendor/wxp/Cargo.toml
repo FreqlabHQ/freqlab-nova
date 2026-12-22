@@ -1,0 +1,92 @@
+[package]
+name = "wxp"
+version = "0.1.0-alpha.1"
+edition = "2024"
+license = "MIT"
+# [Freqlab Nova] Vendored and internal; never published.
+publish = false
+description = "WebView based plugin UI foundation."
+repository = "https://github.com/novonotes/wxp"
+readme = "README.md"
+
+[features]
+default = ["webview"]
+# [Freqlab Nova] The in-process WebView (wry). Without it wxp is the command, channel and
+# keyboard-routing layer over a `RemoteWebView`: on Linux the WebView runs in a helper
+# process and the plugin links no GTK or WebKit.
+webview = ["dep:wry"]
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+wry = { workspace = true, features = ["devtools"], optional = true }
+# [Freqlab Nova] `Rect` and the `dpi` and `raw_window_handle` re-exports name these
+# directly, so they exist without wry (the same versions wry uses).
+dpi = "0.1"
+raw-window-handle = { workspace = true }
+async-trait = "0.1"
+once_cell = "1"
+parking_lot = "0.12"
+thiserror = "2"
+send_wrapper = "0.6"
+novonotes_run_loop = { workspace = true }
+# [Freqlab Nova] No zip or mime_guess: `with_serve_zip`/`with_serve_dir` are removed (Nova
+# serves its bundle through `with_custom_scheme`). No `directories` on Windows either:
+# nothing used it.
+log = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+tao = "0.30"
+chrono = "0.4"
+winit = "0.30"
+novonotes_run_loop = { workspace = true }
+host_window = { workspace = true }
+run_loop_test_utils = { workspace = true }
+
+[[test]]
+name = "wxp_webview_test"
+path = "tests/wxp_webview_test.rs"
+harness = false
+required-features = ["webview"]
+
+# [Freqlab Nova] As wxp's workspace set it; Nova's workspace lints are for Nova's crates.
+[lints.rust]
+unreachable_pub = "deny"
+
+[[test]]
+name = "wxp_command_test"
+path = "tests/wxp_command_test.rs"
+harness = false
+required-features = ["webview"]
+
+[[test]]
+name = "wxp_channel_test"
+path = "tests/wxp_channel_test.rs"
+harness = false
+required-features = ["webview"]
+
+# [Freqlab Nova] The examples build a WebView in process.
+[[example]]
+name = "run_loop_command_demo"
+required-features = ["webview"]
+
+[[example]]
+name = "run_loop_channel_demo"
+required-features = ["webview"]
+
+[[example]]
+name = "tao_command_demo"
+required-features = ["webview"]
+
+[[example]]
+name = "tao_channel_demo"
+required-features = ["webview"]
+
+[[example]]
+name = "winit_command_demo"
+required-features = ["webview"]
+
+[[example]]
+name = "winit_channel_demo"
+required-features = ["webview"]

@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="300" viewBox="0 0 480 300">
+  <!-- Nova Drive's panel: original placeholder art. Knob caps are drawn here, under the
+       filmstrips, because they don't move. -->
+  <defs>
+    <linearGradient id="panel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#34373e"/>
+      <stop offset="1" stop-color="#1e2025"/>
+    </linearGradient>
+    <linearGradient id="inset" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#17181c"/>
+      <stop offset="1" stop-color="#23252a"/>
+    </linearGradient>
+    <radialGradient id="cap" cx="0.35" cy="0.3" r="0.8">
+      <stop offset="0" stop-color="#b9bec6"/>
+      <stop offset="0.55" stop-color="#6c727b"/>
+      <stop offset="1" stop-color="#33373e"/>
+    </radialGradient>
+    <radialGradient id="shadow" cx="0.5" cy="0.55" r="0.5">
+      <stop offset="0.75" stop-color="#000" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#000" stop-opacity="0"/>
+    </radialGradient>
+    <g id="screw">
+      <circle r="5" fill="#15161a"/>
+      <circle r="4" fill="#5a5f67"/>
+      <path d="M-3 0H3" stroke="#22252a" stroke-width="1.4"/>
+    </g>
+  </defs>
+  <rect width="480" height="300" rx="10" fill="url(#panel)"/>
+  <rect x="1" y="1" width="478" height="298" rx="9" fill="none" stroke="#4a4e57" stroke-opacity="0.6"/>
+  <path d="M16 56H464" stroke="#111216" stroke-width="2"/>
+  <path d="M16 57H464" stroke="#474b53"/>
+  <rect x="160" y="74" width="224" height="200" rx="6" fill="url(#inset)" stroke="#111216"/>
+  <rect x="392" y="66" width="52" height="166" rx="6" fill="url(#inset)" stroke="#111216"/>
+  <use href="#screw" x="14" y="14"/>
+  <use href="#screw" x="466" y="14"/>
+  <use href="#screw" x="14" y="286"/>
+  <use href="#screw" x="466" y="286"/>
+  <!-- Drive (112 px knob at 28, 84) -->
+  <circle cx="84" cy="143" r="44" fill="url(#shadow)"/>
+  <circle cx="84" cy="140" r="40" fill="url(#cap)" stroke="#16171b" stroke-width="2"/>
+  <!-- Tone and Output (64 px knobs at 176 and 272, 104) -->
+  <circle cx="208" cy="138" r="26" fill="url(#shadow)"/>
+  <circle cx="208" cy="136" r="23" fill="url(#cap)" stroke="#16171b" stroke-width="1.5"/>
+  <circle cx="304" cy="138" r="26" fill="url(#shadow)"/>
+  <circle cx="304" cy="136" r="23" fill="url(#cap)" stroke="#16171b" stroke-width="1.5"/>
+</svg>

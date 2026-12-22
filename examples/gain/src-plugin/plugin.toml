@@ -1,0 +1,69 @@
+# The smallest Nova plugin: one gain parameter and a spectrum scene.
+schema = 1
+
+[plugin]
+id = "com.freqlab.nova-gain"
+name = "Nova Gain"
+vendor = "Freqlab"
+kind = "effect"
+description = "Freqlab Nova example: gain with a spectrum scene"
+url = "https://github.com/FreqlabHQ/freqlab-nova"
+copyright = "Copyright 2026 Freqlab"
+formats = ["clap", "vst3", "au"]
+clap_features = ["utility"]
+vst3_subcategories = "Fx|Tools"
+# The development standalone app plays silence instead of opening the microphone.
+standalone_audio_input = false
+
+[ids]
+au_manufacturer = "Frql"
+au_subtype = "NvGn"
+vst3_component = "3c43a9db-00d3-4e31-843f-9cfb1a96ea89"
+
+[state]
+version = 1
+
+# Main bus layouts the host may choose; the first is the default. A gain works on any
+# layout. AU hosts see up to 8 channels; CLAP and VST3 all of them.
+[audio]
+layouts = ["stereo", "mono", "5.1", "6.1", "7.1", "7.0.2", "discrete-10", "7.1.4", "7.1.6", "ambisonic-1", "ambisonic-3", "ambisonic-7"]
+
+[ui]
+# Painted before the editor draws (no white flash): nova-theme's page background.
+background = "#d2d1cb"
+option = "r3f-hybrid"
+size = [640, 420]
+min_size = [480, 340]
+max_size = [1280, 900]
+
+[[param]]
+key = "gain"
+name = "Gain"
+range = [-60.0, 12.0]
+default = 0.0
+unit = "dB"
+precision = 1
+
+# The page hardware controllers, rack macros and NKS show. Its macro sweeps the useful
+# part of the range, not down to -60 dB.
+[[remote_page]]
+name = "Main"
+params = [{ param = "gain", range = [-24.0, 12.0] }]
+
+[[signal]]
+key = "output.spectrum"
+kind = "fft"
+bins = 512
+
+[[signal]]
+key = "output.peak"
+kind = "peak"
+
+[[signal]]
+key = "output.rms"
+kind = "rms"
+
+[[signal]]
+key = "output.waveform"
+kind = "waveform"
+points = 256

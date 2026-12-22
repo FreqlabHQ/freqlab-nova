@@ -1,0 +1,12 @@
+[package]
+name = "nova_files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Freqlab Nova's whole-file writes (a file is written beside its target and renamed over it) and private temp folders"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true

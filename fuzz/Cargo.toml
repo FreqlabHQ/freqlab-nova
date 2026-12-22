@@ -1,0 +1,173 @@
+# cargo-fuzz targets for the readers that take bytes from outside the plugin, plus round
+# trips through the FLAC and Apple Lossless encoders and the block writers. Its own
+# workspace, so the main build never compiles it. Fuzzing needs nightly and cargo-fuzz
+# (`cargo install cargo-fuzz`):
+#
+#   cargo +nightly fuzz run audio_load fuzz/corpus/audio_load fuzz/seeds/audio_load \
+#       crates/nova_audio_io/tests/fixtures -- -max_total_time=60
+#
+# `seeds/<target>/` holds regression inputs (files that once allocated without bound or
+# panicked) and small valid ones to start from; each is an input exactly as its target
+# takes it. libFuzzer only reads them, and writes what it finds to the first directory.
+# The whole-file audio targets share `seeds/audio_load` and the fixtures above;
+# `audio_write` shares `audio_encode`'s seeds. The crates' tests load the same seeds
+# (`fuzz_regression_seeds_stay_bounded`). `ableton_template` also starts from the
+# plain-XML templates in crates/nova_export/tests/fixtures/plugin/templates/ableton/fixture.
+#
+# Cargo.lock is committed: the targets are binaries, and a crash found here has to
+# reproduce against the same dependency versions.
+#
+# The targets' bodies are in src/lib.rs; tests/targets.rs runs each as a bolero harness, so
+# `cargo test --manifest-path fuzz/Cargo.toml` runs every seed through its target and then
+# fuzzes each for a second on random inputs, and `cargo bolero test <target>` runs
+# libFuzzer on it.
+
+[package]
+name = "nova-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[lib]
+name = "nova_fuzz"
+
+[dependencies]
+libfuzzer-sys = "0.4"
+# Opus too: its reader is opus-pure, not symphonia.
+nova_audio_io = { path = "../crates/nova_audio_io", features = ["opus"] }
+nova_export = { path = "../crates/nova_export" }
+# The snapshot decoder only: without `vst3` (a C++ shim) and `rack`.
+nova_host_kit = { path = "../crates/nova_host_kit" }
+nova_midi = { path = "../crates/nova_midi" }
+nova_osc = { path = "../crates/nova_osc" }
+nova_params = { path = "../crates/nova_params" }
+nova_webview = { path = "../crates/nova_webview" }
+serde_json = "1"
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "audio_load"
+path = "fuzz_targets/audio_load.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "audio_stream"
+path = "fuzz_targets/audio_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "audio_encode"
+path = "fuzz_targets/audio_encode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "host_snapshot"
+path = "fuzz_targets/host_snapshot.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "audio_metadata"
+path = "fuzz_targets/audio_metadata.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "audio_mapped"
+path = "fuzz_targets/audio_mapped.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "state_load"
+path = "fuzz_targets/state_load.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "osc_decode"
+path = "fuzz_targets/osc_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "midi_ci"
+path = "fuzz_targets/midi_ci.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "midi_file"
+path = "fuzz_targets/midi_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "midi_ump"
+path = "fuzz_targets/midi_ump.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ui_archive"
+path = "fuzz_targets/ui_archive.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "audio_streaming"
+path = "fuzz_targets/audio_streaming.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "audio_write"
+path = "fuzz_targets/audio_write.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ableton_template"
+path = "fuzz_targets/ableton_template.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "osc_pattern"
+path = "fuzz_targets/osc_pattern.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "vstpreset"
+path = "fuzz_targets/vstpreset.rs"
+test = false
+doc = false
+bench = false
+
+[dev-dependencies]
+bolero = "0.13"

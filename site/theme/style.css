@@ -1,0 +1,399 @@
+/* Freqlab Nova's palette (packages/nova-theme/theme.css) mapped onto Rspress's variables.
+ * Warm grey surfaces, charcoal text, oxblood only as a marker: links, the active page,
+ * the glyph. Text colours meet WCAG AA (4.5:1) on the surfaces they sit on; links use the
+ * darker oxblood on light for that reason. Rspress declares its own values with
+ * :where() (no specificity), so these win without !important. */
+
+:root {
+  --nova-oxblood: #9e3b2e;
+  --nova-oxblood-text: #863227;
+  --nova-charcoal: #2d3748;
+  --nova-border: #b8b6ad;
+  --nova-surface: #e8e7e4;
+  --nova-display: "Archivo", "Helvetica Neue", Arial, sans-serif;
+
+  --rp-font-family-base: "Familjen Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --rp-font-family-mono: "Chivo Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+  --rp-c-bg: #e2e1dd;
+  --rp-c-bg-soft: #d2d1cb;
+  --rp-c-bg-mute: #cbcac3;
+  --rp-c-bg-alt: #d2d1cb;
+
+  --rp-c-divider: #b8b6ad;
+  --rp-c-divider-light: #c4c2ba;
+
+  --rp-c-text-0: #1f2632;
+  --rp-c-text-1: #2d3748;
+  --rp-c-text-2: #454e5f;
+  --rp-c-text-3: #4f5767;
+  --rp-c-text-4: #8f8d85;
+  /* Rspress's grey labels (the search shortcut) would fall under 4.5:1. */
+  --rp-c-gray: #4f5767;
+
+  --rp-c-text-code: #2d3748;
+  --rp-c-text-code-bg: #d6d5cf;
+  --rp-c-text-code-border: transparent;
+
+  --rp-c-brand: var(--nova-oxblood-text);
+  --rp-c-brand-light: var(--nova-oxblood);
+  --rp-c-brand-lighter: #e0857a;
+  --rp-c-brand-dark: var(--nova-oxblood-text);
+  --rp-c-brand-darker: #6f291f;
+  --rp-c-brand-tint: rgba(158, 59, 46, 0.12);
+  --rp-c-link: var(--nova-oxblood-text);
+
+  --rp-code-block-bg: #d6d5cf;
+  --rp-code-block-color: #2d3748;
+  --rp-code-block-border: 1px solid transparent;
+  --rp-code-title-bg: #cbcac3;
+
+  --rp-home-background-bg: var(--rp-c-bg);
+  --rp-home-feature-bg: var(--nova-surface);
+
+  /* Syntax colours. The stock Shiki colours fall under 4.5:1 on the warm grey code
+   * background; these pass on #d6d5cf. */
+  --shiki-foreground: #2d3748;
+  --shiki-token-comment: #535967;
+  --shiki-token-keyword: #863227;
+  --shiki-token-string: #2d5a36;
+  --shiki-token-string-expression: #2d5a36;
+  --shiki-token-constant: #734600;
+  --shiki-token-function: #24467e;
+  --shiki-token-parameter: #5b3a7a;
+  --shiki-token-punctuation: #2d3748;
+  --shiki-token-link: #24467e;
+  --shiki-token-inserted: #2d5a36;
+  --shiki-token-deleted: #863227;
+  --shiki-token-changed: #734600;
+}
+
+html.rp-dark {
+  --nova-oxblood: #ca5849;
+  --nova-oxblood-text: #d16e61;
+  --nova-charcoal: #eeeeec;
+  --nova-border: #3a4558;
+  --nova-surface: #1f2632;
+
+  --rp-c-bg: #191f29;
+  --rp-c-bg-soft: #151a23;
+  --rp-c-bg-mute: #1f2632;
+  --rp-c-bg-alt: #151a23;
+
+  --rp-c-divider: #3a4558;
+  --rp-c-divider-light: #2b3545;
+
+  --rp-c-text-0: #ffffff;
+  --rp-c-text-1: #eeeeec;
+  --rp-c-text-2: #c3c7cf;
+  --rp-c-text-3: #abb0ba;
+  --rp-c-text-4: #4a5568;
+  --rp-c-gray: #abb0ba;
+
+  --rp-c-text-code: #e6e6e3;
+  --rp-c-text-code-bg: #10141b;
+
+  /* Lighter than the link colour: the active page sits on a tinted background. */
+  --rp-c-brand: #e08c81;
+  --rp-c-brand-light: #e08c81;
+  --rp-c-brand-lighter: #e08c81;
+  --rp-c-brand-dark: var(--nova-oxblood-text);
+  --rp-c-brand-darker: #ca5849;
+  --rp-c-brand-tint: rgba(202, 88, 73, 0.16);
+  --rp-c-link: var(--nova-oxblood-text);
+
+  --rp-code-block-bg: #10141b;
+  --rp-code-block-color: #e6e6e3;
+  --rp-code-title-bg: #1f2632;
+
+  --shiki-foreground: #e6e6e3;
+  --shiki-token-comment: #9aa0ab;
+  --shiki-token-keyword: #e0857a;
+  --shiki-token-string: #a3d3a3;
+  --shiki-token-string-expression: #a3d3a3;
+  --shiki-token-constant: #e3b977;
+  --shiki-token-function: #93b7ea;
+  --shiki-token-parameter: #c7a6e8;
+  --shiki-token-punctuation: #e6e6e3;
+  --shiki-token-link: #93b7ea;
+  --shiki-token-inserted: #a3d3a3;
+  --shiki-token-deleted: #e0857a;
+  --shiki-token-changed: #e3b977;
+}
+
+body {
+  background: var(--rp-c-bg);
+}
+
+/* A narrower sidebar and gutters than Rspress's leave the text room for the reference
+ * tables. */
+@media (width >= 1280px) {
+  :root {
+    --rp-sidebar-width: 272px;
+    --rp-outline-width: 240px;
+    --rp-content-padding-x: 48px;
+  }
+}
+
+.rp-doc-layout__sidebar {
+  background: var(--rp-c-bg-soft);
+}
+
+/* The product name: Archivo, expanded, black, uppercase (the brand rule: never for
+ * paragraphs). */
+.rp-nav__title__link span,
+.nova-hero__name {
+  font-family: var(--nova-display);
+  font-weight: 900;
+  font-stretch: 125%;
+  text-transform: uppercase;
+  letter-spacing: 0.01em;
+  color: var(--nova-charcoal);
+}
+
+.rp-nav__title__link span {
+  font-size: 15px;
+}
+
+.rspress-logo {
+  height: 20px;
+  width: auto;
+}
+
+.rp-doc h1,
+.rp-doc h2,
+.rp-doc h3 {
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+}
+
+.rp-doc a.rp-link {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+/* Tables carry much of the reference; keep them dense and legible. */
+.rp-doc table {
+  font-size: 14px;
+}
+
+.rp-doc th {
+  font-family: var(--rp-font-family-mono);
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.rp-doc tr:nth-child(2n) {
+  background-color: transparent;
+}
+
+/* Visible keyboard focus everywhere, in the marker colour. */
+:focus-visible {
+  outline: 2px solid var(--nova-oxblood);
+  outline-offset: 2px;
+}
+
+/* Home page. */
+.nova-hero {
+  max-width: 1152px;
+  margin: 0 auto;
+  padding: 72px 24px 40px;
+}
+
+.nova-hero__name {
+  margin: 0;
+  font-size: clamp(28px, 4.4vw, 44px);
+  line-height: 1.1;
+}
+
+.nova-hero__text {
+  max-width: 760px;
+  margin: 12px 0 0;
+  font-size: clamp(26px, 3.6vw, 40px);
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--rp-c-text-1);
+}
+
+.nova-hero__tagline {
+  max-width: 640px;
+  margin: 20px 0 0;
+  font-size: 18px;
+  line-height: 1.6;
+  color: var(--rp-c-text-2);
+}
+
+.nova-hero__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 32px;
+}
+
+.nova-hero__action.rp-button {
+  border-radius: 20px;
+  padding: 0 20px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.nova-hero__action.rp-button--brand {
+  border: 1px solid var(--nova-charcoal);
+  background: var(--nova-charcoal);
+  color: var(--rp-c-bg);
+}
+
+.nova-hero__action.rp-button--alt {
+  border: 1px solid #8f8d85;
+  background: transparent;
+  color: var(--rp-c-text-1);
+}
+
+.rp-dark .nova-hero__action.rp-button--alt {
+  border-color: #4a5568;
+}
+
+.nova-hero__action.rp-button--alt:hover {
+  border-color: var(--rp-c-text-2);
+}
+
+.nova-features {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 16px;
+  max-width: 1152px;
+  margin: 0 auto;
+  padding: 0 24px;
+  list-style: none;
+}
+
+.nova-features__card {
+  display: block;
+  height: 100%;
+  padding: 20px 24px;
+  border: 1px solid var(--nova-border);
+  border-radius: 8px;
+  background: var(--nova-surface);
+  color: inherit;
+  text-decoration: none;
+}
+
+a.nova-features__card:hover {
+  border-color: var(--rp-c-text-2);
+}
+
+.nova-features__card h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.5;
+  color: var(--rp-c-text-1);
+}
+
+.nova-features__card p {
+  margin: 8px 0 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--rp-c-text-2);
+}
+
+.nova-home-content {
+  max-width: 1152px;
+  margin: 40px auto 24px;
+  padding: 0 24px;
+}
+
+.nova-home-status {
+  padding: 12px 16px;
+  border-left: 3px solid var(--nova-oxblood);
+  background: var(--rp-c-bg-soft);
+  color: var(--rp-c-text-2);
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.nova-home-status p {
+  margin: 0;
+}
+
+.rp-home-footer__message a {
+  color: var(--rp-c-link);
+  text-decoration: underline;
+}
+
+.nova-meta {
+  font-family: var(--rp-font-family-mono);
+  font-size: 13px;
+  color: var(--rp-c-text-2);
+}
+
+/* Example cards on the Examples page. */
+.nova-examples {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+  margin: 20px 0;
+}
+
+.rp-doc .nova-examples a.card {
+  display: block;
+  padding: 14px 16px;
+  border: 1px solid var(--nova-border);
+  border-radius: 6px;
+  background: var(--nova-surface);
+  color: inherit;
+  text-decoration: none;
+}
+
+.rp-doc .nova-examples a.card:hover {
+  border-color: var(--rp-c-text-2);
+  text-decoration: none;
+}
+
+.nova-examples .card h3 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+
+.nova-examples .card p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--rp-c-text-2);
+}
+
+.nova-examples .card .nova-meta {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.nova-skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 100;
+  padding: 8px 16px;
+  border-radius: 6px;
+  background: var(--rp-c-bg);
+  color: var(--rp-c-link);
+  font-weight: 600;
+  transform: translateY(-200%);
+}
+
+.nova-skip-link:focus {
+  transform: none;
+}
+
+main:focus,
+.nova-hero:focus {
+  outline: none;
+}
+
+/* The outline lists h2 and h3, as the guides are written for; h4s are too fine for it. */
+.rp-toc-item[data-depth="2"] {
+  display: none;
+}

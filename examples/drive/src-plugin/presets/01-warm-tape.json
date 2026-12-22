@@ -1,0 +1,7 @@
+{
+  "name": "Warm Tape",
+  "category": "saturation",
+  "description": "Gentle soft clipping with the top rolled off",
+  "tags": ["Warm", "Analog", "Soft"],
+  "params": { "drive": 9, "tone": 6000, "mix": 0.8, "output": -4, "mode": 0 }
+}

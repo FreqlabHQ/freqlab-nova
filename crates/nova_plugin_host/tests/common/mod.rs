@@ -1,0 +1,416 @@
+//! Nova's example plugins as `.clap` bundles for the hosting tests, and deliberately bad
+//! plugins compiled from `tests/fixtures/bad_plugin.rs`.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::print_stderr,
+    reason = "test helpers fail by panicking and report by printing, as the tests calling \
+              them do (clippy.toml exempts only the tests)"
+)]
+#![allow(dead_code, reason = "each test binary uses part of this")]
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Mutex;
+
+/// Builds are serialised: tests in one binary run in parallel.
+static BUILD: Mutex<()> = Mutex::new(());
+
+/// `target/debug` (or the profile and target the tests run in): where this package's
+/// binaries are, and where `cargo build` puts the example cdylibs. Taken from the scanner
+/// binary's path rather than the test's own, which newer cargo keeps in a separate build
+/// directory.
+pub(crate) fn profile_dir() -> PathBuf {
+    Path::new(env!("CARGO_BIN_EXE_nova-plugin-scanner"))
+        .parent()
+        .expect("target/<profile>/nova-plugin-scanner")
+        .to_path_buf()
+}
+
+fn library_name(stem: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("lib{stem}.dylib")
+    } else if cfg!(windows) {
+        format!("{stem}.dll")
+    } else {
+        format!("lib{stem}.so")
+    }
+}
+
+fn modified(path: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+}
+
+/// The example crate's cdylib, built when missing or older than this test binary:
+/// `cargo test` builds the test but not other packages' cdylibs.
+pub(crate) fn built_library(package: &str, stem: &str) -> PathBuf {
+    let _guard = BUILD.lock().unwrap_or_else(|poison| poison.into_inner());
+    let library = profile_dir().join(library_name(stem));
+    let test_built = std::env::current_exe().ok().as_deref().and_then(modified);
+    if modified(&library).is_none_or(|built| test_built.is_some_and(|test| built < test)) {
+        let mut command = Command::new(std::env::var("CARGO").unwrap_or("cargo".into()));
+        command
+            .args(["build", "-p", package, "--lib"])
+            .current_dir(env!("CARGO_MANIFEST_DIR"));
+        if !cfg!(debug_assertions) {
+            command.arg("--release");
+        }
+        let status = command.status().expect("cargo");
+        assert!(status.success(), "cargo build -p {package} --lib");
+    }
+    library
+}
+
+/// A binary of another package, built when missing or older than this test binary (as
+/// [`built_library`]).
+pub(crate) fn built_binary(package: &str, name: &str) -> PathBuf {
+    let _guard = BUILD.lock().unwrap_or_else(|poison| poison.into_inner());
+    let binary = profile_dir().join(name);
+    let test_built = std::env::current_exe().ok().as_deref().and_then(modified);
+    if modified(&binary).is_none_or(|built| test_built.is_some_and(|test| built < test)) {
+        let mut command = Command::new(std::env::var("CARGO").unwrap_or("cargo".into()));
+        command
+            .args(["build", "-p", package, "--bin", name])
+            .current_dir(env!("CARGO_MANIFEST_DIR"));
+        if !cfg!(debug_assertions) {
+            command.arg("--release");
+        }
+        let status = command.status().expect("cargo");
+        assert!(status.success(), "cargo build -p {package} --bin {name}");
+    }
+    binary
+}
+
+/// A fresh scratch folder for one test, emptied first (so a run never leaves more than
+/// one copy behind; plugin binaries are hard-linked where the file system allows).
+pub(crate) fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("nova-host-test-{name}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Links (or copies) `binary` into a `.clap` in `dir`: a bundle on macOS
+/// (`Name.clap/Contents/MacOS/Name` with an Info.plist), the file itself elsewhere.
+pub(crate) fn bundle(dir: &Path, name: &str, binary: &Path) -> PathBuf {
+    let place = |to: &Path| {
+        if std::fs::hard_link(binary, to).is_err() {
+            std::fs::copy(binary, to).expect("copy the plugin binary");
+        }
+    };
+    let path = dir.join(format!("{name}.clap"));
+    if cfg!(target_os = "macos") {
+        let macos = path.join("Contents").join("MacOS");
+        std::fs::create_dir_all(&macos).unwrap();
+        place(&macos.join(name));
+        std::fs::write(
+            path.join("Contents").join("Info.plist"),
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>{name}</string>
+<key>CFBundlePackageType</key><string>BNDL</string>
+</dict></plist>"#
+            ),
+        )
+        .unwrap();
+    } else {
+        place(&path);
+    }
+    path
+}
+
+/// Nova Gain as a `.clap` in `dir`.
+pub(crate) fn gain(dir: &Path) -> PathBuf {
+    bundle(dir, "Nova Gain", &built_library("nova_gain", "nova_gain"))
+}
+
+/// Nova Native Gain (a native AppKit editor, no WebView) as a `.clap` in `dir`.
+pub(crate) fn native_gain(dir: &Path) -> PathBuf {
+    bundle(
+        dir,
+        "Nova Native Gain",
+        &built_library("nova_native_gain", "nova_native_gain"),
+    )
+}
+
+/// Nova Native Gain Cpp (the same editor written in C++ against nova_editor.h) as a
+/// `.clap` in `dir`.
+pub(crate) fn native_gain_cpp(dir: &Path) -> PathBuf {
+    bundle(
+        dir,
+        "Nova Native Gain Cpp",
+        &built_library("nova_native_gain_cpp", "nova_native_gain_cpp"),
+    )
+}
+
+/// Nova Egui Gain (an egui editor through baseview) as a `.clap` in `dir`.
+pub(crate) fn egui_gain(dir: &Path) -> PathBuf {
+    bundle(
+        dir,
+        "Nova Egui Gain",
+        &built_library("nova_egui_gain", "nova_egui_gain"),
+    )
+}
+
+/// Nova Synth as a `.clap` in `dir`.
+pub(crate) fn synth(dir: &Path) -> PathBuf {
+    bundle(
+        dir,
+        "Nova Synth",
+        &built_library("nova_synth", "nova_synth"),
+    )
+}
+
+/// Nova Latency Probe as a `.clap` in `dir`.
+pub(crate) fn latency_probe(dir: &Path) -> PathBuf {
+    bundle(
+        dir,
+        "Nova Latency Probe",
+        &built_library("nova_latency_probe", "nova_latency_probe"),
+    )
+}
+
+/// Nova Widener (processes in 64-bit) as a `.clap` in `dir`.
+pub(crate) fn widener(dir: &Path) -> PathBuf {
+    bundle(
+        dir,
+        "Nova Widener",
+        &built_library("nova_widener", "nova_widener"),
+    )
+}
+
+/// A plugin from `tests/fixtures/bad_plugin.rs` built with `--cfg <behaviour>`
+/// (`crash`, `hang`, `no_entry`, `bad_version` or `good`), as a `.clap` in `dir`.
+pub(crate) fn bad_plugin(dir: &Path, behaviour: &str) -> PathBuf {
+    let built = dir.join(library_name(&format!("bad_{behaviour}")));
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/bad_plugin.rs");
+    let status = Command::new(std::env::var("RUSTC").unwrap_or("rustc".into()))
+        .args([
+            "--edition",
+            "2021",
+            "--crate-type",
+            "cdylib",
+            "--cfg",
+            behaviour,
+            "-o",
+        ])
+        .arg(&built)
+        .arg(&source)
+        .status()
+        .expect("rustc");
+    assert!(status.success(), "rustc {}", source.display());
+    bundle(dir, &format!("Bad {behaviour}"), &built)
+}
+
+/// `tests/fixtures/menu_plugin.rs` (a plugin with a context menu and fd callbacks) as a
+/// `.clap` in `dir`, and its binary (for the test hooks it exports).
+pub(crate) fn menu_plugin(dir: &Path) -> (PathBuf, PathBuf) {
+    let built = dir.join(library_name("menu_fixture"));
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/menu_plugin.rs");
+    let status = Command::new(std::env::var("RUSTC").unwrap_or("rustc".into()))
+        .args(["--edition", "2021", "--crate-type", "cdylib", "-o"])
+        .arg(&built)
+        .arg(&source)
+        .status()
+        .expect("rustc");
+    assert!(status.success(), "rustc {}", source.display());
+    let bundle = bundle(dir, "Menu Fixture", &built);
+    let binary = nova_plugin_host::binary_path(&bundle).unwrap();
+    (bundle, binary)
+}
+
+/// The plugins of `examples/misbehaving_plugin.rs` (one per way of misbehaving, ID
+/// `com.nova.test.misbehave.<behaviour>`) as a `.clap` in `dir`, and its binary (for its
+/// test hooks).
+pub(crate) fn misbehaving(dir: &Path) -> (PathBuf, PathBuf) {
+    let built = {
+        let _guard = BUILD.lock().unwrap_or_else(|poison| poison.into_inner());
+        let mut command = Command::new(std::env::var("CARGO").unwrap_or("cargo".into()));
+        command
+            .args([
+                "build",
+                "-p",
+                "nova_plugin_host",
+                "--example",
+                "misbehaving_plugin",
+            ])
+            .current_dir(env!("CARGO_MANIFEST_DIR"));
+        if !cfg!(debug_assertions) {
+            command.arg("--release");
+        }
+        assert!(
+            command.status().expect("cargo").success(),
+            "building the fixture"
+        );
+        profile_dir()
+            .join("examples")
+            .join(library_name("misbehaving_plugin"))
+    };
+    let bundle = bundle(dir, "Misbehaving", &built);
+    let binary = nova_plugin_host::binary_path(&bundle).unwrap();
+    (bundle, binary)
+}
+
+/// The full ID of a misbehaving fixture plugin.
+pub(crate) fn misbehave_id(behaviour: &str) -> String {
+    format!("com.nova.test.misbehave.{behaviour}")
+}
+
+/// The scanner child this package builds.
+pub(crate) fn scanner() -> nova_plugin_host::OutOfProcessScanner {
+    nova_plugin_host::OutOfProcessScanner::new(env!("CARGO_BIN_EXE_nova-plugin-scanner"))
+}
+
+/// A release bundle `nova build` wrote for an example (`target/nova-plugins/<project>/nova/
+/// plugins/release/<name>.<extension>`), or `None` (with a note) when it hasn't been built.
+/// With `NOVA_REQUIRE_WRAPPED_PLUGINS=1` a missing bundle fails the test instead.
+/// `NOVA_PLUGINS_DIR` points at another `target/nova-plugins` (a second checkout or
+/// worktree reusing bundles the main one built). `NOVA_VST3_BACKEND=native` and
+/// `NOVA_AU_BACKEND=native` take the native builds (`nova build --backend
+/// vst3=native,au=native`) instead of the wrapper's.
+pub(crate) fn wrapped_bundle(project: &str, name: &str, extension: &str) -> Option<PathBuf> {
+    let variable = match extension {
+        "vst3" => "NOVA_VST3_BACKEND",
+        "component" => "NOVA_AU_BACKEND",
+        _ => return bundle_of(project, name, extension, false),
+    };
+    let native = std::env::var_os(variable).is_some_and(|backend| backend == "native");
+    bundle_of(project, name, extension, native)
+}
+
+/// A release bundle of either backend of a format (`native` false for the wrapper's).
+pub(crate) fn bundle_of(
+    project: &str,
+    name: &str,
+    extension: &str,
+    native: bool,
+) -> Option<PathBuf> {
+    let root = std::env::var_os("NOVA_PLUGINS_DIR").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/nova-plugins"),
+        PathBuf::from,
+    );
+    let dir = root.join(project).join("nova/plugins/release");
+    let dir = if native { dir.join("native") } else { dir };
+    let path = dir.join(format!("{name}.{extension}"));
+    if path.exists() {
+        return Some(path);
+    }
+    let message = format!(
+        "{} not built: run `nova build` in examples/{project} (release VST3/AU bundles)",
+        path.display()
+    );
+    if std::env::var_os("NOVA_REQUIRE_WRAPPED_PLUGINS").is_some_and(|v| v == "1") {
+        panic!("{message}");
+    }
+    eprintln!("SKIP: {message}");
+    None
+}
+
+/// 5.1 as CLAP and VST3 order it.
+pub(crate) const FIVE_ONE: [u8; 6] = [0, 1, 2, 3, 4, 5];
+/// 7.1.4 as CLAP and VST3 order it: the back pair before the side pair.
+pub(crate) const SEVEN_ONE_FOUR: [u8; 12] = [0, 1, 2, 3, 4, 5, 9, 10, 12, 14, 15, 17];
+/// 7.0, which Nova Gain doesn't declare (it has 6.1, of the same width).
+pub(crate) const SEVEN_ZERO: [u8; 7] = [0, 1, 2, 4, 5, 9, 10];
+
+/// Requests for Nova Gain's main input and output, both `layout`.
+pub(crate) fn main_ports(
+    channels: u32,
+    layout: nova_plugin_host::PortLayout,
+) -> Vec<nova_plugin_host::PortRequest> {
+    [true, false]
+        .map(|is_input| nova_plugin_host::PortRequest {
+            is_input,
+            port_index: 0,
+            channels,
+            layout: layout.clone(),
+        })
+        .into()
+}
+
+/// Requests for Nova Gain's main input and output, both the surround layout `map`.
+pub(crate) fn surround(map: &[u8]) -> Vec<nova_plugin_host::PortRequest> {
+    main_ports(
+        map.len() as u32,
+        nova_plugin_host::PortLayout::Surround(map.to_vec()),
+    )
+}
+
+/// The speakers of a surround shape, in channel order or sorted.
+fn speakers(shape: &nova_plugin_host::PortShape, sorted: bool) -> Vec<u8> {
+    let nova_plugin_host::PortLayout::Surround(map) = &shape.layout else {
+        panic!("not surround: {shape:?}");
+    };
+    let mut map = map.clone();
+    if sorted {
+        map.sort_unstable();
+    }
+    map
+}
+
+/// Nova Gain through any format, from stereo: its main ports configured to 5.1 and to
+/// 7.1.4 and read back (with the speakers in the order asked for when `exact_order`, else
+/// the same speakers), and activated at 7.1.4; a width it has no layout of (3 channels)
+/// refused with its ports as they were; no configuring while active; stereo again at the
+/// end.
+pub(crate) fn gain_takes_surround_layouts(
+    gain: &mut dyn nova_plugin_host::HostedPlugin,
+    exact_order: bool,
+) {
+    use nova_plugin_host::{HostError, PortLayout, PortShape};
+    let stereo = PortShape {
+        channels: 2,
+        layout: PortLayout::Stereo,
+    };
+    let shapes = gain.port_shapes();
+    assert_eq!(
+        (&shapes.inputs[..], &shapes.outputs[..]),
+        (&[stereo.clone()][..], &[stereo.clone()][..])
+    );
+    for map in [&FIVE_ONE[..], &SEVEN_ONE_FOUR[..]] {
+        gain.configure_ports(&surround(map)).unwrap();
+        let shapes = gain.port_shapes();
+        for side in [&shapes.inputs, &shapes.outputs] {
+            assert_eq!(side.len(), 1, "{shapes:?}");
+            assert_eq!(side[0].channels, map.len() as u32);
+            let mut wanted = map.to_vec();
+            if !exact_order {
+                wanted.sort_unstable();
+            }
+            assert_eq!(speakers(&side[0], !exact_order), wanted, "{shapes:?}");
+        }
+    }
+    let configured = gain.port_shapes();
+    assert!(
+        gain.configure_ports(&main_ports(3, PortLayout::Channels))
+            .is_err()
+    );
+    assert_eq!(
+        gain.port_shapes(),
+        configured,
+        "refused: the ports as they were"
+    );
+    let node = gain.activate(48_000.0, 256).unwrap();
+    assert_eq!(
+        (node.layout().audio_inputs, node.layout().audio_outputs),
+        (12, 12),
+        "activated with the new layout"
+    );
+    assert_eq!(
+        gain.configure_ports(&surround(&FIVE_ONE)),
+        Err(HostError::Active)
+    );
+    drop(node);
+    gain.poll();
+    gain.configure_ports(&main_ports(2, PortLayout::Stereo))
+        .unwrap();
+    let shapes = gain.port_shapes();
+    assert_eq!(
+        (&shapes.inputs[..], &shapes.outputs[..]),
+        (&[stereo.clone()][..], &[stereo][..])
+    );
+}

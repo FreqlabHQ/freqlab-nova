@@ -1,0 +1,20 @@
+[package]
+name = "nova_midi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "MIDI for Nova plugins and tools, no dependencies: MIDI-CI (responder and initiator, process inquiry), per-channel MIDI state, Standard MIDI Files (read, write, tempo map), MIDI 2.0 Universal MIDI Packets (stream messages, MIDI 1.0 <-> 2.0 translation, SysEx7), MPE helpers, RPN/NRPN detection"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# Feature-gated items are documented and labelled with the feature they need.
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+nova_alloc_check = { workspace = true }

@@ -1,0 +1,71 @@
+// The strip's and the drawer's icons, drawn here so they look the same on every platform
+// (a symbol character comes from whichever font the system falls back to). Each is
+// decoration for a button that carries its own label.
+import type { ReactNode } from "react";
+
+function Icon({ children }: { children: ReactNode }) {
+  return (
+    <svg
+      className="nhk-icon-glyph"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      {children}
+    </svg>
+  );
+}
+
+export const ReloadIcon = () => (
+  <Icon>
+    <path d="M13 8a5 5 0 1 1-1.6-3.7" />
+    <path d="M13 2v3h-3" />
+  </Icon>
+);
+
+export const BypassIcon = () => (
+  <Icon>
+    <path d="M8 2v6" />
+    <path d="M4.6 4.4a5 5 0 1 0 6.8 0" />
+  </Icon>
+);
+
+export const RoutingIcon = () => (
+  <Icon>
+    <path d="M2 5h11M10.5 2.5 13 5l-2.5 2.5" />
+    <path d="M14 11H3M5.5 8.5 3 11l2.5 2.5" />
+  </Icon>
+);
+
+export const MacrosIcon = () => (
+  <Icon>
+    <circle cx="8" cy="8" r="5.5" />
+    <circle cx="8" cy="8" r="2" />
+  </Icon>
+);
+
+export const DiagnosticsIcon = () => (
+  <Icon>
+    <circle cx="8" cy="8" r="6" />
+    <path d="M8 7.5V11M8 5v.01" />
+  </Icon>
+);
+
+export const SettingsIcon = () => (
+  <Icon>
+    <path d="M2 4h6M12 4h2M2 8h1M7 8h7M2 12h6M12 12h2" />
+    <circle cx="10" cy="4" r="1.6" />
+    <circle cx="5" cy="8" r="1.6" />
+    <circle cx="10" cy="12" r="1.6" />
+  </Icon>
+);
+
+export const CloseIcon = () => (
+  <Icon>
+    <path d="m4 4 8 8M12 4l-8 8" />
+  </Icon>
+);

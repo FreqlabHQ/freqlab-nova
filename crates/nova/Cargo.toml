@@ -1,0 +1,82 @@
+[package]
+name = "nova"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Freqlab Nova in one dependency: the plugin runtime, its editors, DSP, MIDI, OSC, audio files, graphs, hosting and racks, each behind a feature"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# `nova build`'s features are left out: `aax` needs the developer's own AAX SDK.
+[package.metadata.docs.rs]
+features = ["full", "testing", "build"]
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+nova_alloc_check = { workspace = true, optional = true }
+nova_audio_io = { workspace = true, optional = true }
+nova_build = { workspace = true, optional = true }
+nova_dsp = { workspace = true, optional = true }
+nova_graph = { workspace = true, optional = true }
+nova_host_kit = { workspace = true, optional = true }
+nova_midi = { workspace = true, optional = true }
+nova_osc = { workspace = true, optional = true }
+nova_params = { workspace = true, optional = true }
+nova_plugin = { workspace = true, optional = true }
+nova_plugin_api = { workspace = true, optional = true }
+nova_plugin_host = { workspace = true, optional = true }
+nova_signal = { workspace = true, optional = true }
+
+[features]
+# The headless plugin runtime, as `nova_plugin` alone.
+default = ["plugin"]
+# Plugins: `nova::plugin` (and `nova::prelude`, `nova::export_plugin!`, ...).
+plugin = ["dep:nova_plugin"]
+# The WebView editor (`[ui] option = "dom" | "r3f-hybrid" | "r3f-full"`).
+editor = ["plugin", "nova_plugin?/editor"]
+# The plugin's own native editor (`[ui] option = "native"`).
+native-editor = ["plugin", "nova_plugin?/native-editor"]
+# The in-process CLAP test host, for `[dev-dependencies]`.
+testing = ["plugin", "nova_plugin?/testing"]
+# Set by `nova build` for the standalone and AAX builds only; plugin crates don't list them.
+standalone = ["plugin", "nova_plugin?/standalone"]
+standalone-asio = ["standalone", "nova_plugin?/standalone-asio"]
+aax = ["plugin", "nova_plugin?/aax"]
+# The format-neutral plugin core `nova::plugin` is built on (`nova::plugin_api`), for a
+# plugin that needs a hook `Dsp` doesn't offer.
+plugin-api = ["dep:nova_plugin_api", "nova_host_kit?/plugin-api"]
+# The allocation checker (`nova::alloc_check`), for a plugin that installs it itself;
+# `export_plugin!` already does in debug builds.
+alloc-check = ["dep:nova_alloc_check"]
+# Libraries usable without a plugin.
+dsp = ["dep:nova_dsp", "nova_graph?/dsp"]
+midi = ["dep:nova_midi"]
+params = ["dep:nova_params"]
+signal = ["dep:nova_signal"]
+# OSC over UDP. A plugin that uses it opens a socket (127.0.0.1 unless it picks another).
+osc = ["dep:nova_osc", "nova_plugin?/osc"]
+# Reading and writing audio files. Each codec the default leaves out is its own feature
+# (see nova_audio_io's crate docs); `audio-io-codecs` is all three.
+audio-io = ["dep:nova_audio_io", "nova_plugin?/audio-io"]
+audio-io-opus = ["audio-io", "nova_audio_io?/opus", "nova_plugin?/audio-io-opus"]
+audio-io-vorbis-encoder = ["audio-io", "nova_audio_io?/vorbis-encoder", "nova_plugin?/audio-io-vorbis-encoder"]
+audio-io-mp3-encoder = ["audio-io", "nova_audio_io?/mp3-encoder", "nova_plugin?/audio-io-mp3-encoder"]
+audio-io-codecs = ["audio-io-opus", "audio-io-vorbis-encoder", "audio-io-mp3-encoder"]
+# Processor graphs, and hosting CLAP, VST3 and AU plugins in them.
+graph = ["dep:nova_graph", "nova_plugin?/graph"]
+hosting = ["graph", "dep:nova_plugin_host"]
+# VST3 hosting builds the VST3 SDK, which needs the vst3sdk submodule.
+hosting-vst3 = ["hosting", "nova_plugin_host?/vst3", "nova_host_kit?/vst3"]
+# The host kit over `hosting` (`nova::host_kit`): a catalog, macros and hot-swapping slots.
+host-kit = ["hosting", "dep:nova_host_kit"]
+# A rack: a plugin that hosts plugins, with the kit's editor (`nova::host_kit::rack`) and
+# everything else a rack's crate names.
+rack = ["plugin", "plugin-api", "alloc-check", "host-kit", "nova_host_kit?/rack"]
+# `nova::build`, for a plugin's build.rs (as a build-dependency).
+build = ["dep:nova_build"]
+# Everything but the build-time and test-only parts.
+full = ["plugin", "editor", "native-editor", "plugin-api", "alloc-check", "dsp", "midi", "params", "signal", "osc", "audio-io", "audio-io-codecs", "graph", "hosting", "hosting-vst3", "host-kit", "rack"]
+
+[lints]
+workspace = true

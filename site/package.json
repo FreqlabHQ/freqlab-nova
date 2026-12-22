@@ -1,0 +1,32 @@
+{
+  "name": "site",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "The Freqlab Nova documentation site (Rspress). Renders docs/ in place and embeds the examples' web builds.",
+  "license": "MIT OR Apache-2.0",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "rspress dev",
+    "build": "rspress build",
+    "preview": "rspress preview --port 4340",
+    "assets": "node scripts/build-assets.mjs",
+    "build:all": "node scripts/build-assets.mjs && rspress build",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --max-warnings 0"
+  },
+  "devDependencies": {
+    "@freqlab/nova-theme": "workspace:*",
+    "@rspress/core": "2.1.4",
+    "@types/node": "20.19.43",
+    "@types/react": "19.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remark-gfm": "4.0.1",
+    "remark-parse": "11.0.0",
+    "typescript": "5.9.3",
+    "unified": "11.0.5"
+  }
+}

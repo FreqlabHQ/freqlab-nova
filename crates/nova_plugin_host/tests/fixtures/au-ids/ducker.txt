@@ -1,0 +1,7 @@
+0x1036ae7e "Release" flags=0xc8a00011 clump=0 min=0 max=1 default=0.565412
+0x3b3b76a6 "Listen to Sidechain" flags=0xc8a00011 clump=0 min=0 max=1 default=0
+0x41121e84 "Ratio" flags=0xc8a00011 clump=0 min=0 max=1 default=0.46275643
+0x4595b8fd "Attack" flags=0xc8a00011 clump=0 min=0 max=1 default=0.56632334
+0x4939f3f8 "Threshold" flags=0xc8a00011 clump=0 min=0 max=1 default=0.6
+0x5dcb1cad "Bypass" flags=0xc8a00011 clump=0 min=0 max=1 default=0
+0x6f904512 "Gain Reduction" flags=0x49a08011 clump=0 min=0 max=1 default=1

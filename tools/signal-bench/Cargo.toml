@@ -1,0 +1,24 @@
+# Signal transport benchmark: nova_signal's encoder and transports through the wry fork
+# Nova uses, so it measures the code paths plugins ship.
+[package]
+name = "nova_signal_bench"
+description = "Freqlab Nova benchmark of the DSP-to-editor signal transports"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "nova-signal-bench"
+path = "src/main.rs"
+
+[dependencies]
+nova_signal = { workspace = true }
+serde_json = { workspace = true }
+tao = "0.35"
+wry = { workspace = true }
+
+[lints]
+workspace = true

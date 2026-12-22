@@ -1,0 +1,4 @@
+# Tests may unwrap, expect and print: a failed assertion is what they are for.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-print-in-tests = true

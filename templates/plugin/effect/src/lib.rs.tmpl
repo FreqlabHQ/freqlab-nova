@@ -1,0 +1,192 @@
+//! Soft-clip drive, a one-pole tone filter, dry/wet mix and output gain, on every channel.
+//!
+//! `process` runs on the audio thread. Allocate in `new`, never in `process`; debug builds
+//! abort on an allocation there (set `NOVA_ALLOC_CHECK=report` to log instead).
+
+nova::include_generated!();
+
+use nova::plugin::dsp::{OnePole, soft_clip};
+use nova::prelude::{Block, Dsp, DspContext, Smoother, db_to_gain};
+use nova_generated::param_index as p;
+
+pub struct Effect {
+    sample_rate: f64,
+    /// Linear gains: their parameters are in dB, so these smooth the converted value.
+    /// Nova smooths tone and mix itself (`Block::fill_smoothed`).
+    drive: Smoother,
+    output: Smoother,
+    /// Per-frame drive, tone, mix and output: filled once per block, read by every
+    /// channel.
+    ramps: [Vec<f32>; 4],
+    /// One per channel. `nova::plugin::dsp` has more building blocks: filters, delays,
+    /// oscillators, dynamics, oversampling.
+    lowpass: Vec<OnePole>,
+}
+
+impl Dsp for Effect {
+    type Sample = f32;
+
+    fn new(context: &DspContext, params: &[f32]) -> Self {
+        let sr = context.sample_rate;
+        let spec = |index: usize| &nova_generated::PARAMS[index];
+        Self {
+            sample_rate: sr,
+            drive: Smoother::for_param(spec(p::DRIVE), db_to_gain(params[p::DRIVE]), sr),
+            output: Smoother::for_param(spec(p::OUTPUT), db_to_gain(params[p::OUTPUT]), sr),
+            ramps: std::array::from_fn(|_| vec![0.0; context.max_block]),
+            lowpass: vec![OnePole::new(params[p::TONE], sr); context.channels],
+        }
+    }
+
+    // Conversions and coefficients are worked out when a value changes, not every block.
+    // While the smoothed tone moves, `process` follows it.
+    fn param_changed(&mut self, index: usize, value: f32) {
+        match index {
+            p::DRIVE => self.drive.set_target(db_to_gain(value)),
+            p::OUTPUT => self.output.set_target(db_to_gain(value)),
+            p::TONE => {
+                for lowpass in &mut self.lowpass {
+                    lowpass.set(value, self.sample_rate);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn process(&mut self, block: &mut Block<'_>) {
+        // The filter's coefficient costs an `exp`: per frame only while the tone moves
+        // (read before the fill below moves the smoother on).
+        let tone_moving = block.is_smoothing(p::TONE);
+        let frames = block.len();
+        let [drive, tone, mix, output] = &mut self.ramps;
+        self.drive.fill(&mut drive[..frames]);
+        block.fill_smoothed(p::TONE, &mut tone[..frames]);
+        block.fill_smoothed(p::MIX, &mut mix[..frames]);
+        self.output.fill(&mut output[..frames]);
+        for (channel, lowpass) in self.lowpass.iter_mut().enumerate() {
+            let Some(samples) = block.channel_mut(channel) else {
+                continue;
+            };
+            for (frame, sample) in samples.iter_mut().enumerate() {
+                if tone_moving {
+                    lowpass.set(tone[frame], self.sample_rate);
+                }
+                let dry = *sample;
+                // tanh soft clip, level-matched so more drive doesn't mean louder.
+                let wet = soft_clip::tanh(dry * drive[frame]) / drive[frame].max(1.0).sqrt();
+                let toned = lowpass.low_pass(wet);
+                *sample = (dry + (toned - dry) * mix[frame]) * output[frame];
+            }
+        }
+    }
+
+    fn reset(&mut self) {
+        self.drive.snap_to_target();
+        self.output.snap_to_target();
+        for lowpass in &mut self.lowpass {
+            lowpass.reset();
+        }
+    }{{DSP_EDITOR}}
+}
+
+nova::export_plugin!(Effect);{{EDITOR_MODULE}}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nova::plugin::offline::OfflineRunner;
+    use nova::plugin::testing::peak;
+
+    const BLOCK: usize = 256;
+
+    /// A sine at full scale, continuing from block to block.
+    fn sine(block: usize) -> Vec<Vec<f32>> {
+        let channel: Vec<f32> = (0..BLOCK)
+            .map(|frame| ((block * BLOCK + frame) as f32 * 0.05).sin())
+            .collect();
+        vec![channel.clone(), channel]
+    }
+
+    /// The last of enough blocks for the smoothed controls to settle, with its input.
+    /// `process` runs under the allocation check: debug builds abort on an allocation.
+    fn settled(runner: &mut OfflineRunner<Effect>) -> (Vec<Vec<f32>>, Vec<Vec<f32>>) {
+        let mut last = (Vec::new(), Vec::new());
+        for block in 0..40 {
+            let input = sine(block);
+            let mut audio = input.clone();
+            runner.process_block(&mut audio, &[]);
+            last = (input, audio);
+        }
+        assert_eq!(
+            runner.silenced_blocks(),
+            0,
+            "the DSP output NaN or infinity"
+        );
+        last
+    }
+
+    #[test]
+    fn fully_dry_at_unity_output_passes_the_input_through() {
+        let mut runner = OfflineRunner::<Effect>::new(&nova_generated::PLUGIN, 48_000.0, BLOCK, 2);
+        runner.set_param("mix", 0.0);
+        runner.set_param("output", 0.0);
+        let (input, output) = settled(&mut runner);
+        for (dry, out) in input.iter().flatten().zip(output.iter().flatten()) {
+            assert!((dry - out).abs() < 1e-5, "{dry} came out as {out}");
+        }
+    }
+
+    #[test]
+    fn full_drive_clips_and_is_level_matched() {
+        let mut runner = OfflineRunner::<Effect>::new(&nova_generated::PLUGIN, 48_000.0, BLOCK, 2);
+        runner.set_param("drive", 24.0);
+        runner.set_param("mix", 1.0);
+        runner.set_param("output", 0.0);
+        let (input, output) = settled(&mut runner);
+        assert!((peak(&input[0]) - 1.0).abs() < 0.01);
+        // 24 dB into tanh squares the sine off at 1, and the level match divides by the
+        // root of the drive gain (about 4): well below the input, well above silence.
+        let clipped = peak(&output[0]);
+        assert!((0.15..0.35).contains(&clipped), "peak {clipped}");
+        assert_eq!(output[0], output[1], "both channels get the same treatment");
+    }
+
+    #[test]
+    fn every_channel_of_a_wide_layout_is_processed() {
+        const CHANNELS: usize = 24;
+        let mut runner =
+            OfflineRunner::<Effect>::new(&nova_generated::PLUGIN, 48_000.0, BLOCK, CHANNELS);
+        runner.set_param("mix", 1.0);
+        runner.set_param("output", -12.0);
+        let mut audio = Vec::new();
+        for block in 0..40 {
+            audio = vec![sine(block).remove(0); CHANNELS];
+            runner.process_block(&mut audio, &[]);
+        }
+        // 12 dB down: a channel the DSP skipped would still be at full scale.
+        assert!(peak(&audio[0]) < 0.5);
+        for channel in &audio {
+            assert_eq!(channel, &audio[0]);
+        }
+    }
+
+    #[test]
+    fn a_low_tone_darkens_the_wet_signal() {
+        let level_at = |tone: f64| {
+            let mut runner =
+                OfflineRunner::<Effect>::new(&nova_generated::PLUGIN, 48_000.0, BLOCK, 2);
+            runner.set_param("drive", 0.0);
+            runner.set_param("tone", tone);
+            runner.set_param("mix", 1.0);
+            runner.set_param("output", 0.0);
+            peak(&settled(&mut runner).1[0])
+        };
+        // The test sine is near 380 Hz: about 3 dB down through a 400 Hz one-pole, and
+        // untouched by one at 18 kHz.
+        let ratio = level_at(400.0) / level_at(18_000.0);
+        assert!(
+            (0.65..0.8).contains(&ratio),
+            "400 Hz against 18 kHz: {ratio}"
+        );
+    }
+}

@@ -1,0 +1,10 @@
+0x1036ae7e "Release" flags=0xc8b00011 clump=2 min=0 max=1 default=0.63436335
+0x1b99e7dd "Level" flags=0xc8a00011 clump=0 min=0 max=1 default=0.7777778
+0x29f017d4 "Wave" flags=0xc8b00011 clump=1 min=0 max=2 default=1
+0x3925029f "Resonance" flags=0xc8b00011 clump=3 min=0 max=1 default=0.21052632
+0x41cd888a "Sustain" flags=0xc8b00011 clump=2 min=0 max=1 default=0.6
+0x4595b8fd "Attack" flags=0xc8b00011 clump=2 min=0 max=1 default=0.27357826
+0x5315e55d "Decay" flags=0xc8b00011 clump=2 min=0 max=1 default=0.612503
+0x5dcb1cad "Bypass" flags=0xc8a00011 clump=0 min=0 max=1 default=0
+0x6b62f120 "Cutoff" flags=0xc8b00011 clump=3 min=0 max=1 default=0.71727765
+0x6c3e443e "Voices" flags=0xc8a00011 clump=0 min=1 max=16 default=8

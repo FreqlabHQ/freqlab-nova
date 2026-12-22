@@ -1,0 +1,6 @@
+{
+  "name": "Wide Space",
+  "category": "delay",
+  "description": "Long ping-pong repeats drifting into the distance",
+  "params": { "time": 520, "feedback": 0.72, "mix": 0.45, "spread": 1.0, "damping": 3500, "drift": 0.6 }
+}

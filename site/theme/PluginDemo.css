@@ -1,0 +1,67 @@
+.nova-demo {
+  /* The height of the toolbar strip `nova web` puts below the editor
+   * (packages/nova-core/src/web-shell.ts). */
+  --nova-demo-toolbar: 34px;
+  container-type: inline-size;
+  margin: 24px 0;
+}
+
+.nova-demo__frame {
+  position: relative;
+  width: 100%;
+  min-height: 300px;
+  overflow: hidden;
+  border: 1px solid var(--nova-border);
+  border-radius: 6px;
+  background: var(--rp-c-bg-soft);
+}
+
+/* On a phone the editor gets more height than its proportions give it, so its controls
+ * stay usable; it reflows (or, for layout = "scale", scales) to fit. */
+@media (max-width: 640px) {
+  .nova-demo__frame {
+    min-height: 420px;
+  }
+}
+
+.nova-demo iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.nova-demo__message {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: 100%;
+  min-height: 300px;
+  padding: 16px 20px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--rp-c-text-2);
+}
+
+.nova-demo__message p {
+  margin: 4px 0;
+}
+
+.nova-demo figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 8px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--rp-c-text-2);
+}
+
+.nova-demo figcaption span {
+  flex: 1 1 320px;
+}
+
+.nova-demo figcaption a {
+  color: var(--rp-c-link);
+}

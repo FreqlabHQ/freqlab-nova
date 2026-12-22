@@ -1,0 +1,7 @@
+# Generated files keep their generator's layout; build output isn't formatted.
+**/dist/
+**/node_modules/
+**/*.generated.ts
+site/doc_build/
+site/public/
+tests/browser/test-results/

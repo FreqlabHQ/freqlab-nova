@@ -1,0 +1,42 @@
+[package]
+name = "nova_webview"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Freqlab Nova WebView layer: WebViewBackend trait, wry backend and embedded asset server"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+log = { workspace = true }
+# Inflates the deflated entries of the embedded UI archive (ui_archive.rs).
+miniz_oxide = { workspace = true }
+raw-window-handle = { workspace = true }
+# The editor helper's protocol (`remote`).
+serde = { workspace = true }
+serde_json = { workspace = true }
+url = { workspace = true }
+wxp = { workspace = true }
+
+# The WebView in process: WKWebView and WebView2 through the patched wry.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+wry = { workspace = true }
+wxp = { workspace = true, features = ["webview"] }
+
+# The WebView in a helper process (`remote`): on Linux, and in the tests elsewhere.
+[target.'cfg(unix)'.dependencies]
+nova_gui_host = { workspace = true }
+nova_ipc = { workspace = true }
+novonotes_run_loop = { workspace = true }
+
+[dev-dependencies]
+# Checks the reader against the archive writer the build actually uses.
+nova_build = { workspace = true }
+run_loop_test_utils = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Registry"] }
+
+[lints]
+workspace = true

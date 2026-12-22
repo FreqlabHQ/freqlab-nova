@@ -1,0 +1,30 @@
+---
+title: Space Delay
+---
+
+import { PluginDemo } from "@theme";
+
+# Space Delay
+
+<p className="nova-meta">effect · ui = "r3f-hybrid" · examples/space-delay</p>
+
+A stereo ping-pong delay with damping in the feedback path and a slow, tape-like drift.
+The editor shows the echoes moving through a 3D scene, driven by the plugin's peak, RMS
+and spectrum signals.
+
+<PluginDemo slug="space-delay" name="Space Delay" width={760} height={480} kind="effect" />
+
+Raise Feedback for longer trails, Damping to darken each repeat, and Drift for pitch
+movement. The Parameters tab lists them all.
+
+## How it's built
+
+- [`src-plugin/plugin.toml`](https://github.com/FreqlabHQ/freqlab-nova/blob/main/examples/space-delay/src-plugin/plugin.toml):
+  the parameters in Echo and Tone groups, and input and output signals for the scene.
+- [`src-plugin/src/lib.rs`](https://github.com/FreqlabHQ/freqlab-nova/blob/main/examples/space-delay/src-plugin/src/lib.rs): the
+  delay lines, damping filters and drift.
+- [`src-gui/src/components/EchoScene.tsx`](https://github.com/FreqlabHQ/freqlab-nova/blob/main/examples/space-delay/src-gui/src/components/EchoScene.tsx):
+  the React Three Fiber scene.
+
+The factory presets (Slapback, Wide Space) are in
+[`src-plugin/presets/`](https://github.com/FreqlabHQ/freqlab-nova/tree/main/examples/space-delay/src-plugin/presets); hosts list them.

@@ -1,0 +1,701 @@
+# CI. Third-party actions are pinned to commit SHAs; AAX secrets are scoped
+# to the steps that download the SDK.
+# Nova ships on macOS and Windows, so plugin builds run there; Linux (beta) builds, tests and
+# validates in the `linux` jobs.
+
+name: CI
+
+on:
+  workflow_dispatch:
+  pull_request:
+  # Branch pushes don't run CI on their own: the full run uses macOS and Windows runners,
+  # which are costly. Open a pull request or run it manually.
+  push:
+    branches:
+      - main
+
+# Jobs read the repository and nothing else.
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_HTTP_MULTIPLEXING: false
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: recursive
+
+      - name: Show Rust version
+        run: rustup show && rustc --version
+
+      # Rust build cache (~/.cargo and target/): rust-cache keys it by job, runner OS,
+      # toolchain, Cargo.lock and the CARGO/RUST env vars, and adds `key`. The plugin jobs
+      # cache ~/.cargo only: each plugin's release build has its own target directory
+      # (target/nova-plugins/<dir>, 0.4-1.9 GB each), more than the repository's 10 GB
+      # cache budget holds.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.os }}
+
+      - name: Cargo fetch
+        run: bash .github/scripts/retry.sh cargo fetch --locked
+
+      # The checks are steps of `cargo xtask ci` (xtask/src/ci/steps.rs), which runs the
+      # same commands locally and derives every package list from the workspace.
+      - name: Format
+        if: runner.os == 'macOS'
+        run: cargo xtask ci --verbose --only fmt
+
+      - name: Quality checks
+        if: runner.os == 'macOS'
+        run: cargo xtask ci --verbose --only quality,msrv
+
+      # Pinned: cargo-machete 0.10 uses `Path::is_empty`, unstable in Nova's Rust 1.96.
+      - name: Unused dependencies
+        if: runner.os == 'macOS'
+        run: |
+          cargo install cargo-machete@0.9.2 --locked
+          cargo xtask ci --verbose --only machete
+
+      - name: Clippy
+        run: cargo xtask ci --verbose --only clippy
+
+      - name: Tests
+        run: cargo xtask ci --verbose --only tests
+
+      # The workspace unifies features (examples turn on nova_plugin's `editor` and
+      # `testing`): test the headless runtime alone too, as a plugin without an editor
+      # depends on it.
+      - name: Runtime tests without unified features
+        if: runner.os == 'macOS'
+        run: cargo xtask ci --verbose --only runtime-tests
+
+      - name: Plugins without a web editor build no WebView
+        if: runner.os == 'macOS'
+        run: cargo xtask ci --verbose --only no-webview
+
+      # The lossy codecs are opt-in features, so the workspace run above leaves them out.
+      - name: Audio file tests with every codec
+        if: runner.os == 'macOS'
+        run: cargo xtask ci --verbose --only codec-tests
+
+      - name: Docs (warnings are errors)
+        if: runner.os == 'macOS'
+        run: cargo xtask ci --verbose --only docs
+
+      - name: ASIO feature build
+        if: runner.os == 'Windows'
+        run: cargo xtask ci --verbose --only clippy-asio
+
+      - name: Feature builds
+        if: runner.os == 'macOS'
+        run: cargo xtask ci --verbose --only features
+
+      # VST3 hosting is opt-in, and the workspace run above has it on.
+      - name: Plugin hosting without VST3
+        run: cargo xtask ci --verbose --only hosting-no-vst3
+
+      - name: WebAssembly build
+        if: runner.os == 'macOS'
+        run: cargo xtask ci --verbose --only wasm
+
+      # Each step's full output (target/ci/<step>.log), for a run that failed or hung.
+      - name: Upload step logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ci-logs-${{ matrix.os }}
+          path: target/ci/
+          if-no-files-found: ignore
+
+  deny:
+    name: Licences and advisories
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2
+        with:
+          command: check
+
+  miri:
+    name: Miri (lock-free structures)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install nightly with Miri
+        run: |
+          rustup toolchain install nightly --profile minimal --component miri,rust-src
+          cargo +nightly miri setup
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: miri-loom
+      # Every queue, hand-off and sequence counter shared with the audio thread lives in
+      # nova_sync (no dependencies), so Miri checks all of them, plus the parameter store,
+      # the note state and the OSC queue built on them. (nova_plugin itself isn't run under
+      # Miri; its Handoff and DataQueue are nova_sync types.)
+      - name: Miri tests
+        run: |
+          MIRIFLAGS="-Zmiri-strict-provenance" cargo +nightly miri test -p nova_sync --lib
+          # The audio buffer view's slices over host pointers, in-place layouts included.
+          cargo +nightly miri test -p nova_plugin_api --lib process_buffer
+          # The parameter fixture test leaks its spec strings on purpose (&'static specs).
+          export MIRIFLAGS="-Zmiri-strict-provenance -Zmiri-ignore-leaks"
+          cargo +nightly miri test -p nova_params --lib
+          cargo +nightly miri test -p nova_signal --lib -- tap notes
+          cargo +nightly miri test -p nova_osc --lib queue
+      # Loom model-checks the orderings Miri only samples (nova_sync/tests/loom.rs).
+      - name: Loom model checks
+        env:
+          RUSTFLAGS: --cfg loom
+        run: cargo test --locked -p nova_sync --test loom --release
+      # Shuttle samples schedules of the bigger cases loom can't search exhaustively
+      # (nova_sync/tests/shuttle.rs: multi-lap rings, two producers and two consumers).
+      - name: Shuttle schedule checks
+        env:
+          RUSTFLAGS: --cfg shuttle
+        run: cargo test --locked -p nova_sync --test shuttle --release
+
+  # Linux beta. Ubuntu 22.04 sets the plugins' glibc floor (2.35). Linux runners are the
+  # cheap ones, so this runs with the rest of CI.
+  linux:
+    name: Linux (build, tests, validators)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    env:
+      # An effect, a stereo effect and an instrument.
+      LINUX_PLUGINS: nova_latency_probe nova_widener nova_synth
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: recursive
+      # GTK and WebKitGTK for the vendored wry and wxp (plugins don't link them), the
+      # standalone's audio backends, gtkmm for the VST3 SDK validator, Xvfb for windowed
+      # tests. The runner's CMake is new enough for clap-wrapper (3.27+); 22.04's isn't.
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config unzip file binutils \
+            libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev \
+            libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxdo-dev \
+            libasound2-dev libjack-jackd2-dev libpipewire-0.3-dev libgtkmm-3.0-dev \
+            xvfb xauth
+      # Node for Synth's editor, which the Linux build embeds (the WebView runs in the
+      # editor helper).
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 10.27.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Show tool versions
+        run: |
+          rustup show
+          cmake --version
+          ldd --version | head -n 1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ubuntu-22.04
+      - name: Cargo fetch
+        run: bash .github/scripts/retry.sh cargo fetch --locked
+      - name: Clippy
+        run: cargo xtask ci --verbose --only clippy
+      # host_window's test opens an X11 window; wxp's in-process WebView tests skip on Linux;
+      # nova_plugin_host's editor test opens Nova Gain's editor in its helper process.
+      - name: Tests
+        run: xvfb-run -a cargo xtask ci --verbose --only tests
+      - name: Runtime tests without unified features
+        run: cargo xtask ci --verbose --only runtime-tests
+      - name: Feature builds
+        run: cargo xtask ci --verbose --only features
+      - name: Plugin hosting without VST3
+        run: cargo xtask ci --verbose --only hosting-no-vst3
+      # Every fuzz target for a second of random inputs (bolero; fuzz/tests/targets.rs).
+      - name: Fuzz targets, briefly
+        run: cargo xtask ci --verbose --only fuzz
+      - name: Build plugins
+        run: |
+          for package in $LINUX_PLUGINS; do
+            cargo xtask build -p "$package" --release --target=clap,vst3,standalone
+          done
+      # pluginval's Linux build needs glibc 2.38: it runs in the next job, on 24.04.
+      - name: Validate plugins
+        run: |
+          for package in $LINUX_PLUGINS; do
+            xvfb-run -a cargo xtask validate -p "$package" --release --skip-gui-tests --no-pluginval --target=clap,vst3
+          done
+      - name: Binary hygiene (glibc 2.35, no GTK or WebKit)
+        run: tools/linux/check-binaries.sh target/nova-plugins/*/nova/plugins/release target/nova-plugins/*/nova/standalone/release
+      - name: Upload VST3 bundles for pluginval
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: linux-vst3
+          path: target/nova-plugins/*/nova/plugins/release/*.vst3
+      - name: Upload validation reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: validation-linux
+          path: target/nova-plugins/*/validation/
+          if-no-files-found: ignore
+      # Each step's full output (target/ci/<step>.log), for a run that failed or hung.
+      - name: Upload step logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ci-logs-linux
+          path: target/ci/
+          if-no-files-found: ignore
+
+  linux-pluginval:
+    name: Linux pluginval
+    runs-on: ubuntu-24.04
+    needs: linux
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: linux-vst3
+          path: vst3
+      - name: Install pluginval
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth libasound2t64 libfreetype6 libcurl4t64 libgl1
+          curl -L --fail -o pluginval.zip https://github.com/Tracktion/pluginval/releases/download/v2.0.0-beta3/pluginval_Linux.zip
+          # The release and digest `nova validate` pins (crates/nova_build_ops/src/commands/pinned.rs,
+          # whose tests fail when this step and that table differ).
+          echo "2e23d311c8c2664457b11be8f6cf4ed29cfdc08765c71c43934a1ed3360f118f  pluginval.zip" | sha256sum -c -
+          unzip -q pluginval.zip -d pluginval
+      - name: pluginval (strictness 5 and 10, no editor tests)
+        run: |
+          shopt -s nullglob
+          bundles=(vst3/*/nova/plugins/release/*.vst3)
+          [[ ${#bundles[@]} -gt 0 ]] || { echo "::error::no VST3 bundles"; exit 1; }
+          for bundle in "${bundles[@]}"; do
+            for level in 5 10; do
+              xvfb-run -a pluginval/pluginval --strictness-level "$level" --random-seed 0x4e6f7661 \
+                --skip-gui-tests --validate "$bundle"
+            done
+          done
+
+  ui:
+    name: UI packages and browser tests
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 10.27.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      # Every workspace package: the packages, example editors, templates, site, browser
+      # tests and the standalone's settings page.
+      - name: Typecheck, lint, format, unit tests and the built settings page
+        run: cargo xtask ci --verbose --only ui-typecheck,ui-lint,ui-format,ui-tests,ui-settings-page
+      - name: Build editors
+        run: pnpm -r --filter "./examples/*/src-gui" build
+      # The browser suite includes the web build (real DSP in an AudioWorklet).
+      - name: Web builds
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo run --locked -p nova_cli -- web -p nova_gain --wam --out target/web-tests/gain
+          cargo run --locked -p nova_cli -- web -p nova_synth --out target/web-tests/synth
+      - name: Browser tests
+        run: |
+          pnpm --filter nova-browser-tests exec playwright install chromium
+          pnpm test:browser
+      # Each step's full output (target/ci/<step>.log), for a run that failed or hung.
+      - name: Upload step logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ci-logs-ui
+          path: target/ci/
+          if-no-files-found: ignore
+
+  templates:
+    name: New projects build and pass their checks
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: recursive
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 10.27.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+      # Every kind and editor option from the templates: codegen, the project's tests and
+      # the editor typecheck (`nova check`), with one shared target directory.
+      - name: nova new + nova check
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/template-target
+        run: |
+          cargo build --locked -p nova_cli
+          nova="$CARGO_TARGET_DIR/debug/nova"
+          for kind in effect instrument; do
+            for ui in dom r3f-hybrid r3f-full native none; do
+              dir="$RUNNER_TEMP/$kind-$ui"
+              "$nova" new "$dir" --kind "$kind" --ui "$ui" --json > /dev/null
+              (cd "$dir" && "$nova" check --json)
+            done
+          done
+      # Projects from every template, at the corners of their size range
+      # (tests/browser/specs/templates.spec.ts).
+      - name: Template editors at every size
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/template-target
+          NOVA_BIN: ${{ runner.temp }}/template-target/debug/nova
+        run: |
+          pnpm install --frozen-lockfile
+          node tests/browser/templates/build.mjs
+          pnpm --filter nova-browser-tests exec playwright install chromium
+          NOVA_BROWSER_SUITE=templates pnpm --filter nova-browser-tests exec playwright test
+
+  plugins:
+    name: Plugins and validators (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    needs: [rust, ui]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            targets: clap,vst3,au,standalone
+            validate: clap,vst3,au
+          - os: windows-latest
+            targets: clap,vst3,standalone
+            validate: clap,vst3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: recursive
+      - name: Add msbuild to PATH
+        if: runner.os == 'Windows'
+        uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce # v2
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 10.27.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install UI dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Show tool versions
+        run: |
+          rustup show
+          cmake --version
+          if [[ "$RUNNER_OS" == "macOS" ]]; then xcodebuild -version; fi
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: plugins-${{ matrix.os }}
+          cache-targets: false
+      - name: Cargo fetch
+        run: bash .github/scripts/retry.sh cargo fetch --locked
+      - name: Build every plugin
+        run: cargo xtask build --all --release --target=${{ matrix.targets }}
+      # clap-validator, the VST3 validator, auval and pluginval (strictness 5 and 10, with
+      # real-time checks on macOS). Hosted runners have no reliable window server, so
+      # pluginval skips its editor tests here; run them locally.
+      - name: Validate every plugin
+        run: cargo xtask validate --all --release --skip-gui-tests --target=${{ matrix.validate }}
+      # nova_plugin_host hosting Nova's own VST3 (and on macOS AU) builds from the step
+      # above. The Rust job runs these tests too but skips them without bundles; here a
+      # missing bundle is a failure.
+      - name: Hosting tests against the built VST3 and AU bundles
+        env:
+          NOVA_REQUIRE_WRAPPED_PLUGINS: "1"
+        run: cargo test --locked -p nova_plugin_host --features vst3-test-support --test vst3 --test au
+      # The editor tests through the same VST3 and AU builds: an editor's drag and glide
+      # reach the host as gestures through the wrapper too.
+      - name: Editor tests against the built VST3 and AU bundles
+        if: runner.os == 'macOS'
+        env:
+          NOVA_REQUIRE_WRAPPED_PLUGINS: "1"
+        run: cargo test --locked -p nova_plugin_host --features vst3-test-support --test editor
+      - name: Wrapper regression hosts
+        if: runner.os == 'macOS'
+        timeout-minutes: 10
+        run: |
+          cargo xtask test-wrapper --artifact-dir gain --bundle "Nova Gain"
+          cargo xtask test-wrapper --artifact-dir synth --bundle "Nova Synth"
+          cargo xtask test-wrapper --artifact-dir latency-probe --bundle "Nova Latency Probe"
+      - name: Upload validation reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: validation-${{ matrix.os }}
+          path: target/nova-plugins/*/validation/
+          if-no-files-found: ignore
+
+  # The native VST3 backend beside the wrapper builds. Manual runs only: it doubles the
+  # plugin builds on macOS and Windows.
+  vst3-native:
+    name: Native VST3 (${{ matrix.os }})
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.os }}
+    needs: [rust, ui]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    env:
+      PACKAGES: nova_gain nova_synth nova_arp nova_ducker nova_latency_probe nova_drive
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: recursive
+      - name: Add msbuild to PATH
+        if: runner.os == 'Windows'
+        uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce # v2
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 10.27.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev xvfb
+      - name: Install UI dependencies
+        run: pnpm install --frozen-lockfile
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: vst3-native-${{ matrix.os }}
+          cache-targets: false
+      - name: Cargo fetch
+        run: bash .github/scripts/retry.sh cargo fetch --locked
+      # Both VST3 builds of each example: the parity tests compare them. The regression
+      # hosts on macOS also load the AU.
+      - name: Build the native and the wrapper VST3
+        run: |
+          targets=vst3
+          if [[ "$RUNNER_OS" == "macOS" ]]; then targets=vst3,au; fi
+          for package in $PACKAGES; do
+            cargo xtask build -p "$package" --release --target=vst3 --backend vst3=native
+            cargo xtask build -p "$package" --release --target=$targets
+          done
+      - name: Validate the native VST3 (Steinberg's validator, pluginval 5 and 10)
+        run: |
+          status=0
+          for package in $PACKAGES; do
+            if [[ "$RUNNER_OS" == "Linux" ]]; then
+              xvfb-run -a cargo xtask validate -p "$package" --release --skip-gui-tests --target=vst3 --backend vst3=native || status=1
+            else
+              cargo xtask validate -p "$package" --release --skip-gui-tests --target=vst3 --backend vst3=native || status=1
+            fi
+          done
+          exit $status
+      - name: Hosting and parity tests against the native VST3
+        env:
+          NOVA_VST3_BACKEND: native
+          NOVA_REQUIRE_WRAPPED_PLUGINS: "1"
+        run: cargo test --locked -p nova_plugin_host --features vst3-test-support --test vst3 --test vst3_parity
+      - name: VST3 regression host against the native VST3
+        if: runner.os != 'Linux'
+        timeout-minutes: 15
+        run: |
+          for example in "gain:Nova Gain" "synth:Nova Synth" "arp:Nova Arp" "ducker:Nova Ducker" "latency-probe:Nova Latency Probe" "drive:Nova Drive"; do
+            cargo xtask test-wrapper --backend vst3=native --artifact-dir "${example%%:*}" --bundle "${example#*:}"
+          done
+
+  # Manual only (workflow_dispatch), like vst3-native: macOS runners cost the most.
+  au-native:
+    name: Native AU v2 (${{ matrix.os }})
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.os }}
+    needs: [rust, ui]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+    env:
+      PACKAGES: nova_gain nova_synth nova_arp nova_ducker nova_latency_probe nova_drive
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: recursive
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 10.27.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install UI dependencies
+        run: pnpm install --frozen-lockfile
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: au-native-${{ matrix.os }}
+          cache-targets: false
+      - name: Cargo fetch
+        run: bash .github/scripts/retry.sh cargo fetch --locked
+      # Both AU builds of each example: the parity tests compare them. The wrapper's VST3 is
+      # built with it (the regression hosts load it too).
+      - name: Build the native and the wrapper AU
+        run: |
+          for package in $PACKAGES; do
+            cargo xtask build -p "$package" --release --target=au --backend au=native
+            cargo xtask build -p "$package" --release --target=vst3,au
+          done
+      - name: Validate the native AU (auval, pluginval 5 and 10)
+        run: |
+          status=0
+          for package in $PACKAGES; do
+            cargo xtask validate -p "$package" --release --skip-gui-tests --target=au --backend au=native || status=1
+          done
+          exit $status
+      - name: auval -strict against the installed native AUs
+        run: |
+          status=0
+          for unit in "aufx NvGn Frql" "aumu NvSy Frql" "aumi NvAr Frql" "aufx NvDk Frql" "aufx NvLp Frql" "aufx NvDv Frql"; do
+            auval -strict -v $unit || status=1
+          done
+          exit $status
+      - name: Hosting and parity tests against the native AU
+        env:
+          NOVA_AU_BACKEND: native
+          NOVA_REQUIRE_WRAPPED_PLUGINS: "1"
+        run: cargo test --locked -p nova_plugin_host --test au --test au_parity
+      - name: AU regression hosts against the native AU
+        timeout-minutes: 15
+        run: |
+          for example in "gain:Nova Gain" "synth:Nova Synth" "arp:Nova Arp" "ducker:Nova Ducker" "latency-probe:Nova Latency Probe" "drive:Nova Drive"; do
+            cargo xtask test-wrapper --backend au=native --artifact-dir "${example%%:*}" --bundle "${example#*:}"
+          done
+
+  # Opt-in: set the repository variable AAX_VALIDATION to "true" and provide the archive
+  # URLs as secrets, which logs mask; variables would print them. The SDK and validator are
+  # never stored in the repository.
+  aax-validation:
+    name: AAX Validator
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    if: vars.AAX_VALIDATION == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: recursive
+      # Only packages whose plugin.toml lists aax have anything to validate. When none do,
+      # the job ends here, cleanly.
+      - name: Find packages that declare AAX
+        id: aax
+        run: |
+          packages=""
+          for manifest in examples/*/src-plugin/plugin.toml; do
+            if grep -Eq '^[[:space:]]*formats[[:space:]]*=.*"aax"' "$manifest"; then
+              name="$(sed -nE 's/^name[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$(dirname "$manifest")/Cargo.toml" | head -n 1)"
+              packages="$packages $name"
+            fi
+          done
+          packages="${packages# }"
+          echo "packages=$packages" >> "$GITHUB_OUTPUT"
+          if [[ -z "$packages" ]]; then
+            echo "::notice::No example lists aax in [plugin] formats; skipping AAX validation."
+          else
+            echo "AAX packages: $packages"
+          fi
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        if: steps.aax.outputs.packages != ''
+        with:
+          version: 10.27.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.aax.outputs.packages != ''
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install UI dependencies
+        if: steps.aax.outputs.packages != ''
+        run: pnpm install --frozen-lockfile
+      - name: Require AAX archive URLs
+        if: steps.aax.outputs.packages != ''
+        env:
+          AAX_SDK_ARCHIVE_URL: ${{ secrets.AAX_SDK_ARCHIVE_URL }}
+          AAX_VALIDATOR_MAC_ARM64_ARCHIVE_URL: ${{ secrets.AAX_VALIDATOR_MAC_ARM64_ARCHIVE_URL }}
+          AAX_VALIDATOR_WINDOWS_X86_64_ARCHIVE_URL: ${{ secrets.AAX_VALIDATOR_WINDOWS_X86_64_ARCHIVE_URL }}
+        run: |
+          validator_url="$AAX_VALIDATOR_MAC_ARM64_ARCHIVE_URL"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            validator_url="$AAX_VALIDATOR_WINDOWS_X86_64_ARCHIVE_URL"
+          fi
+          if [[ -z "$AAX_SDK_ARCHIVE_URL" || -z "$validator_url" ]]; then
+            echo "::error::AAX validation is enabled but the SDK or validator archive URL is missing."
+            exit 1
+          fi
+      - name: Download AAX dependencies
+        if: steps.aax.outputs.packages != ''
+        env:
+          AAX_SDK_ARCHIVE_URL: ${{ secrets.AAX_SDK_ARCHIVE_URL }}
+          AAX_VALIDATOR_MAC_ARM64_ARCHIVE_URL: ${{ secrets.AAX_VALIDATOR_MAC_ARM64_ARCHIVE_URL }}
+          AAX_VALIDATOR_WINDOWS_X86_64_ARCHIVE_URL: ${{ secrets.AAX_VALIDATOR_WINDOWS_X86_64_ARCHIVE_URL }}
+        run: |
+          mkdir -p target/tools/aax-ci
+          validator_url="$AAX_VALIDATOR_MAC_ARM64_ARCHIVE_URL"
+          validator_archive="target/tools/aax-ci/aax-validator-dsh.tar.gz"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            validator_url="$AAX_VALIDATOR_WINDOWS_X86_64_ARCHIVE_URL"
+            validator_archive="target/tools/aax-ci/aax-validator-dsh.zip"
+          fi
+          curl --fail --location --retry 3 --output target/tools/aax-ci/aax-sdk.zip "$AAX_SDK_ARCHIVE_URL"
+          curl --fail --location --retry 3 --output "$validator_archive" "$validator_url"
+          {
+            echo "AAX_SDK_ARCHIVE=target/tools/aax-ci/aax-sdk.zip"
+            echo "AAX_VALIDATOR_DSH_ARCHIVE=$validator_archive"
+          } >> "$GITHUB_ENV"
+      - name: Extract AAX SDK
+        if: steps.aax.outputs.packages != ''
+        run: |
+          rm -rf target/tools/aax-sdk
+          mkdir -p target/tools/aax-sdk
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            7z x "$AAX_SDK_ARCHIVE" -otarget/tools/aax-sdk -y
+          else
+            tar -xf "$AAX_SDK_ARCHIVE" -C target/tools/aax-sdk
+          fi
+          sdk_root="$(find target/tools/aax-sdk -maxdepth 3 -type f -path '*/Interfaces/AAX.h' -print -quit)"
+          if [[ -z "$sdk_root" ]]; then
+            echo "::error::AAX SDK archive did not contain Interfaces/AAX.h."
+            exit 1
+          fi
+          sdk_root="${sdk_root%/Interfaces/AAX.h}"
+          echo "AAX_SDK_ROOT=$(cd "$sdk_root" && pwd -P)" >> "$GITHUB_ENV"
+      - name: Cargo fetch
+        if: steps.aax.outputs.packages != ''
+        run: bash .github/scripts/retry.sh cargo fetch --locked
+      - name: Run AAX Validator
+        if: steps.aax.outputs.packages != ''
+        env:
+          AAX_PACKAGES: ${{ steps.aax.outputs.packages }}
+        run: |
+          for package in $AAX_PACKAGES; do
+            cargo xtask validate -p "$package" --release --target=aax
+          done

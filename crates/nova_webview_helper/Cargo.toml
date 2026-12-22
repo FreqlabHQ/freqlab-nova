@@ -1,0 +1,30 @@
+[package]
+name = "nova_webview_helper"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Freqlab Nova's editor helper (Linux): the WebKitGTK WebView a plugin's editor runs in, embedded in the host's X11 window, in a process of its own"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "nova-webview-helper"
+path = "src/main.rs"
+
+# The helper is a Linux program; elsewhere it builds to a stub that says so.
+[target.'cfg(target_os = "linux")'.dependencies]
+gdkx11 = "0.18"
+gtk = "0.18"
+libc = { workspace = true }
+log = { workspace = true }
+nova_ipc = { workspace = true }
+# The protocol, asset server and navigation policy; without wry on Linux.
+nova_webview = { workspace = true }
+serde_json = { workspace = true }
+webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
+wry = { workspace = true }
+x11-dl = { workspace = true }
+
+[lints]
+workspace = true

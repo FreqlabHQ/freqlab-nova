@@ -1,0 +1,33 @@
+{
+  "name": "{{SLUG}}-gui",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "{{NAME}} editor (r3f-full)",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@freqlab/nova-core": "link:{{NOVA_PATH}}/packages/nova-core",
+    "@freqlab/nova-r3f": "link:{{NOVA_PATH}}/packages/nova-r3f",
+    "@freqlab/nova-react": "link:{{NOVA_PATH}}/packages/nova-react",
+    "@freqlab/nova-theme": "link:{{NOVA_PATH}}/packages/nova-theme",
+    "@react-three/fiber": "9.8.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "three": "0.187.0",
+    "zustand": "5.0.16"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@types/three": "0.187.0",
+    "@vitejs/plugin-react": "4.7.0",
+    "babel-plugin-react-compiler": "1.0.0",
+    "typescript": "5.9.3",
+    "vite": "7.3.8"
+  }
+}

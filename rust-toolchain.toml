@@ -1,0 +1,7 @@
+[toolchain]
+channel = "1.96.0"
+# rust-analyzer: editors use the one matching this toolchain (their bundled one may be
+# newer than it supports and warn on every open).
+components = ["rustfmt", "clippy", "rust-analyzer"]
+# wasm32: the web build (`nova web`) and its browser tests.
+targets = ["x86_64-apple-darwin", "wasm32-unknown-unknown"]

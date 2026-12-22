@@ -1,0 +1,7 @@
+0x00c00000 "Preset" flags=0x10001 default=0.000000 unit=""
+0x1faee677 "Drive" flags=0x0020 default=0.333333 unit=""
+0x578f5b61 "Mix" flags=0x0020 default=1.000000 unit=""
+0x5c714e81 "Tone" flags=0x0020 default=0.694135 unit=""
+0x5dcb1cad "Bypass" flags=0x10031 default=0.000000 unit=""
+0x6c6ee012 "Mode" flags=0x10021 default=0.000000 unit=""
+0x79a94f04 "Output" flags=0x0020 default=0.500000 unit=""

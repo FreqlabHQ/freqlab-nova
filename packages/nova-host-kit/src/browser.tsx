@@ -1,0 +1,402 @@
+// The plugin browser, as parts a product arranges itself (a storefront keeps the list and
+// the load button and puts its own details beside them) or as one `<PluginBrowser>`.
+import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+
+import { useCatalog, useRack, useRackStatus } from "./context";
+import { useRowWindow } from "./rows";
+import type { CatalogEntry, CatalogQuery, Kind, LayoutClass } from "./types";
+
+const FORMATS = ["CLAP", "VST3", "AU", "AUv3"];
+const KINDS: [Kind, string][] = [
+  ["instrument", "Instruments"],
+  ["effect", "Effects"],
+  ["note-effect", "MIDI"],
+];
+const LAYOUTS: [LayoutClass, string][] = [
+  ["mono", "Mono"],
+  ["stereo", "Stereo"],
+  ["surround", "Surround"],
+];
+
+function toggle<T>(list: T[] | undefined, value: T): T[] {
+  const current = list ?? [];
+  return current.includes(value) ? current.filter((each) => each !== value) : [...current, value];
+}
+
+export function PluginSearch({ query, onChange }: { query: CatalogQuery; onChange: (query: CatalogQuery) => void }) {
+  return (
+    <input
+      className="nhk-search"
+      type="search"
+      placeholder="Search plugins"
+      aria-label="Search plugins"
+      value={query.text ?? ""}
+      onChange={(event) => onChange({ ...query, text: event.target.value })}
+    />
+  );
+}
+
+function Chip({ on, label, onClick }: { on: boolean; label: string; onClick: () => void }) {
+  return (
+    <button type="button" className="nhk-chip" aria-pressed={on} onClick={onClick}>
+      {label}
+    </button>
+  );
+}
+
+/** Format, kind, layout, vendor, favourites and recent filters. */
+export function PluginFilters({
+  query,
+  vendors,
+  onChange,
+}: {
+  query: CatalogQuery;
+  vendors: string[];
+  onChange: (query: CatalogQuery) => void;
+}) {
+  return (
+    <div className="nhk-filters" role="group" aria-label="Filters">
+      <Chip
+        on={Boolean(query.favouritesOnly)}
+        label="★ Favourites"
+        onClick={() => onChange({ ...query, favouritesOnly: !query.favouritesOnly, recentOnly: false })}
+      />
+      <Chip
+        on={Boolean(query.recentOnly)}
+        label="Recent"
+        onClick={() => onChange({ ...query, recentOnly: !query.recentOnly, favouritesOnly: false })}
+      />
+      {KINDS.map(([kind, label]) => (
+        <Chip
+          key={kind}
+          on={Boolean(query.kinds?.includes(kind))}
+          label={label}
+          onClick={() => onChange({ ...query, kinds: toggle(query.kinds, kind) })}
+        />
+      ))}
+      {FORMATS.map((format) => (
+        <Chip
+          key={format}
+          on={Boolean(query.formats?.includes(format))}
+          label={format}
+          onClick={() => onChange({ ...query, formats: toggle(query.formats, format) })}
+        />
+      ))}
+      {LAYOUTS.map(([layout, label]) => (
+        <Chip
+          key={layout}
+          on={Boolean(query.layouts?.includes(layout))}
+          label={label}
+          onClick={() => onChange({ ...query, layouts: toggle(query.layouts, layout) })}
+        />
+      ))}
+      <select
+        className="nhk-select"
+        aria-label="Vendor"
+        value={query.vendor ?? ""}
+        onChange={(event) => onChange({ ...query, vendor: event.target.value || null })}
+      >
+        <option value="">All vendors</option>
+        {vendors.map((vendor) => (
+          <option key={vendor} value={vendor}>
+            {vendor}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+function channels(buses: number[]): string {
+  return buses.length ? buses.join("+") : "–";
+}
+
+/** What tells one catalog entry from another: the same plugin can come from two sources. */
+function entryKey(entry: CatalogEntry): string {
+  return `${entry.source}|${entry.identifier}|${entry.path}`;
+}
+
+/** Where a key takes the list's focus from `from`, or undefined for a key that doesn't move it. */
+function moveTo(key: string, from: number, count: number): number | undefined {
+  switch (key) {
+    case "ArrowDown":
+      return Math.min(count - 1, from + 1);
+    case "ArrowUp":
+      return Math.max(0, from - 1);
+    case "Home":
+      return 0;
+    case "End":
+      return count - 1;
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * The plugins, one row each. Pointer: click a row to pick it, double-click to load it.
+ * Keyboard: the list is one Tab stop; Up, Down, Home and End move through it and pick the
+ * row they land on, Space picks the focused row and Enter loads it. Each row's favourite
+ * star is a button of its own, in a column beside the list. A long list draws only the
+ * rows in view.
+ */
+export function PluginList({
+  entries,
+  selected,
+  onSelect,
+  onLoad,
+  renderBadge,
+}: {
+  entries: CatalogEntry[];
+  /** The picked row: `${source}|${identifier}|${path}` of its entry, or `null`. */
+  selected: string | null;
+  onSelect: (entry: CatalogEntry) => void;
+  onLoad?: (entry: CatalogEntry) => void;
+  /** Extra content per row (a price, a "trial" tag). Not interactive: a row is one option. */
+  renderBadge?: (entry: CatalogEntry) => ReactNode;
+}) {
+  const { run } = useRack();
+  const rows = useRef(new Map<string, HTMLLIElement>());
+  const { list, start, end, before, after, reveal } = useRowWindow(entries.length);
+  // The row a key moved to, focused once it is drawn (it may have been out of view).
+  const toFocus = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const row = toFocus.current === null ? undefined : rows.current.get(toFocus.current);
+    if (!row) return;
+    toFocus.current = null;
+    row.focus();
+  });
+  if (!entries.length) return <p className="nhk-empty">No plugins match.</p>;
+  // The row Tab lands on: the picked one, or the first one drawn while none is in view.
+  const picked = entries.findIndex((entry) => entryKey(entry) === selected);
+  const tabStop = picked >= start && picked < end ? picked : start;
+  const drawn = entries.slice(start, end);
+  const spacing = { paddingTop: before, paddingBottom: after };
+  // Only some of the rows are in the document, so each says where it is in the whole list.
+  const partial = drawn.length < entries.length;
+  const onKeyDown = (event: KeyboardEvent<HTMLLIElement>, index: number, entry: CatalogEntry) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      onSelect(entry);
+      onLoad?.(entry);
+      return;
+    }
+    if (event.key === " ") {
+      event.preventDefault();
+      onSelect(entry);
+      return;
+    }
+    const to = moveTo(event.key, index, entries.length);
+    const target = to === undefined ? undefined : entries[to];
+    if (to === undefined || !target) return;
+    event.preventDefault();
+    onSelect(target);
+    toFocus.current = entryKey(target);
+    reveal(to);
+  };
+  return (
+    <div className="nhk-list" ref={list}>
+      <ul className="nhk-stars" aria-label="Favourites" style={spacing}>
+        {drawn.map((entry) => (
+          <li key={entryKey(entry)} data-selected={entryKey(entry) === selected || undefined}>
+            <button
+              type="button"
+              className="nhk-star"
+              aria-label={entry.favourite ? `Unfavourite ${entry.name}` : `Favourite ${entry.name}`}
+              aria-pressed={entry.favourite}
+              onClick={() => void run((client) => client.setFavourite(entry.identifier, !entry.favourite))}
+            >
+              {entry.favourite ? "★" : "☆"}
+            </button>
+          </li>
+        ))}
+      </ul>
+      <ul className="nhk-options" role="listbox" aria-label="Plugins" style={spacing}>
+        {drawn.map((entry, offset) => {
+          const index = start + offset;
+          const key = entryKey(entry);
+          return (
+            <li
+              key={key}
+              ref={(element) => {
+                if (element) rows.current.set(key, element);
+                else rows.current.delete(key);
+              }}
+              role="option"
+              aria-selected={selected === key}
+              aria-setsize={partial ? entries.length : undefined}
+              aria-posinset={partial ? index + 1 : undefined}
+              tabIndex={index === tabStop ? 0 : -1}
+              className="nhk-row"
+              data-identifier={entry.identifier}
+              onClick={() => onSelect(entry)}
+              onDoubleClick={() => onLoad?.(entry)}
+              onKeyDown={(event) => onKeyDown(event, index, entry)}
+            >
+              <span className="nhk-name">{entry.name}</span>
+              <span className="nhk-vendor">{entry.vendor}</span>
+              <span className="nhk-format">{entry.format}</span>
+              <span className="nhk-io" title="Audio channels in → out">
+                {channels(entry.inputs)}→{channels(entry.outputs)}
+              </span>
+              {renderBadge?.(entry)}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+/** What the browser knows about one plugin. */
+export function PluginDetails({ entry, children }: { entry: CatalogEntry | null; children?: ReactNode }) {
+  if (!entry) return <div className="nhk-details nhk-muted">Pick a plugin to see its details.</div>;
+  return (
+    <section className="nhk-details" aria-label="Plugin details">
+      {entry.icon ? <img className="nhk-icon" src={entry.icon} alt="" /> : null}
+      <h3>{entry.name}</h3>
+      <dl>
+        <dt>Vendor</dt>
+        <dd>{entry.vendor || "–"}</dd>
+        <dt>Format</dt>
+        <dd>{entry.format}</dd>
+        <dt>Version</dt>
+        <dd>{entry.version || "–"}</dd>
+        <dt>Kind</dt>
+        <dd>{entry.kind}</dd>
+        <dt>Audio</dt>
+        <dd>
+          {channels(entry.inputs)} in, {channels(entry.outputs)} out{entry.midiInput ? ", MIDI in" : ""}
+        </dd>
+        <dt>From</dt>
+        <dd>{entry.source}</dd>
+        <dt>File</dt>
+        <dd className="nhk-path">{entry.path || "(system)"}</dd>
+      </dl>
+      {children}
+    </section>
+  );
+}
+
+/** Resolves true when `entry` loaded. */
+function useLoad(): (entry: CatalogEntry) => Promise<boolean> {
+  const { run } = useRack();
+  return (entry) => run((client) => client.load(entry.identifier, entry.source));
+}
+
+/** Loads the plugin into the rack (swapping out the current one). */
+export function LoadButton({
+  entry,
+  label = "Load",
+  onLoaded,
+}: {
+  entry: CatalogEntry | null;
+  label?: string;
+  onLoaded?: () => void;
+}) {
+  const load = useLoad();
+  return (
+    <button
+      type="button"
+      className="nhk-button nhk-primary"
+      disabled={!entry}
+      onClick={() => entry && void load(entry).then((loaded) => loaded && onLoaded?.())}
+    >
+      {label}
+    </button>
+  );
+}
+
+const EVERYTHING: CatalogQuery = {};
+
+/** Scan progress, failures (blocked files with a retry) and a rescan button. */
+export function ScanStatus() {
+  const { run } = useRack();
+  const scan = useRackStatus((status) => status?.scan);
+  // The whole catalog, for its size and its failures. A browser showing the same query
+  // beside this shares the request.
+  const catalog = useCatalog(EVERYTHING);
+  return (
+    <div className="nhk-scan">
+      {scan?.running ? (
+        <span role="status">
+          Scanning {scan.done}/{scan.total}…
+        </span>
+      ) : (
+        <span className="nhk-muted">{catalog?.entries.length ?? 0} plugins</span>
+      )}
+      {scan?.error ? <span className="nhk-error">{scan.error}</span> : null}
+      <button type="button" className="nhk-button" onClick={() => void run((client) => client.rescan(false))}>
+        Rescan
+      </button>
+      <button type="button" className="nhk-button" onClick={() => void run((client) => client.rescan(true))}>
+        Full rescan
+      </button>
+      {catalog?.failures.length ? (
+        <details className="nhk-failures">
+          <summary>{catalog.failures.length} failed</summary>
+          <ul>
+            {catalog.failures.map((failure) => (
+              <li key={failure.path}>
+                <span className="nhk-path">{failure.path}</span>: {failure.error}
+                {failure.blocked ? (
+                  <button
+                    type="button"
+                    className="nhk-button"
+                    onClick={() => void run((client) => client.rescan(false, [failure.path]))}
+                  >
+                    Retry
+                  </button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
+/** How long the search box is left alone before its text is searched for. */
+const SEARCH_DELAY_MS = 150;
+
+/** `value`, once it has stayed the same for `ms`. */
+function useSettled<T>(value: T, ms: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return settled;
+}
+
+/** The whole browser: search, filters, list, details and the load button. */
+export function PluginBrowser({ onLoaded, initialQuery = {} }: { onLoaded?: () => void; initialQuery?: CatalogQuery }) {
+  const [query, setQuery] = useState<CatalogQuery>(initialQuery);
+  const [selected, setSelected] = useState<CatalogEntry | null>(null);
+  // Typing asks the plugin once the text settles, not on every key. No text and the text
+  // "" are the same search.
+  const text = useSettled(query.text, SEARCH_DELAY_MS) || undefined;
+  const catalog = useCatalog({ ...query, text });
+  const load = useLoad();
+  return (
+    <div className="nhk-browser">
+      <div className="nhk-browser-top">
+        <PluginSearch query={query} onChange={setQuery} />
+        <ScanStatus />
+      </div>
+      <PluginFilters query={query} vendors={catalog?.vendors ?? []} onChange={setQuery} />
+      <div className="nhk-browser-body">
+        <PluginList
+          entries={catalog?.entries ?? []}
+          selected={selected ? entryKey(selected) : null}
+          onSelect={setSelected}
+          onLoad={(entry) => void load(entry).then((loaded) => loaded && onLoaded?.())}
+        />
+        <PluginDetails entry={selected}>
+          <LoadButton entry={selected} onLoaded={onLoaded} />
+        </PluginDetails>
+      </div>
+    </div>
+  );
+}

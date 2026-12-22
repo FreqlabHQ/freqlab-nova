@@ -1,0 +1,76 @@
+# A plugin that hosts one other CLAP plugin (which may itself be a rack).
+# Its child (path, ID, the child's own state) lives in the rack's state; its audio runs
+# through a nova_graph graph; its latency, editor and main-thread callbacks pass through.
+# Built on Nova's CLAP adapter rather than `Dsp`: see src/lib.rs for why.
+schema = 1
+
+[plugin]
+id = "com.freqlab.nova-rack"
+name = "Nova Rack"
+vendor = "Freqlab"
+kind = "effect"
+description = "Freqlab Nova example: hosts another plugin inside a plugin"
+url = "https://github.com/FreqlabHQ/freqlab-nova"
+copyright = "Copyright 2026 Freqlab"
+formats = ["clap", "vst3", "au"]
+clap_features = ["utility"]
+vst3_subcategories = "Fx|Tools"
+
+[ids]
+au_manufacturer = "Frql"
+au_subtype = "NvRk"
+vst3_component = "a3fd99b2-7db6-4978-971f-70cbd7ce1e85"
+
+[audio]
+layouts = ["stereo"]
+
+# The editor is the child's own (native, embedded in the host's window): no WebView.
+[ui]
+option = "none"
+
+# The rack's one control: drives the child parameter the state maps it to, scaled over
+# that parameter's range.
+[[param]]
+key = "macro"
+name = "Macro"
+range = [0.0, 1.0]
+default = 0.5
+
+# What the rack reports (read-only): the child's latency as last activated, the value of
+# the child parameter the state names for monitoring, CLAP thread-rule violations by the
+# child (debug builds), and whether the child loaded (0 ok, 1 no child, 2 the child failed
+# to load, 3 the recursion guard refused it; the parameter's text is the reason). Each
+# comes from the rack's main thread, never from `process`, so a host reads the same value
+# whether it last called `flush` or `process`.
+[[param]]
+key = "child_latency"
+name = "Child Latency"
+kind = "int"
+range = [0.0, 1000000.0]
+unit = "smp"
+readonly = true
+
+[[param]]
+key = "monitor"
+name = "Monitor"
+range = [-1000000.0, 1000000.0]
+# Nothing monitored.
+default = 0.0
+readonly = true
+
+[[param]]
+key = "thread_violations"
+name = "Thread Violations"
+kind = "int"
+range = [0.0, 1000000.0]
+readonly = true
+hidden = true
+
+[[param]]
+key = "status"
+name = "Nesting Status"
+kind = "int"
+range = [0.0, 3.0]
+# A new rack has no child.
+default = 1.0
+readonly = true

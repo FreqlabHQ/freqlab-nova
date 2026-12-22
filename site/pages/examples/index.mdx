@@ -1,0 +1,73 @@
+---
+title: Examples
+---
+
+import { Link } from "@theme";
+import { EXAMPLES } from "../../config/examples.mjs";
+
+export const DESCRIPTIONS = {
+  gain: "One smoothed gain parameter and a spectrum drawn in a React Three Fiber scene. The smallest Nova plugin.",
+  synth: "A polyphonic subtractive synth with MPE, built from Nova's oscillator, envelope, filter and voice manager.",
+  drive: "A saturator whose editor is an image skin: filmstrip knobs and a fader, scaled to any window size.",
+  "space-delay": "A ping-pong delay with damping and drift; the echoes move through a 3D scene.",
+  ducker: "A sidechain compressor: the sidechain arrives on a second input bus declared in plugin.toml.",
+  arp: "An arpeggiator (note effect): host tempo, program changes, an editable pattern and MIDI-CI.",
+  pair: "Two small utilities, Trim and Balance, from one crate and one bundle, built without WebView code.",
+  widener: "Mid/side width for stereo, Haas-style decorrelation for mono, processed in double precision.",
+  spectral: "A spectral gate on an STFT with zero padding, reporting the STFT's delay as latency.",
+  "native-gain": "A gain with its own native editor instead of a WebView: a fader and a meter drawn with AppKit, GDI and Xlib, no toolkit.",
+  "native-gain-cpp": "The same native editor written in plain C++ against Nova's C editor ABI, built with the cc crate.",
+  "egui-gain": "The same fader and meter in egui, embedded in the host's window through baseview.",
+  "dev-rack": "Two plugins, an effect rack and an instrument rack, that host a plugin under development in a DAW and reload it on every build.",
+  rack: "A plugin that hosts one other CLAP plugin through a nova_graph graph, passing its latency and editor through.",
+};
+
+export const source = (slug) => `https://github.com/FreqlabHQ/freqlab-nova/tree/main/examples/${slug}`;
+
+export function Card({ example, href, children }) {
+  const body = (
+    <>
+      <span className="nova-meta">{example.kind} · ui = "{example.ui}"</span>
+      <h3>{example.name}</h3>
+      <p>{DESCRIPTIONS[example.slug]}</p>
+      {children}
+    </>
+  );
+  return href.startsWith("/") ? (
+    <Link className="card" href={href}>{body}</Link>
+  ) : (
+    <a className="card" href={href}>{body}</a>
+  );
+}
+
+# Examples
+
+Every example is a complete plugin in [`examples/`](https://github.com/FreqlabHQ/freqlab-nova/tree/main/examples):
+a `plugin.toml`, the DSP in `src-plugin/src/lib.rs`, tests, and an editor (a web editor in
+`src-gui/`, or native code in `src-plugin/src/`) unless it has none. They build as CLAP,
+VST3 and AU plugins (`cargo xtask build -p nova_gain`).
+
+## In the browser
+
+These run here: the real DSP compiled to WebAssembly by `nova web`, behind the plugin's
+own editor. Audio starts when you click the editor.
+
+<div className="nova-examples">
+  {EXAMPLES.filter((example) => example.demo).map((example) => (
+    <Card key={example.slug} example={example} href={`/examples/${example.slug}`} />
+  ))}
+</div>
+
+## Source only
+
+These have no live demo, for the reason given on each.
+
+<div className="nova-examples">
+  {EXAMPLES.filter((example) => !example.demo).map((example) => (
+    <Card key={example.slug} example={example} href={source(example.slug)}>
+      <p><em>{example.noDemo}</em></p>
+    </Card>
+  ))}
+</div>
+
+`examples/latency-probe` is a test fixture for hosts and wrappers rather than an example.

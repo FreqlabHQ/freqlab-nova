@@ -1,0 +1,89 @@
+# A saturator with an image skin: a fixed design (`layout = "scale"`) drawn from filmstrips
+# and sprites, scaled with the window at a locked aspect ratio.
+schema = 1
+
+[plugin]
+id = "com.freqlab.nova-drive"
+name = "Nova Drive"
+vendor = "Freqlab"
+kind = "effect"
+description = "Freqlab Nova example: a saturator with an image-based skin"
+url = "https://github.com/FreqlabHQ/freqlab-nova"
+copyright = "Copyright 2026 Freqlab"
+formats = ["clap", "vst3", "au"]
+clap_features = ["distortion"]
+vst3_subcategories = "Fx|Distortion"
+
+[ids]
+au_manufacturer = "Frql"
+au_subtype = "NvDv"
+vst3_component = "b2423b16-a94a-4b11-a3cc-7580fd22f8ac"
+
+[state]
+version = 1
+
+[ui]
+# The skin's own backdrop colour, painted before the page draws and around the design.
+background = "#1b1d22"
+option = "dom"
+# A fixed 480 x 300 design scaled uniformly; the window keeps its 8:5 shape.
+layout = "scale"
+size = [480, 300]
+min_size = [384, 240]
+max_size = [1440, 900]
+
+[[param]]
+key = "drive"
+name = "Drive"
+range = [0.0, 36.0]
+default = 12.0
+unit = "dB"
+precision = 1
+
+[[param]]
+key = "tone"
+name = "Tone"
+range = [1000.0, 20000.0]
+default = 8000.0
+unit = "Hz"
+taper = "log"
+precision = 0
+
+[[param]]
+key = "mix"
+name = "Mix"
+# A "%" parameter is a 0..1 fraction shown as a percentage.
+range = [0.0, 1.0]
+default = 1.0
+unit = "%"
+
+[[param]]
+key = "output"
+name = "Output"
+range = [-24.0, 12.0]
+default = -6.0
+unit = "dB"
+precision = 1
+
+[[param]]
+key = "mode"
+name = "Mode"
+kind = "choice"
+choices = ["Soft", "Hard", "Fold"]
+default = 0.0
+
+# One page for hardware controllers, Rack macros and NKS.
+[[remote_page]]
+name = "Drive"
+params = [
+  "drive",
+  { param = "tone", range = [2000.0, 16000.0] },
+  { param = "mode", label = "Character" },
+  "",
+  "mix",
+  { param = "output", range = [-18.0, 6.0] },
+]
+
+[[signal]]
+key = "output.peak"
+kind = "peak"

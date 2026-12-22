@@ -1,0 +1,72 @@
+# {{NAME}}: parameters, signals and host IDs. Edit, then run `nova codegen` (builds do it too).
+schema = 1
+
+[plugin]
+id = "{{ID}}"
+name = "{{NAME}}"
+vendor = "{{VENDOR}}"
+kind = "effect"
+description = "{{NAME}}"
+copyright = "Copyright {{YEAR}} {{VENDOR}}"
+formats = ["clap", "vst3", "au"]
+
+# Permanent host IDs. Never change them after a release: hosts use them to find sessions.
+[ids]
+au_manufacturer = "{{AU_MANUFACTURER}}"
+au_subtype = "{{AU_SUBTYPE}}"
+vst3_component = "{{VST3_COMPONENT}}"
+
+[state]
+version = 1
+
+# The DSP is per channel, so any layout works: add the ones the plugin should offer.
+[audio]
+layouts = ["stereo", "mono", "5.1", "7.1"]
+
+[ui]{{UI_SECTION}}
+
+[[param]]
+key = "drive"
+name = "Drive"
+range = [0.0, 24.0]
+default = 6.0
+unit = "dB"
+precision = 1
+
+[[param]]
+key = "tone"
+name = "Tone"
+range = [400.0, 18000.0]
+default = 6000.0
+unit = "Hz"
+taper = "log"
+
+[[param]]
+key = "mix"
+name = "Mix"
+# "%" shows a 0..1 fraction as a percentage.
+range = [0.0, 1.0]
+default = 1.0
+unit = "%"
+
+[[param]]
+key = "output"
+name = "Output"
+range = [-24.0, 12.0]
+default = 0.0
+unit = "dB"
+precision = 1
+
+[[signal]]
+key = "output.peak"
+kind = "peak"
+
+[[signal]]
+key = "output.waveform"
+kind = "waveform"
+points = 256
+
+[[signal]]
+key = "output.spectrum"
+kind = "fft"
+bins = 256

@@ -1,0 +1,26 @@
+/* Layout only: colours, type and controls come from @freqlab/nova-theme. The window
+   resizes within plugin.toml [ui] min_size..max_size: sizes come from the theme's
+   --nova-* tokens, rows wrap, and only lists scroll. */
+.stage {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+}
+
+/* The keyboard sits at the bottom of the stage, under the scope or scene. */
+.stage > .nova-keyboard {
+  margin-top: auto;
+}
+
+.full-canvas {
+  position: absolute;
+  inset: 0;
+}
+
+.overlay-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+}

@@ -1,0 +1,5 @@
+{
+  "name": "Slapback",
+  "category": "delay",
+  "params": { "time": 110, "feedback": 0.15, "mix": 0.3, "spread": 0.0, "damping": 9000, "drift": 0.0 }
+}

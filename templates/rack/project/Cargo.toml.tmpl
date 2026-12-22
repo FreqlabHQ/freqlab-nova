@@ -1,0 +1,14 @@
+# {{NAME}}: a Freqlab Nova rack (a plugin that hosts plugins). Build and validate with
+# `nova validate`.
+[workspace]
+resolver = "3"
+members = ["src-plugin"]
+
+# Nova from your checkout ({{NOVA_PATH}}). Move the checkout and update this path, or set
+# it to a git dependency.
+[workspace.dependencies]
+nova = { path = "{{NOVA_PATH}}/crates/nova", default-features = false }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1

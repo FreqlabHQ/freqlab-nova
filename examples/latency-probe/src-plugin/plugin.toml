@@ -1,0 +1,224 @@
+# Nova Latency Probe: a test fixture, not an example to copy. A pure delay whose reported
+# latency follows its `latency_frames` parameter, so the AU regression host
+# (vendor/clap_wrapper_builder/tests/au_latency_restart.cpp) can drive a latency change
+# through a Nova plugin. Built for development only; never installed by release bundles.
+schema = 1
+
+[plugin]
+id = "com.freqlab.nova-latency-probe"
+name = "Nova Latency Probe"
+vendor = "Freqlab"
+kind = "effect"
+description = "Freqlab Nova test fixture: delay with a changeable reported latency"
+url = "https://github.com/FreqlabHQ/freqlab-nova"
+copyright = "Copyright 2026 Freqlab"
+formats = ["clap", "vst3", "au"]
+development_only = ["clap", "vst3", "au"]
+
+[ids]
+au_manufacturer = "Frql"
+au_subtype = "NvLp"
+vst3_component = "a0297b03-8a5d-4e8f-b5fa-75b21148386f"
+# Test fixture: claims to replace a made-up older VST3 class, so the VST3 validator runs
+# its plugin-compatibility test on Nova's IPluginCompatibility JSON.
+vst3_replaces = ["00000000-1111-2222-3333-444444444444"]
+
+# Surround layouts for the AU channel-layout host
+# (vendor/clap_wrapper_builder/tests/au_channel_layouts.cpp): 5.1 has the same channel
+# order in AU and CLAP, 7.1 and 7.1.4 don't. Stereo stays the default.
+[audio]
+layouts = ["stereo", "5.1", "7.1", "7.1.4", "lcrs", "6.1"]
+# Bus sets for the plugin-initiated port change (`main_only` below,
+# MainContext::request_bus_config).
+bus_configs = [
+  { name = "Main + Aux", outputs = 1 },
+  { name = "Main only", outputs = 0 },
+]
+
+# A second output (silent), so the probe has a bus to take away.
+[[bus]]
+key = "aux"
+name = "Aux Out"
+direction = "output"
+channels = 2
+
+
+[ui]
+option = "none"  # no editor: hosts show their generic controls
+size = [420, 240]
+
+[[param]]
+key = "latency_frames"
+name = "Latency"
+kind = "int"
+range = [0.0, 4096.0]
+default = 0.0
+unit = "smp"
+# Test data: the made-up plugin in vst3_replaces had this parameter as ID 7 (VST3
+# IRemapParamID; tests/vst3_wrapper.cpp checkParamRemap).
+vst3_old_ids = [7]
+
+# Test switch: when on, the DSP outputs NaN, so tests can check that Nova silences
+# non-finite output and that bypass passes clean audio.
+[[param]]
+key = "emit_nan"
+name = "Emit NaN"
+kind = "bool"
+hidden = true
+automatable = false
+
+# Test switch: turning it on asks the host to jump to beat 4 and play (Block::request_transport).
+[[param]]
+key = "request_transport"
+name = "Request Transport"
+kind = "bool"
+hidden = true
+automatable = false
+
+# Test switch: when on, the DSP adds `n + 1` to its channel `n` (the plugin's own channel
+# order), so a host can tell which of its channels the plugin saw as which.
+[[param]]
+key = "tag_channels"
+name = "Tag Channels"
+kind = "bool"
+hidden = true
+automatable = false
+
+# Fixture for Nova's parameter-info extension: every flag it reports, on a parameter the
+# DSP doesn't read.
+[[param]]
+key = "flags_probe"
+name = "Flags Probe"
+range = [0.0, 10.0]
+default = 2.0
+hidden = true
+meta = true
+inverted = true
+hide_in_generic_ui = true
+reversed = true
+
+# Test switch: turns on `segment` and the other test outputs that say so (off by default,
+# so validators comparing parameter values after flush and after process see no output
+# change).
+[[param]]
+key = "report_segments"
+name = "Report Segments"
+kind = "bool"
+hidden = true
+automatable = false
+
+# Test output: the length of each block `process` received (the probe sets
+# `Dsp::MIN_SEGMENT = 8`, so automation splits no block shorter than 8 samples).
+[[param]]
+key = "segment"
+name = "Segment"
+kind = "int"
+range = [0.0, 4096.0]
+readonly = true
+hidden = true
+
+# Test output: `Block::is_offline()` as the DSP sees it (CLAP render mode).
+[[param]]
+key = "offline"
+name = "Offline"
+kind = "bool"
+readonly = true
+hidden = true
+
+# Test output (with `report_segments` on): the format the DSP was told it runs in,
+# `DspContext::plugin_format` (0 CLAP, 1 VST3, 2 AU, 3 AAX, 4 standalone, 5 web, 6 offline).
+[[param]]
+key = "wrapper"
+name = "Wrapper"
+kind = "int"
+range = [0.0, 6.0]
+readonly = true
+hidden = true
+
+# Test output (with `report_segments` on): how many messages the probe's main-thread side
+# (`Dsp::main_thread`) sent the DSP from its idle callback.
+# Test switch: turning it on calls Block::request_restart.
+[[param]]
+key = "request_restart"
+name = "Request Restart"
+kind = "bool"
+hidden = true
+automatable = false
+
+# Test output: how many times the host stopped processing (Dsp::stop_processing).
+[[param]]
+key = "stops"
+name = "Stops"
+kind = "int"
+range = [0.0, 1000000.0]
+readonly = true
+hidden = true
+
+# Test output: DspContext::min_block, the smallest block the host promised.
+[[param]]
+key = "min_block"
+name = "Min Block"
+kind = "int"
+range = [0.0, 1000000.0]
+readonly = true
+hidden = true
+
+# Test output: the red of the host's track colour as the main-thread side read it
+# (`MainContext::track`), -1 without one.
+[[param]]
+key = "track_red"
+name = "Track Red"
+kind = "int"
+range = [-1.0, 255.0]
+default = -1.0
+readonly = true
+hidden = true
+
+[[param]]
+key = "idle_ticks"
+name = "Idle Ticks"
+kind = "int"
+range = [0.0, 1000000.0]
+readonly = true
+hidden = true
+
+# Test output (with `report_segments` on): the processing load the main-thread side read
+# (`MainContext::cpu_load`) at its last idle call, sent to the DSP with its message.
+[[param]]
+key = "cpu_load"
+name = "CPU Load"
+kind = "float"
+range = [0.0, 1.0]
+readonly = true
+hidden = true
+
+# Test data: names hosts show for keys (CLAP note-name), on every channel and on one.
+[[note_name]]
+key = 36
+name = "Kick"
+
+[[note_name]]
+key = 38
+name = "Snare"
+channel = 9
+
+# Test switch: its main-thread side asks for the "Main only" bus set while on and
+# "Main + Aux" while off (MainContext::request_bus_config), so the wrapper hosts can check
+# a plugin-initiated port change reaches VST3 (kIoChanged) and AU (notifications).
+[[param]]
+key = "main_only"
+name = "Main Only"
+kind = "bool"
+hidden = true
+automatable = false
+
+# Test output: the host transport's tempo, in the standalone or with `report_segments` on
+# (0 otherwise and before one arrives), so the standalone smoke test (--report-param) and
+# the nesting tests can see the transport reach the plugin.
+[[param]]
+key = "host_tempo"
+name = "Host Tempo"
+kind = "float"
+range = [0.0, 999.0]
+readonly = true
+hidden = true

@@ -1,0 +1,175 @@
+[workspace]
+members = [
+    "crates/*",
+    "examples/*/src-plugin",
+    "xtask",
+    "tools/signal-bench",
+    # Vendored from wxp; vendor/README.md has each directory's revision.
+    "vendor/host_window",
+    "vendor/run_loop",
+    "vendor/run_loop_test_utils",
+    "vendor/run_loop_timer",
+    "vendor/wry",
+    "vendor/wxp",
+]
+# wry's own benchmark harness is not part of the build, nor are the cargo-fuzz targets.
+exclude = ["vendor/wry/bench", "fuzz"]
+resolver = "3"
+
+# Inherited by every Nova package; vendored crates keep their own values. The example
+# plugins state their own version and repository: a plugin's version is its own, and Nova
+# reads both from the plugin's manifest for its bundle metadata.
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+# Crates that carry MIT-licensed code from another project declare MIT themselves, with its
+# licence beside them (NOTICE lists them).
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/FreqlabHQ/freqlab-nova"
+
+# Every Nova package has `[lints] workspace = true`. A crate that isn't ready for a lint
+# allows it at its root with the reason.
+[workspace.lints.rust]
+unreachable_pub = "warn"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+# `loom` and `shuttle` are set through RUSTFLAGS for nova_sync's model checks.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)", "cfg(shuttle)"] }
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+# Libraries report through `log` or a returned error; the command-line crates allow these.
+print_stdout = "warn"
+print_stderr = "warn"
+# A library returns an error or states why a failure can't happen. Tests are exempt
+# (clippy.toml).
+unwrap_used = "warn"
+expect_used = "warn"
+redundant_clone = "warn"
+# An `#[allow]` or `#[expect]` says why.
+allow_attributes_without_reason = "warn"
+# One module layout: `foo.rs` beside `foo/`, never `foo/mod.rs` (tests/ is exempt, where
+# a shared module has to be `common/mod.rs`).
+mod_module_files = "warn"
+# A fallible or panicking public function says when, in `# Errors` and `# Panics`.
+missing_errors_doc = "warn"
+missing_panics_doc = "warn"
+
+[workspace.dependencies]
+# The vendored crates (vendor/README.md).
+host_window = { path = "vendor/host_window" }
+novonotes_run_loop = { path = "vendor/run_loop" }
+run_loop_test_utils = { path = "vendor/run_loop_test_utils" }
+run_loop_timer = { path = "vendor/run_loop_timer" }
+wry = { path = "vendor/wry" }
+# The WebView itself is wxp's `webview` feature, which members ask for where the WebView
+# runs in process (not on Linux, where it runs in the editor helper).
+wxp = { path = "vendor/wxp", default-features = false }
+# Nova's crates. The facade is Nova in one dependency, everything behind features.
+nova = { path = "crates/nova", default-features = false }
+nova_aax = { path = "crates/nova_aax" }
+nova_aax_gen = { path = "crates/nova_aax_gen" }
+nova_alloc_check = { path = "crates/nova_alloc_check" }
+nova_au_common = { path = "crates/nova_au_common" }
+nova_audio_device = { path = "crates/nova_audio_device" }
+nova_audio_io = { path = "crates/nova_audio_io" }
+nova_auv2 = { path = "crates/nova_auv2" }
+nova_auv3 = { path = "crates/nova_auv3" }
+nova_build = { path = "crates/nova_build" }
+nova_build_ops = { path = "crates/nova_build_ops" }
+nova_clap_adapter = { path = "crates/nova_clap_adapter" }
+nova_clap_host = { path = "crates/nova_clap_host" }
+nova_cli = { path = "crates/nova_cli" }
+nova_codegen = { path = "crates/nova_codegen" }
+nova_dsp = { path = "crates/nova_dsp" }
+nova_export = { path = "crates/nova_export" }
+nova_files = { path = "crates/nova_files" }
+nova_format_runtime = { path = "crates/nova_format_runtime" }
+nova_graph = { path = "crates/nova_graph" }
+nova_gui_host = { path = "crates/nova_gui_host" }
+nova_host_context = { path = "crates/nova_host_context" }
+nova_host_kit = { path = "crates/nova_host_kit" }
+nova_ipc = { path = "crates/nova_ipc" }
+nova_log = { path = "crates/nova_log" }
+nova_manifest = { path = "crates/nova_manifest" }
+nova_midi = { path = "crates/nova_midi" }
+nova_midi_device = { path = "crates/nova_midi_device" }
+nova_osc = { path = "crates/nova_osc" }
+nova_params = { path = "crates/nova_params" }
+# Headless unless a member asks for an editor (`features = ["editor"]`): default features
+# set here can't be turned off by a `workspace = true` member.
+nova_plugin = { path = "crates/nova_plugin", default-features = false }
+nova_plugin_api = { path = "crates/nova_plugin_api" }
+nova_plugin_host = { path = "crates/nova_plugin_host" }
+nova_signal = { path = "crates/nova_signal" }
+nova_speakers = { path = "crates/nova_speakers" }
+nova_standalone = { path = "crates/nova_standalone" }
+nova_sync = { path = "crates/nova_sync" }
+nova_vst3 = { path = "crates/nova_vst3" }
+nova_webview = { path = "crates/nova_webview" }
+nova_webview_editor = { path = "crates/nova_webview_editor" }
+nova_workflow = { path = "crates/nova_workflow" }
+# Third-party crates more than one member uses, so each has one version. A member adds the
+# features it needs; the Apple bindings start with none. `log`, `raw-window-handle`,
+# `serde`, `serde_json` and `serial_test` are shared with the vendored wxp crates.
+arc-swap = "1"
+base64 = "0.22"
+block2 = "0.6"
+cargo_metadata = "0.19"
+cc = "1.2"
+clap = { version = "4.5.38", features = ["derive"] }
+clap-sys = "0.5.0"
+# 6, as the vendored wry asks for, so the graph has one copy. 7 differs only in
+# `preference_dir` on Windows, which nothing here calls.
+dirs = "6"
+divan = "0.1"
+# examples/egui-gain only: egui in the host's window through baseview (OpenGL), logging
+# through `log` as Nova does.
+egui = { version = "0.37.0", default-features = false, features = ["default_fonts"] }
+egui-baseview = { version = "0.9.0", default-features = false, features = ["opengl", "log"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+libc = "0.2"
+libloading = "0.8"
+log = "0.4"
+miniz_oxide = "0.8"
+# The vendored run loop and host window use objc2 0.5, so both generations are in the graph.
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false }
+objc2-audio-toolbox = { version = "0.3.2", default-features = false }
+objc2-core-audio-types = { version = "0.3.2", default-features = false }
+objc2-core-foundation = { version = "0.3.2", default-features = false }
+objc2-core-midi = { version = "0.3.2", default-features = false }
+objc2-foundation = { version = "0.3", default-features = false }
+parking_lot = "0.12"
+plist = "1.7"
+raw-window-handle = "0.6"
+realfft = "3.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serial_test = "3"
+toml = "0.8"
+url = "2"
+windows = "0.61.3"
+windows-sys = "0.59"
+x11-dl = "2.21"
+
+# Plugins are DSP-bound: whole-program optimization speeds up the inner loops (`cargo bench
+# -p nova_dsp` measures them). `panic = "unwind"` stays: the CLAP adapter catches panics at
+# the FFI boundary and latches the plugin silent.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+
+# Dependencies build at opt-level 1 in dev and test builds (the test profile inherits dev),
+# keeping debug assertions and overflow checks, with line tables only for debug info
+# (backtraces keep file and line): tests that decode audio or run FFTs through them run
+# faster, and target/debug is smaller. Nova's own crates stay at opt-level 0 with full
+# debug info, so a debugger shows their locals; the allocation checker
+# (`nova_alloc_check`) is one of them.
+[profile.dev.package."*"]
+opt-level = 1
+debug = "line-tables-only"

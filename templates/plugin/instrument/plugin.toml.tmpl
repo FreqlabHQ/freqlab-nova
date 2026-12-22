@@ -1,0 +1,77 @@
+# {{NAME}}: parameters, signals and host IDs. Edit, then run `nova codegen` (builds do it too).
+schema = 1
+
+[plugin]
+id = "{{ID}}"
+name = "{{NAME}}"
+vendor = "{{VENDOR}}"
+kind = "instrument"
+description = "{{NAME}}"
+copyright = "Copyright {{YEAR}} {{VENDOR}}"
+formats = ["clap", "vst3", "au"]
+
+# Permanent host IDs. Never change them after a release: hosts use them to find sessions.
+[ids]
+au_manufacturer = "{{AU_MANUFACTURER}}"
+au_subtype = "{{AU_SUBTYPE}}"
+vst3_component = "{{VST3_COMPONENT}}"
+
+[state]
+version = 1
+
+[midi]
+# Voice capacity, reported to hosts for per-voice modulation (CLAP voice-info).
+voices = 16
+# Per-note bend from MPE controllers and CLAP note expressions (NoteExpressions).
+mpe = true
+
+[ui]{{UI_SECTION}}
+
+[[param]]
+key = "wave"
+name = "Wave"
+kind = "choice"
+choices = ["Sine", "Triangle", "Saw"]
+default = 2
+
+[[param]]
+key = "attack"
+name = "Attack"
+range = [1.0, 2000.0]
+default = 5.0
+unit = "ms"
+taper = "log"
+
+[[param]]
+key = "release"
+name = "Release"
+range = [5.0, 5000.0]
+default = 300.0
+unit = "ms"
+taper = "log"
+
+[[param]]
+key = "level"
+name = "Level"
+range = [-36.0, 6.0]
+default = -6.0
+unit = "dB"
+precision = 1
+
+[[signal]]
+key = "notes"
+kind = "notes"
+
+[[signal]]
+key = "output.peak"
+kind = "peak"
+
+[[signal]]
+key = "output.waveform"
+kind = "waveform"
+points = 256
+
+[[signal]]
+key = "output.spectrum"
+kind = "fft"
+bins = 256

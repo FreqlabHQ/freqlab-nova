@@ -1,0 +1,97 @@
+# The effect rack: hosts one effect (or instrument) at any speaker or ambisonic layout,
+# in and out (the host picks each side), with 4 sidechains. Its parameters are the bypass
+# and 128 macros whose names follow the hosted plugin; their IDs never change, so
+# automation survives swaps.
+schema = 1
+
+[plugin]
+id = "com.freqlab.nova-dev-rack.fx"
+name = "Nova Dev Rack FX"
+vendor = "Freqlab"
+kind = "effect"
+description = "Freqlab Nova: hosts an effect under development, with hot reload"
+url = "https://github.com/FreqlabHQ/freqlab-nova"
+copyright = "Copyright 2026 Freqlab"
+formats = ["clap", "vst3", "au"]
+clap_features = ["utility", "mono", "stereo", "surround", "ambisonic"]
+vst3_subcategories = "Fx|Tools"
+
+[ids]
+au_manufacturer = "Frql"
+au_subtype = "NvDF"
+vst3_component = "6b293ace-4fe2-4a51-92f0-029fe5f183bd"
+
+# Every layout Nova knows: speakers, ambisonics, then discrete widths, which a host giving
+# only a count gets where no named layout has it. The rack takes any input with any output
+# (`with_any_pair` in src/lib.rs). Stereo first: the layout a host that asks for none gets.
+[audio]
+layouts = [
+    "stereo", "mono", "lcr", "lcrs", "quad", "5.0", "5.1", "6.0", "6.1", "7.0", "7.1",
+    "5.1.2", "7.0.2", "7.1.2", "5.1.4", "7.0.4", "7.1.4", "7.1.6", "ambisonic-1",
+    "ambisonic-2", "ambisonic-3", "ambisonic-4", "ambisonic-5", "ambisonic-6",
+    "ambisonic-7",
+    "discrete-1", "discrete-2", "discrete-3", "discrete-4", "discrete-5", "discrete-6",
+    "discrete-7", "discrete-8", "discrete-9", "discrete-10", "discrete-11", "discrete-12",
+    "discrete-13", "discrete-14", "discrete-15", "discrete-16", "discrete-17",
+    "discrete-18", "discrete-19", "discrete-20", "discrete-21", "discrete-22",
+    "discrete-23", "discrete-24", "discrete-25", "discrete-26", "discrete-27",
+    "discrete-28", "discrete-29", "discrete-30", "discrete-31", "discrete-32",
+    "discrete-33", "discrete-34", "discrete-35", "discrete-36", "discrete-37",
+    "discrete-38", "discrete-39", "discrete-40", "discrete-41", "discrete-42",
+    "discrete-43", "discrete-44", "discrete-45", "discrete-46", "discrete-47",
+    "discrete-48", "discrete-49", "discrete-50", "discrete-51", "discrete-52",
+    "discrete-53", "discrete-54", "discrete-55", "discrete-56", "discrete-57",
+    "discrete-58", "discrete-59", "discrete-60", "discrete-61", "discrete-62",
+    "discrete-63", "discrete-64",
+]
+
+[midi]
+# Notes and MIDI go on to the hosted plugin (MIDI effects, effects that take MIDI), and
+# what it sends comes back out.
+input = true
+output = true
+
+# Each sidechain takes any of the layouts above; stereo until the host asks.
+[[bus]]
+key = "sidechain"
+name = "Sidechain 1"
+direction = "input"
+channels = 2
+
+[[bus]]
+key = "sidechain_2"
+name = "Sidechain 2"
+direction = "input"
+channels = 2
+# Off until the user turns it on, in hosts with a switch per bus (VST3).
+default_active = false
+
+[[bus]]
+key = "sidechain_3"
+name = "Sidechain 3"
+direction = "input"
+channels = 2
+# Off until the user turns it on, in hosts with a switch per bus (VST3).
+default_active = false
+
+[[bus]]
+key = "sidechain_4"
+name = "Sidechain 4"
+direction = "input"
+channels = 2
+# Off until the user turns it on, in hosts with a switch per bus (VST3).
+default_active = false
+
+[ui]
+option = "dom"
+size = [820, 560]
+min_size = [360, 240]
+max_size = [8192, 8192]
+background = "#17191d"
+
+[[param]]
+key = "macro"
+name = "Macro {n}"
+range = [0.0, 1.0]
+default = 0.5
+count = 128

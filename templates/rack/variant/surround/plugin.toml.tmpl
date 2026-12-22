@@ -1,0 +1,58 @@
+# {{NAME}}: a rack hosting one effect of any format at any layout Nova knows, with a
+# sidechain. The 32 macros take the hosted plugin's names; their IDs never change, so
+# automation survives swaps.
+schema = 1
+
+[plugin]
+id = "{{ID}}"
+name = "{{NAME}}"
+vendor = "{{VENDOR}}"
+kind = "effect"
+description = "{{NAME}}: hosts a plugin"
+url = ""
+copyright = "Copyright {{YEAR}} {{VENDOR}}"
+formats = ["clap", "vst3", "au"]
+clap_features = ["utility", "mono", "stereo", "surround", "ambisonic"]
+vst3_subcategories = "Fx|Tools"
+
+[ids]
+au_manufacturer = "{{AU_MANUFACTURER}}"
+au_subtype = "{{AU_SUBTYPE}}"
+vst3_component = "{{VST3_COMPONENT}}"
+
+# The host picks one for each side (`with_any_pair` in src/lib.rs): mono in to 5.1 out,
+# 7.1.4 in to stereo out. The hosted plugin is asked for the same, and the routing converts
+# when it refuses. Stereo first: what a host that asks for none gets.
+[audio]
+layouts = [
+    "stereo", "mono", "lcr", "lcrs", "quad", "5.0", "5.1", "6.0", "6.1", "7.0", "7.1",
+    "5.1.2", "7.0.2", "7.1.2", "5.1.4", "7.0.4", "7.1.4", "7.1.6", "ambisonic-1",
+    "ambisonic-2", "ambisonic-3", "ambisonic-4", "ambisonic-5", "ambisonic-6",
+    "ambisonic-7",
+]
+
+[midi]
+# MIDI goes on to the hosted plugin, and what it sends comes back out.
+input = true
+output = true
+
+# Takes any of the layouts above, as the host asks.
+[[bus]]
+key = "sidechain"
+name = "Sidechain"
+direction = "input"
+channels = 2
+
+[ui]
+option = "dom"
+size = [820, 560]
+min_size = [360, 240]
+max_size = [8192, 8192]
+background = "#17191d"
+
+[[param]]
+key = "macro"
+name = "Macro {n}"
+range = [0.0, 1.0]
+default = 0.5
+count = 32

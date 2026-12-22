@@ -1,0 +1,265 @@
+//! Where things live on this machine: the user's folders, this plugin's data and preset
+//! folders, the log folder, the host's executable and the plugin's own binary and
+//! bundle.
+//!
+//! Every function returns `None` when the platform has no such folder or the lookup
+//! fails; none creates a folder. They read the environment and the file system, so call
+//! them from `Dsp::prepare_data`, `Dsp::run_task` or a `MainThread`, never from `process`.
+//!
+//! Files a plugin ships with (wavetables, impulse responses) are best embedded with
+//! `include_bytes!`: Nova's bundles carry no resource folder, and an embedded file can't go
+//! missing. Files the user adds belong under [`plugin_data`].
+
+use std::path::{Path, PathBuf};
+
+use crate::info::PluginInfo;
+
+/// The user's home folder.
+pub fn home() -> Option<PathBuf> {
+    dirs::home_dir()
+}
+
+/// The user's desktop folder.
+pub fn desktop() -> Option<PathBuf> {
+    dirs::desktop_dir()
+}
+
+/// The user's documents folder.
+pub fn documents() -> Option<PathBuf> {
+    dirs::document_dir()
+}
+
+/// The per-user folder applications keep their data in: `~/Library/Application Support`
+/// (macOS), `%APPDATA%` (Windows), `$XDG_DATA_HOME` or `~/.local/share` elsewhere.
+pub fn app_data() -> Option<PathBuf> {
+    dirs::data_dir()
+}
+
+/// This plugin's own data folder, `<app_data>/<vendor>/<name>`: settings, user samples,
+/// caches. Not created; names are made safe for the file system.
+/// Pass the generated `nova_generated::PLUGIN`.
+pub fn plugin_data(info: &PluginInfo) -> Option<PathBuf> {
+    app_data().map(|root| plugin_data_in(&root, info.vendor, info.name))
+}
+
+fn plugin_data_in(root: &Path, vendor: &str, name: &str) -> PathBuf {
+    root.join(crate::user_presets::safe_name(vendor))
+        .join(crate::user_presets::safe_name(name))
+}
+
+/// The folder the editor's preset browser saves user presets to, which hosts also index
+/// through CLAP preset discovery: `~/Library/Audio/Presets/<vendor>/<name>` (macOS),
+/// `%APPDATA%\<vendor>\<name>\Presets` (Windows), `$XDG_DATA_HOME/<vendor>/<name>/presets`
+/// elsewhere. `NOVA_USER_PRESETS` overrides it.
+pub fn user_presets(info: &PluginInfo) -> Option<PathBuf> {
+    crate::user_presets::dir(info)
+}
+
+/// The folder this plugin's log file is in, once the log has been opened (it opens on the
+/// first record).
+pub fn log_dir() -> Option<PathBuf> {
+    nova_log::current_log_dir()
+}
+
+/// The executable of the process the plugin runs in: the DAW, a plugin scanner, a
+/// sandbox process (Logic's AUHostingService), or the standalone app.
+pub fn host_executable() -> Option<PathBuf> {
+    std::env::current_exe().ok()
+}
+
+/// The plugin's binary: the dynamic library inside the bundle (a `.clap` file itself on
+/// Windows and Linux). In tests and the offline runner it is the test executable.
+pub fn plugin_binary() -> Option<PathBuf> {
+    module_path(plugin_binary as *const () as usize)
+}
+
+/// The plugin's bundle: the outermost `.clap`, `.vst3`, `.component`, `.aaxplugin` or
+/// `.app` around [`plugin_binary`]. `None` when the binary isn't in one (tests).
+pub fn plugin_bundle() -> Option<PathBuf> {
+    bundle_of(&plugin_binary()?)
+}
+
+/// The outermost ancestor of `binary` (or `binary` itself) named like a plugin bundle.
+fn bundle_of(binary: &Path) -> Option<PathBuf> {
+    const BUNDLES: [&str; 6] = ["clap", "vst3", "component", "aaxplugin", "app", "appex"];
+    binary
+        .ancestors()
+        .filter(|path| {
+            path.extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| {
+                    BUNDLES
+                        .iter()
+                        .any(|bundle| extension.eq_ignore_ascii_case(bundle))
+                })
+        })
+        .last()
+        .map(Path::to_path_buf)
+}
+
+/// The file of the loaded module that contains `address`.
+#[cfg(unix)]
+fn module_path(address: usize) -> Option<PathBuf> {
+    use std::ffi::{CStr, OsStr, c_char, c_int, c_void};
+    use std::os::unix::ffi::OsStrExt;
+
+    /// `Dl_info` from `<dlfcn.h>`: the same four fields on macOS, Linux and the BSDs.
+    #[repr(C)]
+    struct DlInfo {
+        file_name: *const c_char,
+        base: *mut c_void,
+        symbol_name: *const c_char,
+        symbol_address: *mut c_void,
+    }
+    unsafe extern "C" {
+        fn dladdr(address: *const c_void, info: *mut DlInfo) -> c_int;
+    }
+
+    let mut info = DlInfo {
+        file_name: std::ptr::null(),
+        base: std::ptr::null_mut(),
+        symbol_name: std::ptr::null(),
+        symbol_address: std::ptr::null_mut(),
+    };
+    // SAFETY: `info` is a valid `Dl_info` to fill in; dladdr accepts any address and
+    // returns 0 when no loaded module contains it.
+    let found = unsafe { dladdr(address as *const c_void, &mut info) };
+    if found == 0 || info.file_name.is_null() {
+        return None;
+    }
+    // SAFETY: on success `dli_fname` is a NUL-terminated path owned by the loader, valid
+    // while the module is loaded; this code is in that module.
+    let name = unsafe { CStr::from_ptr(info.file_name) };
+    let path = PathBuf::from(OsStr::from_bytes(name.to_bytes()));
+    // A program started through a relative path reports it as given.
+    Some(std::fs::canonicalize(&path).unwrap_or(path))
+}
+
+/// The file of the loaded module that contains `address`.
+#[cfg(windows)]
+fn module_path(address: usize) -> Option<PathBuf> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+
+    use windows_sys::Win32::Foundation::HMODULE;
+    use windows_sys::Win32::System::LibraryLoader::{
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        GetModuleFileNameW, GetModuleHandleExW,
+    };
+
+    let mut module: HMODULE = std::ptr::null_mut();
+    // SAFETY: with FROM_ADDRESS the "name" argument is an address inside a module, and
+    // UNCHANGED_REFCOUNT means there is no handle to release afterwards.
+    let found = unsafe {
+        GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            address as *const u16,
+            &mut module,
+        )
+    };
+    if found == 0 {
+        return None;
+    }
+    // Long paths: grow until the name fits (a full buffer means it was cut).
+    let mut buffer = vec![0u16; 512];
+    loop {
+        // SAFETY: the buffer is valid for `buffer.len()` UTF-16 units.
+        let written =
+            unsafe { GetModuleFileNameW(module, buffer.as_mut_ptr(), buffer.len() as u32) }
+                as usize;
+        if written == 0 {
+            return None;
+        }
+        if written < buffer.len() {
+            return Some(PathBuf::from(OsString::from_wide(&buffer[..written])));
+        }
+        if buffer.len() >= 32_768 {
+            return None;
+        }
+        buffer.resize(buffer.len() * 2, 0);
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn module_path(_address: usize) -> Option<PathBuf> {
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn user_folders_exist_and_the_plugin_folder_is_named_safely() {
+        let home = home().expect("a home folder");
+        assert!(home.is_absolute() && home.is_dir(), "{}", home.display());
+        let data = app_data().expect("an application data folder");
+        assert!(data.is_absolute(), "{}", data.display());
+        // Desktop and Documents are absolute wherever the platform has them.
+        for folder in [desktop(), documents()].into_iter().flatten() {
+            assert!(folder.is_absolute(), "{}", folder.display());
+        }
+        // Separators and reserved characters in a vendor or plugin name can't leave the
+        // data folder or name something the file system rejects.
+        let folder = plugin_data_in(Path::new("/data"), "A/B: Audio", "../Delay?");
+        assert_eq!(
+            folder,
+            Path::new("/data").join("A_B_ Audio").join("_Delay_")
+        );
+        assert!(folder.starts_with("/data"));
+    }
+
+    #[test]
+    fn the_plugin_binary_is_the_module_this_code_runs_in() {
+        // In a test, the code is in the test executable.
+        let binary = plugin_binary().expect("the module containing this code");
+        let executable = host_executable().expect("the test executable");
+        assert_eq!(
+            std::fs::canonicalize(&binary).expect("the binary exists"),
+            std::fs::canonicalize(&executable).expect("the executable exists"),
+        );
+        assert_eq!(plugin_bundle(), None, "a test executable is in no bundle");
+    }
+
+    #[test]
+    fn bundles_are_found_for_every_format_layout() {
+        let cases = [
+            // macOS bundles.
+            (
+                "/Library/Audio/Plug-Ins/CLAP/Gain.clap/Contents/MacOS/Gain",
+                Some("/Library/Audio/Plug-Ins/CLAP/Gain.clap"),
+            ),
+            (
+                "/Library/Audio/Plug-Ins/Components/Gain.component/Contents/MacOS/Gain",
+                Some("/Library/Audio/Plug-Ins/Components/Gain.component"),
+            ),
+            (
+                "/Library/Application Support/Avid/Audio/Plug-Ins/Gain.aaxplugin/Contents/MacOS/Gain",
+                Some("/Library/Application Support/Avid/Audio/Plug-Ins/Gain.aaxplugin"),
+            ),
+            (
+                "/Applications/Gain.app/Contents/MacOS/Gain",
+                Some("/Applications/Gain.app"),
+            ),
+            // A VST3 bundle holds a binary with the same extension: the outer one wins.
+            (
+                "/usr/lib/vst3/Gain.vst3/Contents/x86_64-linux/Gain.so",
+                Some("/usr/lib/vst3/Gain.vst3"),
+            ),
+            (
+                "/vst3/Gain.VST3/Contents/x86_64-win/Gain.vst3",
+                Some("/vst3/Gain.VST3"),
+            ),
+            // A CLAP on Windows and Linux is one file.
+            ("/usr/lib/clap/Gain.clap", Some("/usr/lib/clap/Gain.clap")),
+            ("/target/debug/deps/gain-0123abcd", None),
+        ];
+        for (binary, bundle) in cases {
+            assert_eq!(
+                bundle_of(Path::new(binary)),
+                bundle.map(PathBuf::from),
+                "{binary}"
+            );
+        }
+    }
+}

@@ -1,0 +1,54 @@
+[package]
+name = "nova_audio_io"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Audio files for Nova plugins: decode WAV/RF64, AIFF, FLAC, MP3, Ogg Vorbis, Ogg Opus, CAF and M4A (AAC, ALAC) whole, streamed (looping) or read ahead on a thread, by range or memory-mapped; resample; thumbnails; a file-backed sampler; write WAV/RF64, AIFF, CAF, FLAC and Apple Lossless (CAF) with metadata, a block at a time or from the audio thread, and Ogg Vorbis, Opus and MP3 with tags"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+# ID3v2 for MP3 tags; 0.6 moved the tag readers behind their own features.
+symphonia = { version = "0.6.1", default-features = false, features = ["wav", "aiff", "flac", "mp3", "ogg", "vorbis", "pcm", "caf", "isomp4", "alac", "aac", "id3v2"] }
+rubato = "0.16"
+nova_dsp = { workspace = true }
+nova_sync = { workspace = true }
+nova_files = { workspace = true }
+# Ogg Opus decoding and encoding, pure Rust (BSD-3-Clause, no dependencies). Opt-in and
+# pinned exactly: a young single-maintainer crate, review each update.
+opus-pure = { version = "=0.2.3", optional = true }
+# MP3 encoding, pure Rust (Apache-2.0, no dependencies). Opt-in and pinned exactly for the
+# same reason: it releases often, so each bump gets a review.
+rusty_mp3 = { version = "=1.0.6", optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Ogg Vorbis encoding: libvorbis (aoTuV/Lancer) and libogg, BSD-3-Clause, compiled by cc
+# from vendored sources (no system libraries). Not on wasm32 (no C toolchain there).
+# Pinned exactly: `VorbisStream`'s `Send` (src/lossy.rs) rests on what this version's
+# encoder holds, so each bump gets that checked.
+vorbis_rs = { version = "=0.5.6", default-features = false, optional = true }
+# Memory-mapped reading of WAV and AIFF files (MIT OR Apache-2.0).
+memmap2 = "0.9"
+
+[features]
+# Decoding the common formats and writing the lossless ones needs no feature. Each lossy
+# encoder (and Opus, which symphonia can't decode) is opt-in, so a sampler that only reads
+# WAV doesn't compile libvorbis or carry a young codec crate.
+default = []
+# Read and write Ogg Opus.
+opus = ["dep:opus-pure"]
+# Write Ogg Vorbis (native targets only; reading needs no feature). Compiles libvorbis.
+vorbis-encoder = ["dep:vorbis_rs"]
+# Write MP3.
+mp3-encoder = ["dep:rusty_mp3"]
+
+[dev-dependencies]
+nova_alloc_check = { workspace = true }
+
+[lints]
+workspace = true

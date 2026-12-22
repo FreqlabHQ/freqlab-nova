@@ -1,0 +1,37 @@
+[package]
+name = "nova_gain"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "Freqlab Nova example: gain with a spectrum scene"
+license.workspace = true
+repository = "https://github.com/FreqlabHQ/freqlab-nova"
+publish = false
+build = "build.rs"
+
+[lib]
+# `rlib` for tests/ (they use the crate); `nova build` builds only the cdylib (CLAP) and
+# staticlib (wrapped formats) with `cargo rustc --crate-type`, so release LTO applies.
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[dependencies]
+nova = { workspace = true, features = ["editor"] }
+
+[dev-dependencies]
+# The CLAP test host for tests/, and the processor graph for tests/graph_node.rs.
+nova = { workspace = true, features = ["testing", "graph"] }
+serde_json = { workspace = true }
+
+[[bench]]
+name = "process_overhead"
+harness = false
+
+# Linux: tests/linux_run_loop.rs posts to and schedules on Nova's run loop.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+novonotes_run_loop = { workspace = true }
+
+[build-dependencies]
+nova = { workspace = true, features = ["build"] }
+
+[lints]
+workspace = true

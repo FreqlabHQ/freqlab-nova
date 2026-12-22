@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Hand-written test fixture for nova_export's Ableton template engine. NOT saved by
+  Ableton Live and NOT a Live file: it only has the elements the engine substitutes, laid
+  out like Live's Rack files, so the engine can be tested
+  without committing an Ableton-produced file. Its Creator marks it as a fixture, which
+  `nova export ableton` refuses; only the engine's tests accept it.
+-->
+<Ableton MajorVersion="5" MinorVersion="12.0_0" Creator="Nova test fixture (hand-written, not saved by Live)" Revision="">
+	<Vst3Preset Id="0">
+		<OverwriteProtectionNumber Value="2816" />
+		<IsOn Value="true" />
+		<Name Value="" />
+		<ProcessorState>
+			00000000
+		</ProcessorState>
+		<ControllerState>
+			00000000
+		</ControllerState>
+	</Vst3Preset>
+</Ableton>

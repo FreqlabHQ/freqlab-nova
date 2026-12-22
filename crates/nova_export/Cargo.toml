@@ -1,0 +1,28 @@
+[package]
+name = "nova_export"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Freqlab Nova DAW exporters: .vstpreset, .aupreset, REAPER FX chains, Ableton Racks from Live-saved templates, and an NKS-ready bundle, all from plugin.toml's pages and the factory presets"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# Feature-gated items are documented and labelled with the feature they need.
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+base64 = { workspace = true }
+flate2 = { workspace = true }
+nova_codegen = { workspace = true }
+nova_files = { workspace = true }
+nova_manifest = { workspace = true }
+nova_params = { workspace = true }
+plist = { workspace = true }
+quick-xml = "0.42"
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

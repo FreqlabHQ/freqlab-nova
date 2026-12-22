@@ -1,0 +1,16 @@
+/* Everything else comes from @freqlab/nova-theme. */
+.scene-canvas {
+  position: absolute !important;
+  inset: 0;
+}
+
+.fallback {
+  position: absolute;
+  inset: 0;
+}
+
+.fallback-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}

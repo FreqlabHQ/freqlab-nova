@@ -1,0 +1,88 @@
+# {{NAME}}: notes for coding agents
+
+A [Freqlab Nova](https://github.com/FreqlabHQ/freqlab-nova) audio plugin (CLAP, VST3,
+AU; AAX with the SDK). Rust DSP in `src-plugin/`, {{EDITOR_SUMMARY}}, everything
+else in `src-plugin/plugin.toml`. Nova itself is at
+`{{NOVA_PATH}}`; its `docs/` folder is the reference, and `docs/cookbook.md` has
+recipes for common tasks (sidechain, oversampling, synth voices, samplers, presets, tests).
+
+## Layout
+
+| Path | What it is |
+| --- | --- |
+| `src-plugin/plugin.toml` | Identity, parameters, signals, buses, layouts, MIDI, editor size. Reference: `{{NOVA_PATH}}/docs/plugin-toml.md` |
+| `src-plugin/src/lib.rs` | The DSP (`impl Dsp`), plus unit tests with `OfflineRunner` |
+| `src-plugin/presets/*.json` | Factory presets (plain values by parameter key) |
+| `src-plugin/tests/` | Tests that load the built `.clap` in a test host |{{EDITOR_LAYOUT_ROWS}}
+
+## Commands
+
+Use `--json` for machine-readable output: stdout is exactly one
+`{ "schema": "nova-cli/1", "ok", "result" | "error": { "code", "exit", "message" } }`
+document, everything else goes to stderr. Branch on `error.code`, not the message, and read
+`error.details`: the compiler errors with `--> file:line`, failing tests with their panic
+messages, TypeScript errors, or (`rt_allocation`) the allocation report with the frame in
+your `process`. `nova errors --json` lists every code.
+
+| Command | Use it to |
+| --- | --- |
+| `nova inspect --json` | See what the host will see (parameter IDs, ranges, defaults, layouts) without building |
+| `nova check --json` | The fast loop after any change: codegen, `cargo test`, editor typecheck |
+| `nova validate --json` | Build, then every validator (clap-validator, VST3, auval, pluginval). Report: `target/nova-plugins/*/validation/<package>/report.json` |
+| `nova render --input in.wav --out out.wav --param key=value` | Run audio through the plugin offline (`--notes notes.json` or `--notes riff.mid` for instruments, `--preset name`); rebuilds the CLAP bundle first if src-plugin changed; reports peak, RMS, DC, meter outputs and `warnings`, so a change's effect can be checked. Notes JSON: `[{"time": 0.0, "key": 60, "velocity": 0.8, "length": 0.5}]` (seconds) |{{EDITOR_COMMAND_ROWS}}
+| `nova doctor --json` | Missing tools, each with a fix |
+
+Passing validators and tests is not the same as working in a DAW. Don't claim DAW
+behavior that nobody has checked in a DAW.
+
+## Rules for the DSP (`process` runs on the audio thread)
+
+- No allocation, locks, I/O, logging or `println!` in `process`. Debug builds abort on an
+  allocation there (`NOVA_ALLOC_CHECK=report` logs instead). Allocate in `Dsp::new`, sized
+  for the largest case (channels, max block, max delay time).
+- Read parameters by generated index: `block.param(p::CUTOFF)` with
+  `use nova_generated::param_index as p;`. Values are plain (Hz, dB, ms), not 0..1.
+- Smooth anything that clicks when it jumps: `block.smoothed(p::GAIN)` per sample (uses
+  the parameter's `smoothing_ms`), or a `Smoother` you own.
+- Work on whatever channel count arrives (`block.channel_count()`); hosts pick the layout
+  from `[audio]`.
+- Heavy or allocating work (loading files, building tables, IRs) goes in
+  `Dsp::prepare_data` or a task (`block.spawn_task` → `Dsp::run_task`), never `process`.
+- Report latency with `Dsp::latency` and long tails with `Dsp::tail`. Clear delay lines
+  and voices in `Dsp::reset`.
+- Building blocks are in `nova::plugin::dsp`: filters (biquad, SVF, ladder,
+  crossovers, FIR design), delays, oscillators and wavetables, envelopes, compressor,
+  gate, limiter, chorus, phaser, reverb, FFT/STFT, oversampling, convolution, dry/wet
+  mixing. Prefer them over hand-rolled versions. Audio file loading is the `audio-io`
+  feature.
+
+## Rules for plugin.toml
+
+- Parameter keys are permanent: renaming one breaks every saved session and automation
+  lane. Change `name` instead. `src-plugin/params.lock` records every key's host ID
+  (commit it); a removed or renamed key moves to its `[retired]` list and can't come back.
+- Add parameters freely. If a parameter's meaning, range or unit changes, bump
+  `[state] version` and convert old values in `Dsp::migrate_state`.
+- Never change `[plugin] id` or anything in `[ids]` after release.
+- After editing, run `nova check` (it regenerates bindings for Rust and TypeScript).{{EDITOR_RULES}}
+
+## Where things go
+
+| What | Where |
+| --- | --- |
+| Debug plugin logs (DAW or tests) | `.log/<Plugin Name> <timestamp>.log` in the project; `.log/<Plugin Name> Latest.log` is always the newest |
+| Validator report | `target/nova-plugins/<name>/validation/<package>/report.json` |
+| Built plugins | `target/nova-plugins/<name>/nova/plugins/{debug,release}/` |
+| Web build | `target/web/<package>/` |
+
+`NOVA_ALLOC_CHECK=report` counts real-time allocations instead of aborting; `RUST_LOG=debug`
+raises the log level. To debug in a DAW: `nova install`, open the plugin, `tail -f` the
+log, and attach a debugger (`lldb -p <DAW pid>`) to the host process.
+
+## Before you say it's done
+
+1. `nova check --json` passes.
+2. `nova validate --json` passes, or say which validator failed and why.
+3. If you changed the DSP's sound, render something with `nova render` and check the
+   output (peak, length, no NaN, empty `warnings`) rather than assuming. It rebuilds the
+   plugin when the code changed (`"built": true`), so it renders what you wrote.
