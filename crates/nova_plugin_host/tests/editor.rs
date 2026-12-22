@@ -555,8 +555,15 @@ fn native_editor(
         "plugin.toml's max_size"
     );
     gain.set_gui_size(400, 300).expect("gui.set_size");
-    pump(0.05);
-    let frame = editor.frame();
+    // A baseview window resizes on its next frame, which a loaded machine can delay.
+    let mut frame = editor.frame();
+    for _ in 0..40 {
+        if (frame.size.width, frame.size.height) == (400.0, 300.0) {
+            break;
+        }
+        pump(0.05);
+        frame = editor.frame();
+    }
     assert_eq!(
         (frame.size.width, frame.size.height),
         (400.0, 300.0),

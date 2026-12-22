@@ -589,7 +589,8 @@ mod tests {
 
     #[test]
     fn a_redacted_run_never_names_its_arguments() {
-        let error = Run::new(&mut shell("echo hunter2; exit 1"))
+        // `&&` separates commands in both sh and cmd.
+        let error = Run::new(&mut shell("echo hunter2 && exit 1"))
             .shown_as("$SIGN_COMMAND file")
             .status()
             .unwrap_err();
