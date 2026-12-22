@@ -96,8 +96,11 @@ mod tests {
 
     #[test]
     fn a_design_past_the_longest_filter_is_still_half_band() {
-        // The length estimates are 1333 and 8667 taps.
-        for (width, db) in [(0.004, -90.0), (0.001, -140.0)] {
+        // The length estimates are 1333 and 8667 taps. At 1023 taps the first falls just
+        // short; the second can't do better than about 5% ripple (the equiripple design),
+        // or less where the exchange doesn't converge and least squares stands in, which
+        // depends on the platform's rounding.
+        for (width, db, ripple) in [(0.004, -90.0, 1e-3), (0.001, -140.0, 0.06)] {
             let h = half_band_equiripple(width, db);
             assert_eq!(h.len(), 1023);
             let centre = h.len() / 2;
@@ -108,10 +111,10 @@ mod tests {
                 }
             }
             let dc: f64 = h.iter().map(|&tap| f64::from(tap)).sum();
-            assert!((dc - 1.0).abs() < 1e-3, "{width} {db}: DC gain {dc}");
-            assert!((magnitude(&h, 0.1, 1.0) - 1.0).abs() < 1e-3);
+            assert!((dc - 1.0).abs() < ripple, "{width} {db}: DC gain {dc}");
+            assert!((f64::from(magnitude(&h, 0.1, 1.0)) - 1.0).abs() < ripple);
             assert!((magnitude(&h, 0.25, 1.0) - 0.5).abs() < 1e-3);
-            assert!(magnitude(&h, 0.4, 1.0) < 1e-3);
+            assert!(f64::from(magnitude(&h, 0.4, 1.0)) < ripple);
         }
     }
 

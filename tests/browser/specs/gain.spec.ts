@@ -49,12 +49,14 @@ test.describe("Nova Gain in browser mode", () => {
   });
 
   test("signals stream and the scene survives a WebGL context loss", async ({ page }) => {
+    test.setTimeout(90_000);
     const errors = watchConsole(page);
     await page.goto("/");
     await page.getByRole("button", { name: "Test", exact: true }).click();
     await expect
       .poll(async () => Number(await page.locator(".nova-stat").first().locator(".nova-stat-value").textContent()), {
-        timeout: 10_000,
+        // A loaded CI runner can draw the test frames at a couple a second.
+        timeout: 30_000,
       })
       .toBeGreaterThan(30);
     // Lose the visible scene's context (Chromium doesn't deliver context loss to a hidden

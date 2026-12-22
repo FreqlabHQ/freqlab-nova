@@ -214,6 +214,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ubuntu-22.04
+      # rust-cache keeps the bundle folders this job builds but cleans the workspace's own
+      # libraries out of them; the tests below would find a bundle without its binary.
+      - name: Drop plugin bundles restored from the cache
+        run: rm -rf target/nova-plugins
       - name: Cargo fetch
         run: bash .github/scripts/retry.sh cargo fetch --locked
       - name: Clippy
