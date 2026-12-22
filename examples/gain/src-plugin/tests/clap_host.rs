@@ -275,13 +275,14 @@ fn six_one_seven_zero_two_and_discrete_layouts_are_offered_and_processed() {
         host.main_output_layout().1,
         vec![0, 1, 2, 4, 5, 9, 10, 12, 14]
     );
-    // discrete-10: no port type and no channel map, chosen by count; a VST3-style
-    // arrangement for 10 channels (it always names speakers) is taken too.
+    // A CLAP host's channel map is taken only as a surround layout has it: no listed layout
+    // has these ten speakers, and discrete-10 can't report a map back.
+    assert!(host.configure_main_ports(2, None));
+    assert!(!host.configure_main_ports(10, Some(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9])));
+    assert_eq!(host.output_ports(), &[2]);
+    // discrete-10: no port type and no channel map, chosen by count.
     assert!(host.configure_main_ports(10, None));
     assert_eq!(host.main_output_layout(), (String::new(), Vec::new()));
-    assert_eq!(host.output_ports(), &[10]);
-    assert!(host.configure_main_ports(2, None));
-    assert!(host.configure_main_ports(10, Some(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9])));
     assert_eq!(host.output_ports(), &[10]);
     let input = vec![vec![0.5_f32; 256]; 10];
     let out = host.process_ports(256, &[input], &[], None);
