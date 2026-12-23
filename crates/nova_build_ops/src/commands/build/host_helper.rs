@@ -69,6 +69,8 @@ pub(crate) fn host_helper_cargo_command(ctx: &BuildContext, target_dir: &Path) -
         .arg("--target-dir")
         .arg(target_dir)
         .current_dir(&ctx.root);
+    // As the plugin it ships with, which shares its target directory.
+    super::rust_library::link_c_runtime(&mut command, ctx);
     command
 }
 

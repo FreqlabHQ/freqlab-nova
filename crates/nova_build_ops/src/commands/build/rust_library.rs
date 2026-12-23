@@ -17,6 +17,7 @@ use crate::process::run;
 use crate::profile::BuildProfile;
 use crate::settings::macos_deployment_target;
 use crate::targets::Platform;
+use nova_manifest::WindowsRuntime;
 
 /// One build of the plugin crate's libraries, each in a target directory of its own.
 #[derive(Debug, Clone, Copy)]
@@ -106,6 +107,7 @@ pub(super) fn plugin_cargo_command(
     if let Some(triple) = ctx.windows_arch.rust_target() {
         command.arg("--target").arg(triple);
     }
+    link_c_runtime(&mut command, ctx);
     // Always derived from the manifest, never inherited, so a value left in
     // the shell by another product can't make two products share Objective-C classes.
     command.env(
@@ -120,6 +122,76 @@ pub(super) fn plugin_cargo_command(
     super::editor_helper::editor_helper_env(&mut command, ctx, profile);
     command.current_dir(&ctx.root);
     command
+}
+
+/// The rustc flag that links the C runtime statically.
+const STATIC_C_RUNTIME: &str = "-Ctarget-feature=+crt-static";
+
+/// The C runtime plugin.toml's `[build] windows_runtime` names, for a Windows build: the
+/// Rust code, the C++ that build scripts compile (cc follows the target feature, `/MT` or
+/// `/MD`) and the clap-wrapper formats (`CLAP_WRAPPER_BUILDER_STATIC_CRT`) then share one
+/// runtime. The static one, the default, leaves users nothing to install; the DLL one is
+/// rustc's own default, so it needs no flag.
+pub(crate) fn link_c_runtime(command: &mut Command, ctx: &BuildContext) {
+    if ctx.platform != Platform::Windows || ctx.metadata.windows_runtime != WindowsRuntime::Static {
+        return;
+    }
+    match static_c_runtime_flags(
+        std::env::var_os("CARGO_ENCODED_RUSTFLAGS"),
+        std::env::var_os("RUSTFLAGS"),
+    ) {
+        RustFlags::Config(value) => {
+            command.arg("--config").arg(value);
+        }
+        RustFlags::Encoded(value) => {
+            command.env("CARGO_ENCODED_RUSTFLAGS", value);
+        }
+    }
+}
+
+/// Where the static runtime flag goes.
+#[derive(Debug, PartialEq, Eq)]
+enum RustFlags {
+    /// A `--config` value, added to the config files' flags.
+    Config(String),
+    /// `CARGO_ENCODED_RUSTFLAGS`: flags in the environment replace the config files' flags
+    /// entirely, so the flag joins them there.
+    Encoded(String),
+}
+
+/// The static runtime flag added to the flags cargo would use, given its two environment
+/// variables (`CARGO_ENCODED_RUSTFLAGS` wins over `RUSTFLAGS`, as in cargo).
+fn static_c_runtime_flags(
+    encoded: Option<std::ffi::OsString>,
+    plain: Option<std::ffi::OsString>,
+) -> RustFlags {
+    let existing: Option<Vec<String>> = match (encoded, plain) {
+        (Some(encoded), _) => Some(
+            encoded
+                .to_string_lossy()
+                .split('\x1f')
+                .filter(|flag| !flag.is_empty())
+                .map(str::to_string)
+                .collect(),
+        ),
+        (None, Some(plain)) => Some(
+            plain
+                .to_string_lossy()
+                .split_whitespace()
+                .map(str::to_string)
+                .collect(),
+        ),
+        (None, None) => None,
+    };
+    match existing {
+        Some(mut flags) => {
+            flags.push(STATIC_C_RUNTIME.to_string());
+            RustFlags::Encoded(flags.join("\x1f"))
+        }
+        None => RustFlags::Config(format!(
+            "target.'cfg(all(windows, target_env = \"msvc\"))'.rustflags = [\"{STATIC_C_RUNTIME}\"]"
+        )),
+    }
 }
 
 pub(crate) fn build_rust_plugin(
@@ -258,6 +330,36 @@ mod tests {
                 "windows.0.52.0.lib ole32.lib kernel32.lib ntdll.lib /defaultlib:msvcrt"
             ),
             ["ole32.lib", "kernel32.lib", "ntdll.lib"]
+        );
+    }
+
+    #[test]
+    fn the_static_runtime_goes_where_cargo_reads_flags() {
+        assert_eq!(
+            static_c_runtime_flags(None, None),
+            RustFlags::Config(
+                "target.'cfg(all(windows, target_env = \"msvc\"))'.rustflags = \
+                 [\"-Ctarget-feature=+crt-static\"]"
+                    .to_string()
+            ),
+            "beside the config files' own flags"
+        );
+        assert_eq!(
+            static_c_runtime_flags(None, Some("-C  opt-level=2 --cfg x".into())),
+            RustFlags::Encoded(
+                "-C\x1fopt-level=2\x1f--cfg\x1fx\x1f-Ctarget-feature=+crt-static".to_string()
+            ),
+            "RUSTFLAGS kept"
+        );
+        assert_eq!(
+            static_c_runtime_flags(Some("-Cdebuginfo=1".into()), Some("ignored".into())),
+            RustFlags::Encoded("-Cdebuginfo=1\x1f-Ctarget-feature=+crt-static".to_string()),
+            "CARGO_ENCODED_RUSTFLAGS wins over RUSTFLAGS, as in cargo"
+        );
+        assert_eq!(
+            static_c_runtime_flags(Some("".into()), None),
+            RustFlags::Encoded("-Ctarget-feature=+crt-static".to_string()),
+            "an empty variable still replaces the config files' flags"
         );
     }
 

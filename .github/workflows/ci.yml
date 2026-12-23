@@ -423,6 +423,20 @@ jobs:
         run: bash .github/scripts/retry.sh cargo fetch --locked
       - name: Build every plugin
         run: cargo xtask build --all --release --target=${{ matrix.targets }}
+      # Windows plugins carry their C runtime (crt-static): none may need the VC++
+      # redistributable's DLLs.
+      - name: No Windows plugin needs the VC++ runtime DLLs
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -products * -find "VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          if (-not $dumpbin) { throw "dumpbin not found" }
+          $files = Get-ChildItem target/nova-plugins/*/nova/plugins/release -Recurse -File -Include *.clap,*.vst3,*.exe
+          if (-not $files) { throw "no plugin binaries found" }
+          $needing = $files | Where-Object { (& $dumpbin /nologo /dependents $_.FullName) -match '(?i)\b(vcruntime|msvcp)\d+' }
+          if ($needing) { $needing | ForEach-Object { Write-Output "needs the VC++ runtime: $($_.FullName)" }; exit 1 }
+          Write-Output "$($files.Count) binaries carry their C runtime"
       # clap-validator, the VST3 validator, auval and pluginval (strictness 5 and 10, with
       # real-time checks on macOS). Hosted runners have no reliable window server, so
       # pluginval skips its editor tests here; run them locally.
@@ -486,7 +500,8 @@ jobs:
           cache: pnpm
       - name: Linux packages
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev xvfb
+        # gtkmm: the VST3 SDK's validator builds with its hosting samples.
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libgtkmm-3.0-dev libwebkit2gtk-4.1-dev xvfb
       - name: Install UI dependencies
         run: pnpm install --frozen-lockfile
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

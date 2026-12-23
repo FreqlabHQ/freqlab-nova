@@ -9,6 +9,7 @@ use crate::commands::cmake::on_off;
 use crate::context::BuildContext;
 use crate::paths::check_file_name;
 use crate::targets::Platform;
+use nova_manifest::WindowsRuntime;
 
 pub(super) fn push_cmake_arg(args: &mut Vec<OsString>, arg: impl Into<OsString>) {
     args.push(arg.into());
@@ -55,6 +56,13 @@ pub(super) fn add_wrapper_product_args(
         format!(
             "-DCLAP_WRAPPER_BUILDER_PRODUCT_COUNT={}",
             ctx.metadata.plugins.len()
+        ),
+    );
+    push_cmake_arg(
+        args,
+        format!(
+            "-DCLAP_WRAPPER_BUILDER_STATIC_CRT={}",
+            on_off(ctx.metadata.windows_runtime == WindowsRuntime::Static)
         ),
     );
     for (index, plugin) in ctx.metadata.plugins.iter().enumerate() {

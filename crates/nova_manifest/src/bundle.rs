@@ -315,6 +315,13 @@ impl CrateManifest {
                     &manifest.backends,
                 ));
             }
+            if manifest.windows_runtime != combined.windows_runtime {
+                return Err(shared(
+                    "build.windows_runtime",
+                    &combined.windows_runtime,
+                    &manifest.windows_runtime,
+                ));
+            }
             if manifest.auv2_manufacturer_code != combined.auv2_manufacturer_code {
                 return Err(shared(
                     "ids.au_manufacturer",

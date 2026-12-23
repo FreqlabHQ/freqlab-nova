@@ -28,6 +28,9 @@ project(clap_wrapper_builder)
 #     CLAP_WRAPPER_BUILDER_STAGE_DIR        If set, finished artifacts are
 #                                           copied here under fixed names.
 #                                           Leave empty to skip staging.
+#     CLAP_WRAPPER_BUILDER_STATIC_CRT       ON (default): the static MSVC
+#                                           runtime; OFF: the DLL runtime.
+#                                           Must match the Rust library's.
 #
 #   Products
 #     CLAP_WRAPPER_BUILDER_PRODUCT_COUNT    Number of plugin products exposed by
@@ -75,9 +78,15 @@ endif()
 
 set(CLAP_SDK_ROOT "${CMAKE_CURRENT_LIST_DIR}/clap")
 
-# Rust staticlibs link the static MSVC CRT; the C++ side must match it or the
-# final wrapper hits duplicate/conflicting CRT symbols at link time.
-set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+# One C runtime per plugin: nova build compiles the Rust library, and the C++ its
+# build scripts compile, with the runtime plugin.toml's [build] windows_runtime names,
+# and the wrapper uses the same one.
+option(CLAP_WRAPPER_BUILDER_STATIC_CRT "Link the static MSVC runtime (crt-static)" ON)
+if(CLAP_WRAPPER_BUILDER_STATIC_CRT)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+else()
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+endif()
 
 # Receive the static library path as a cache variable
 set(CLAP_WRAPPER_BUILDER_TARGET_LIB "" CACHE FILEPATH "Path to the static library to wrap")

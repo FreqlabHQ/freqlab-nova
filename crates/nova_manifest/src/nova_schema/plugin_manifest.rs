@@ -154,6 +154,7 @@ impl NovaManifest {
                 })
                 .collect(),
             backends: self.build.backends,
+            windows_runtime: self.build.windows_runtime,
             plugins: vec![PluginProduct {
                 plugin_id: plugin.id.clone(),
                 plugin_name: plugin.name.clone(),
