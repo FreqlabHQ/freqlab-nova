@@ -71,12 +71,22 @@ fn flatten(items: &[MenuItem], out: &mut Vec<FlatItem>) {
     }
 }
 
+/// Menu levels kept, the top one included: a deeper submenu's items join the deepest
+/// kept one, bounding what a plugin's menu makes the host build.
+const MENU_DEPTH_LIMIT: usize = 16;
+
 /// The tree back from flat items; each item's action is its position.
 fn unflatten(items: &[FlatItem]) -> Vec<MenuItem> {
     let mut open: Vec<(String, Vec<MenuItem>)> = vec![(String::new(), Vec::new())];
+    // Group starts past the limit: their ends close nothing.
+    let mut skipped = 0_usize;
     for (index, (name, _tag, flags)) in items.iter().enumerate() {
         let flags = *flags;
         let item = if flags & MENU_IS_GROUP_END == MENU_IS_GROUP_END {
+            if skipped > 0 {
+                skipped -= 1;
+                continue;
+            }
             if open.len() < 2 {
                 continue;
             }
@@ -87,8 +97,10 @@ fn unflatten(items: &[FlatItem]) -> Vec<MenuItem> {
                 items,
             }
         } else if flags & MENU_IS_GROUP_START == MENU_IS_GROUP_START {
-            if open.len() < 16 {
+            if open.len() < MENU_DEPTH_LIMIT {
                 open.push((name.clone(), Vec::new()));
+            } else {
+                skipped += 1;
             }
             continue;
         } else if flags & MENU_IS_SEPARATOR != 0 {
@@ -377,5 +389,46 @@ mod tests {
                 }]
             }]
         );
+    }
+
+    #[test]
+    fn submenus_past_the_depth_limit_join_the_deepest_one_and_close_in_step() {
+        // Each level: a submenu one deeper, then an entry naming the level.
+        fn nested(level: usize, levels: usize) -> Vec<MenuItem> {
+            let mut items = Vec::new();
+            if level < levels {
+                items.push(MenuItem::Submenu {
+                    label: format!("{}", level + 1),
+                    enabled: true,
+                    items: nested(level + 1, levels),
+                });
+            }
+            items.push(MenuItem::Entry {
+                label: format!("after {level}"),
+                enabled: true,
+                action: 0,
+            });
+            items
+        }
+        fn depths(items: &[MenuItem], depth: usize, out: &mut Vec<(String, usize)>) {
+            for item in items {
+                match item {
+                    MenuItem::Entry { label, .. } => out.push((label.clone(), depth)),
+                    MenuItem::Submenu { items, .. } => depths(items, depth + 1, out),
+                    _ => {}
+                }
+            }
+        }
+        let levels = MENU_DEPTH_LIMIT + 2;
+        let mut flat = Vec::new();
+        flatten(&nested(0, levels), &mut flat);
+        let mut found = Vec::new();
+        depths(&unflatten(&flat), 0, &mut found);
+        let deepest = MENU_DEPTH_LIMIT - 1;
+        let expected: Vec<(String, usize)> = (0..=levels)
+            .rev()
+            .map(|level| (format!("after {level}"), level.min(deepest)))
+            .collect();
+        assert_eq!(found, expected);
     }
 }

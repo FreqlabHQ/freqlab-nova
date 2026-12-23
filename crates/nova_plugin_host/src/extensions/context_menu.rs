@@ -150,7 +150,8 @@ unsafe extern "C" fn menu_supports(
     kind <= clap_sys::ext::context_menu::CLAP_CONTEXT_MENU_ITEM_TITLE
 }
 
-fn menu_target(
+/// A target as CLAP passes it to the plugin.
+fn target_to_clap(
     target: crate::ContextMenuTarget,
 ) -> clap_sys::ext::context_menu::clap_context_menu_target {
     use clap_sys::ext::context_menu::*;
@@ -196,7 +197,7 @@ impl ClapInstance {
             add_item: Some(menu_add),
             supports: Some(menu_supports),
         };
-        let target = menu_target(target);
+        let target = target_to_clap(target);
         accepted(
             // SAFETY: main thread, a live plugin; the target, the builder and the collector
             // its context points at outlive the call.
@@ -254,7 +255,7 @@ impl ClapInstance {
             .context_menu_ext()
             .and_then(|ext| ext.perform)
             .ok_or(HostError::Unsupported("clap.context-menu"))?;
-        let target = menu_target(target);
+        let target = target_to_clap(target);
         // SAFETY: main thread.
         accepted(
             unsafe { perform(self.plugin(), &target, action) },

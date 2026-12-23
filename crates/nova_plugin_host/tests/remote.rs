@@ -261,7 +261,7 @@ fn a_killed_helper_is_restarted_with_its_last_state_under_the_same_graph_node() 
     let mut remote =
         RemotePlugin::load(&description(&path, GAIN), &HostInfo::default(), options()).unwrap();
     let level = param_id(&remote, "Gain");
-    let mut local = ClapInstance::load(&path, GAIN, &HostInfo::default()).unwrap();
+    let local = ClapInstance::load(&path, GAIN, &HostInfo::default()).unwrap();
     let quarter = local.text_to_param(level, "-12 dB").unwrap();
     // Set before activating: Nova Gain ramps changes made while it runs.
     remote.set_param(level, quarter).unwrap();
@@ -285,7 +285,6 @@ fn a_killed_helper_is_restarted_with_its_last_state_under_the_same_graph_node() 
     assert!(remote.is_active(), "activation restored");
     let after = render(node.as_mut(), &input, &EventBuffer::default(), None).0;
     assert_eq!(after, before, "the same node, the same sound");
-    local.set_param(level, quarter).unwrap();
 }
 
 #[test]

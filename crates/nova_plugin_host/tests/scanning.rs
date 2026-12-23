@@ -11,7 +11,7 @@ mod common;
 use std::time::Duration;
 
 use nova_plugin_host::{
-    Category, InProcessScanner, KnownPluginList, ScanError, Scanner, find_plugins,
+    Category, CrashInfo, InProcessScanner, KnownPluginList, ScanError, Scanner, find_plugins,
 };
 
 #[test]
@@ -51,10 +51,10 @@ fn a_plugin_that_crashes_while_scanned_takes_down_only_the_child() {
                 assert!(
                     matches!(
                         error,
-                        ScanError::Crashed {
+                        ScanError::Crashed(CrashInfo {
                             signal: Some(6),
                             ..
-                        }
+                        })
                     ),
                     "SIGABRT: {error:?}"
                 );

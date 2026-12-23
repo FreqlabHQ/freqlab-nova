@@ -11,7 +11,7 @@
 )]
 #![allow(dead_code, reason = "each test binary uses part of this")]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use nova_graph::{Event, EventBuffer, EventKind, NoteTarget};
 use nova_plugin_host::au::{AuApi, AuDescription, AuInstance, AuInstantiateOptions};
@@ -188,6 +188,19 @@ pub(crate) fn render(path: &Path, blocks: usize) -> Vec<Vec<f32>> {
     rendered
 }
 
+/// Rendered channels as the bytes a child hands back, one after another; [`samples`]
+/// reads them.
+pub(crate) fn sample_bytes(channels: &[Vec<f32>]) -> Vec<u8> {
+    channels
+        .iter()
+        .flat_map(|channel| {
+            channel
+                .iter()
+                .flat_map(|sample| sample.to_bits().to_le_bytes())
+        })
+        .collect()
+}
+
 pub(crate) fn samples(bytes: Vec<u8>) -> Vec<f32> {
     bytes
         .chunks_exact(4)
@@ -210,4 +223,69 @@ pub(crate) fn assert_same_samples(project: &str, expected: &[f32], actual: &[f32
     );
     let energy: f32 = actual.iter().map(|sample| sample * sample).sum();
     assert!(energy > 0.0, "{project}: rendered silence");
+}
+
+/// A task a parity test runs in a child process of its own binary: what to do, the build
+/// to do it on (as [`open`] takes it), the input, and where the answer goes.
+pub(crate) struct ChildTask {
+    pub(crate) kind: String,
+    pub(crate) spec: PathBuf,
+    pub(crate) input: Vec<u8>,
+    output: PathBuf,
+}
+
+impl ChildTask {
+    /// The task [`in_child`] gave this process in `env`; `None` in the parent.
+    pub(crate) fn from_env(env: &str) -> Option<Self> {
+        let task = std::env::var(env).ok()?;
+        let mut lines = task.lines();
+        let mut next = || lines.next().unwrap().to_owned();
+        let (kind, spec, input, output) = (next(), next(), next(), next());
+        Some(Self {
+            kind,
+            spec: PathBuf::from(spec),
+            input: std::fs::read(input).unwrap(),
+            output: PathBuf::from(output),
+        })
+    }
+
+    /// Hands the answer back to the parent.
+    pub(crate) fn answer(&self, bytes: &[u8]) {
+        std::fs::write(&self.output, bytes).unwrap();
+    }
+}
+
+/// Runs `task` on `spec` in a child process of this test binary, started with `args` and
+/// given the task in `env` ([`ChildTask::from_env`]): `input` goes over as a file, and
+/// the child's answer comes back.
+pub(crate) fn in_child(env: &str, args: &[&str], task: &str, spec: &Path, input: &[u8]) -> Vec<u8> {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let dir = std::env::temp_dir().join(format!("nova-au-child-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let (input_file, output_file) = (dir.join(format!("{n}.in")), dir.join(format!("{n}.out")));
+    std::fs::write(&input_file, input).unwrap();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(args)
+        .env(
+            env,
+            format!(
+                "{task}\n{}\n{}\n{}",
+                spec.display(),
+                input_file.display(),
+                output_file.display()
+            ),
+        )
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "the {task} child failed for {}",
+        spec.display()
+    );
+    let output = std::fs::read(&output_file).unwrap();
+    let _ = std::fs::remove_file(&input_file);
+    let _ = std::fs::remove_file(&output_file);
+    output
 }

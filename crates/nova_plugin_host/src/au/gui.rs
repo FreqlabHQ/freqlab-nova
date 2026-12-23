@@ -64,6 +64,12 @@ impl Drop for AuGui {
 impl AuInstance {
     /// Whether the unit has a Cocoa editor.
     pub fn has_gui(&self) -> bool {
+        self.cocoa_view_info_size().is_some() || self.has_view_controller()
+    }
+
+    /// The size of the unit's `kAudioUnitProperty_CocoaUI` answer, if it has one that
+    /// names a view factory.
+    fn cocoa_view_info_size(&self) -> Option<u32> {
         let mut size = 0;
         let mut writable = 0;
         // SAFETY: valid out-pointers.
@@ -77,8 +83,7 @@ impl AuInstance {
                 &mut writable,
             )
         };
-        (status == 0 && size as usize >= size_of::<AudioUnitCocoaViewInfo>())
-            || self.has_view_controller()
+        (status == 0 && size as usize >= size_of::<AudioUnitCocoaViewInfo>()).then_some(size)
     }
 
     /// Creates the unit's Cocoa editor inside `parent` (an NSView). Main thread only.
@@ -98,23 +103,10 @@ impl AuInstance {
                 "an Audio Unit editor needs an NSView".into(),
             ));
         };
-        let unit = self.raw();
-        let mut size = 0;
-        let mut writable = 0;
-        // SAFETY: valid out-pointers.
-        let known = unsafe {
-            AudioUnitGetPropertyInfo(
-                unit,
-                kAudioUnitProperty_CocoaUI,
-                kAudioUnitScope_Global,
-                0,
-                &mut size,
-                &mut writable,
-            )
-        } == 0;
-        if !known || (size as usize) < size_of::<AudioUnitCocoaViewInfo>() {
+        let Some(size) = self.cocoa_view_info_size() else {
             return self.create_view_controller_gui(handle.ns_view);
-        }
+        };
+        let unit = self.raw();
         // The URL then one class name per remaining pointer.
         let slots = size as usize / size_of::<*const c_void>();
         let mut storage = vec![ptr::null::<c_void>(); slots];
@@ -283,8 +275,7 @@ impl AuInstance {
         };
         let view = view.ok_or(HostError::Refused("the view controller has no view"))?;
         // A view controller may state no preferred size, and its view may have no frame
-        // yet: the preferred size, else the view's own, at least 20 points each way
-        // (other Audio Unit hosts fall back the same way).
+        // yet: the preferred size, else the view's own, at least 20 points each way.
         let mut size = preferred;
         if size.width <= 0.0 || size.height <= 0.0 {
             size = view.frame().size;

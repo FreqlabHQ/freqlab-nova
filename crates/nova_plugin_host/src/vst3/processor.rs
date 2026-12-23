@@ -214,13 +214,13 @@ impl Vst3Processor {
                 EventKind::NoteOn {
                     note: target,
                     velocity,
-                } if target.key >= 0 => Some(note(0, target, velocity)),
+                } if target.key >= 0 => Some(note(EVENT_NOTE_ON, target, velocity)),
                 EventKind::NoteOff {
                     note: target,
                     velocity,
-                } if target.key >= 0 => Some(note(1, target, velocity)),
+                } if target.key >= 0 => Some(note(EVENT_NOTE_OFF, target, velocity)),
                 EventKind::NoteChoke { note: target } if target.key >= 0 => {
-                    Some(note(1, target, 0.0))
+                    Some(note(EVENT_NOTE_OFF, target, 0.0))
                 }
                 EventKind::Midi { port, data } => {
                     let (status, key, velocity) = (data[0] & 0xf0, data[1] & 0x7f, data[2] & 0x7f);
@@ -231,11 +231,13 @@ impl Vst3Processor {
                         note_id: -1,
                     };
                     match status {
-                        0x90 if velocity > 0 => Some(note(0, target, unit_from_7bit(velocity))),
-                        0x80 | 0x90 => Some(note(1, target, unit_from_7bit(velocity))),
-                        0xa0 => Some(note(2, target, unit_from_7bit(velocity))),
+                        0x90 if velocity > 0 => {
+                            Some(note(EVENT_NOTE_ON, target, unit_from_7bit(velocity)))
+                        }
+                        0x80 | 0x90 => Some(note(EVENT_NOTE_OFF, target, unit_from_7bit(velocity))),
+                        0xa0 => Some(note(EVENT_POLY_PRESSURE, target, unit_from_7bit(velocity))),
                         0xc0 => {
-                            let row = usize::from(port) * 16 + usize::from(data[0] & 0x0f);
+                            let row = midi_row(usize::from(port), data[0] & 0x0f);
                             if let Some(&(id, steps)) = self.program_map.get(row)
                                 && id != NO_PARAM
                                 && self.params.len() < self.params.capacity()
@@ -264,7 +266,7 @@ impl Vst3Processor {
                                     f64::from(pitch_bend_value(data)) / 16383.0,
                                 ),
                             };
-                            let row = usize::from(port) * 16 + usize::from(data[0] & 0x0f);
+                            let row = midi_row(usize::from(port), data[0] & 0x0f);
                             let id = self
                                 .midi_map
                                 .get(row * CONTROLLERS + controller)
@@ -283,31 +285,29 @@ impl Vst3Processor {
                     }
                 }
                 EventKind::NoteExpression {
+                    expression: Expression::Pressure,
+                    note: target,
+                    value,
+                } if target.key >= 0 => {
+                    Some(note(EVENT_POLY_PRESSURE, target, value.clamp(0.0, 1.0)))
+                }
+                EventKind::NoteExpression {
                     expression,
                     note: target,
                     value,
-                } => {
-                    let (type_id, normalized) = match expression {
-                        Expression::Volume => (0, value / 4.0),
-                        Expression::Pan => (1, (value + 1.0) / 2.0),
-                        Expression::Tuning => (2, 0.5 + value / 240.0),
-                        Expression::Vibrato => (3, value),
-                        Expression::Expression => (4, value),
-                        Expression::Brightness => (5, value),
-                        Expression::Pressure => (6, value),
-                    };
-                    Some(NovaVst3Event {
-                        kind: 4,
+                } => expression_to_vst3(expression, value).map(|(type_id, normalized)| {
+                    NovaVst3Event {
+                        kind: EVENT_NOTE_EXPRESSION,
                         offset: event.time as i32,
                         note_id: target.note_id,
                         expression: type_id,
-                        value: normalized.clamp(0.0, 1.0),
+                        value: normalized,
                         ..NovaVst3Event::default()
-                    })
-                }
+                    }
+                }),
                 EventKind::SysEx { port, .. } => {
                     self.chunk_events.sysex(event).map(|bytes| NovaVst3Event {
-                        kind: 3,
+                        kind: EVENT_SYSEX,
                         offset: event.time as i32,
                         bytes: bytes.as_ptr(),
                         size: bytes.len() as u32,
@@ -345,11 +345,11 @@ impl Vst3Processor {
                     valid |= bit;
                 }
             };
-            set(1, t.tempo.is_some());
-            set(2, t.position_beats.is_some());
-            set(4, t.time_signature.is_some());
-            set(8, t.bar_start_beats.is_some());
-            set(16, t.loop_beats.is_some());
+            set(TRANSPORT_TEMPO, t.tempo.is_some());
+            set(TRANSPORT_BEATS, t.position_beats.is_some());
+            set(TRANSPORT_TIME_SIGNATURE, t.time_signature.is_some());
+            set(TRANSPORT_BAR, t.bar_start_beats.is_some());
+            set(TRANSPORT_LOOP, t.loop_beats.is_some());
             let (numerator, denominator) = t.time_signature.unwrap_or((4, 4));
             let (loop_start, loop_end) = t.loop_beats.unwrap_or((0.0, 0.0));
             NovaVst3Transport {
@@ -414,30 +414,23 @@ impl Vst3Processor {
                 note_id: out.note_id,
             };
             let kind = match out.kind {
-                0 => EventKind::NoteOn {
+                EVENT_NOTE_ON => EventKind::NoteOn {
                     note: target,
                     velocity: f64::from(out.velocity),
                 },
-                1 => EventKind::NoteOff {
+                EVENT_NOTE_OFF => EventKind::NoteOff {
                     note: target,
                     velocity: f64::from(out.velocity),
                 },
-                2 => EventKind::NoteExpression {
+                EVENT_POLY_PRESSURE => EventKind::NoteExpression {
                     expression: Expression::Pressure,
                     note: target,
                     value: f64::from(out.velocity),
                 },
-                4 => {
-                    let value = out.value;
-                    let (expression, value) = match out.expression {
-                        0 => (Expression::Volume, value * 4.0),
-                        1 => (Expression::Pan, value * 2.0 - 1.0),
-                        2 => (Expression::Tuning, (value - 0.5) * 240.0),
-                        3 => (Expression::Vibrato, value),
-                        4 => (Expression::Expression, value),
-                        5 => (Expression::Brightness, value),
-                        6 => (Expression::Pressure, value),
-                        _ => continue,
+                EVENT_NOTE_EXPRESSION => {
+                    let Some((expression, value)) = expression_from_vst3(out.expression, out.value)
+                    else {
+                        continue;
                     };
                     EventKind::NoteExpression {
                         expression,
@@ -450,14 +443,14 @@ impl Vst3Processor {
                         value,
                     }
                 }
-                5 => {
+                EVENT_LEGACY_MIDI => {
                     let packed = out.note_id as u32;
                     EventKind::Midi {
                         port: out.bus.max(0) as u16,
                         data: [packed as u8, (packed >> 8) as u8, (packed >> 16) as u8],
                     }
                 }
-                3 if !out.bytes.is_null() => {
+                EVENT_SYSEX if !out.bytes.is_null() => {
                     // SAFETY: the plugin's bytes, valid until its next process call.
                     let bytes = unsafe { std::slice::from_raw_parts(out.bytes, out.size as usize) };
                     block
@@ -473,6 +466,8 @@ impl Vst3Processor {
             if !point.value.is_finite() {
                 continue;
             }
+            // A full queue (the main thread not polling) drops the controller's copy; the
+            // event still carries the change.
             self.params_out.push((point.id, point.value));
             block.events_out.push(Event {
                 time: base + point.offset.clamp(0, last) as u32,
@@ -484,6 +479,44 @@ impl Vst3Processor {
             });
         }
     }
+}
+
+/// VST3's note expression type IDs (`NoteExpressionTypeIDs`).
+mod type_id {
+    pub(super) const VOLUME: u32 = 0;
+    pub(super) const PAN: u32 = 1;
+    pub(super) const TUNING: u32 = 2;
+    pub(super) const VIBRATO: u32 = 3;
+    pub(super) const EXPRESSION: u32 = 4;
+    pub(super) const BRIGHTNESS: u32 = 5;
+}
+
+/// A note expression as VST3's type ID and normalised value (0..1). Pressure has no type:
+/// it goes as poly pressure.
+fn expression_to_vst3(expression: Expression, value: f64) -> Option<(u32, f64)> {
+    let (id, normalized) = match expression {
+        Expression::Volume => (type_id::VOLUME, value / 4.0),
+        Expression::Pan => (type_id::PAN, (value + 1.0) / 2.0),
+        Expression::Tuning => (type_id::TUNING, 0.5 + value / 240.0),
+        Expression::Vibrato => (type_id::VIBRATO, value),
+        Expression::Expression => (type_id::EXPRESSION, value),
+        Expression::Brightness => (type_id::BRIGHTNESS, value),
+        Expression::Pressure => return None,
+    };
+    Some((id, normalized.clamp(0.0, 1.0)))
+}
+
+/// A VST3 note expression value as Nova's expression and its units.
+fn expression_from_vst3(id: u32, value: f64) -> Option<(Expression, f64)> {
+    Some(match id {
+        type_id::VOLUME => (Expression::Volume, value * 4.0),
+        type_id::PAN => (Expression::Pan, value * 2.0 - 1.0),
+        type_id::TUNING => (Expression::Tuning, (value - 0.5) * 240.0),
+        type_id::VIBRATO => (Expression::Vibrato, value),
+        type_id::EXPRESSION => (Expression::Expression, value),
+        type_id::BRIGHTNESS => (Expression::Brightness, value),
+        _ => return None,
+    })
 }
 
 impl std::fmt::Debug for Vst3Processor {
@@ -537,5 +570,36 @@ impl Node for Vst3Processor {
         // SAFETY: the processor keeps the plugin alive and active; restarting processing
         // is an audio-thread call between blocks, as this one is.
         unsafe { nova_vst3_reset(self.plugin.raw) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn note_expressions_round_trip_through_vst3_type_ids() {
+        for (expression, value) in [
+            (Expression::Volume, 1.0),
+            (Expression::Pan, -0.5),
+            (Expression::Tuning, 60.0),
+            (Expression::Vibrato, 0.25),
+            (Expression::Expression, 0.5),
+            (Expression::Brightness, 0.75),
+        ] {
+            let (id, normalized) = expression_to_vst3(expression, value).unwrap();
+            assert_eq!(
+                expression_from_vst3(id, normalized),
+                Some((expression, value))
+            );
+        }
+    }
+
+    #[test]
+    fn pressure_has_no_note_expression_type_and_type_6_is_text() {
+        // VST3 numbers text 6 (`kTextTypeID`, values come as text events): pressure goes
+        // as poly pressure instead.
+        assert_eq!(expression_to_vst3(Expression::Pressure, 0.5), None);
+        assert_eq!(expression_from_vst3(6, 0.5), None);
     }
 }

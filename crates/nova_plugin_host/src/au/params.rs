@@ -285,15 +285,21 @@ impl AuInstance {
 fn leading_number(text: &str) -> Option<f32> {
     let text = text.trim_start();
     let text = text.strip_prefix('+').unwrap_or(text);
+    // A sign is part of the number at the start or right after the exponent marker.
+    let mut previous = None;
     let end = text
         .char_indices()
         .find(|&(index, c)| {
-            !(c.is_ascii_digit() || c == '.' || (index == 0 && c == '-') || c == 'e' || c == 'E')
+            let sign_allowed = index == 0 || matches!(previous, Some('e' | 'E'));
+            previous = Some(c);
+            !(c.is_ascii_digit()
+                || matches!(c, '.' | 'e' | 'E')
+                || (sign_allowed && matches!(c, '-' | '+')))
         })
         .map_or(text.len(), |(index, _)| index);
-    // A trailing exponent marker without digits ("3e"): back off to the digits.
+    // A trailing exponent marker without digits ("3e", "3e-"): back off to the digits.
     let mut number = &text[..end];
-    while let Some(stripped) = number.strip_suffix(['e', 'E', '-']) {
+    while let Some(stripped) = number.strip_suffix(['e', 'E', '-', '+']) {
         number = stripped;
     }
     number.parse().ok().filter(|value: &f32| value.is_finite())
@@ -358,5 +364,14 @@ mod tests {
         assert_eq!(leading_number("12 e"), Some(12.0));
         assert_eq!(leading_number("off"), None);
         assert_eq!(leading_number(""), None);
+    }
+
+    #[test]
+    fn a_negative_exponent_is_read() {
+        assert_eq!(leading_number("1e-3 s"), Some(1e-3));
+        assert_eq!(leading_number("-2.5E-2"), Some(-2.5e-2));
+        assert_eq!(leading_number("1e+3"), Some(1000.0));
+        assert_eq!(leading_number("3-5"), Some(3.0));
+        assert_eq!(leading_number("4e-"), Some(4.0));
     }
 }

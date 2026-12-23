@@ -480,7 +480,10 @@ pub fn scan_bundle(path: &Path, instantiate: bool) -> Result<Vec<PluginDescripti
         .iter()
         .map(|info| {
             let ports = instantiate
-                .then(|| AuInstance::from_bundle(path, Some(info.description)).ok())
+                .then(|| {
+                    let created = AuInstance::from_bundle(path, Some(info.description));
+                    crate::scan::created_for_ports(path, &info.full_name, created)
+                })
                 .flatten()
                 .map(|instance| PortSummary {
                     audio_inputs: instance.bus_channels(true),

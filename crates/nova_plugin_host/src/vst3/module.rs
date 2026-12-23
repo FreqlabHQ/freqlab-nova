@@ -212,7 +212,10 @@ pub fn scan_bundle(path: &Path, instantiate: bool) -> Result<Vec<PluginDescripti
         .enumerate()
         .map(|(index, class)| {
             let ports = instantiate
-                .then(|| Vst3Instance::new(&module, class).ok())
+                .then(|| {
+                    let created = Vst3Instance::new(&module, class);
+                    crate::scan::created_for_ports(path, &class.name, created)
+                })
                 .flatten()
                 .map(|instance| PortSummary {
                     audio_inputs: instance.bus_channels(true),

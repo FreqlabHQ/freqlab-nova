@@ -157,7 +157,8 @@ pub fn modified_time(path: &std::path::Path) -> Option<u64> {
         .ok()
         .filter(|binary| binary != path)
         .and_then(|binary| seconds(&binary));
-    own.max(binary).or(own)
+    // `None` orders before any time: either one known is enough.
+    own.max(binary)
 }
 
 #[cfg(test)]

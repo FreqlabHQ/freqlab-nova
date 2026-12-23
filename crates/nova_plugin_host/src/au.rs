@@ -674,6 +674,8 @@ impl AuInstance {
             0,
             &wide,
         ) == 0;
+        // Unchecked: activation sets every bus's format, and the channel count a refused
+        // restore would leave is the same.
         set(
             self.raw(),
             kAudioUnitProperty_StreamFormat,
@@ -761,14 +763,13 @@ impl AuInstance {
         }
         let mut processor = AuProcessor::new(
             self.unit.clone(),
+            &self.info,
             &inputs,
             &outputs,
             sample_rate,
             max_block as usize,
             self.precision,
         );
-        processor.description = self.info.description;
-        processor.name = self.info.vendor_and_name().1;
         // From here on the unit holds pointers into the processor's state. Dropping the
         // processor, as each early return below does, takes them out again.
         let state = &mut **processor.state as *mut RenderState as *mut c_void;
@@ -885,7 +886,7 @@ impl std::fmt::Debug for AuInstance {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AuInstance")
             .field("id", &self.info.description.id())
-            .field("name", &self.info.full_name)
+            .field("name", &self.info.vendor_and_name().1)
             .field("active", &self.unit.initialized.load(Ordering::Acquire))
             .field("precision", &self.precision)
             .field("host_midi_protocol", &self.host_midi_protocol)

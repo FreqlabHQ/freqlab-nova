@@ -9,11 +9,7 @@ use crate::extensions::{PortLayout, PortRequest, PortShape, PortShapes, check_re
 impl AuInstance {
     /// Channels of each bus on one side, main first.
     pub fn bus_channels(&self, input: bool) -> Vec<u32> {
-        let scope = if input {
-            kAudioUnitScope_Input
-        } else {
-            kAudioUnitScope_Output
-        };
+        let scope = scope(input);
         // No more than a host could route, whatever the unit counts; activation refuses a
         // unit that reports more.
         (0..self.element_count(scope).min(MAX_PORTS))
@@ -45,11 +41,7 @@ impl AuInstance {
         if self.is_active() {
             return Err(HostError::Active);
         }
-        let scope = if input {
-            kAudioUnitScope_Input
-        } else {
-            kAudioUnitScope_Output
-        };
+        let scope = scope(input);
         let mut format = get::<AudioStreamBasicDescription>(
             self.raw(),
             kAudioUnitProperty_StreamFormat,
@@ -174,6 +166,7 @@ impl AuInstance {
         }
         if code != 0 {
             log::warn!(
+                target: "nova_plugin_host::au",
                 "{}: refused its own {} bus {} format back: {}",
                 self.info.vendor_and_name().1,
                 if setting.input { "input" } else { "output" },
@@ -273,6 +266,7 @@ struct BusSetting {
     layout: Option<Layout>,
 }
 
+/// The scope of one side's buses.
 fn scope(input: bool) -> u32 {
     if input {
         kAudioUnitScope_Input

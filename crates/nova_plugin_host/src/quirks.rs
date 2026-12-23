@@ -17,9 +17,8 @@ use crate::events::RawEvent;
 /// event.
 ///
 /// Source: another framework's CLAP extensions (the null-cookie fallback added in October
-/// 2022); seen with Odin 2.4.1 in the plugin zoo
-/// (`examples/plugin_zoo`). Sending the cookie is also what CLAP recommends, so this
-/// stays. Test:
+/// 2022); seen with Odin 2.4.1 in the plugin zoo (`examples/plugin_zoo`). Sending the
+/// cookie is also what CLAP recommends, so this stays. Test:
 /// `misbehaving::parameter_events_carry_their_cookie_and_stop_processing_comes_as_the_audio_thread`.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ParamCookies(Vec<(u32, usize)>);

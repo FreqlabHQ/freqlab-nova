@@ -1,7 +1,7 @@
 //! Where CLAP plugins live, per the CLAP spec (`entry.h`): the OS's standard folders plus
 //! every folder in `CLAP_PATH`, each searched recursively for `.clap` files or bundles.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 /// Folders deeper than this under a search path aren't searched (a guard against symlink
@@ -36,30 +36,46 @@ pub fn clap_path(value: Option<&OsStr>) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-fn standard_paths(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
+fn standard_paths(var: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
+    format_folders(var, "CLAP", ".clap", &["/usr/lib/clap"])
+}
+
+/// A format's standard folders for this OS: `folder` in the user's and then the system's
+/// plug-in folders on macOS and Windows; on Linux `linux_home` in the home folder, then
+/// `linux_system`.
+fn format_folders(
+    var: impl Fn(&str) -> Option<OsString>,
+    folder: &str,
+    linux_home: &str,
+    linux_system: &[&str],
+) -> Vec<PathBuf> {
     let mut paths = Vec::new();
     if cfg!(target_os = "macos") {
         if let Some(home) = var("HOME") {
-            paths.push(PathBuf::from(home).join("Library/Audio/Plug-Ins/CLAP"));
+            paths.push(
+                PathBuf::from(home)
+                    .join("Library/Audio/Plug-Ins")
+                    .join(folder),
+            );
         }
-        paths.push(PathBuf::from("/Library/Audio/Plug-Ins/CLAP"));
+        paths.push(PathBuf::from("/Library/Audio/Plug-Ins").join(folder));
     } else if cfg!(windows) {
         if let Some(local) = var("LOCALAPPDATA") {
             paths.push(
                 PathBuf::from(local)
                     .join("Programs")
                     .join("Common")
-                    .join("CLAP"),
+                    .join(folder),
             );
         }
         if let Some(common) = var("COMMONPROGRAMFILES") {
-            paths.push(PathBuf::from(common).join("CLAP"));
+            paths.push(PathBuf::from(common).join(folder));
         }
     } else {
         if let Some(home) = var("HOME") {
-            paths.push(PathBuf::from(home).join(".clap"));
+            paths.push(PathBuf::from(home).join(linux_home));
         }
-        paths.push(PathBuf::from("/usr/lib/clap"));
+        paths.extend(linux_system.iter().map(PathBuf::from));
     }
     paths
 }
@@ -83,33 +99,13 @@ pub fn vst3_search_paths() -> Vec<PathBuf> {
     vst3_paths(|name| std::env::var_os(name))
 }
 
-fn vst3_paths(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
-    let mut paths = Vec::new();
-    if cfg!(target_os = "macos") {
-        if let Some(home) = var("HOME") {
-            paths.push(PathBuf::from(home).join("Library/Audio/Plug-Ins/VST3"));
-        }
-        paths.push(PathBuf::from("/Library/Audio/Plug-Ins/VST3"));
-    } else if cfg!(windows) {
-        if let Some(local) = var("LOCALAPPDATA") {
-            paths.push(
-                PathBuf::from(local)
-                    .join("Programs")
-                    .join("Common")
-                    .join("VST3"),
-            );
-        }
-        if let Some(common) = var("COMMONPROGRAMFILES") {
-            paths.push(PathBuf::from(common).join("VST3"));
-        }
-    } else {
-        if let Some(home) = var("HOME") {
-            paths.push(PathBuf::from(home).join(".vst3"));
-        }
-        paths.push(PathBuf::from("/usr/lib/vst3"));
-        paths.push(PathBuf::from("/usr/local/lib/vst3"));
-    }
-    paths
+fn vst3_paths(var: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
+    format_folders(
+        var,
+        "VST3",
+        ".vst3",
+        &["/usr/lib/vst3", "/usr/local/lib/vst3"],
+    )
 }
 
 /// The folders of every format this host loads: CLAP's ([`default_search_paths`]),
@@ -121,12 +117,6 @@ pub fn all_search_paths() -> Vec<PathBuf> {
     paths.extend(crate::au::default_search_paths());
     paths.dedup();
     paths
-}
-
-/// Whether `path` names a CLAP plugin (a `.clap` file or bundle).
-pub fn is_clap_path(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("clap"))
 }
 
 /// Every plugin file or bundle of a format this host loads (`.clap`, `.vst3`,
@@ -204,6 +194,38 @@ mod tests {
                 [
                     PathBuf::from("/home/u/.clap"),
                     PathBuf::from("/usr/lib/clap")
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn the_standard_vst3_folders_follow_steinbergs_plug_in_locations() {
+        let paths = vst3_paths(|name| match name {
+            "HOME" => Some("/home/u".into()),
+            "LOCALAPPDATA" => Some("C:\\Users\\u\\AppData\\Local".into()),
+            "COMMONPROGRAMFILES" => Some("C:\\Program Files\\Common Files".into()),
+            _ => None,
+        });
+        if cfg!(target_os = "macos") {
+            assert_eq!(
+                paths,
+                [
+                    PathBuf::from("/home/u/Library/Audio/Plug-Ins/VST3"),
+                    PathBuf::from("/Library/Audio/Plug-Ins/VST3")
+                ]
+            );
+        } else if cfg!(windows) {
+            assert_eq!(paths.len(), 2);
+            assert!(paths[0].ends_with("Programs\\Common\\VST3"));
+            assert!(paths[1].ends_with("Common Files\\VST3"));
+        } else {
+            assert_eq!(
+                paths,
+                [
+                    PathBuf::from("/home/u/.vst3"),
+                    PathBuf::from("/usr/lib/vst3"),
+                    PathBuf::from("/usr/local/lib/vst3")
                 ]
             );
         }

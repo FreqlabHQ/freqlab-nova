@@ -47,41 +47,37 @@ fn modified(path: &Path) -> Option<std::time::SystemTime> {
 /// The example crate's cdylib, built when missing or older than this test binary:
 /// `cargo test` builds the test but not other packages' cdylibs.
 pub(crate) fn built_library(package: &str, stem: &str) -> PathBuf {
-    let _guard = BUILD.lock().unwrap_or_else(|poison| poison.into_inner());
-    let library = profile_dir().join(library_name(stem));
-    let test_built = std::env::current_exe().ok().as_deref().and_then(modified);
-    if modified(&library).is_none_or(|built| test_built.is_some_and(|test| built < test)) {
-        let mut command = Command::new(std::env::var("CARGO").unwrap_or("cargo".into()));
-        command
-            .args(["build", "-p", package, "--lib"])
-            .current_dir(env!("CARGO_MANIFEST_DIR"));
-        if !cfg!(debug_assertions) {
-            command.arg("--release");
-        }
-        let status = command.status().expect("cargo");
-        assert!(status.success(), "cargo build -p {package} --lib");
-    }
-    library
+    built(profile_dir().join(library_name(stem)), package, &["--lib"])
 }
 
 /// A binary of another package, built when missing or older than this test binary (as
 /// [`built_library`]).
 pub(crate) fn built_binary(package: &str, name: &str) -> PathBuf {
+    built(profile_dir().join(name), package, &["--bin", name])
+}
+
+/// `artifact`, after `cargo build -p <package> <target>` when it is missing or older than
+/// this test binary.
+fn built(artifact: PathBuf, package: &str, target: &[&str]) -> PathBuf {
     let _guard = BUILD.lock().unwrap_or_else(|poison| poison.into_inner());
-    let binary = profile_dir().join(name);
     let test_built = std::env::current_exe().ok().as_deref().and_then(modified);
-    if modified(&binary).is_none_or(|built| test_built.is_some_and(|test| built < test)) {
+    if modified(&artifact).is_none_or(|built| test_built.is_some_and(|test| built < test)) {
         let mut command = Command::new(std::env::var("CARGO").unwrap_or("cargo".into()));
         command
-            .args(["build", "-p", package, "--bin", name])
+            .args(["build", "-p", package])
+            .args(target)
             .current_dir(env!("CARGO_MANIFEST_DIR"));
         if !cfg!(debug_assertions) {
             command.arg("--release");
         }
         let status = command.status().expect("cargo");
-        assert!(status.success(), "cargo build -p {package} --bin {name}");
+        assert!(
+            status.success(),
+            "cargo build -p {package} {}",
+            target.join(" ")
+        );
     }
-    binary
+    artifact
 }
 
 /// A fresh scratch folder for one test, emptied first (so a run never leaves more than
@@ -282,6 +278,41 @@ pub(crate) fn wrapped_bundle(project: &str, name: &str, extension: &str) -> Opti
     bundle_of(project, name, extension, native)
 }
 
+/// Where `nova build` put the examples' bundles: `NOVA_PLUGINS_DIR`, else
+/// `target/nova-plugins`.
+fn plugins_root() -> PathBuf {
+    std::env::var_os("NOVA_PLUGINS_DIR").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/nova-plugins"),
+        PathBuf::from,
+    )
+}
+
+/// A native-backend bundle of an example (`extension` `component` or `vst3`), release or
+/// debug; `None`, with a note, when neither is built.
+pub(crate) fn native_bundle(project: &str, name: &str, extension: &str) -> Option<PathBuf> {
+    let root = plugins_root().join(project).join("nova/plugins");
+    let found = ["release", "debug"]
+        .iter()
+        .map(|profile| {
+            root.join(profile)
+                .join("native")
+                .join(format!("{name}.{extension}"))
+        })
+        .find(|path| path.exists());
+    if found.is_none() {
+        let (format, target) = match extension {
+            "component" => ("AU", "au"),
+            _ => ("VST3", "vst3"),
+        };
+        eprintln!(
+            "SKIP: no native {format} of {project}: run `nova build -p nova_{} -t {target} \
+             --backend {target}=native`",
+            project.replace('-', "_")
+        );
+    }
+    found
+}
+
 /// A release bundle of either backend of a format (`native` false for the wrapper's).
 pub(crate) fn bundle_of(
     project: &str,
@@ -289,11 +320,7 @@ pub(crate) fn bundle_of(
     extension: &str,
     native: bool,
 ) -> Option<PathBuf> {
-    let root = std::env::var_os("NOVA_PLUGINS_DIR").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/nova-plugins"),
-        PathBuf::from,
-    );
-    let dir = root.join(project).join("nova/plugins/release");
+    let dir = plugins_root().join(project).join("nova/plugins/release");
     let dir = if native { dir.join("native") } else { dir };
     let path = dir.join(format!("{name}.{extension}"));
     if path.exists() {
@@ -413,4 +440,48 @@ pub(crate) fn gain_takes_surround_layouts(
         (&shapes.inputs[..], &shapes.outputs[..]),
         (&[stereo.clone()][..], &[stereo][..])
     );
+}
+
+/// A borderless window far off any screen and never ordered front, so an editor embedded
+/// in its content view shows nowhere. Main thread only.
+#[cfg(target_os = "macos")]
+pub(crate) fn offscreen_window(
+    mtm: objc2::MainThreadMarker,
+) -> objc2::rc::Retained<objc2_app_kit::NSWindow> {
+    use objc2_app_kit::{NSApplication, NSBackingStoreType, NSWindow, NSWindowStyleMask};
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+
+    let _app = NSApplication::sharedApplication(mtm);
+    let frame = NSRect::new(
+        NSPoint::new(-30_000.0, -30_000.0),
+        NSSize::new(900.0, 700.0),
+    );
+    // SAFETY: plain AppKit window creation on the main thread.
+    let window = unsafe {
+        NSWindow::initWithContentRect_styleMask_backing_defer(
+            mtm.alloc(),
+            frame,
+            NSWindowStyleMask::Borderless,
+            NSBackingStoreType::Buffered,
+            false,
+        )
+    };
+    // SAFETY: the window is owned by the returned `Retained`, which outlives every use of it.
+    unsafe { window.setReleasedWhenClosed(false) };
+    window
+}
+
+/// A view as the parent an editor embeds in.
+#[cfg(target_os = "macos")]
+pub(crate) fn appkit_parent(view: &objc2_app_kit::NSView) -> raw_window_handle::RawWindowHandle {
+    raw_window_handle::RawWindowHandle::AppKit(raw_window_handle::AppKitWindowHandle::new(
+        std::ptr::NonNull::from(view).cast(),
+    ))
+}
+
+/// Runs the main run loop for `seconds`.
+#[cfg(target_os = "macos")]
+pub(crate) fn run_main_loop(seconds: f64) {
+    let until = objc2_foundation::NSDate::dateWithTimeIntervalSinceNow(seconds);
+    objc2_foundation::NSRunLoop::currentRunLoop().runUntilDate(&until);
 }

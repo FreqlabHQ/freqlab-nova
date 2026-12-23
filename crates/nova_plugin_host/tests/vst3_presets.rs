@@ -9,12 +9,17 @@
 #![expect(
     clippy::unwrap_used,
     clippy::expect_used,
-    clippy::print_stderr,
-    reason = "test helpers fail by panicking and report by printing, as the tests calling \
-              them do (clippy.toml exempts only the tests)"
+    reason = "test helpers fail by panicking, as the tests calling them do (clippy.toml \
+              exempts only the tests)"
+)]
+#![allow(
+    clippy::mod_module_files,
+    reason = "a module test binaries share has to be a `mod.rs`; clippy exempts tests/ only outside a workspace"
 )]
 
-use std::path::{Path, PathBuf};
+mod common;
+
+use std::path::Path;
 
 use nova_export::{PluginExport, vstpreset};
 use nova_plugin_host::vst3::Vst3Instance;
@@ -24,30 +29,6 @@ const EXAMPLES: [(&str, &str); 3] = [
     ("drive", "Nova Drive"),
     ("synth", "Nova Synth"),
 ];
-
-fn native_bundle(project: &str, name: &str) -> Option<PathBuf> {
-    let root = std::env::var_os("NOVA_PLUGINS_DIR").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/nova-plugins"),
-        PathBuf::from,
-    );
-    let found = ["release", "debug"]
-        .iter()
-        .map(|profile| {
-            root.join(project)
-                .join("nova/plugins")
-                .join(profile)
-                .join("native")
-                .join(format!("{name}.vst3"))
-        })
-        .find(|path| path.exists());
-    if found.is_none() {
-        eprintln!(
-            "SKIP: no native VST3 of {project}: run `nova build -p nova_{} -t vst3 --backend vst3=native`",
-            project.replace('-', "_")
-        );
-    }
-    found
-}
 
 fn example(project: &str) -> PluginExport {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -67,7 +48,7 @@ fn component_state(saved: &[u8]) -> serde_json::Value {
 #[test]
 fn native_vst3_loads_every_exported_vstpreset() {
     for (project, name) in EXAMPLES {
-        let Some(bundle) = native_bundle(project, name) else {
+        let Some(bundle) = common::native_bundle(project, name, "vst3") else {
             continue;
         };
         let plugin = example(project);
@@ -112,7 +93,7 @@ fn native_vst3_loads_every_exported_vstpreset() {
 
 #[test]
 fn a_vstpreset_of_another_class_is_refused() {
-    let Some(bundle) = native_bundle("gain", "Nova Gain") else {
+    let Some(bundle) = common::native_bundle("gain", "Nova Gain", "vst3") else {
         return;
     };
     let mut plugin = example("gain");

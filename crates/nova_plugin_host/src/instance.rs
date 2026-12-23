@@ -610,48 +610,38 @@ impl ClapInstance {
 
     /// Every parameter the plugin declares, in its order.
     pub fn params(&self) -> Vec<ParamInfo> {
-        let Some(params) = self.params_ext() else {
-            return Vec::new();
-        };
-        let (Some(count), Some(get_info)) = (params.count, params.get_info) else {
-            return Vec::new();
-        };
-        // SAFETY: main thread, a live plugin; `params.count` takes no pointers.
-        let count = unsafe { count(self.plugin()) }.min(MAX_PARAMS);
-        (0..count)
-            .filter_map(|index| {
-                // SAFETY: plain data for the plugin to fill.
-                let mut info: clap_param_info = unsafe { std::mem::zeroed() };
-                // SAFETY: main thread, a live plugin; `info` is a local the plugin fills during the
-                // call.
-                unsafe { get_info(self.plugin(), index, &mut info) }
-                    .then(|| ParamInfo::from_clap(&info))
-            })
+        self.raw_param_infos()
+            .map(|info| ParamInfo::from_clap(&info))
             .collect()
     }
 
     /// Every parameter's cookie, for the events the host sends it.
     fn cookies(&self) -> ParamCookies {
-        let Some(params) = self.params_ext() else {
-            return ParamCookies::default();
-        };
-        let (Some(count), Some(get_info)) = (params.count, params.get_info) else {
-            return ParamCookies::default();
-        };
-        // SAFETY: main thread, a live plugin; `params.count` takes no pointers.
-        let count = unsafe { count(self.plugin()) }.min(MAX_PARAMS);
         ParamCookies::new(
-            (0..count)
-                .filter_map(|index| {
-                    // SAFETY: plain data for the plugin to fill.
-                    let mut info: clap_param_info = unsafe { std::mem::zeroed() };
-                    // SAFETY: main thread, a live plugin; `info` is a local the plugin fills during
-                    // the call.
-                    unsafe { get_info(self.plugin(), index, &mut info) }
-                        .then_some((info.id, info.cookie as usize))
-                })
+            self.raw_param_infos()
+                .map(|info| (info.id, info.cookie as usize))
                 .collect(),
         )
+    }
+
+    /// The plugin's own info for each parameter it declares, in its order.
+    fn raw_param_infos(&self) -> impl Iterator<Item = clap_param_info> + '_ {
+        let calls = self
+            .params_ext()
+            .and_then(|params| Some((params.count?, params.get_info?)));
+        let count = match calls {
+            // SAFETY: main thread, a live plugin; `params.count` takes no pointers.
+            Some((count, _)) => unsafe { count(self.plugin()) }.min(MAX_PARAMS),
+            None => 0,
+        };
+        (0..count).filter_map(move |index| {
+            let (_, get_info) = calls?;
+            // SAFETY: plain data for the plugin to fill.
+            let mut info: clap_param_info = unsafe { std::mem::zeroed() };
+            // SAFETY: main thread, a live plugin; `info` is a local the plugin fills during the
+            // call.
+            unsafe { get_info(self.plugin(), index, &mut info) }.then_some(info)
+        })
     }
 
     /// One parameter's info by ID.
@@ -764,17 +754,9 @@ impl ClapInstance {
             .extension::<clap_plugin_state>(CLAP_EXT_STATE)
             .ok_or(HostError::Unsupported("clap.state"))?;
         let save = state.save.ok_or(HostError::Unsupported("state.save"))?;
-        let mut bytes = Vec::new();
-        let stream = clap_ostream {
-            ctx: &mut bytes as *mut Vec<u8> as *mut c_void,
-            write: Some(write_stream),
-        };
-        // SAFETY: main thread; the stream outlives the call.
-        if unsafe { save(self.plugin(), &stream) } {
-            Ok(bytes)
-        } else {
-            Err(HostError::Refused("state.save"))
-        }
+        // SAFETY: main thread, a live plugin; the stream outlives the call.
+        save_to_bytes(|stream| unsafe { save(self.plugin(), stream) })
+            .ok_or(HostError::Refused("state.save"))
     }
 
     /// Restores state saved by [`save_state`](Self::save_state) (by this plugin, possibly
@@ -789,13 +771,11 @@ impl ClapInstance {
             .extension::<clap_plugin_state>(CLAP_EXT_STATE)
             .ok_or(HostError::Unsupported("clap.state"))?;
         let load = state.load.ok_or(HostError::Unsupported("state.load"))?;
-        let mut cursor = ReadCursor { bytes, position: 0 };
-        let stream = clap_istream {
-            ctx: &mut cursor as *mut ReadCursor<'_> as *mut c_void,
-            read: Some(read_stream),
-        };
-        // SAFETY: main thread; the stream outlives the call.
-        accepted(unsafe { load(self.plugin(), &stream) }, "state.load")
+        accepted(
+            // SAFETY: main thread, a live plugin; the stream outlives the call.
+            load_from_bytes(bytes, |stream| unsafe { load(self.plugin(), stream) }),
+            "state.load",
+        )
     }
 
     /// Runs the plugin's main-thread work and returns what it asked for since the last
@@ -944,12 +924,32 @@ impl Drop for ClapInstance {
     }
 }
 
-pub(crate) unsafe extern "C" fn write_stream(
+/// Runs `save` with a stream into a new buffer: the bytes written, if it succeeds.
+pub(crate) fn save_to_bytes(save: impl FnOnce(&clap_ostream) -> bool) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let stream = clap_ostream {
+        ctx: &mut bytes as *mut Vec<u8> as *mut c_void,
+        write: Some(write_stream),
+    };
+    save(&stream).then_some(bytes)
+}
+
+/// Runs `load` with a stream reading `bytes`: whether it succeeds.
+pub(crate) fn load_from_bytes(bytes: &[u8], load: impl FnOnce(&clap_istream) -> bool) -> bool {
+    let mut cursor = ReadCursor { bytes, position: 0 };
+    let stream = clap_istream {
+        ctx: &mut cursor as *mut ReadCursor<'_> as *mut c_void,
+        read: Some(read_stream),
+    };
+    load(&stream)
+}
+
+unsafe extern "C" fn write_stream(
     stream: *const clap_ostream,
     buffer: *const c_void,
     size: u64,
 ) -> i64 {
-    // SAFETY: ctx is the Vec save_state made, alive during the call.
+    // SAFETY: ctx is the Vec save_to_bytes made, alive during the call.
     let bytes = unsafe { &mut *((*stream).ctx as *mut Vec<u8>) };
     if buffer.is_null() || size > isize::MAX as u64 {
         return -1;
@@ -961,17 +961,17 @@ pub(crate) unsafe extern "C" fn write_stream(
     size as i64
 }
 
-pub(crate) struct ReadCursor<'a> {
-    pub(crate) bytes: &'a [u8],
-    pub(crate) position: usize,
+struct ReadCursor<'a> {
+    bytes: &'a [u8],
+    position: usize,
 }
 
-pub(crate) unsafe extern "C" fn read_stream(
+unsafe extern "C" fn read_stream(
     stream: *const clap_istream,
     buffer: *mut c_void,
     size: u64,
 ) -> i64 {
-    // SAFETY: ctx is the cursor load_state made, alive during the call.
+    // SAFETY: ctx is the cursor load_from_bytes made, alive during the call.
     let cursor = unsafe { &mut *((*stream).ctx as *mut ReadCursor<'_>) };
     if buffer.is_null() {
         return -1;

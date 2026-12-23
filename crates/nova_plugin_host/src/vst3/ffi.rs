@@ -77,6 +77,28 @@ pub(crate) struct NovaVst3Buffer {
     pub(crate) data: *mut *mut c_void,
 }
 
+/// [`NovaVst3Event::kind`], numbered as `vst3/shim.cpp` numbers them (`kEvent*`).
+pub(crate) const EVENT_NOTE_ON: i32 = 0;
+pub(crate) const EVENT_NOTE_OFF: i32 = 1;
+pub(crate) const EVENT_POLY_PRESSURE: i32 = 2;
+pub(crate) const EVENT_SYSEX: i32 = 3;
+pub(crate) const EVENT_NOTE_EXPRESSION: i32 = 4;
+/// Out only: a legacy MIDI CC event as MIDI 1.0 bytes packed into `note_id` (status |
+/// data1 << 8 | data2 << 16).
+pub(crate) const EVENT_LEGACY_MIDI: i32 = 5;
+
+/// [`NovaVst3Transport::valid`] bits, as the shim's `kTransport*`.
+pub(crate) const TRANSPORT_TEMPO: u32 = 1;
+pub(crate) const TRANSPORT_BEATS: u32 = 2;
+pub(crate) const TRANSPORT_TIME_SIGNATURE: u32 = 4;
+pub(crate) const TRANSPORT_BAR: u32 = 8;
+pub(crate) const TRANSPORT_LOOP: u32 = 16;
+
+/// The kind [`nova_vst3_pop_edit`] gives an edit, as the shim's `kEdit*`.
+pub(crate) const EDIT_VALUE: i32 = 0;
+pub(crate) const EDIT_BEGIN: i32 = 1;
+pub(crate) const EDIT_END: i32 = 2;
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct NovaVst3Event {

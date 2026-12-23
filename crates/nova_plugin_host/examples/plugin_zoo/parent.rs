@@ -205,13 +205,14 @@ fn check_in_child(
 
     let text = std::fs::read_to_string(&steps_file).unwrap_or_default();
     let mut results: Vec<Value> = Vec::new();
-    let mut open: Option<(String, Instant)> = None;
+    // The step begun last and not yet ended: the one the child died in, if it did.
+    let mut open: Option<String> = None;
     for line in text.lines() {
         let Ok(value) = serde_json::from_str::<Value>(line) else {
             continue;
         };
         if let Some(step) = value.get("begin").and_then(Value::as_str) {
-            open = Some((step.to_owned(), Instant::now()));
+            open = Some(step.to_owned());
         } else {
             open = None;
             results.push(value);
@@ -234,7 +235,7 @@ fn check_in_child(
         }
     };
     let tail = log_tail(&log_file, 800);
-    if let Some((step, _)) = open {
+    if let Some(step) = open {
         let status = if timed_out { "timeout" } else { "crash" };
         results.push(
             json!({"step": step, "status": status, "detail": format!("{ending}; log: {tail}")}),

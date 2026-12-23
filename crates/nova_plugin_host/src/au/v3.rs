@@ -640,7 +640,11 @@ impl AuInstance {
             if saved {
                 Ok(number)
             } else {
-                log::debug!("saveUserPreset: {}", error_text(error));
+                log::debug!(
+                    target: "nova_plugin_host::au",
+                    "saveUserPreset: {}",
+                    error_text(error)
+                );
                 Err(HostError::Refused("saveUserPreset:error:"))
             }
         })
@@ -680,7 +684,11 @@ impl AuInstance {
             if deleted {
                 Ok(())
             } else {
-                log::debug!("deleteUserPreset: {}", error_text(error));
+                log::debug!(
+                    target: "nova_plugin_host::au",
+                    "deleteUserPreset: {}",
+                    error_text(error)
+                );
                 Err(HostError::Refused("deleteUserPreset:error:"))
             }
         })

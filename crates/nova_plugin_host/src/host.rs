@@ -592,6 +592,7 @@ unsafe extern "C" fn note_ports_rescan(host: *const clap_host, flags: u32) {
     }
 }
 
+/// Every `clap_host_gui` call is `[thread-safe]`, so none is checked against a thread.
 static GUI: clap_host_gui = clap_host_gui {
     resize_hints_changed: Some(gui_hints_changed),
     request_resize: Some(gui_request_resize),
@@ -644,7 +645,7 @@ static TIMER_SUPPORT: clap_host_timer_support = clap_host_timer_support {
     unregister_timer: Some(unregister_timer),
 };
 
-/// Timers faster than this run at this rate (hosts commonly clamp to ~30-60 Hz).
+/// Timers faster than this run at this rate (and no more often than `poll` is called).
 const MIN_TIMER_PERIOD: Duration = Duration::from_millis(10);
 /// Timers one plugin may hold at once; registering more is refused.
 const MAX_TIMERS: usize = 256;

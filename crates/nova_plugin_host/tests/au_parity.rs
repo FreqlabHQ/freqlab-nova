@@ -30,7 +30,9 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
-use au_scenarios::{assert_same_samples, load, open, render, samples, save_edited};
+use au_scenarios::{
+    ChildTask, assert_same_samples, load, open, render, sample_bytes, samples, save_edited,
+};
 
 const EXAMPLES: [(&str, &str); 6] = [
     ("gain", "Nova Gain"),
@@ -274,70 +276,37 @@ mod raw {
     }
 }
 
-/// Runs `task` on `bundle` in a child process: `input` is handed over as a file, and what
-/// the child writes is returned.
+/// Where `in_child` puts the task for the `child` test.
+const TASK_ENV: &str = "NOVA_AU_PARITY_TASK";
+
+/// Runs `task` on `bundle` in the `child` test of a child process.
 fn in_child(task: &str, bundle: &Path, input: &[u8]) -> Vec<u8> {
-    let dir = std::env::temp_dir().join(format!("nova-au-parity-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let (input_file, output_file) = (dir.join(format!("{n}.in")), dir.join(format!("{n}.out")));
-    std::fs::write(&input_file, input).unwrap();
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "child", "--nocapture", "--test-threads=1"])
-        .env(
-            "NOVA_AU_PARITY_TASK",
-            format!(
-                "{task}\n{}\n{}\n{}",
-                bundle.display(),
-                input_file.display(),
-                output_file.display()
-            ),
-        )
-        .status()
-        .unwrap();
-    assert!(
-        status.success(),
-        "the {task} child failed for {}",
-        bundle.display()
-    );
-    let output = std::fs::read(&output_file).unwrap();
-    let _ = std::fs::remove_file(&input_file);
-    let _ = std::fs::remove_file(&output_file);
-    output
+    au_scenarios::in_child(
+        TASK_ENV,
+        &["--exact", "child", "--nocapture", "--test-threads=1"],
+        task,
+        bundle,
+        input,
+    )
 }
 
 /// The child's side: one task on one bundle.
 #[test]
 fn child() {
-    let Ok(task) = std::env::var("NOVA_AU_PARITY_TASK") else {
+    let Some(task) = ChildTask::from_env(TASK_ENV) else {
         return;
     };
-    let mut lines = task.lines();
-    let (kind, bundle, input, output) = (
-        lines.next().unwrap(),
-        PathBuf::from(lines.next().unwrap()),
-        PathBuf::from(lines.next().unwrap()),
-        PathBuf::from(lines.next().unwrap()),
-    );
-    let input = std::fs::read(input).unwrap();
-    let result: Vec<u8> = match kind {
-        "ids" => id_list(&bundle).into_bytes(),
-        "units" => units(&bundle).into_bytes(),
-        "presets" => format!("{:?}", open(&bundle).factory_presets()).into_bytes(),
-        "save" => save_edited(&bundle),
-        "load" => load(&bundle, &input).into_bytes(),
-        "render" => render(&bundle, 64)
-            .iter()
-            .flat_map(|channel| {
-                channel
-                    .iter()
-                    .flat_map(|sample| sample.to_bits().to_le_bytes())
-            })
-            .collect(),
+    let bundle = &task.spec;
+    let result: Vec<u8> = match task.kind.as_str() {
+        "ids" => id_list(bundle).into_bytes(),
+        "units" => units(bundle).into_bytes(),
+        "presets" => format!("{:?}", open(bundle).factory_presets()).into_bytes(),
+        "save" => save_edited(bundle),
+        "load" => load(bundle, &task.input).into_bytes(),
+        "render" => sample_bytes(&render(bundle, 64)),
         other => panic!("unknown task {other}"),
     };
-    std::fs::write(output, result).unwrap();
+    task.answer(&result);
 }
 
 /// One line per parameter, in the order the unit lists them: what a session, a mapping

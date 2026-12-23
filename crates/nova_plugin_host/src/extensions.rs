@@ -51,7 +51,6 @@ use clap_sys::ext::voice_info::{
     CLAP_EXT_VOICE_INFO, CLAP_VOICE_INFO_SUPPORTS_OVERLAPPING_NOTES, clap_plugin_voice_info,
     clap_voice_info,
 };
-use clap_sys::stream::{clap_istream, clap_ostream};
 use nova_speakers::{AmbisonicConfig, AmbisonicNormalization, AmbisonicOrdering};
 use serde::{Deserialize, Serialize};
 
@@ -548,7 +547,7 @@ impl ClapInstance {
         let ext =
             self.ext_either::<clap_plugin_surround>(CLAP_EXT_SURROUND, CLAP_EXT_SURROUND_COMPAT)?;
         let get = ext.get_channel_map?;
-        let mut map = vec![0_u8; 64];
+        let mut map = vec![0_u8; crate::limits::MAX_PORT_CHANNELS as usize];
         // SAFETY: main thread, a live plugin; the plugin writes at most the capacity passed, which
         // is `map`'s length.
         let count = unsafe {
@@ -560,7 +559,7 @@ impl ClapInstance {
                 map.len() as u32,
             )
         };
-        map.truncate((count as usize).min(64));
+        map.truncate(count as usize);
         (!map.is_empty()).then_some(map)
     }
 
@@ -796,18 +795,11 @@ impl ClapInstance {
         let Some(save) = self.state_context().and_then(|ext| ext.save) else {
             return self.save_state();
         };
-        let mut bytes = Vec::new();
-        let stream = clap_ostream {
-            ctx: &mut bytes as *mut Vec<u8> as *mut c_void,
-            write: Some(crate::instance::write_stream),
-        };
-        // SAFETY: main thread, a live plugin; `stream` and the `Vec` its context points at outlive
-        // the call, and `write_stream` treats the context as exactly that `Vec`.
-        if unsafe { save(self.plugin(), &stream, context_type(context)) } {
-            Ok(bytes)
-        } else {
-            Err(HostError::Refused("state-context.save"))
-        }
+        // SAFETY: main thread, a live plugin; the stream outlives the call.
+        crate::instance::save_to_bytes(|stream| unsafe {
+            save(self.plugin(), stream, context_type(context))
+        })
+        .ok_or(HostError::Refused("state-context.save"))
     }
 
     /// Loads state saved for a purpose; plugins without state-context load it plainly.
@@ -820,15 +812,11 @@ impl ClapInstance {
         let Some(load) = self.state_context().and_then(|ext| ext.load) else {
             return self.load_state(bytes);
         };
-        let mut cursor = crate::instance::ReadCursor { bytes, position: 0 };
-        let stream = clap_istream {
-            ctx: &mut cursor as *mut crate::instance::ReadCursor<'_> as *mut c_void,
-            read: Some(crate::instance::read_stream),
-        };
         accepted(
-            // SAFETY: main thread, a live plugin; `stream` and the cursor its context points at
-            // outlive the call, and `read_stream` treats the context as exactly that cursor.
-            unsafe { load(self.plugin(), &stream, context_type(context)) },
+            // SAFETY: main thread, a live plugin; the stream outlives the call.
+            crate::instance::load_from_bytes(bytes, |stream| unsafe {
+                load(self.plugin(), stream, context_type(context))
+            }),
             "state-context.load",
         )
     }

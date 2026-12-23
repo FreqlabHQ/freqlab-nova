@@ -9,34 +9,30 @@
 //! [`RecursionError`] naming the whole chain. [`load_nested`] is [`ClapInstance::load`]
 //! behind that check.
 //!
-//! # Why the chain travels the way it does
+//! # How the chain travels
 //!
 //! Every plugin binary links its own copy of this crate, so a `static` or thread-local
 //! here is per binary: a rack in a host can't see the host's chain through one. The chain
-//! therefore travels two ways:
+//! travels instead:
 //!
 //! - **Through the host** (across binaries): a host offers the
-//!   [`HOSTING_CHAIN_EXTENSION`] CLAP host extension, which lists the chain down to the
-//!   plugin it hosts and the limits; a hosting plugin reads its own host's chain with
-//!   [`HostingChain::from_clap_host`] and checks its children against it. This is exact
-//!   per instance and works between different builds. A process-wide registry keyed by
-//!   thread or by an environment variable isn't: two racks loading on two threads, or a
-//!   host loading on one thread and calling on another, would see each other's chains.
-//!   The cost is that the hosting plugin needs its `clap_host`, which Nova's runtime
-//!   doesn't hand a plain `Dsp` plugin.
+//!   [`HOSTING_CHAIN_EXTENSION`] CLAP host extension, listing the chain down to the plugin
+//!   it hosts and the limits; a hosting plugin reads it with
+//!   [`HostingChain::from_clap_host`]. It is exact per instance and works between builds,
+//!   but needs the plugin's `clap_host`, which Nova's runtime doesn't hand a plain `Dsp`
+//!   plugin.
 //! - **Within one binary** (a rack hosting a rack built from the same library, which the
-//!   OS loads once): [`load_nested`] publishes the child's chain in a thread-local for the
-//!   duration of the child's creation, and the child reads it with
-//!   [`HostingChain::inherited`] while it is created. CLAP creates and initialises a
-//!   plugin on the calling thread, so this is exact too. A plugin loading itself is the
-//!   same binary, so the endless self-load is always caught here, even when the outer host
+//!   OS loads once): [`load_nested`] publishes the child's chain in a thread-local while
+//!   the child is created (CLAP creates a plugin on the calling thread), and the child
+//!   reads it with [`HostingChain::inherited`]. A plugin loading itself is the same
+//!   binary, so the endless self-load is always caught here, even when the outer host
 //!   offers no extension.
+//! - **Into a helper process**: a host running one plugin out of process puts the chain in
+//!   the helper's environment ([`HOSTING_CHAIN_ENV`]), read with
+//!   [`HostingChain::inherited_or_env`].
 //!
-//! Two other ways don't work. `dlsym(RTLD_DEFAULT, ...)` for a symbol the first copy owns:
-//! plugin binaries are loaded `RTLD_LOCAL`, so their symbols aren't in the default scope,
-//! and each copy would need to find "the first" one anyway. An environment variable set
-//! around the load: process-wide and racy, since `setenv` while another thread reads the
-//! environment is undefined behaviour on most C libraries.
+//! Nothing process-wide carries it: two racks loading on two threads would see each
+//! other's chains.
 
 use std::cell::RefCell;
 use std::ffi::{CStr, c_char, c_void};
@@ -146,12 +142,6 @@ impl HostingChain {
             ids: Vec::new(),
             limits,
         }
-    }
-
-    /// The same chain under other limits.
-    pub fn with_limits(mut self, limits: NestingLimits) -> Self {
-        self.limits = limits;
-        self
     }
 
     /// Outermost first; the plugin this chain belongs to is last.
