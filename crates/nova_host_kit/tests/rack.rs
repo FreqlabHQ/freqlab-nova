@@ -15,7 +15,8 @@
     not(target_os = "macos"),
     allow(
         dead_code,
-        reason = "the editor tests, and the fixtures and pumping only they use, are macOS only"
+        reason = "the editor tests, and the fixtures and pumping only they use, are macOS \
+                  only; the rest runs on Unix only"
     )
 )]
 
@@ -869,6 +870,7 @@ fn midi_fx_rack_runs_arp(plugins: &Plugins) {
     println!("ok: the MIDI FX rack refuses Gain and runs Arp at the host's tempo");
 }
 
+#[cfg(unix)]
 fn main() {
     let plugins = setup();
     hosts_gain(&plugins, Isolation::OutOfProcess);
@@ -891,4 +893,9 @@ fn main() {
     }
     let _ = std::fs::remove_dir_all(plugins.data.parent().unwrap());
     println!("rack: all passed");
+}
+
+#[cfg(not(unix))]
+fn main() {
+    println!("the rack is tested on macOS and Linux, where out-of-process hosting is");
 }
