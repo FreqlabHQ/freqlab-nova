@@ -410,7 +410,9 @@ impl MidiRouter {
         self.backend.as_deref()
     }
 
-    /// The input ports the system has now; empty with no API or when they can't be listed.
+    /// The input ports the system has now; empty with no API or when they can't be listed
+    /// (the settings still show the open and chosen ports, and [`connect`](Self::connect)
+    /// logs the failure).
     pub fn available_inputs(&self) -> Vec<MidiPortInfo> {
         self.backend
             .as_ref()

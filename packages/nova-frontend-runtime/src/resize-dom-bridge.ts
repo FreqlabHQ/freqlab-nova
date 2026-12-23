@@ -1,17 +1,27 @@
-import { createResizeController, type ResizeController } from "./resize-controller";
+import { createResizeController } from "./resize-controller";
 import type { FrontendRuntime } from "./runtime";
 
+/** An installed resize grip. */
 export type ResizeBridge = {
+  /** Removes the grip's listeners and cancels a drag under way. */
   dispose: () => void;
-  controller: ResizeController;
 };
 
+/** What `installResizeBridge` needs. */
 export type ResizeBridgeOptions = {
   runtime: FrontendRuntime;
+  /** The element the user drags to resize the plugin's window. */
   resizeGrip: HTMLElement;
+  /** Called as a drag ends, to give the keyboard back to the host (`installHostKeyRouting`). */
   restoreHostFocus?: (target?: EventTarget | null) => void;
 };
 
+/**
+ * Makes `resizeGrip` resize the plugin's window as the user drags it.
+ *
+ * The drag follows the pointer anywhere on the screen (the grip captures it), and each
+ * size goes to the host through `runtime`; the host may give the window another.
+ */
 export function installResizeBridge({ runtime, resizeGrip, restoreHostFocus }: ResizeBridgeOptions): ResizeBridge {
   const controller = createResizeController(runtime);
   let pointerId: number | undefined;
@@ -69,7 +79,6 @@ export function installResizeBridge({ runtime, resizeGrip, restoreHostFocus }: R
   window.addEventListener("pointercancel", cancelResize);
 
   return {
-    controller,
     dispose() {
       resizeGrip.removeEventListener("pointerdown", handlePointerDown);
       window.removeEventListener("pointermove", handlePointerMove);

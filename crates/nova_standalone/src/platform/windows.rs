@@ -57,21 +57,14 @@ use ::windows::core::{HSTRING, PCWSTR, w};
 use nova_plugin_api::{GuiSize, HostWindow};
 
 use super::STATE_EXTENSION;
-use crate::app::App;
+use crate::app::{App, EMPTY_SIZE, TICK};
 use crate::settings::WindowFrame;
 #[cfg(not(feature = "webview-settings"))]
 use crate::settings_menu::SettingsMenu;
 #[cfg(not(feature = "webview-settings"))]
 use ::windows::Win32::UI::WindowsAndMessaging::WM_INITMENUPOPUP;
 
-/// The size of the window when the plugin has no editor.
-const EMPTY_SIZE: GuiSize = GuiSize {
-    width: 640,
-    height: 480,
-};
-
 const TIMER_ID: usize = 1;
-const TICK_MS: u32 = 10;
 
 /// Menu and accelerator command IDs.
 const LOAD_STATE: u16 = 1;
@@ -183,7 +176,7 @@ pub(crate) fn run(mut app: App) -> ExitCode {
     ACCELERATORS.with(|slot| slot.set(accelerators));
     // SAFETY: the window this thread made; its procedure handles WM_TIMER.
     unsafe {
-        SetTimer(Some(window), TIMER_ID, TICK_MS, None);
+        SetTimer(Some(window), TIMER_ID, TICK.as_millis() as u32, None);
         let _ = ShowWindow(window, SW_SHOW);
         let _ = SetForegroundWindow(window);
     }

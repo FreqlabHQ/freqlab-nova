@@ -6,12 +6,9 @@
 //! plugin registers are served here between ticks.
 
 use std::process::ExitCode;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use crate::app::App;
-
-/// How often [`App::tick`] runs.
-const TICK: Duration = Duration::from_millis(10);
+use crate::app::{App, TICK};
 
 pub(crate) fn run(mut app: App) -> ExitCode {
     super::install_quit_signals();

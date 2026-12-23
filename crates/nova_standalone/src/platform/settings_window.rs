@@ -16,6 +16,8 @@ use super::settings_session::{self, SIZE, TITLE};
 struct SettingsWindow {
     window: Retained<NSWindow>,
     session: WebViewSession,
+    /// The size the page was last given.
+    sized: Option<GuiSize>,
 }
 
 thread_local! {
@@ -62,10 +64,11 @@ pub(crate) fn poll() {
         }
         if let Some(view) = settings.window.contentView() {
             let frame = view.frame();
-            let _ = settings.session.set_size(GuiSize {
+            let size = GuiSize {
                 width: frame.size.width.round() as u32,
                 height: frame.size.height.round() as u32,
-            });
+            };
+            settings_session::fit(&mut settings.session, &mut settings.sized, size);
         }
         settings.session.poll();
     });
@@ -100,5 +103,9 @@ fn create(mtm: MainThreadMarker) -> Result<SettingsWindow, String> {
     let parent = HostWindow::cocoa(Retained::as_ptr(&view) as *mut _)
         .ok_or("the window has no content view")?;
     let session = settings_session::create(parent, SIZE, super::macos::app_call)?;
-    Ok(SettingsWindow { window, session })
+    Ok(SettingsWindow {
+        window,
+        session,
+        sized: None,
+    })
 }

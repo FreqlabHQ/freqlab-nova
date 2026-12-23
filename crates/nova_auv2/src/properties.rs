@@ -400,10 +400,7 @@ impl Instance {
                 Err(kAudioUnitErr_InvalidScope)
             }
             kAudioUnitProperty_IconLocation => Err(kAudioUnitErr_InvalidProperty),
-            kAudioUnitProperty_ParameterClumpName => {
-                validated((size_of::<AudioUnitParameterNameInfo>() as u32, false))
-            }
-            kAudioUnitProperty_ParameterIDName => {
+            kAudioUnitProperty_ParameterClumpName | kAudioUnitProperty_ParameterIDName => {
                 validated((size_of::<AudioUnitParameterNameInfo>() as u32, false))
             }
             kAudioUnitProperty_LastRenderSampleTime => validated(global((8, false))?),
@@ -812,15 +809,12 @@ impl Instance {
                 out.put(crate::view::cocoa_view_info(self).ok_or(kAudioUnitErr_InvalidProperty)?)?
             }
             kAudioUnitProperty_MIDIOutputCallbackInfo => {
-                let names: Vec<CFRetained<CFString>> = (0..self.engine.caps.midi_outputs())
-                    .filter_map(|index| {
-                        self.engine
-                            .caps
-                            .note_ports
-                            .as_ref()?
-                            .note_port_info(index, false)
-                            .map(|port| cf_string(&port.name))
-                    })
+                let names: Vec<CFRetained<CFString>> = self
+                    .engine
+                    .caps
+                    .midi_output_names()
+                    .iter()
+                    .map(|name| cf_string(name))
                     .collect();
                 if names.is_empty() {
                     return Err(kAudioUnitErr_InvalidProperty);
@@ -828,10 +822,7 @@ impl Instance {
                 out.put(into_owned_ptr(CFArray::from_retained_objects(&names)).cast::<c_void>())?;
             }
             kAudioUnitProperty_AudioUnitMIDIProtocol => {
-                let midi2 = self.engine.caps.note_port(true).is_some_and(|port| {
-                    port.preferred_dialect == nova_plugin_api::NoteDialects::MIDI2
-                });
-                out.put(if midi2 { 2i32 } else { 1i32 })?;
+                out.put(self.engine.caps.midi_protocol().0)?
             }
             crate::sys::PROPERTY_VIEW_CONNECTION => out.put(Arc::as_ptr(self).cast::<c_void>())?,
             _ => return Err(kAudioUnitErr_InvalidProperty),

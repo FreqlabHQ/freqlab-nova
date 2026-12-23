@@ -406,6 +406,8 @@ impl Instance {
                 if size < 4 {
                     return kAudioUnitErr_InvalidPropertyValue;
                 }
+                // Not kept: the output event lists are always MIDI 1.0, and each one's
+                // header says so.
                 NO_ERR
             }
             kAudioUnitProperty_MIDIOutputCallback => {
@@ -533,9 +535,7 @@ impl Instance {
         self.with_host(|host| {
             let target = match scope {
                 kAudioUnitScope_Input => host.buses.inputs.get_mut(element as usize),
-                _ if scope == kAudioUnitScope_Output => {
-                    host.buses.outputs.get_mut(element as usize)
-                }
+                kAudioUnitScope_Output => host.buses.outputs.get_mut(element as usize),
                 _ => host.buses.outputs.first_mut(),
             };
             if let Some(target) = target {

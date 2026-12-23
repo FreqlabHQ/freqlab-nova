@@ -85,10 +85,6 @@ pub(crate) type BlockPtr<F> = *mut DynBlock<F>;
 /// `AUEventSampleTimeImmediate`: events at it (plus a small offset) start the next render.
 pub(crate) const EVENT_SAMPLE_TIME_IMMEDIATE: AUEventSampleTime = 0xffff_ffff_0000_0000_u64 as i64;
 
-/// `kMIDIProtocol_1_0`, `kMIDIProtocol_2_0`.
-pub(crate) const MIDI_PROTOCOL_1_0: i32 = 1;
-pub(crate) const MIDI_PROTOCOL_2_0: i32 = 2;
-
 // The frameworks reached through the runtime: their classes must be loaded.
 #[link(name = "AVFAudio", kind = "framework")]
 unsafe extern "C" {}

@@ -15,7 +15,6 @@ export {
   type FrontendTransport,
   type FrontendRuntime,
 } from "./runtime";
-export { createResizeController, type ResizeController } from "./resize-controller";
 export { installResizeBridge, type ResizeBridge, type ResizeBridgeOptions } from "./resize-dom-bridge";
 export {
   installNativeCursorBridge,

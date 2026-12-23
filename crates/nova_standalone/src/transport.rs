@@ -2,6 +2,7 @@
 //! the first block. The main thread changes it through [`TransportControl`]; the audio
 //! thread reads the changes at the start of each block and advances the position.
 
+use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use nova_plugin_api::{TransportEvent, TransportFlags};
@@ -21,6 +22,10 @@ pub struct TransportControl {
 pub const DEFAULT_TEMPO: f64 = 120.0;
 /// The time signature until something valid sets one, as (numerator, denominator).
 pub const DEFAULT_TIME_SIGNATURE: (u16, u16) = (4, 4);
+/// The tempos the transport takes, in BPM.
+pub const TEMPO_RANGE: RangeInclusive<f64> = 1.0..=999.0;
+/// The largest time signature numerator, and the largest denominator (a power of two).
+pub const MAX_TIME_SIGNATURE: u16 = 64;
 
 impl TransportControl {
     /// A transport at `tempo` and `time_signature`, each replaced by its default when it
@@ -55,7 +60,7 @@ impl TransportControl {
 
     /// Sets the tempo in BPM from the next block; ignored unless finite and within 1 to 999.
     pub fn set_tempo(&self, tempo: f64) {
-        if tempo.is_finite() && (1.0..=999.0).contains(&tempo) {
+        if TEMPO_RANGE.contains(&tempo) {
             self.tempo_bits.store(tempo.to_bits(), Ordering::Relaxed);
         }
     }
@@ -69,7 +74,10 @@ impl TransportControl {
     /// Sets the time signature from the next block; ignored unless the numerator is 1 to 64
     /// and the denominator a power of two up to 64.
     pub fn set_time_signature(&self, numerator: u16, denominator: u16) {
-        if (1..=64).contains(&numerator) && denominator.is_power_of_two() && denominator <= 64 {
+        if (1..=MAX_TIME_SIGNATURE).contains(&numerator)
+            && denominator.is_power_of_two()
+            && denominator <= MAX_TIME_SIGNATURE
+        {
             self.time_signature
                 .store(pack((numerator, denominator)), Ordering::Relaxed);
         }

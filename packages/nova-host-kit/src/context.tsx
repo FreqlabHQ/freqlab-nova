@@ -25,12 +25,13 @@ const RackContext = createContext<RackSession | null>(null);
 
 /**
  * Connects the host-kit components below it to a rack through `client`. The plugin's
- * status is checked every `pollMs` while the page is visible (the rack's commands have no
- * push); components re-render only when the part of it they show changes.
+ * status is checked every `pollMs` milliseconds (250 by default) while the page is visible
+ * (the rack's commands have no push); components re-render only when the part of it they
+ * show changes.
  */
 export function RackProvider({
   client,
-  pollMs = 250,
+  pollMs,
   children,
 }: {
   client: RackClient;

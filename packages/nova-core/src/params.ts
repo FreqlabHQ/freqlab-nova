@@ -3,7 +3,7 @@
 
 /** Rounds half away from zero, like Rust's `f64::round` (`Math.round(-2.5)` is -2; Rust
  * gives -3), so stepped values match the plugin's exactly. */
-export function roundHalfAway(value: number): number {
+function roundHalfAway(value: number): number {
   return Math.sign(value) * Math.round(Math.abs(value));
 }
 

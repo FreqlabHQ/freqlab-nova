@@ -19,6 +19,9 @@ const MANUFACTURER_KEY: &str = "manufacturer";
 const DATA_KEY: &str = "data";
 const NAME_KEY: &str = "name";
 
+/// The present preset's name when no preset is chosen, or a state names none.
+pub const UNTITLED: &str = "Untitled";
+
 /// What a state dictionary holds for the plugin.
 #[derive(Debug)]
 pub struct ClassInfo {

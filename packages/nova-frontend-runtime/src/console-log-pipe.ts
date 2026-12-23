@@ -12,6 +12,13 @@ const consoleMethodLevels = {
 
 let consoleLogPipeInstalled = false;
 
+/**
+ * Copies the page's console output to the plugin's log through `writeToLog`.
+ *
+ * `console.log` is written at the info level and the other methods at their own; the
+ * console still prints as before. Installing it again does nothing, and a write that
+ * fails never reaches the page.
+ */
 export function installConsoleLogPipe(writeToLog: (entry: NativeLogEntry) => Promise<unknown> | void): void {
   if (consoleLogPipeInstalled) {
     return;

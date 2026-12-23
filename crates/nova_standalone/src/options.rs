@@ -3,6 +3,11 @@
 //! of its own, such as macOS's `-psn_...`). The flags and the warnings' wording match the
 //! wrapper standalone's, so a script written for one works with the other.
 
+use std::ops::RangeInclusive;
+
+use crate::settings::{PERIODS, SAMPLE_RATES};
+use crate::transport::{MAX_TIME_SIGNATURE, TEMPO_RANGE};
+
 /// What the command line asks for this run. Each flag overrides the saved settings for the
 /// run, and is saved as the settings page would save it.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -41,6 +46,17 @@ pub struct LaunchOptions {
     /// `--list-audio-devices`: print the APIs, devices and MIDI ports, then quit.
     pub list_devices: bool,
 }
+
+/// The `--dpi-scale` values taken.
+const DPI_SCALES: RangeInclusive<f64> = 0.25..=8.0;
+
+/// A range of whole numbers as one of `f64`s, for parsing.
+fn widened(range: &RangeInclusive<u32>) -> RangeInclusive<f64> {
+    f64::from(*range.start())..=f64::from(*range.end())
+}
+
+/// The numerators and denominators `--timesig` takes, before the power-of-two check.
+const SIGNATURE_TERMS: RangeInclusive<f64> = 1.0..=MAX_TIME_SIGNATURE as f64;
 
 /// Options taking a value.
 const TAKING_VALUE: [&str; 11] = [
@@ -122,39 +138,42 @@ pub fn parse(args: &[String]) -> (LaunchOptions, Vec<String>) {
                 continue;
             }
         };
-        let mut number = |low: f64, high: f64, text: &str| -> Option<f64> {
+        let mut number = |range: RangeInclusive<f64>, text: &str| -> Option<f64> {
             match text.parse::<f64>() {
-                Ok(value) if value.is_finite() && (low..=high).contains(&value) => Some(value),
+                Ok(value) if range.contains(&value) => Some(value),
                 _ => {
                     // f64's Display prints bounds as C's `%g` does: `8000`, `0.25`.
                     warnings.push(format!(
-                        "{option}: '{text}' is not a number from {low} to {high}"
+                        "{option}: '{text}' is not a number from {} to {}",
+                        range.start(),
+                        range.end()
                     ));
                     None
                 }
             }
         };
         match option.as_str() {
-            "--tempo" => options.tempo = number(1.0, 999.0, &value).or(options.tempo),
+            "--tempo" => options.tempo = number(TEMPO_RANGE, &value).or(options.tempo),
             "--sample-rate" => {
-                if let Some(rate) = number(8_000.0, 768_000.0, &value) {
+                if let Some(rate) = number(widened(&SAMPLE_RATES), &value) {
                     options.sample_rate = Some(rate as u32);
                 }
             }
             "--period-size" => {
-                if let Some(frames) = number(16.0, 8_192.0, &value) {
+                if let Some(frames) = number(widened(&PERIODS), &value) {
                     options.period_size = Some(frames as u32);
                 }
             }
-            "--dpi-scale" => options.dpi_scale = number(0.25, 8.0, &value).or(options.dpi_scale),
+            "--dpi-scale" => options.dpi_scale = number(DPI_SCALES, &value).or(options.dpi_scale),
             "--timesig" => match value.split_once('/') {
                 None => warnings.push(format!(
                     "--timesig: '{value}' is not <numerator>/<denominator>"
                 )),
                 Some((numerator, denominator)) => {
-                    let (Some(numerator), Some(denominator)) =
-                        (number(1.0, 64.0, numerator), number(1.0, 64.0, denominator))
-                    else {
+                    let (Some(numerator), Some(denominator)) = (
+                        number(SIGNATURE_TERMS, numerator),
+                        number(SIGNATURE_TERMS, denominator),
+                    ) else {
                         continue;
                     };
                     let whole = numerator.fract() == 0.0 && denominator.fract() == 0.0;

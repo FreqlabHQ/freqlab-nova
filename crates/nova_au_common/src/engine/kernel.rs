@@ -720,11 +720,7 @@ impl Kernel {
         };
         let outcome = {
             let mut events = self.queue.begin();
-            for event in &self.taken.events {
-                midi::translate(event, frames, self.dialect, &self.taken, |event| {
-                    events.push(event);
-                });
-            }
+            midi::translate_taken(&self.taken, frames, self.dialect, &mut events);
             if events.dropped() > 0 {
                 nova_log::rtwarn!("{label}: {} input events dropped", events.dropped());
             }
@@ -793,11 +789,7 @@ impl Kernel {
         engine.pending.lock().take_params(&mut self.taken);
         let flushed = {
             let mut events = self.queue.begin();
-            for event in &self.taken.events {
-                midi::translate(event, 1, self.dialect, &self.taken, |event| {
-                    events.push(event);
-                });
-            }
+            midi::translate_taken(&self.taken, 1, self.dialect, &mut events);
             self.output.clear();
             let lists = EventLists {
                 input: InputEvents::from_slice(events.events()),

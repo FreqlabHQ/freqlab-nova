@@ -302,7 +302,7 @@ fn a_packet_that_ends_inside_a_message_queues_only_what_is_whole() {
     // writes within the size it is told.
     unsafe {
         let pointer = list.0.as_mut_ptr().cast::<MIDIEventList>();
-        let packet = MIDIEventListInit(pointer, MIDIProtocolID(1));
+        let packet = MIDIEventListInit(pointer, MIDIProtocolID::Protocol_1_0);
         // Two words only: the message's second is cut off.
         let added = MIDIEventListAdd(pointer, 32, packet, 9, 2, words.as_ptr());
         assert!(!added.is_null());

@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 use crate::app::App;
 use crate::midi::{is_wanted, resolve};
-use crate::settings::Endpoint;
+use crate::settings::{Endpoint, PERIODS, SAMPLE_RATES};
 
 /// The settings as the user sees them: the stream when it runs, the saved choice when not.
 #[derive(Debug, Clone, PartialEq)]
@@ -39,8 +39,22 @@ pub(crate) struct SettingsView {
     pub(crate) tempo: f64,
     pub(crate) time_signature: (u16, u16),
     pub(crate) playing: bool,
-    /// `not-needed`, `granted`, `denied` or `undetermined`.
-    pub(crate) microphone: &'static str,
+    pub(crate) microphone: Microphone,
+}
+
+/// The microphone permission, as the settings show it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(dead_code, reason = "only macOS asks the user for microphone access")
+)]
+pub(crate) enum Microphone {
+    /// The app opens no input.
+    NotNeeded,
+    Granted,
+    Denied,
+    /// The user hasn't been asked yet (macOS).
+    Undetermined,
 }
 
 /// The MIDI ports, each with whether it is open and whether the user chose it: the ports
@@ -116,10 +130,12 @@ pub(crate) struct TransportRequest {
 fn periods(device: Option<&DeviceInfo>, current: u32) -> Vec<u32> {
     let (low, high) = device
         .filter(|device| device.min_period > 0 && device.max_period >= device.min_period)
-        .map_or((16, 8192), |device| (device.min_period, device.max_period));
-    let mut periods: Vec<u32> = (4..=13)
+        .map_or((*PERIODS.start(), *PERIODS.end()), |device| {
+            (device.min_period, device.max_period)
+        });
+    let mut periods: Vec<u32> = (0..u32::BITS)
         .map(|power| 1u32 << power)
-        .filter(|period| (low..=high).contains(period))
+        .filter(|period| PERIODS.contains(period) && (low..=high).contains(period))
         .collect();
     if current > 0 && !periods.contains(&current) {
         periods.push(current);
@@ -280,12 +296,12 @@ impl App {
         }
         if let Some(rate) = request
             .sample_rate
-            .filter(|rate| (8_000..=768_000).contains(rate))
+            .filter(|rate| SAMPLE_RATES.contains(rate))
         {
             self.settings.sample_rate = rate;
             self.options.sample_rate = None;
         }
-        if let Some(period) = request.period.filter(|period| (16..=8192).contains(period)) {
+        if let Some(period) = request.period.filter(|period| PERIODS.contains(period)) {
             self.settings.period = period;
             self.options.period_size = None;
         }

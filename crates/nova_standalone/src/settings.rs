@@ -11,16 +11,24 @@
 //! setup of the same app).
 
 use std::fs;
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use nova_audio_device::DeviceInfo;
 use nova_midi_device::MidiPortInfo;
 use serde::{Deserialize, Serialize};
 
+use crate::transport::{DEFAULT_TEMPO, DEFAULT_TIME_SIGNATURE};
+
 /// The settings file's format. A file of a newer version is not read, and
 /// [`SettingsStore::save`] doesn't overwrite it: a newer build's choices survive running
 /// an older one.
 pub const SETTINGS_VERSION: u32 = 1;
+
+/// The sample rates the app takes, in Hz.
+pub const SAMPLE_RATES: RangeInclusive<u32> = 8_000..=768_000;
+/// The periods the app takes, in frames per device callback.
+pub const PERIODS: RangeInclusive<u32> = 16..=8192;
 
 /// A device or port as it was chosen.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,8 +149,8 @@ impl Default for Settings {
             mute_input: true,
             midi_inputs: Vec::new(),
             midi_outputs: Vec::new(),
-            tempo: 120.0,
-            time_signature: (4, 4),
+            tempo: DEFAULT_TEMPO,
+            time_signature: DEFAULT_TIME_SIGNATURE,
             window: None,
         }
     }

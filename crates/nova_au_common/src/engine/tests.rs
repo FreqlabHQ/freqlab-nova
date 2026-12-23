@@ -78,7 +78,13 @@ impl UnitHost for TestUnit {
 
 impl TestUnit {
     fn new() -> (Arc<Self>, Arc<Faults>) {
+        Self::with_faults(|_| {})
+    }
+
+    /// A unit of a plugin `prepare` set up before it was created.
+    fn with_faults(prepare: impl FnOnce(&Faults)) -> (Arc<Self>, Arc<Faults>) {
         let (entry, faults, description) = fault_entry();
+        prepare(&faults);
         let proxy = Arc::new(HostProxy::<Self>::new());
         let created = Engine::create(
             "test",
@@ -220,6 +226,17 @@ impl RenderHost for TestHost {
 
 fn all(samples: &[f32], value: f32) -> bool {
     samples.iter().all(|&sample| sample == value)
+}
+
+#[test]
+fn each_midi_output_is_named_and_a_plugin_without_a_midi_2_input_hears_midi_1() {
+    let (unit, _faults) =
+        TestUnit::with_faults(|faults| faults.sysex_out.store(true, Ordering::Relaxed));
+    assert_eq!(unit.engine.caps.midi_output_names(), ["MIDI Out"]);
+    assert_eq!(
+        unit.engine.caps.midi_protocol(),
+        MIDIProtocolID::Protocol_1_0
+    );
 }
 
 #[test]

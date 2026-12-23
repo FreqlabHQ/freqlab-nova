@@ -1,10 +1,14 @@
 import type { NativeCursorIntent, FrontendRuntime } from "./runtime";
 
+/** An installed native cursor bridge. */
 export type NativeCursorBridge = {
+  /** Stops following the pointer. */
   dispose: () => void;
+  /** Sets the cursor again for the element under the pointer, after the page changed it. */
   refresh: (reason?: string) => void;
 };
 
+/** What `installNativeCursorBridge` needs. */
 export type NativeCursorBridgeOptions = {
   runtime: FrontendRuntime;
   /** Hears why the runtime context couldn't be read; nothing is installed then. */
@@ -43,6 +47,7 @@ function listenForCursors(runtime: FrontendRuntime): NativeCursorBridge {
   let lastPointer: { clientX: number; clientY: number } | undefined;
 
   const applyNativeCursor = (cursorIntent: NativeCursorIntent, reason: string): void => {
+    // A cursor the plugin couldn't set stays as it was until the next change.
     void runtime.applyNativeCursor(cursorIntent, reason).catch(() => undefined);
   };
 

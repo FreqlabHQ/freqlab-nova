@@ -51,7 +51,7 @@ impl Instance {
         };
         // The saved name is the present preset from here, so the next save writes it again;
         // set before the load, so a preset the plugin reports loading from it wins.
-        let name = info.name.unwrap_or_else(|| cf_string("Untitled"));
+        let name = info.name.unwrap_or_else(|| cf_string(class_info::UNTITLED));
         let preset_changed = self.with_host(|host| {
             let changed = crate::quirks::restore_changes_preset(
                 host.preset_number,
