@@ -156,13 +156,13 @@ fn removed_slots_are_reused_only_after_the_commit_that_frees_them() {
     .0;
     let a = graph.add_node(Gain::new(1, 1.0));
     let b = graph.add_node(Gain::new(1, 1.0));
-    let slot_a = graph.nodes[&a].slot;
+    let slot_a = graph.nodes[&a].slot.expect("an added node has a slot");
     graph.remove_node(a).unwrap();
     // Not committed yet: the slot is still in use on the audio side, so the table grows.
     let c = graph.add_node(Gain::new(1, 1.0));
-    assert_ne!(graph.nodes[&c].slot, slot_a);
+    assert_ne!(graph.nodes[&c].slot, Some(slot_a));
     graph.commit();
     let d = graph.add_node(Gain::new(1, 1.0));
     assert!(graph.contains(b) && graph.contains(d));
-    assert_eq!(graph.nodes[&d].slot.map(|_| ()), Some(()));
+    assert_eq!(graph.nodes[&d].slot, Some(slot_a));
 }

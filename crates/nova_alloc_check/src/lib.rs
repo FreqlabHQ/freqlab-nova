@@ -35,7 +35,7 @@ pub enum Mode {
     Report,
 }
 
-static MODE: AtomicU8 = AtomicU8::new(0);
+static MODE: AtomicU8 = AtomicU8::new(Mode::Abort as u8);
 static VIOLATIONS: AtomicU64 = AtomicU64::new(0);
 static LAST_SIZE: AtomicUsize = AtomicUsize::new(0);
 

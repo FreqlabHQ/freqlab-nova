@@ -283,11 +283,7 @@ impl Convolution {
     /// alone), crossfading to a newly loaded IR if one has arrived.
     pub fn process_channels<C: AsMut<[f32]>>(&mut self, channels: &mut [C]) {
         self.exchange();
-        let frames = channels
-            .iter_mut()
-            .map(|channel| channel.as_mut().len())
-            .min()
-            .unwrap_or(0);
+        let frames = crate::audio_block::shortest_mut(channels);
         let count = channels.len().min(self.current.convolvers.len());
         let step = self.scratch[0].len();
         let mut start = 0;

@@ -4,7 +4,7 @@
 
 use std::fmt;
 
-use crate::graph::{Connection, Graph, GraphError, NodeId, Pin, Port};
+use crate::graph::{Connection, Graph, GraphError, NodeId, Port};
 use crate::node::Node;
 
 /// A graph's layout, as [`Graph::layout`] saves it.
@@ -212,16 +212,9 @@ impl GraphLayout {
                 }
                 "events" => {
                     let v = numbers(2)?;
-                    layout.connections.push(Connection {
-                        source: Pin {
-                            node: NodeId(v[0]),
-                            port: Port::Events,
-                        },
-                        destination: Pin {
-                            node: NodeId(v[1]),
-                            port: Port::Events,
-                        },
-                    });
+                    layout
+                        .connections
+                        .push(Connection::events(NodeId(v[0]), NodeId(v[1])));
                 }
                 _ => return Err(error(number, "expected `node`, `audio` or `events`")),
             }

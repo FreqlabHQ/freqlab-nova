@@ -32,10 +32,19 @@ fn clamp_range(available: usize, start: usize, len: usize) -> (usize, usize) {
 }
 
 /// The shortest channel's length (0 without channels).
-fn shortest<C: AsRef<[f32]>>(channels: &[C]) -> usize {
+pub(crate) fn shortest<C: AsRef<[f32]>>(channels: &[C]) -> usize {
     channels
         .iter()
         .map(|channel| channel.as_ref().len())
+        .min()
+        .unwrap_or(0)
+}
+
+/// [`shortest`] of channels that are only [`AsMut`].
+pub(crate) fn shortest_mut<C: AsMut<[f32]>>(channels: &mut [C]) -> usize {
+    channels
+        .iter_mut()
+        .map(|channel| channel.as_mut().len())
         .min()
         .unwrap_or(0)
 }

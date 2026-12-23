@@ -350,6 +350,26 @@ impl EventBuffer {
         true
     }
 
+    /// Copies every event of `from` into this buffer `delay` samples later: for a buffer
+    /// holding events due in later blocks, emptied by [`deliver_due`](Self::deliver_due).
+    pub(crate) fn push_delayed(&mut self, from: &EventBuffer, delay: u32) {
+        for event in from {
+            self.push_from(from, event, event.time.saturating_add(delay));
+        }
+    }
+
+    /// Moves the events due in the next `frames` samples into `into`, then
+    /// [`advance`](Self::advance)s past them.
+    pub(crate) fn deliver_due(&mut self, frames: usize, into: &mut EventBuffer) {
+        for event in self.iter() {
+            if event.time as usize >= frames {
+                break;
+            }
+            into.push_from(self, event, event.time);
+        }
+        self.advance(frames as u32);
+    }
+
     /// Removes the events before `frames` (they belong to a block that is over) and moves
     /// the rest `frames` earlier: for a buffer holding events due in later blocks. Its
     /// SysEx messages must have been pushed in time order, as a delay line pushes them

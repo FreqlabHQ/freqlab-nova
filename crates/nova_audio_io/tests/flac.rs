@@ -18,6 +18,9 @@
 use std::path::Path;
 use std::process::Command;
 
+use symphonia::core::checksum::Md5;
+use symphonia::core::io::Monitor;
+
 use nova_audio_io::{
     AudioFile, AudioStream, FlacDepth, FlacOptions, Metadata, WavFormat, load, read_metadata,
     write_flac, write_flac_with, write_wav,
@@ -25,7 +28,7 @@ use nova_audio_io::{
 
 mod common;
 
-use common::scratch;
+use common::{Rng, assert_bit_exact, quantize, scratch, test_signal, wav_i32};
 
 const DEPTHS: [FlacDepth; 5] = [
     FlacDepth::Bits8,
@@ -42,80 +45,6 @@ fn bits(depth: FlacDepth) -> u32 {
         FlacDepth::Bits20 => 20,
         FlacDepth::Bits24 => 24,
         FlacDepth::Bits32 => 32,
-    }
-}
-
-/// The integer the writer stores for `sample` (the writers' rounding, no dither).
-fn quantize(sample: f32, bits: u32) -> i32 {
-    let full = (1_i64 << (bits - 1)) as f64;
-    (f64::from(sample) * full).round().clamp(-full, full - 1.0) as i32
-}
-
-/// xorshift64*: seeded noise, sample values and lengths.
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
-    }
-
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-
-    fn unit(&mut self) -> f32 {
-        (self.next() >> 40) as f32 / (1u64 << 24) as f32 * 2.0 - 1.0
-    }
-}
-
-/// Something like music, with what stresses an encoder, one 4096-sample block each:
-/// silence, full-scale square waves, noise, clipping, a DC step, and a short last block.
-fn test_signal(channels: usize, frames: usize) -> AudioFile {
-    let mut rng = Rng(0x1234_5678_9abc_def1);
-    AudioFile {
-        channels: (0..channels)
-            .map(|c| {
-                (0..frames)
-                    .map(|n| {
-                        let t = n as f32 / 48_000.0;
-                        let tone = 0.5 * (t * 220.0 * (c + 1) as f32 * std::f32::consts::TAU).sin()
-                            + 0.2 * (t * 1_375.0 * std::f32::consts::TAU).sin();
-                        match n / 4_096 {
-                            1 => 0.0,
-                            3 if c % 2 == 0 => {
-                                if (n / 37) % 2 == 0 {
-                                    1.0
-                                } else {
-                                    -1.0
-                                }
-                            }
-                            3 => -1.0,
-                            4 => rng.unit(),
-                            5 => (tone * 3.0).clamp(-1.0, 1.0),
-                            6 if n % 4_096 < 2_000 => 0.0,
-                            6 => 0.25,
-                            _ => tone,
-                        }
-                    })
-                    .collect()
-            })
-            .collect(),
-        sample_rate: 48_000,
-    }
-}
-
-fn assert_bit_exact(decoded: &AudioFile, original: &AudioFile, bits: u32, what: &str) {
-    let full = (1_i64 << (bits - 1)) as f64;
-    assert_eq!(decoded.channels.len(), original.channels.len(), "{what}");
-    assert_eq!(decoded.frames(), original.frames(), "{what}");
-    for (c, (a, b)) in original.channels.iter().zip(&decoded.channels).enumerate() {
-        for (n, (&x, &y)) in a.iter().zip(b).enumerate() {
-            let expected = (f64::from(quantize(x, bits)) / full) as f32;
-            assert_eq!(y, expected, "{what}: channel {c}, frame {n}");
-        }
     }
 }
 
@@ -358,23 +287,6 @@ fn files_without_a_seek_table_still_seek_to_exact_frames() {
     }
 }
 
-/// The 32-bit little-endian integers in a WAV's `data` chunk.
-fn wav_i32(path: &Path) -> Vec<i32> {
-    let bytes = std::fs::read(path).unwrap();
-    let mut at = 12;
-    while at + 8 <= bytes.len() {
-        let size = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap()) as usize;
-        if &bytes[at..at + 4] == b"data" {
-            return bytes[at + 8..at + 8 + size]
-                .chunks_exact(4)
-                .map(|b| i32::from_le_bytes(b.try_into().unwrap()))
-                .collect();
-        }
-        at += 8 + size + (size & 1);
-    }
-    panic!("no data chunk in {}", path.display());
-}
-
 #[test]
 fn ffmpeg_and_core_audio_decode_novas_flac_bit_for_bit() {
     for channels in [1, 2, 6, 8] {
@@ -427,66 +339,22 @@ fn libflac_tests_it(flac: &Path, bits: u32) {
     );
 }
 
-/// FFmpeg's FLAC decoder (where `ffmpeg` is installed) reads the file bit for bit, and,
-/// where `md5` is installed, the MD5 of its output is the one in STREAMINFO.
+/// FFmpeg's FLAC decoder (where `ffmpeg` is installed) reads the file bit for bit, and
+/// the MD5 of its output is the one in STREAMINFO.
 fn ffmpeg_decodes_it(flac: &Path, file: &AudioFile, bits: u32) {
-    let raw = flac.with_extension("ffmpeg.raw");
-    let Ok(output) = Command::new("ffmpeg")
-        .args(["-v", "error", "-y", "-i"])
-        .arg(flac)
-        .args(["-f", "s32le", "-c:a", "pcm_s32le"])
-        .arg(&raw)
-        .output()
-    else {
-        eprintln!("no ffmpeg: skipped");
+    let Some(samples) = common::ffmpeg_decodes_it(flac, file, bits) else {
         return;
     };
-    assert!(
-        output.status.success() && output.stderr.is_empty(),
-        "ffmpeg refused {}: {}",
-        flac.display(),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let channels = file.channels.len();
-    let samples: Vec<i32> = std::fs::read(&raw)
-        .unwrap()
-        .chunks_exact(4)
-        .map(|b| i32::from_le_bytes(b.try_into().unwrap()))
-        .collect();
-    assert_eq!(
-        samples.len(),
-        file.frames() * channels,
-        "{}",
-        flac.display()
-    );
-    for (i, &got) in samples.iter().enumerate() {
-        let (n, c) = (i / channels, i % channels);
-        let expected = quantize(file.channels[c][n], bits) << (32 - bits);
-        assert_eq!(
-            got,
-            expected,
-            "ffmpeg, {}: channel {c}, frame {n}",
-            flac.display()
-        );
-    }
     // FLAC's MD5 covers each sample's whole bytes, little-endian.
     let width = bits.div_ceil(8) as usize;
     let mut pcm = Vec::with_capacity(samples.len() * width);
     for &s in &samples {
         pcm.extend_from_slice(&(s >> (32 - bits)).to_le_bytes()[..width]);
     }
-    let pcm_path = flac.with_extension("pcm");
-    std::fs::write(&pcm_path, &pcm).unwrap();
-    if let Ok(md5) = Command::new("md5").arg("-q").arg(&pcm_path).output() {
-        let header = std::fs::read(flac).unwrap();
-        let stored: String = header[26..42].iter().map(|b| format!("{b:02x}")).collect();
-        assert_eq!(
-            String::from_utf8_lossy(&md5.stdout).trim(),
-            stored,
-            "{}",
-            flac.display()
-        );
-    }
+    let mut md5 = Md5::default();
+    md5.process_buf_bytes(&pcm);
+    let header = std::fs::read(flac).unwrap();
+    assert_eq!(md5.md5()[..], header[26..42], "{}", flac.display());
 }
 
 /// Core Audio (afconvert, macOS) reads the file bit for bit. It hands over channels in

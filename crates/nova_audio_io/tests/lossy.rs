@@ -21,7 +21,7 @@ use nova_audio_io::{AudioFile, AudioStream, ErrorKind, FileFormat, Metadata, Qua
 
 mod common;
 
-use common::scratch;
+use common::{pitch, scratch};
 
 /// A sine per channel, `hz × (channel + 1)`.
 fn tones(channels: usize, frames: usize, rate: u32, hz: f32) -> AudioFile {
@@ -38,16 +38,6 @@ fn tones(channels: usize, frames: usize, rate: u32, hz: f32) -> AudioFile {
             .collect(),
         sample_rate: rate,
     }
-}
-
-/// Frequency from upward zero crossings over the middle of the signal.
-fn pitch(samples: &[f32], rate: u32) -> f64 {
-    let middle = &samples[samples.len() / 4..samples.len() * 3 / 4];
-    let crossings = middle
-        .windows(2)
-        .filter(|pair| pair[0] < 0.0 && pair[1] >= 0.0)
-        .count();
-    crossings as f64 * rate as f64 / middle.len() as f64
 }
 
 /// The worst difference over the middle half, after the best alignment within ±`slack`.
@@ -151,9 +141,9 @@ fn ogg_vorbis_round_trips_with_its_comments() {
                 .tags()
                 .contains(&("INAM".to_string(), "Nova tone".to_string()))
         );
-        // ffmpeg starts at the same sample but stops up to a short block (128 frames
-        // here) before the last page's granule position. That position is the length;
-        // ffprobe reports 44100.
+        // ffmpeg starts at the same sample but can stop up to a short block (256 frames)
+        // before the last page's granule position; one file here comes out 128 short.
+        // That position is the length; ffprobe reports 44100.
         if let Some(frames) = ffmpeg_frames(&path, 44_100) {
             assert!(
                 frames <= 44_100 && frames + 256 >= 44_100,

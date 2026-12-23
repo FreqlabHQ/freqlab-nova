@@ -9,17 +9,7 @@
 
 mod common;
 
-use common::fixture;
-
-/// Frequency from upward zero crossings over the middle of the signal.
-fn pitch(samples: &[f32], rate: u32) -> f64 {
-    let middle = &samples[samples.len() / 4..samples.len() * 3 / 4];
-    let crossings = middle
-        .windows(2)
-        .filter(|pair| pair[0] < 0.0 && pair[1] >= 0.0)
-        .count();
-    crossings as f64 * rate as f64 / middle.len() as f64
-}
+use common::{fixture, pitch};
 
 #[test]
 fn decodes_every_format_from_real_files() {

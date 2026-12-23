@@ -14,6 +14,8 @@ const ACID_ONE_SHOT: u32 = 0x01;
 const ACID_ROOT_SET: u32 = 0x02;
 const ACID_STRETCH: u32 = 0x04;
 const ACID_DISK_BASED: u32 = 0x08;
+/// `smpl`'s pitch fraction steps in a semitone.
+const PITCH_FRACTION_STEPS: f64 = (1u64 << 32) as f64;
 
 pub(super) fn read(bytes: &[u8]) -> Metadata {
     let mut metadata = Metadata::default();
@@ -40,7 +42,7 @@ pub(super) fn read(bytes: &[u8]) -> Metadata {
                     metadata.root_key = Some(unity as u8);
                 }
                 let fraction = u32le(body, 16);
-                smpl_tune = Some((f64::from(fraction) / 4_294_967_296.0 * 100.0) as f32);
+                smpl_tune = Some((f64::from(fraction) / PITCH_FRACTION_STEPS * 100.0) as f32);
                 for index in 0..u32le(body, 28) as usize {
                     let at = 36 + index * 24;
                     if at + 24 > body.len() {
@@ -280,7 +282,7 @@ pub(crate) fn wav_chunks(metadata: &Metadata, sample_rate: u32) -> (Vec<u8>, Vec
             &mut before,
             b"inst",
             &[
-                metadata.root_key.unwrap_or(60),
+                metadata.root_key.unwrap_or(super::DEFAULT_ROOT_KEY),
                 detune as u8,
                 instrument.gain_db.clamp(-128, 127) as i8 as u8,
                 instrument.low_note,
@@ -358,13 +360,13 @@ pub(crate) fn wav_chunks(metadata: &Metadata, sample_rate: u32) -> (Vec<u8>, Vec
 fn smpl(metadata: &Metadata, sample_rate: u32) -> Vec<u8> {
     let mut smpl = Vec::new();
     let period = (1e9 / f64::from(sample_rate.max(1))).round() as u32;
-    let fraction =
-        (f64::from(metadata.fine_tune_cents.clamp(0.0, 99.99)) / 100.0 * 4_294_967_296.0) as u32;
+    let fraction = (f64::from(metadata.fine_tune_cents.clamp(0.0, 99.99)) / 100.0
+        * PITCH_FRACTION_STEPS) as u32;
     for value in [
         0,
         0,
         period,
-        u32::from(metadata.root_key.unwrap_or(60)),
+        u32::from(metadata.root_key.unwrap_or(super::DEFAULT_ROOT_KEY)),
         fraction,
         0,
         0,

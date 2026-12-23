@@ -38,6 +38,7 @@
 
 mod aiff;
 mod alac;
+mod bits;
 mod caf;
 mod comments;
 mod error;

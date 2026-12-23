@@ -26,8 +26,6 @@
 //! the odd ones. Histories are linear buffers (`[previous samples | block]`), so every
 //! output is one contiguous dot product ([`crate::simd::dot`]).
 
-use std::f32::consts::PI;
-
 use crate::delay::{DelayLine, ThiranReader};
 use crate::simd::dot;
 

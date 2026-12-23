@@ -319,6 +319,12 @@ pub fn write_mp3(
     nova_files::write_atomically(path, &bytes).in_file(path.display())
 }
 
+/// The rates MP3 has (MPEG-1, 2 and 2.5).
+#[cfg(feature = "mp3-encoder")]
+const MP3_RATES: [u32; 9] = [
+    8_000, 11_025, 12_000, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000,
+];
+
 #[cfg(feature = "mp3-encoder")]
 pub(crate) fn encode_mp3(
     file: &AudioFile,
@@ -335,12 +341,11 @@ pub(crate) fn encode_mp3(
         )));
     }
     let resampled;
-    let audio = match file.sample_rate {
-        8_000 | 11_025 | 12_000 | 16_000 | 22_050 | 24_000 | 32_000 | 44_100 | 48_000 => file,
-        _ => {
-            resampled = file.resampled(44_100)?;
-            &resampled
-        }
+    let audio = if MP3_RATES.contains(&file.sample_rate) {
+        file
+    } else {
+        resampled = file.resampled(44_100)?;
+        &resampled
     };
     let config = mp3_config(quality);
     let mut encoder = Mp3Encoder::new(config);
@@ -500,10 +505,7 @@ impl Mp3Writer {
             ))
             .in_file(path.display()));
         }
-        if !matches!(
-            sample_rate,
-            8_000 | 11_025 | 12_000 | 16_000 | 22_050 | 24_000 | 32_000 | 44_100 | 48_000
-        ) {
+        if !MP3_RATES.contains(&sample_rate) {
             return Err(
                 AudioIoError::unsupported(format!("MP3 has no rate of {sample_rate} Hz"))
                     .in_file(path.display()),

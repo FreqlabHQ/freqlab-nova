@@ -21,6 +21,7 @@ use crate::{AudioFile, Metadata};
 
 /// The highest rate STREAMINFO and frame headers hold.
 const MAX_RATE: u32 = 655_350;
+/// The most channels FLAC holds.
 const MAX_CHANNELS: usize = 8;
 /// STREAMINFO's total-samples field is 36 bits; longer streams write 0 (unknown).
 const MAX_TOTAL_SAMPLES: u64 = (1 << 36) - 1;
@@ -423,11 +424,10 @@ impl FlacWriter {
     /// The error for a write that failed, after cutting the file back to the frames it
     /// holds whole. The samples of an unfinished block go with them.
     fn failed(&mut self, error: std::io::Error) -> AudioIoError {
-        if let Ok(samples) = self.out.roll_back() {
-            self.stream.rewind(samples);
-            self.pending.iter_mut().for_each(Vec::clear);
-            self.frames = samples;
-        }
+        let samples = self.out.roll_back();
+        self.stream.rewind(samples);
+        self.pending.iter_mut().for_each(Vec::clear);
+        self.frames = samples;
         self.error(error)
     }
 
@@ -538,6 +538,8 @@ impl crate::AudioWriter for FlacWriter {
 mod tests {
     use super::*;
     use encode::Assignment;
+
+    use crate::output::testing::FullDisk;
 
     /// `channels` encoded whole in memory; also returns each frame's length.
     fn encode(
@@ -812,9 +814,30 @@ mod tests {
 
     #[test]
     fn a_flac_on_a_full_disk_keeps_the_frames_that_fitted() {
-        use crate::output::testing::FullDisk;
-
         let disk = FullDisk::with_room_for(200_000);
+        let (kept, bytes) = fill(&disk);
+        // STREAMINFO: the length of what is there, and no MD5 for audio that was cut.
+        assert_eq!(streaminfo_frames(&bytes), kept);
+        assert_eq!(bytes[26..42], [0; 16]);
+        let read = crate::load_from_memory(bytes, Some("flac")).unwrap();
+        assert_eq!(read.frames() as u64, kept);
+    }
+
+    #[test]
+    fn a_flac_that_cannot_be_cut_back_still_gets_streaminfo_for_its_whole_blocks() {
+        let disk = FullDisk::with_room_for(200_000).that_cannot_truncate();
+        let (kept, bytes) = fill(&disk);
+        assert_eq!(streaminfo_frames(&bytes), kept);
+    }
+
+    /// The total length STREAMINFO gives.
+    fn streaminfo_frames(bytes: &[u8]) -> u64 {
+        u64::from_be_bytes(bytes[18..26].try_into().unwrap()) & ((1 << 36) - 1)
+    }
+
+    /// Writes noise to `disk` until it is full and finishes; returns the frames kept
+    /// and the file.
+    fn fill(disk: &FullDisk) -> (u64, Vec<u8>) {
         let options = FlacOptions::default();
         let block = usize::from(options.block_size);
         let stream = Stream::new(
@@ -849,12 +872,6 @@ mod tests {
         assert!(kept > 0 && kept.is_multiple_of(block as u64), "{kept}");
         assert!(kept <= accepted * block as u64);
         assert_eq!(writer.finish().unwrap(), kept);
-        let bytes = disk.bytes();
-        // STREAMINFO: the length of what is there, and no MD5 for audio that was cut.
-        let total = u64::from_be_bytes(bytes[18..26].try_into().unwrap()) & ((1 << 36) - 1);
-        assert_eq!(total, kept);
-        assert_eq!(bytes[26..42], [0; 16]);
-        let read = crate::load_from_memory(bytes, Some("flac")).unwrap();
-        assert_eq!(read.frames() as u64, kept);
+        (kept, disk.bytes())
     }
 }

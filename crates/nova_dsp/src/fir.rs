@@ -82,7 +82,12 @@ impl FirLength {
 }
 
 /// Windowed sinc with unity gain at DC, at a [`design_rate`].
-fn windowed_sinc(cutoff: f32, sample_rate: f64, taps: usize, window: Window) -> Vec<f32> {
+pub(crate) fn windowed_sinc(
+    cutoff: f32,
+    sample_rate: f64,
+    taps: usize,
+    window: Window,
+) -> Vec<f32> {
     let fc = crate::limits::clamp((f64::from(cutoff) / sample_rate) as f32, 0.0, 0.5);
     let centre = (taps - 1) as f32 / 2.0;
     let mut coefficients = window.generate(taps);
@@ -116,10 +121,7 @@ pub fn high_pass(cutoff: f32, sample_rate: f64, length: FirLength) -> Vec<f32> {
     let sample_rate = design_rate(sample_rate);
     let (taps, window) = length.resolve(sample_rate);
     let mut coefficients = windowed_sinc(cutoff, sample_rate, taps, window);
-    for c in &mut coefficients {
-        *c = -*c;
-    }
-    coefficients[taps / 2] += 1.0;
+    spectral_inversion(&mut coefficients);
     coefficients
 }
 
@@ -236,11 +238,15 @@ pub fn low_pass_least_squares(
     // A band-less design (the transition covers everything) is singular: its unknowns
     // stay at zero, the best that can be said of them.
     crate::math::solve_in_place(&mut q, &mut b, 1e-300);
-    let a = b;
-    // h[half ± k] = a_k / 2 (k > 0), h[half] = a_0.
-    let mut coefficients = vec![0.0f32; taps];
+    cosine_series_taps(&b, half)
+}
+
+/// The `2 * half + 1` linear-phase taps whose response is `A(w) = Σ a_k cos(k·w)`, k ≤
+/// `half`: `h[half] = a_0` and `h[half ± k] = a_k / 2`.
+fn cosine_series_taps(a: &[f64], half: usize) -> Vec<f32> {
+    let mut coefficients = vec![0.0f32; 2 * half + 1];
     coefficients[half] = a[0] as f32;
-    for k in 1..size {
+    for k in 1..=half {
         let value = (a[k] / 2.0) as f32;
         coefficients[half - k] = value;
         coefficients[half + k] = value;
@@ -280,14 +286,7 @@ pub fn low_pass_equiripple(
         // say): the least-squares design of the same spec is the next best thing.
         return low_pass_least_squares(cutoff, transition_hz, sample_rate, taps, stopband_weight);
     };
-    let mut coefficients = vec![0.0f32; taps];
-    coefficients[half] = a[0] as f32;
-    for k in 1..=half {
-        let value = (a[k] / 2.0) as f32;
-        coefficients[half - k] = value;
-        coefficients[half + k] = value;
-    }
-    coefficients
+    cosine_series_taps(&a, half)
 }
 
 /// Remez exchange for `A(w) = Σ a_k cos(k w)`, k < `count`: 1 below `pass_edge`, 0 above

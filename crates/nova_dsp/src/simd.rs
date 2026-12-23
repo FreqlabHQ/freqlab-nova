@@ -392,11 +392,7 @@ pub fn store_frame<C: AsMut<[f32]>>(lanes: F32x4, channels: &mut [C], frame: usi
 pub fn process_frames<C: AsMut<[f32]>>(channels: &mut [C], mut f: impl FnMut(F32x4) -> F32x4) {
     let count = channels.len().min(4);
     let channels = &mut channels[..count];
-    let frames = channels
-        .iter_mut()
-        .map(|channel| channel.as_mut().len())
-        .min()
-        .unwrap_or(0);
+    let frames = crate::audio_block::shortest_mut(channels);
     for frame in 0..frames {
         let mut lanes = [0.0; 4];
         for (lane, channel) in lanes.iter_mut().zip(channels.iter_mut()) {
@@ -538,33 +534,16 @@ impl Biquad4 {
     /// as the shortest holds; lanes without a channel run on silence). Snaps tiny state
     /// to zero at the end, as [`crate::Biquad::process_block`] does. `[audio-thread]`
     pub fn process_channels<C: AsMut<[f32]>>(&mut self, channels: &mut [C]) {
-        let count = channels.len().min(4);
-        let channels = &mut channels[..count];
-        let frames = channels
-            .iter_mut()
-            .map(|channel| channel.as_mut().len())
-            .min()
-            .unwrap_or(0);
         match channels {
-            [a, b, c, d] => {
+            [a, b, c, d, ..] => {
                 let (a, b, c, d) = (a.as_mut(), b.as_mut(), c.as_mut(), d.as_mut());
+                let frames = a.len().min(b.len()).min(c.len()).min(d.len());
                 for i in 0..frames {
                     let y = self.process_sample(F32x4([a[i], b[i], c[i], d[i]]));
                     [a[i], b[i], c[i], d[i]] = y.0;
                 }
             }
-            _ => {
-                for i in 0..frames {
-                    let mut x = F32x4::ZERO;
-                    for (lane, channel) in x.0.iter_mut().zip(channels.iter_mut()) {
-                        *lane = channel.as_mut()[i];
-                    }
-                    let y = self.process_sample(x);
-                    for (lane, channel) in y.0.iter().zip(channels.iter_mut()) {
-                        channel.as_mut()[i] = *lane;
-                    }
-                }
-            }
+            _ => process_frames(channels, |x| self.process_sample(x)),
         }
         self.snap_to_zero();
     }

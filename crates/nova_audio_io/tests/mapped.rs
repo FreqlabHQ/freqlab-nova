@@ -11,25 +11,12 @@
 )]
 
 use nova_audio_io::{
-    AudioFile, MappedReader, Metadata, WavContainer, WavFormat, write_aiff, write_wav, write_wav_as,
+    MappedReader, Metadata, WavContainer, WavFormat, write_aiff, write_wav, write_wav_as,
 };
 
 mod common;
 
-use common::scratch;
-
-fn music(channels: usize, frames: usize) -> AudioFile {
-    AudioFile {
-        channels: (0..channels)
-            .map(|c| {
-                (0..frames)
-                    .map(|n| (n as f32 * 0.013 * (c + 1) as f32).sin() * 0.9)
-                    .collect()
-            })
-            .collect(),
-        sample_rate: 48_000,
-    }
-}
+use common::{music, scratch};
 
 #[test]
 fn memory_mapped_reads_match_the_decoder_for_every_format() {

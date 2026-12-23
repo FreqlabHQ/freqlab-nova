@@ -52,14 +52,16 @@ pub struct Compressor {
 }
 
 impl Compressor {
-    /// Default settings (-18 dB threshold, 4:1, 6 dB knee, 5 ms attack, 100 ms release).
+    /// [`CompressorSettings::default`]: -18 dB threshold, 4:1, 6 dB knee, 5 ms attack,
+    /// 100 ms release.
     pub fn new(sample_rate: f64) -> Self {
+        let settings = CompressorSettings::default();
         Self {
-            detector: EnvelopeFollower::peak(5.0, 100.0, sample_rate),
-            threshold_db: -18.0,
-            ratio: 4.0,
-            knee_db: 6.0,
-            makeup_db: 0.0,
+            detector: EnvelopeFollower::peak(settings.attack_ms, settings.release_ms, sample_rate),
+            threshold_db: settings.threshold_db,
+            ratio: settings.ratio,
+            knee_db: settings.knee_db,
+            makeup_db: settings.makeup_db,
             reduction_db: 0.0,
         }
     }
@@ -196,11 +198,19 @@ pub struct NoiseGate {
 }
 
 impl NoiseGate {
+    /// The detector's times: fast peak detection, as the gate's own attack and release
+    /// shape the gain.
+    const DETECTOR_ATTACK_MS: f32 = 0.1;
+    const DETECTOR_RELEASE_MS: f32 = 5.0;
+
     /// A gate with `settings`, starting closed.
     pub fn new(settings: NoiseGateSettings, sample_rate: f64) -> Self {
         let mut gate = Self {
-            // Fast peak detection: the gate's own attack/release shape the gain.
-            detector: EnvelopeFollower::peak(0.1, 5.0, sample_rate),
+            detector: EnvelopeFollower::peak(
+                Self::DETECTOR_ATTACK_MS,
+                Self::DETECTOR_RELEASE_MS,
+                sample_rate,
+            ),
             open_level: 0.0,
             close_level: 0.0,
             hold_samples: 0,
@@ -220,7 +230,11 @@ impl NoiseGate {
     /// New settings; the gate's state (open or closed, current gain) is kept.
     pub fn set(&mut self, settings: NoiseGateSettings, sample_rate: f64) {
         // The detector's times are fixed, but it has to follow a new sample rate.
-        self.detector.set(0.1, 5.0, sample_rate);
+        self.detector.set(
+            Self::DETECTOR_ATTACK_MS,
+            Self::DETECTOR_RELEASE_MS,
+            sample_rate,
+        );
         self.open_level = db_to_gain(settings.threshold_db);
         self.close_level = db_to_gain(settings.threshold_db - settings.hysteresis_db.max(0.0));
         self.hold_samples = (f64::from(settings.hold_ms.max(0.0)) * 0.001 * sample_rate) as u32;
@@ -420,23 +434,16 @@ impl Limiter {
         let lookahead_ms = clamp(lookahead_ms, 0.0, Self::MAX_LOOKAHEAD_MS);
         let lookahead = ((f64::from(lookahead_ms) * 0.001 * sample_rate).round() as usize).max(1);
         let max_block = max_block.max(1);
-        let channel = || {
-            let oversampler = true_peak.then(|| Oversampler::new(2, max_block));
-            let extra = oversampler
-                .as_ref()
-                .map_or(0, |o| (o.latency_exact() / 2.0).ceil() as usize + 1);
-            LimiterChannel {
-                delay: DelayLine::new(lookahead + extra + 1),
-                oversampler,
-                peaks: vec![0.0; max_block],
-                previous: [0.0; 2],
-            }
-        };
-        let channels = [channel(), channel()];
-        let extra = channels[0]
-            .oversampler
+        let oversamplers = [(); 2].map(|()| true_peak.then(|| Oversampler::new(2, max_block)));
+        let extra = oversamplers[0]
             .as_ref()
             .map_or(0, |o| (o.latency_exact() / 2.0).ceil() as usize + 1);
+        let channels = oversamplers.map(|oversampler| LimiterChannel {
+            delay: DelayLine::new(lookahead + extra + 1),
+            oversampler,
+            peaks: vec![0.0; max_block],
+            previous: [0.0; 2],
+        });
         let mut limiter = Self {
             channels,
             max_block,

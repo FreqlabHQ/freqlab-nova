@@ -193,6 +193,9 @@ impl Metadata {
     }
 }
 
+/// The root key of a file that gives none: middle C.
+pub(crate) const DEFAULT_ROOT_KEY: u8 = 60;
+
 /// Chunks bigger than this aren't metadata: skipped unread.
 const MAX_CHUNK: usize = 1 << 20;
 /// Most loops, most cues and most tags kept from one file, however many chunks they are

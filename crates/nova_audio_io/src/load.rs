@@ -76,6 +76,45 @@ impl Opened {
     pub(crate) fn seeks_back_in_place(&self) -> bool {
         self.codec.starts_with("pcm_")
     }
+
+    /// The track's next packet, passing over other tracks'. `None` at the end of the
+    /// stream, or where the reader can't go on without a reset (a chained Ogg).
+    pub(crate) fn next_packet(&mut self, name: &str) -> Result<Option<Packet>, AudioIoError> {
+        loop {
+            let packet = match self.format.next_packet() {
+                Ok(Some(packet)) => packet,
+                Ok(None) | Err(SymphoniaError::ResetRequired) => return Ok(None),
+                Err(SymphoniaError::IoError(error))
+                    if error.kind() == std::io::ErrorKind::UnexpectedEof =>
+                {
+                    return Ok(None);
+                }
+                Err(error) => return Err(AudioIoError::from(error).in_file(name)),
+            };
+            if packet.track_id == self.track_id {
+                return Ok(Some(packet));
+            }
+        }
+    }
+
+    /// Decodes `packet`; `None` for a damaged one, which is skipped, as players do.
+    /// Refuses audio without channels or with more than [`MAX_CHANNELS`].
+    pub(crate) fn decode(
+        &mut self,
+        packet: &Packet,
+        name: &str,
+    ) -> Result<Option<GenericAudioBufferRef<'_>>, AudioIoError> {
+        let decoded = match self.decoder.decode(packet) {
+            Ok(decoded) => decoded,
+            Err(SymphoniaError::DecodeError(_)) => return Ok(None),
+            Err(error) => return Err(AudioIoError::from(error).in_file(name)),
+        };
+        let count = decoded.spec().channels().count();
+        if count == 0 || count > MAX_CHANNELS {
+            return Err(AudioIoError::unsupported(format!("{count} channels")).in_file(name));
+        }
+        Ok(Some(decoded))
+    }
 }
 
 /// Probes `path` (the format comes from its contents; the extension is a hint) and sets
@@ -373,45 +412,21 @@ fn decode_all(opened: Opened, max_samples: usize, name: &str) -> Result<AudioFil
 }
 
 fn decode_packets(
-    opened: Opened,
+    mut opened: Opened,
     max_samples: usize,
     name: &str,
 ) -> Result<AudioFile, AudioIoError> {
-    let Opened {
-        mut format,
-        mut decoder,
-        track_id,
-        sample_rate,
-        frames,
-        byte_len,
-        ..
-    } = opened;
+    let (sample_rate, frames, byte_len) = (opened.sample_rate, opened.frames, opened.byte_len);
     let mut channels: Vec<Vec<f32>> = Vec::new();
     let mut total = 0_usize;
-    loop {
-        let packet = match format.next_packet() {
-            Ok(Some(packet)) => packet,
-            Ok(None) => break,
-            Err(SymphoniaError::IoError(error))
-                if error.kind() == std::io::ErrorKind::UnexpectedEof =>
-            {
-                break;
-            }
-            Err(SymphoniaError::ResetRequired) => break,
-            Err(error) => return Err(AudioIoError::from(error).in_file(name)),
-        };
-        if packet.track_id != track_id {
+    while let Some(packet) = opened.next_packet(name)? {
+        let Some(decoded) = opened.decode(&packet, name)? else {
             continue;
-        }
-        let decoded = match decoder.decode(&packet) {
-            Ok(decoded) => decoded,
-            // A damaged packet: skip it, as players do.
-            Err(SymphoniaError::DecodeError(_)) => continue,
-            Err(error) => return Err(AudioIoError::from(error).in_file(name)),
         };
         let spec = decoded.spec();
         let count = spec.channels().count();
-        if count == 0 || count > MAX_CHANNELS || decoded.num_planes() != count {
+        // `append_planar` reads one plane per channel.
+        if decoded.num_planes() != count {
             return Err(AudioIoError::unsupported(format!("{count} channels")).in_file(name));
         }
         // The channel count and rate are fixed by the first packet; a stream that changes

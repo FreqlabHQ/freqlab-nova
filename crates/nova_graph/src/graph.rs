@@ -231,9 +231,7 @@ impl Graph {
     /// # Panics
     ///
     /// When the graph has handed out every node ID: over two billion additions.
-    pub fn add_boxed(&mut self, mut node: Box<dyn Node>) -> NodeId {
-        self.drain_queues();
-        node.prepare(self.config.sample_rate, self.config.max_block);
+    pub fn add_boxed(&mut self, node: Box<dyn Node>) -> NodeId {
         let id = NodeId(self.next_id);
         #[expect(
             clippy::expect_used,
@@ -242,6 +240,14 @@ impl Graph {
         )]
         let next = self.next_id.checked_add(1).expect("node IDs exhausted");
         self.next_id = next;
+        self.add_boxed_as(id, node);
+        id
+    }
+
+    /// Adds `node` under `id`, which no node in the graph has.
+    fn add_boxed_as(&mut self, id: NodeId, mut node: Box<dyn Node>) {
+        self.drain_queues();
+        node.prepare(self.config.sample_rate, self.config.max_block);
         let slot = match self.free_slots.pop() {
             Some(slot) => slot,
             None => {
@@ -273,7 +279,6 @@ impl Graph {
             },
         );
         self.dirty = true;
-        id
     }
 
     /// Adds a node under a given ID (restoring a saved layout). Later IDs continue after
@@ -294,11 +299,8 @@ impl Graph {
         if self.nodes.contains_key(&id) {
             return Err(GraphError::IdInUse(id));
         }
-        let next = self.next_id;
-        self.next_id = id.0;
-        let added = self.add_boxed(node);
-        debug_assert_eq!(added, id);
-        self.next_id = next.max(id.0 + 1);
+        self.add_boxed_as(id, node);
+        self.next_id = self.next_id.max(id.0 + 1);
         Ok(())
     }
 
@@ -334,11 +336,7 @@ impl Graph {
         self.remove_node(id)?;
         // Not through `add_boxed_with_id`, whose range check would refuse (after the old
         // node is gone) a node added after a restore near `MAX_RESTORED_ID`.
-        let next = self.next_id;
-        self.next_id = id.0;
-        let added = self.add_boxed(node);
-        debug_assert_eq!(added, id);
-        self.next_id = next;
+        self.add_boxed_as(id, node);
         self.set_bypassed(id, bypassed);
         Ok(connections
             .into_iter()
@@ -542,6 +540,7 @@ impl Graph {
 
     /// Removes every connection to and from `id`. Returns whether there were any.
     pub fn disconnect_node(&mut self, id: NodeId) -> bool {
+        self.drain_queues();
         let before = self.connections.len();
         self.connections
             .retain(|c| c.source.node != id && c.destination.node != id);
@@ -626,6 +625,7 @@ impl Graph {
     /// [`GraphError::UnknownNode`] for an ID not in the graph and
     /// [`GraphError::ReservedNode`] for the graph's own input and output.
     pub fn set_latency(&mut self, id: NodeId, samples: u32) -> Result<(), GraphError> {
+        self.drain_queues();
         let entry = self.nodes.get_mut(&id).ok_or(GraphError::UnknownNode(id))?;
         if entry.slot.is_none() {
             return Err(GraphError::ReservedNode);

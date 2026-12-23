@@ -7,27 +7,9 @@ use super::*;
 /// Blackman–Harris window.
 pub(super) const TAPS: usize = 63;
 
+/// Nova's halfband: the windowed sinc cut at a quarter of the rate.
 pub(super) fn halfband() -> Vec<f32> {
-    let centre = (TAPS - 1) as f32 / 2.0;
-    let mut taps: Vec<f32> = (0..TAPS)
-        .map(|n| {
-            let x = n as f32 - centre;
-            let sinc = if x == 0.0 {
-                0.5
-            } else {
-                (PI * x / 2.0).sin() / (PI * x)
-            };
-            let t = n as f32 / (TAPS - 1) as f32;
-            let window = 0.35875 - 0.48829 * (2.0 * PI * t).cos() + 0.14128 * (4.0 * PI * t).cos()
-                - 0.01168 * (6.0 * PI * t).cos();
-            sinc * window
-        })
-        .collect();
-    let sum: f32 = taps.iter().sum();
-    for tap in &mut taps {
-        *tap /= sum;
-    }
-    taps
+    crate::fir::windowed_sinc(0.25, 1.0, TAPS, crate::window::Window::BlackmanHarris)
 }
 
 /// A half-band FIR laid out for the polyphase stages: `4m + 3` taps with the centre on
@@ -47,16 +29,14 @@ fn polyphase_layout(taps: &[f32]) -> Vec<f32> {
 }
 
 /// The even taps, reversed, so output `m` is `dot(branch, history[m..])`, with zeros
-/// in front up to a multiple of 8 (for [`branch_dot`]'s unrolled lengths). Returns the
-/// branch and how many zeros were added.
-fn branch_of(taps: &[f32]) -> (Vec<f32>, usize) {
+/// in front up to a multiple of 8 (for [`branch_dot`]'s unrolled lengths).
+fn branch_of(taps: &[f32]) -> Vec<f32> {
     let branch = taps.len().div_ceil(2);
     let padding = branch.next_multiple_of(8) - branch;
-    let reversed = (0..padding)
+    (0..padding)
         .map(|_| 0.0)
         .chain((0..branch).map(|i| taps[2 * (branch - 1 - i)]))
-        .collect();
-    (reversed, padding)
+        .collect()
 }
 
 /// `branch · window[..N]` for a branch of `N` taps known when compiling (unrolled), or
@@ -112,7 +92,7 @@ pub(super) struct FirUp {
 impl FirUp {
     pub(super) fn new(taps: &[f32], low_block: usize) -> Self {
         let taps = polyphase_layout(taps);
-        let (branch, _) = branch_of(&taps);
+        let branch = branch_of(&taps);
         let keep = branch.len() - 1;
         let centre = taps.len() / 2;
         Self {
@@ -168,7 +148,7 @@ pub(super) struct FirDown {
 impl FirDown {
     pub(super) fn new(taps: &[f32], low_block: usize) -> Self {
         let taps = polyphase_layout(taps);
-        let (branch, _) = branch_of(&taps);
+        let branch = branch_of(&taps);
         let keep = branch.len() - 1;
         let centre = taps.len() / 2;
         let odd_keep = centre / 2 + 1;

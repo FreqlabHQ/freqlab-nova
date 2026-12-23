@@ -447,3 +447,133 @@ fn a_nan_sample_leaves_a_unit_run_per_sample_once_it_is_snapped() {
     line.push(0.5);
     assert!((reader.read(&line, 1.5) - 0.5).abs() < 1e-6);
 }
+
+/// A DSP built before activation (sample rate 0 or NaN) must not panic on the audio
+/// thread when it's set up or run, and must not produce NaN or infinity (which would stick
+/// in the state and silence the plugin for good once a real rate arrives).
+#[test]
+fn degenerate_sample_rates_never_panic() {
+    let finite = |label: &str, rate: f64, value: f32| {
+        assert!(value.is_finite(), "{label} at rate {rate}: {value}");
+    };
+    for rate in [0.0_f64, 1.0, 2.0, f64::NAN, -48_000.0] {
+        let mut svf = Svf::default();
+        svf.set(1_000.0, 0.7, rate);
+        let mut svf_new = Svf::new(1_000.0, 0.7, rate);
+        let mut biquad = Biquad::new(BiquadKind::LowPass, 1_000.0, 0.7, rate);
+        let mut first = Biquad::first_order(FirstOrder::LowPass, 1_000.0, rate);
+        let mut ladder = Ladder::new(LadderMode::LowPass24, 1_000.0, 0.5, rate);
+        let mut one_pole = OnePole::new(500.0, rate);
+        let mut dc = DcBlocker::new(rate);
+        let mut crossover = LinkwitzRiley::new(1_000.0, rate);
+        let mut follower = EnvelopeFollower::rms(5.0, 50.0, rate);
+        let mut compressor = Compressor::new(rate);
+        let mut gate = NoiseGate::new(NoiseGateSettings::default(), rate);
+        let mut adsr = Adsr::default();
+        adsr.set(5.0, 50.0, 0.5, 200.0, rate);
+        adsr.note_on();
+        let mut osc = Oscillator::new(Waveform::Saw);
+        osc.set_frequency(110.0, rate);
+        let mut lfo = Lfo::new(LfoShape::Sine);
+        lfo.set_rate(3.0, rate);
+        let mut cascade = Cascade::new(
+            Design::Butterworth { order: 4 },
+            Pass::LowPass,
+            1_000.0,
+            rate,
+        );
+        let mut chorus = Chorus::new(rate);
+        let mut phaser = Phaser::new(rate);
+        let mut reverb = Reverb::new(rate);
+        let mut limiter = Limiter::new(1.0, rate, 64, false);
+        // A few samples settle any NaN into the state, then the outputs are checked.
+        for n in 0..64 {
+            let x = if n % 2 == 0 { 0.5 } else { -0.25 };
+            finite("Svf::set", rate, svf.process_sample(x, SvfMode::LowPass));
+            finite(
+                "Svf::new",
+                rate,
+                svf_new.process_sample(x, SvfMode::HighPass),
+            );
+            finite("Biquad", rate, biquad.process_sample(x));
+            finite("Biquad::first_order", rate, first.process_sample(x));
+            finite("Ladder", rate, ladder.process_sample(x));
+            finite("OnePole", rate, one_pole.low_pass(x));
+            finite("DcBlocker", rate, dc.process_sample(x));
+            let (low, high) = crossover.split(x);
+            finite("LinkwitzRiley", rate, low + high);
+            finite("EnvelopeFollower", rate, follower.process_sample(x));
+            finite("Compressor", rate, compressor.next_gain(x));
+            finite("NoiseGate", rate, gate.next_gain(x));
+            finite("Adsr", rate, adsr.next_sample());
+            finite("Oscillator", rate, osc.next_sample());
+            finite("Lfo", rate, lfo.next_sample());
+            finite("Cascade", rate, cascade.process_sample(x));
+        }
+        // Each effect on its own signal: the limiter's clamp would hide a NaN before it.
+        let stereo = |label: &str, effect: &mut dyn FnMut(&mut [f32], &mut [f32])| {
+            let mut left = [0.5_f32; 64];
+            let mut right = [-0.25_f32; 64];
+            effect(&mut left, &mut right);
+            effect(&mut left, &mut right);
+            for sample in left.iter().chain(&right) {
+                finite(label, rate, *sample);
+            }
+        };
+        stereo("Chorus", &mut |l, r| chorus.process_stereo(l, r));
+        stereo("Phaser", &mut |l, r| phaser.process_stereo(l, r));
+        stereo("Reverb", &mut |l, r| reverb.process_stereo(l, r));
+        stereo("Limiter", &mut |l, r| limiter.process_stereo(l, r));
+    }
+    let mut delay = DelayLine::new(0);
+    delay.push(1.0);
+    let _ = delay.read(100);
+    let _ = delay.read_linear(100.0);
+    let _ = delay.read_hermite(100.0);
+    assert_eq!(clamp(f32::NAN, 0.0, 1.0), 0.0);
+    assert_eq!(clamp(5.0, 2.0, 1.0), 1.0);
+}
+
+/// As `degenerate_sample_rates_never_panic`, for the panner, ramped gain, function
+/// oscillator, swappable convolution, spec-designed cascade, load meter and tone source.
+#[test]
+fn design_time_and_utility_units_survive_degenerate_sample_rates() {
+    use nova_dsp::chain::RampedGain;
+    use nova_dsp::source::{Source, ToneSource};
+    for rate in [0.0_f64, 1.0, f64::NAN, -48_000.0] {
+        let mut tpt = FirstOrderTpt::new(FirstOrder::LowPass, 1_000.0, rate);
+        tpt.set(500.0, rate);
+        let mut panner = Panner::new(PanRule::Linear, rate);
+        panner.set_sample_rate(rate);
+        panner.set_pan(0.5);
+        let mut tone = FnOscillator::new(f32::sin);
+        tone.set_frequency(440.0, rate);
+        let mut gain = RampedGain::new(1.0, 0.05, rate);
+        gain.set_gain(0.5);
+        let mut convolution = Convolution::new(1, rate, 64, 64, 64);
+        let spec = design::Spec {
+            pass_hz: 1_000.0,
+            stop_hz: 3_000.0,
+            ripple_db: 1.0,
+            stopband_db: 40.0,
+        };
+        let mut cascade = spec.cascade(design::Family::Butterworth, rate);
+        let meter = LoadMeasurer::new(rate, 64);
+        meter.register(std::time::Duration::from_millis(1), 64);
+        let mut source = ToneSource::new(440.0, 0.5);
+        source.prepare(rate, 64);
+        let mut block = [0.5_f32; 64];
+        let mut other = [0.25_f32; 64];
+        convolution.process_channels(&mut [&mut block[..]]);
+        panner.process_stereo(&mut block, &mut other);
+        for sample in block.iter_mut() {
+            *sample = gain.process_sample(tpt.process_sample(*sample) + tone.next_sample());
+            *sample = cascade.process_sample(*sample);
+        }
+        let mut rendered = vec![vec![0.0_f32; 64]; 1];
+        source.render(&mut AudioBlockMut::new(&mut rendered));
+        let all = block.iter().chain(&other).chain(&rendered[0]);
+        assert!(all.clone().all(|x| x.is_finite()), "rate {rate}");
+        assert!(meter.load().is_finite() && meter.overruns() == 0);
+    }
+}

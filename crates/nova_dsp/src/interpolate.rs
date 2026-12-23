@@ -378,11 +378,7 @@ impl SamplePlayer {
     /// Writes the next frame into `out` (one value per output channel) and advances.
     /// Returns false (and writes zeros) when not playing.
     pub fn next_frame<C: AsRef<[f32]>>(&mut self, source: &[C], out: &mut [f32]) -> bool {
-        let frames = source
-            .iter()
-            .map(|channel| channel.as_ref().len())
-            .min()
-            .unwrap_or(0);
+        let frames = crate::audio_block::shortest(source);
         if !self.playing || frames == 0 {
             self.playing = false;
             out.fill(0.0);
@@ -432,11 +428,7 @@ impl SamplePlayer {
         source: &[C],
         output: &mut [O],
     ) -> usize {
-        let length = output
-            .iter_mut()
-            .map(|channel| channel.as_mut().len())
-            .min()
-            .unwrap_or(0);
+        let length = crate::audio_block::shortest_mut(output);
         let mut frame = [0.0_f32; 64];
         let channels = output.len().min(frame.len());
         let mut played = 0;

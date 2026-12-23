@@ -396,11 +396,7 @@ impl FixedRate {
         channels: &mut [C],
         mut process: impl FnMut(&mut AudioBlockMut<'_, Vec<f32>>),
     ) {
-        let frames = channels
-            .iter_mut()
-            .map(|channel| channel.as_mut().len())
-            .min()
-            .unwrap_or(0);
+        let frames = crate::audio_block::shortest_mut(channels);
         let count = channels.len().min(self.up.len());
         if count == 0 {
             return;

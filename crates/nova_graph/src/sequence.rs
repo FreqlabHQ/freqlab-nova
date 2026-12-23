@@ -405,16 +405,8 @@ fn gather(done: &mut [Step], step: &mut Step, frames: usize) {
                 }
             }
             Some(pending) => {
-                for event in from {
-                    pending.push_from(from, event, event.time.saturating_add(source.delay));
-                }
-                for event in pending.iter() {
-                    if event.time as usize >= frames {
-                        break;
-                    }
-                    step.events_in.push_from(pending, event, event.time);
-                }
-                pending.advance(frames as u32);
+                pending.push_delayed(from, source.delay);
+                pending.deliver_due(frames, &mut step.events_in);
             }
         }
     }
@@ -473,21 +465,9 @@ fn run_bypass_events(step: &mut Step, frames: usize, bypassed: bool) {
     match &mut step.bypass_events {
         Some(pending) => {
             if bypassed {
-                for event in &step.events_in {
-                    pending.push_from(
-                        &step.events_in,
-                        event,
-                        event.time.saturating_add(step.latency),
-                    );
-                }
+                pending.push_delayed(&step.events_in, step.latency);
             }
-            for event in pending.iter() {
-                if event.time as usize >= frames {
-                    break;
-                }
-                step.events_out.push_from(pending, event, event.time);
-            }
-            pending.advance(frames as u32);
+            pending.deliver_due(frames, &mut step.events_out);
         }
         None if bypassed => {
             for event in &step.events_in {

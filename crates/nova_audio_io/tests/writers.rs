@@ -18,39 +18,10 @@ use nova_audio_io::{
 
 mod common;
 
-use common::scratch;
+use common::{music, scratch, test_file};
 
 #[global_allocator]
 static ALLOC: nova_alloc_check::CheckingAllocator = nova_alloc_check::CheckingAllocator;
-
-fn test_file(channels: usize, frames: usize) -> AudioFile {
-    AudioFile {
-        channels: (0..channels)
-            .map(|c| {
-                let mut channel: Vec<f32> = (0..frames)
-                    .map(|n| (n as f32 * 0.01 * (c + 1) as f32).sin() * 0.8)
-                    .collect();
-                channel[0] = 1.0;
-                channel[1] = -1.0;
-                channel
-            })
-            .collect(),
-        sample_rate: 44_100,
-    }
-}
-
-fn music(channels: usize, frames: usize) -> AudioFile {
-    AudioFile {
-        channels: (0..channels)
-            .map(|c| {
-                (0..frames)
-                    .map(|n| (n as f32 * 0.013 * (c + 1) as f32).sin() * 0.9)
-                    .collect()
-            })
-            .collect(),
-        sample_rate: 48_000,
-    }
-}
 
 #[test]
 fn wav_round_trips_through_load() {
@@ -242,7 +213,6 @@ fn dither_reaches_every_integer_depth() {
 
 #[test]
 fn a_wav_written_in_blocks_matches_one_written_whole() {
-    use nova_audio_io::{WavWriter, load};
     let frames = 10_001; // odd, so 16-bit mono needs a pad byte
     let channel: Vec<f32> = (0..frames)
         .map(|n| (n as f32 * 0.003).sin() * 0.7)
@@ -445,7 +415,6 @@ fn flac_written_in_blocks_decodes_like_one_written_whole_and_flushes_midway() {
 
 #[test]
 fn a_writer_dropped_without_finish_still_completes_its_file() {
-    use nova_audio_io::{AiffWriter, CafWriter, FlacDepth, FlacWriter, Metadata, WavWriter};
     let file = test_file(2, 5_001);
     let blocks = [&file.channels[0][..], &file.channels[1][..]];
     let format = WavFormat::Pcm24;
@@ -543,7 +512,6 @@ fn writers_copy_from_streams_and_sources_and_record_on_a_thread() {
 
 #[test]
 fn the_threaded_writer_records_from_the_audio_thread() {
-    use nova_audio_io::{ThreadedWriter, load};
     let path = scratch("threaded.wav");
     // The recording is three times the ring, so the thread must write while the audio
     // thread pushes. A push that doesn't all fit (a loaded machine can stall the thread)

@@ -18,6 +18,8 @@ use crate::{AudioFile, MAX_CHANNELS, Metadata, Quality};
 pub(crate) const RATE: u32 = 48_000;
 /// 20 ms frames.
 const FRAME: usize = 960;
+/// The most channels an Opus file is written with (channel mapping family 1).
+const MAX_ENCODED_CHANNELS: usize = 8;
 
 /// Whether `header` (a file's first bytes) starts an Ogg Opus stream.
 pub(crate) fn is_opus(header: &[u8]) -> bool {
@@ -308,9 +310,9 @@ impl<W: std::io::Write> OpusStream<W> {
         quality: Quality,
         metadata: &Metadata,
     ) -> Result<Self, AudioIoError> {
-        if channels == 0 || channels > 8 {
+        if channels == 0 || channels > MAX_ENCODED_CHANNELS {
             return Err(AudioIoError::unsupported(format!(
-                "Opus files hold 1 to 8 channels, not {channels}"
+                "Opus files hold 1 to {MAX_ENCODED_CHANNELS} channels, not {channels}"
             )));
         }
         let coded_rate = opus_rate(coded_rate).ok_or_else(|| {

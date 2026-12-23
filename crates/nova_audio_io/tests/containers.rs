@@ -23,20 +23,7 @@ use nova_audio_io::{
 
 mod common;
 
-use common::{fixture, scratch};
-
-fn music(channels: usize, frames: usize) -> AudioFile {
-    AudioFile {
-        channels: (0..channels)
-            .map(|c| {
-                (0..frames)
-                    .map(|n| (n as f32 * 0.013 * (c + 1) as f32).sin() * 0.9)
-                    .collect()
-            })
-            .collect(),
-        sample_rate: 48_000,
-    }
-}
+use common::{fixture, music, scratch, test_file};
 
 /// Each integer format's rounding step; floats are exact for `f32` input.
 const FORMATS: [(WavFormat, f32); 6] = [
@@ -217,7 +204,7 @@ fn full_metadata() -> Metadata {
         }),
         ixml: Some("<?xml version=\"1.0\"?><BWFXML><PROJECT>Nova</PROJECT></BWFXML>".into()),
         axml: Some("<ebuCoreMain><isrc>XX0000000001</isrc></ebuCoreMain>".into()),
-        channel_mask: Some(0b11_0000_0011), // FL FR SL SR (5.1 side would add more)
+        channel_mask: Some(0b110_0000_0011), // FL FR SL SR
     }
 }
 
@@ -497,27 +484,8 @@ fn core_audio_reads_the_files_nova_writes() {
     }
 }
 
-fn test_file(channels: usize, frames: usize) -> AudioFile {
-    AudioFile {
-        channels: (0..channels)
-            .map(|c| {
-                let mut channel: Vec<f32> = (0..frames)
-                    .map(|n| (n as f32 * 0.01 * (c + 1) as f32).sin() * 0.8)
-                    .collect();
-                channel[0] = 1.0;
-                channel[1] = -1.0;
-                channel
-            })
-            .collect(),
-        sample_rate: 44_100,
-    }
-}
-
 #[test]
 fn metadata_round_trips_and_the_audio_still_loads() {
-    use nova_audio_io::{
-        BroadcastWav, Cue, LoopKind, Metadata, SampleLoop, read_metadata, write_wav_with,
-    };
     let file = test_file(2, 4_001);
     let metadata = Metadata {
         root_key: Some(57),
@@ -587,7 +555,6 @@ fn metadata_round_trips_and_the_audio_still_loads() {
 
 #[test]
 fn aiff_round_trips_with_markers_and_loop() {
-    use nova_audio_io::{Cue, LoopKind, Metadata, SampleLoop, read_metadata, write_aiff};
     let file = test_file(2, 3_001);
     let metadata = Metadata {
         root_key: Some(48),
@@ -644,7 +611,6 @@ fn aiff_round_trips_with_markers_and_loop() {
 
 #[test]
 fn metadata_is_read_without_reading_the_audio() {
-    use nova_audio_io::{Cue, Metadata, read_metadata, write_wav_with};
     // ~23 MB of audio, metadata after it: read_metadata must still find it.
     let file = test_file(2, 3_000_000);
     let metadata = Metadata {
