@@ -556,11 +556,11 @@ impl Drop for LoadedPlugin {
     }
 }
 
-#[cfg(test)]
+// Out-of-process hosting is Unix-only.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn an_out_of_process_load_without_a_helper_says_how_to_get_one() {
         let description = PluginDescription {
