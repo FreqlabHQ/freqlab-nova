@@ -36,7 +36,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        # macOS 15 on Apple Silicon: the latest image's runners are often all taken.
+        os: [macos-15, windows-latest]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -302,7 +303,7 @@ jobs:
 
   ui:
     name: UI packages and browser tests
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
@@ -341,7 +342,7 @@ jobs:
 
   templates:
     name: New projects build and pass their checks
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -387,7 +388,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          - os: macos-15
             targets: clap,vst3,au,standalone
             validate: clap,vst3,au
           - os: windows-latest
@@ -466,7 +467,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        os: [macos-15, windows-latest, ubuntu-latest]
     env:
       PACKAGES: nova_gain nova_synth nova_arp nova_ducker nova_latency_probe nova_drive
     steps:
@@ -537,7 +538,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest]
+        os: [macos-15]
     env:
       PACKAGES: nova_gain nova_synth nova_arp nova_ducker nova_latency_probe nova_drive
     steps:
@@ -604,7 +605,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-15, windows-latest]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
