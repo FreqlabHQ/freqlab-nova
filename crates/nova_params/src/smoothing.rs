@@ -40,6 +40,16 @@ pub struct Smoother {
 /// Values a logarithmic smoother clamps to, so `ln` stays finite.
 const LOG_FLOOR: f32 = 1e-9;
 
+/// `ms` at `sample_rate` as a ramp length: the nearest whole number of samples, at least
+/// one for any positive time. 0 (no ramp) for `ms <= 0` and for NaN or infinite times and
+/// rates.
+fn ramp_length(ms: f32, sample_rate: f64) -> u32 {
+    if !(ms > 0.0 && sample_rate > 0.0 && (f64::from(ms) * sample_rate).is_finite()) {
+        return 0;
+    }
+    (f64::from(ms) * 0.001 * sample_rate).round().max(1.0) as u32
+}
+
 impl Smoother {
     /// A smoother resting at `value`, with no smoothing time yet
     /// ([`set_time`](Self::set_time)).
@@ -346,12 +356,7 @@ impl Ramp {
     /// Ramp length; `ms <= 0` jumps straight to each target. Takes effect at the next
     /// `set_target`.
     pub fn set_time(&mut self, ms: f32, sample_rate: f64) {
-        self.length =
-            if !(ms > 0.0 && sample_rate > 0.0 && (f64::from(ms) * sample_rate).is_finite()) {
-                0
-            } else {
-                (f64::from(ms) * 0.001 * sample_rate).round().max(1.0) as u32
-            };
+        self.length = ramp_length(ms, sample_rate);
     }
 
     /// Ramp length in samples (0 jumps). Takes effect at the next `set_target`.
@@ -538,12 +543,7 @@ impl LogRamp {
 
     /// Ramp length; `ms <= 0` jumps. It also ends any ramp in progress at its target.
     pub fn set_time(&mut self, ms: f32, sample_rate: f64) {
-        self.length =
-            if !(ms > 0.0 && sample_rate > 0.0 && (f64::from(ms) * sample_rate).is_finite()) {
-                0
-            } else {
-                (f64::from(ms) * 0.001 * sample_rate).floor() as u32
-            };
+        self.length = ramp_length(ms, sample_rate);
         self.reset(self.target as f32);
     }
 
@@ -670,14 +670,13 @@ pub enum ParamSmoother {
 impl ParamSmoother {
     /// The smoother `spec` declares, resting at `value`.
     pub fn for_param(spec: &crate::ParamSpec, value: f32, sample_rate: f64) -> Self {
-        let ramp = match spec.smoothing {
+        let mut ramp = match spec.smoothing {
             crate::Smoothing::Exponential => {
                 return Self::Exponential(Smoother::for_param(spec, value, sample_rate));
             }
             crate::Smoothing::Linear => Ramp::new(value),
             crate::Smoothing::Multiplicative => Ramp::multiplicative(value),
         };
-        let mut ramp = ramp;
         ramp.set_time(spec.smoothing_ms, sample_rate);
         Self::Ramp(ramp)
     }

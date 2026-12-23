@@ -604,9 +604,15 @@ impl Drop for WinMmOutput {
     fn drop(&mut self) {
         // SAFETY: the handle is open and this is its last use; `done`, which WinMM
         // signals for it, drops after this returns.
-        unsafe {
+        let status = unsafe {
             midiOutReset(self.handle.0);
-            midiOutClose(self.handle.0);
+            midiOutClose(self.handle.0)
+        };
+        if status != MMSYSERR_NOERROR {
+            log::warn!(
+                "closing the MIDI output {} failed ({status})",
+                self.info.name
+            );
         }
     }
 }
@@ -782,10 +788,10 @@ impl OwnedEvent {
         // SAFETY: default security, auto-reset, unset, unnamed.
         let event = unsafe { CreateEventW(std::ptr::null(), 0, 0, std::ptr::null()) };
         if event.is_null() {
-            return Err(MidiError::Os {
-                context: "creating an event".into(),
-                code: i64::from(std::io::Error::last_os_error().raw_os_error().unwrap_or(-1)),
-            });
+            return Err(MidiError::io(
+                "creating an event",
+                &std::io::Error::last_os_error(),
+            ));
         }
         Ok(OwnedEvent(event))
     }

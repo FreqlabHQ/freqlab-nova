@@ -951,6 +951,15 @@ pub fn split(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
 const PEERS: usize = 16;
 /// The largest SysEx message assumed for a device that hasn't said.
 const DEFAULT_MAX_SYSEX: u32 = 512;
+/// MIDI-CI's minimum for the largest SysEx message a device takes; a smaller claim is
+/// raised to it.
+const MIN_MAX_SYSEX: u32 = 128;
+/// The largest SysEx message this side takes when it exchanges properties: the
+/// initiator's default, and the responder's once property exchange is on.
+const PROPERTY_MAX_SYSEX: u32 = 4096;
+/// The resources every property-exchange device answers.
+const RESOURCE_LIST: &str = "ResourceList";
+const DEVICE_INFO: &str = "DeviceInfo";
 
 mod chunks;
 mod initiator;

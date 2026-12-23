@@ -13,7 +13,9 @@
 //!
 //! Allocates in [`MidiState::new`] only.
 
-use crate::rpn::{ParameterNumbers, null_parameter, parameter_number};
+use crate::rpn::{ParameterNumbers, null_parameter};
+use crate::ump::midi2::{self, Attribute};
+use crate::ump::translate::midi2_to_midi1_messages;
 use crate::ump::{midi1_bytes, scale_down, scale_up};
 
 /// Which protocol a report is sent in.
@@ -558,47 +560,11 @@ impl MidiState {
                 let state = &self.channels[usize::from(number)];
                 for key in 0..128u8 {
                     if state.notes_on & (1 << key) != 0 {
-                        emit(self.voice(protocol, 0x8, number, key, 0, 0));
+                        let off = midi2::note_off(self.group, number, key, 0, Attribute::None);
+                        voice(protocol, off, &mut emit);
                     }
                 }
             }
-        }
-    }
-
-    /// A channel-voice message in `protocol`: MIDI 1.0 bytes from the 32-bit `value`
-    /// scaled down (notes take 16-bit velocity in `value`), or a MIDI 2.0 packet.
-    fn voice(
-        &self,
-        protocol: Protocol,
-        kind: u8,
-        channel: u8,
-        index: u8,
-        extra: u8,
-        value: u32,
-    ) -> Reported {
-        match protocol {
-            Protocol::Midi1 => {
-                let status = (kind << 4) | channel;
-                Reported::Midi1(match kind {
-                    0x8 => [status, index, 0],
-                    0x9 => [status, index, (scale_down(value, 16, 7) as u8).max(1)],
-                    0xc | 0xd => [status, scale_down(value, 32, 7) as u8, 0],
-                    0xe => {
-                        let bend = scale_down(value, 32, 14);
-                        [status, (bend & 0x7f) as u8, (bend >> 7) as u8]
-                    }
-                    _ => [status, index, scale_down(value, 32, 7) as u8],
-                })
-            }
-            Protocol::Midi2 => Reported::Ump([
-                0x4000_0000
-                    | (u32::from(self.group) << 24)
-                    | (u32::from(kind) << 20)
-                    | (u32::from(channel) << 16)
-                    | (u32::from(index & 0x7f) << 8)
-                    | u32::from(extra),
-                value,
-            ]),
         }
     }
 
@@ -611,10 +577,10 @@ impl MidiState {
         emit: &mut impl FnMut(Reported),
     ) {
         let state = &self.channels[usize::from(number)];
+        let group = self.group;
         let controllers = selection.channel_controllers;
-        let midi1 = |bytes: [u8; 3]| Reported::Midi1(bytes);
         if controllers & report::PITCH_BEND != 0 && (full || state.bend != CENTRE) {
-            emit(self.voice(protocol, 0xe, number, 0, 0, state.bend));
+            voice(protocol, midi2::pitch_bend(group, number, state.bend), emit);
         }
         if controllers & report::CONTROL_CHANGE != 0 {
             for controller in 0..120u8 {
@@ -626,7 +592,11 @@ impl MidiState {
                 {
                     continue;
                 }
-                emit(self.voice(protocol, 0xb, number, controller, 0, value));
+                voice(
+                    protocol,
+                    midi2::control_change(group, number, controller, value),
+                    emit,
+                );
             }
         }
         for (bit, registered) in [(report::REGISTERED, true), (report::ASSIGNABLE, false)] {
@@ -639,80 +609,66 @@ impl MidiState {
                 .filter(|p| p.registered == registered)
             {
                 sent = true;
-                match protocol {
-                    Protocol::Midi1 => {
-                        let value = scale_down(parameter.value, 32, 14) as u16;
-                        for bytes in parameter_number(number, registered, parameter.number, value) {
-                            emit(midi1(bytes));
-                        }
-                    }
-                    Protocol::Midi2 => emit(self.voice(
-                        protocol,
-                        if registered { 0x2 } else { 0x3 },
-                        number,
-                        (parameter.number >> 7) as u8,
-                        (parameter.number & 0x7f) as u8,
-                        parameter.value,
-                    )),
-                }
+                let pack = if registered {
+                    midi2::registered_controller
+                } else {
+                    midi2::assignable_controller
+                };
+                let (bank, index) = ((parameter.number >> 7) as u8, parameter.number as u8);
+                voice(
+                    protocol,
+                    pack(group, number, bank, index, parameter.value),
+                    emit,
+                );
             }
             // MIDI 1.0: deselect after the list (the null function).
             if sent && protocol == Protocol::Midi1 {
                 for bytes in null_parameter(number) {
-                    emit(midi1(bytes));
+                    emit(Reported::Midi1(bytes));
                 }
             }
         }
         if controllers & report::PROGRAM_CHANGE != 0 && (full || state.program.is_some()) {
             let program = state.program.unwrap_or(0);
-            match protocol {
-                Protocol::Midi1 => {
-                    if let Some((msb, lsb)) = state.bank {
-                        emit(midi1([0xb0 | number, 0, msb]));
-                        emit(midi1([0xb0 | number, 32, lsb]));
-                    }
-                    emit(midi1([0xc0 | number, program, 0]));
-                }
-                Protocol::Midi2 => {
-                    let (flags, bank) = match state.bank {
-                        Some((msb, lsb)) => (1, (u32::from(msb) << 8) | u32::from(lsb)),
-                        None => (0, 0),
-                    };
-                    emit(self.voice(
-                        protocol,
-                        0xc,
-                        number,
-                        0,
-                        flags,
-                        (u32::from(program) << 24) | bank,
-                    ));
-                }
-            }
+            // In MIDI 1.0 the bank goes first, as bank select MSB and LSB.
+            voice(
+                protocol,
+                midi2::program_change(group, number, program, state.bank),
+                emit,
+            );
         }
         if controllers & report::CHANNEL_PRESSURE != 0 && (full || state.pressure != 0) {
-            emit(self.voice(protocol, 0xd, number, 0, 0, state.pressure));
+            voice(
+                protocol,
+                midi2::channel_pressure(group, number, state.pressure),
+                emit,
+            );
         }
         let notes = selection.notes;
         if notes & report::NOTES != 0 {
             for key in 0..128u8 {
                 let index = usize::from(key);
-                if state.notes_on & (1 << key) != 0 {
-                    let (attribute, data) = state.attribute[index];
-                    let value = (u32::from(state.velocity[index]) << 16) | u32::from(data);
-                    emit(match protocol {
-                        Protocol::Midi1 => self.voice(protocol, 0x9, number, key, 0, value >> 16),
-                        Protocol::Midi2 => self.voice(protocol, 0x9, number, key, attribute, value),
-                    });
+                let packet = if state.notes_on & (1 << key) != 0 {
+                    let (kind, data) = state.attribute[index];
+                    let attribute = Attribute::join(kind, data);
+                    midi2::note_on(group, number, key, state.velocity[index], attribute)
                 } else if full {
-                    emit(self.voice(protocol, 0x8, number, key, 0, 0));
-                }
+                    midi2::note_off(group, number, key, 0, Attribute::None)
+                } else {
+                    continue;
+                };
+                voice(protocol, packet, emit);
             }
         }
         if notes & report::POLY_PRESSURE != 0 {
             for key in 0..128u8 {
                 let value = state.poly_pressure[usize::from(key)];
                 if full || value != 0 {
-                    emit(self.voice(protocol, 0xa, number, key, 0, value));
+                    voice(
+                        protocol,
+                        midi2::poly_pressure(group, number, key, value),
+                        emit,
+                    );
                 }
             }
         }
@@ -720,10 +676,23 @@ impl MidiState {
             for key in 0..128u8 {
                 let value = state.note_bend[usize::from(key)];
                 if full || value != CENTRE {
-                    emit(self.voice(protocol, 0x6, number, key, 0, value));
+                    voice(
+                        protocol,
+                        midi2::per_note_pitch_bend(group, number, key, value),
+                        emit,
+                    );
                 }
             }
         }
+    }
+}
+
+/// A channel-voice message in `protocol`: the MIDI 2.0 packet as it is, or the MIDI 1.0
+/// messages the specification's default translation gives for it.
+fn voice(protocol: Protocol, packet: [u32; 2], emit: &mut impl FnMut(Reported)) {
+    match protocol {
+        Protocol::Midi1 => midi2_to_midi1_messages(packet, |bytes| emit(Reported::Midi1(bytes))),
+        Protocol::Midi2 => emit(Reported::Ump(packet)),
     }
 }
 

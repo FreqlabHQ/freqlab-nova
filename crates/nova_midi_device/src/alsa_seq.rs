@@ -53,10 +53,12 @@ const CABLE_BYTES_PER_SECOND: f64 = 3125.0;
 /// How long a send waits, in all, for a destination that takes nothing.
 const SEND_PATIENCE: Duration = Duration::from_millis(500);
 
+/// An error from ALSA's negative error code, reported as the `errno` it negates, as the
+/// backend's other errors are.
 fn os_error(context: impl Into<String>, code: c_int) -> MidiError {
     MidiError::Os {
         context: context.into(),
-        code: code.into(),
+        code: -i64::from(code),
     }
 }
 
@@ -92,9 +94,9 @@ impl AlsaSeqBackend {
         let mut fds = [0 as c_int; 2];
         // SAFETY: an out array of two descriptors.
         if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) } != 0 {
-            return Err(os_error(
+            return Err(MidiError::io(
                 "making the MIDI reader's wake pipe",
-                -std::io::Error::last_os_error().raw_os_error().unwrap_or(0),
+                &std::io::Error::last_os_error(),
             ));
         }
         // SAFETY: the pipe's two new descriptors, owned from here.
@@ -199,12 +201,9 @@ impl MidiBackend for AlsaSeqBackend {
     }
 
     fn watch(&self, events: MidiEventSink) -> MidiResult<Option<Box<dyn Any + Send>>> {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let key = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.client().watchers.lock().push((key, events));
         Ok(Some(Box::new(Watching {
+            key: self.client().watchers.add(events),
             reader: self.reader.clone(),
-            key,
         })))
     }
 }
@@ -217,11 +216,7 @@ struct Watching {
 
 impl Drop for Watching {
     fn drop(&mut self) {
-        self.reader
-            .client
-            .watchers
-            .lock()
-            .retain(|(key, _)| *key != self.key);
+        self.reader.client.watchers.remove(self.key);
     }
 }
 

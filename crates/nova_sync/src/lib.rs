@@ -31,7 +31,6 @@ mod slot_ring;
 pub mod spsc;
 
 pub use audio_ring::{AudioConsumer, AudioProducer, audio_ring};
-pub use cache_padded::CachePadded;
 pub use frame_ring::{Frame, FrameRing};
 pub use handoff::{BoxSlot, Handoff};
 pub use ring::SpscRing;

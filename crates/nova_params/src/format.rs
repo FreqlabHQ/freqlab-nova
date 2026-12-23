@@ -121,7 +121,7 @@ pub const NOTE_NAMES: [&str; 12] = [
 ];
 
 /// MIDI note number as a name, with middle C (60) as C4.
-fn note_name(value: f64) -> String {
+pub(crate) fn note_name(value: f64) -> String {
     let note = value.round() as i64;
     format!(
         "{}{}",

@@ -3,7 +3,8 @@
 
 use super::super::chunks::{Arrival, ChunkSequence, is_last, send_chunked};
 use super::super::{
-    Address, DeviceInfo, Header, Message, Muid, Property, encode_fixed, json, status,
+    Address, DEVICE_INFO, DeviceInfo, Header, Message, Muid, PROPERTY_MAX_SYSEX, Property,
+    RESOURCE_LIST, encode_fixed, json, status,
 };
 use super::{PropertyRequest, Responder, ResponderEvent};
 
@@ -46,11 +47,6 @@ const SUBSCRIPTIONS_PER_SOURCE: usize = 8;
 const SUBSCRIPTIONS: usize = 32;
 /// Largest property data this responder reassembles from a multi-chunk set.
 const MAX_SET_BYTES: usize = 16 * 1024;
-/// The largest SysEx message this responder takes once property exchange is on.
-const MAX_SYSEX: u32 = 4096;
-/// The resources every property-exchange device answers.
-const RESOURCE_LIST: &str = "ResourceList";
-const DEVICE_INFO: &str = "DeviceInfo";
 
 /// A device's subscription to one of the plugin's resources.
 #[derive(Debug, Clone, Copy)]
@@ -174,7 +170,7 @@ impl Responder {
         self.properties.subscriptions.reserve(SUBSCRIPTIONS);
         self.properties.incoming.resource.reserve(64);
         self.properties.incoming.data.reserve(MAX_SET_BYTES);
-        self.max_sysex = MAX_SYSEX;
+        self.max_sysex = PROPERTY_MAX_SYSEX;
         self.scratch.reserve(256);
         self
     }

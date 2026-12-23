@@ -2,16 +2,15 @@
 //! D), with the state they need: MIDI 1.0 (N)RPN sequences become one MIDI 2.0 registered
 //! or assignable controller, bank select rides on the program change, and back again.
 
+use super::midi2::{assignable_controller, program_change, registered_controller};
 use super::{midi1_bytes, midi1_to_midi2, midi2_to_midi1, scale_down, scale_up};
-use crate::rpn::{Selection, parameter_number};
+use crate::rpn::{ParameterNumberChange, ParameterNumbers, parameter_number};
 
+/// Bank select MSB (CC 0) and LSB (CC 32), held for the next program change.
 #[derive(Debug, Clone, Copy, Default)]
-struct Channel {
-    selection: Selection,
-    /// Data entry MSB (CC 6), which a data entry LSB refines.
-    data_msb: Option<u8>,
-    bank_msb: Option<u8>,
-    bank_lsb: Option<u8>,
+struct Bank {
+    msb: Option<u8>,
+    lsb: Option<u8>,
 }
 
 /// MIDI 1.0 channel messages to MIDI 2.0 channel-voice packets, per the specification's
@@ -20,7 +19,7 @@ struct Channel {
 /// Note, pressure, controller, program and bend values are scaled up as
 /// [`midi1_to_midi2`] does. CC 6/38/98–101 go out as a registered (RPN) or assignable
 /// (NRPN) controller, once for the data entry MSB and again when an LSB refines it, as
-/// [`ParameterNumbers`](crate::rpn::ParameterNumbers) reports them. Selections follow the
+/// [`ParameterNumbers`] reports them. Selections follow the
 /// [crate's (N)RPN rules](crate::rpn), so nothing is sent for the null function. CC 0/32
 /// are held and sent with the next program change, with the bank-valid bit.
 ///
@@ -32,7 +31,8 @@ struct Channel {
 #[derive(Debug, Clone, Default)]
 pub struct Midi1ToMidi2 {
     group: u8,
-    channels: [Channel; 16],
+    numbers: ParameterNumbers,
+    banks: [Bank; 16],
 }
 
 impl Midi1ToMidi2 {
@@ -54,44 +54,25 @@ impl Midi1ToMidi2 {
         let (controller, value) = (controller & 0x7f, value & 0x7f);
         match status >> 4 {
             0xb => match controller {
-                0 => self.channels[usize::from(number)].bank_msb = Some(value),
-                32 => self.channels[usize::from(number)].bank_lsb = Some(value),
-                98..=101 => {
-                    let state = &mut self.channels[usize::from(number)];
-                    state.selection.select(controller, value);
-                    state.data_msb = None;
-                }
-                6 => {
-                    self.channels[usize::from(number)].data_msb = Some(value);
-                    self.send(number, u16::from(value) << 7, &mut emit);
-                }
-                38 => {
-                    if let Some(msb) = self.channels[usize::from(number)].data_msb {
-                        self.send(number, (u16::from(msb) << 7) | u16::from(value), &mut emit);
+                0 => self.banks[usize::from(number)].msb = Some(value),
+                32 => self.banks[usize::from(number)].lsb = Some(value),
+                6 | 38 | 98..=101 => {
+                    if let Some(change) = self.numbers.feed(number, controller, value) {
+                        emit(self.controller(change));
                     }
                 }
                 121 => {
                     // Reset All Controllers deselects the parameter as well.
-                    let state = &mut self.channels[usize::from(number)];
-                    state.selection.reset();
-                    state.data_msb = None;
+                    self.numbers.feed(number, controller, value);
                     self.pass(bytes, &mut emit);
                 }
                 _ => self.pass(bytes, &mut emit),
             },
             0xc => {
-                let state = &self.channels[usize::from(number)];
-                let (flags, bank) = match (state.bank_msb, state.bank_lsb) {
-                    (None, None) => (0, 0),
-                    (msb, lsb) => (
-                        1,
-                        (u32::from(msb.unwrap_or(0)) << 8) | u32::from(lsb.unwrap_or(0)),
-                    ),
-                };
-                emit([
-                    (0x4 << 28) | (u32::from(self.group) << 24) | (u32::from(status) << 16) | flags,
-                    (u32::from(controller) << 24) | bank,
-                ]);
+                let Bank { msb, lsb } = self.banks[usize::from(number)];
+                let bank =
+                    (msb.is_some() || lsb.is_some()).then(|| (msb.unwrap_or(0), lsb.unwrap_or(0)));
+                emit(program_change(self.group, number, controller, bank));
             }
             _ => self.pass(bytes, &mut emit),
         }
@@ -111,22 +92,21 @@ impl Midi1ToMidi2 {
         }
     }
 
-    fn send(&self, number: u8, value: u16, emit: &mut impl FnMut([u32; 2])) {
-        let Some(selected) = self.channels[usize::from(number)].selection.selected() else {
-            return;
+    /// A completed (N)RPN data entry as a registered or assignable controller.
+    fn controller(&self, change: ParameterNumberChange) -> [u32; 2] {
+        let pack = if change.registered {
+            registered_controller
+        } else {
+            assignable_controller
         };
-        let kind = if selected.registered { 0x2 } else { 0x3 };
         // The 14-bit number as a bank (its MSB) and an index (its LSB), a byte each.
-        let (bank, index) = (selected.number >> 7, selected.number & 0x7f);
-        emit([
-            (0x4 << 28)
-                | (u32::from(self.group) << 24)
-                | (kind << 20)
-                | (u32::from(number) << 16)
-                | (u32::from(bank) << 8)
-                | u32::from(index),
-            scale_up(u32::from(value), 14, 32),
-        ]);
+        pack(
+            self.group,
+            change.channel,
+            (change.number >> 7) as u8,
+            change.number as u8,
+            scale_up(u32::from(change.value()), 14, 32),
+        )
     }
 }
 

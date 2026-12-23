@@ -9,7 +9,8 @@
 
 use super::chunks::{Arrival, ChunkSequence, is_last};
 use super::{
-    Address, DeviceInfo, Header, Message, Muid, PEERS, Profile, Profiles, Property, Status,
+    Address, DEVICE_INFO, DeviceInfo, Header, MIN_MAX_SYSEX, Message, Muid, PEERS,
+    PROPERTY_MAX_SYSEX, Profile, Profiles, Property, PropertyStatus, RESOURCE_LIST, Status,
     VERSION, encode_fixed, json, parse, status,
 };
 use crate::state::ReportSelection;
@@ -359,7 +360,7 @@ impl Initiator {
             muid,
             device,
             categories: categories & 0x7f,
-            max_sysex: 4096,
+            max_sysex: PROPERTY_MAX_SYSEX,
             peers: Vec::with_capacity(PEERS),
             slots: (0..SLOTS)
                 .map(|_| Slot {
@@ -392,7 +393,7 @@ impl Initiator {
     /// The largest SysEx message this initiator takes (4096 by default; MIDI-CI's minimum
     /// is 128), sent in its discovery so devices size their replies' chunks to it.
     pub fn with_max_sysex(mut self, bytes: u32) -> Self {
-        self.max_sysex = bytes.max(128);
+        self.max_sysex = bytes.max(MIN_MAX_SYSEX);
         self
     }
 
@@ -492,7 +493,7 @@ impl Initiator {
                 function_block,
                 ..
             } if to_us => {
-                let max_sysex = max_sysex.max(128);
+                let max_sysex = max_sysex.max(MIN_MAX_SYSEX);
                 if let Some(peer) = self.peer_mut(muid) {
                     peer.device = device;
                     peer.categories = categories;
@@ -636,17 +637,17 @@ impl Initiator {
                 let slot = &mut self.slots[index];
                 slot.active = false;
                 let status = if slot.overflowed {
-                    413
+                    PropertyStatus::TOO_LARGE.code()
                 } else {
                     reply_status(&slot.header)
                 };
                 // Keep the resources every device has.
-                if status == 200 {
+                if status == PropertyStatus::OK.code() {
                     let (resource, data) = (slot.resource.as_str(), &slot.data);
                     if let Some(peer) = self.peers.iter_mut().find(|peer| peer.muid == muid) {
-                        if resource == "ResourceList" {
+                        if resource == RESOURCE_LIST {
                             peer.resource_list.clone_from(data);
-                        } else if resource == "DeviceInfo" {
+                        } else if resource == DEVICE_INFO {
                             peer.device_info.clone_from(data);
                         }
                     }
@@ -684,7 +685,7 @@ impl Initiator {
                     return None;
                 }
                 let subscribe_id = json::string(property.header, "subscribeId");
-                if status == 200
+                if status == PropertyStatus::OK.code()
                     && let Some(id) = subscribe_id
                 {
                     // `subscribe` sent the request only with room for its answer.
@@ -888,5 +889,7 @@ impl Initiator {
 
 /// The status in a reply header (200 when it has none).
 fn reply_status(header: &[u8]) -> u16 {
-    json::number(header, "status").map_or(200, |status| status.min(u32::from(u16::MAX)) as u16)
+    json::number(header, "status").map_or(PropertyStatus::OK.code(), |status| {
+        status.min(u32::from(u16::MAX)) as u16
+    })
 }

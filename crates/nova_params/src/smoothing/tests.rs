@@ -376,3 +376,23 @@ fn snapping_to_the_target_ends_a_move_at_the_value_it_was_heading_for() {
     assert!(log_ramp.is_settled());
     assert_eq!(log_ramp.current(), 1.0);
 }
+
+#[test]
+fn every_ramp_takes_the_nearest_whole_number_of_samples_and_at_least_one() {
+    // 2.6 samples, and 0.2 of one: a positive time always ramps.
+    for (ms, samples) in [(2.6, 3), (0.2, 1)] {
+        let mut ramp = Ramp::new(0.0);
+        ramp.set_time(ms, 1000.0);
+        ramp.set_target(1.0);
+        let mut log_ramp = LogRamp::new(0.0);
+        log_ramp.set_time(ms, 1000.0);
+        log_ramp.set_target(1.0);
+        assert_eq!(ramp.remaining(), samples, "ramp, {ms} ms");
+        let mut steps = 0;
+        while !log_ramp.is_settled() {
+            log_ramp.next_value();
+            steps += 1;
+        }
+        assert_eq!(steps, samples, "log ramp, {ms} ms");
+    }
+}

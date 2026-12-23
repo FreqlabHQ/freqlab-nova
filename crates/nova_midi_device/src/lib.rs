@@ -103,8 +103,14 @@ impl MidiError {
     // Only the backends that run threads of their own use it.
     #[cfg(any(windows, target_os = "linux"))]
     pub(crate) fn thread(what: &str, error: &std::io::Error) -> Self {
+        Self::io(format!("starting {what}"), error)
+    }
+
+    /// An OS call that reports through `errno` (or `GetLastError`) failed.
+    #[cfg(any(windows, target_os = "linux"))]
+    pub(crate) fn io(context: impl Into<String>, error: &std::io::Error) -> Self {
         MidiError::Os {
-            context: format!("starting {what}"),
+            context: context.into(),
             code: error.raw_os_error().map_or(-1, i64::from),
         }
     }
@@ -304,6 +310,45 @@ pub fn find_port<'a>(ports: &'a [MidiPortInfo], wanted: &str) -> Option<&'a Midi
                 .iter()
                 .find(|port| !lower.is_empty() && port.name.to_lowercase().contains(&lower))
         })
+}
+
+/// The sinks [`MidiBackend::watch`] registered with a backend that announces changes
+/// from its own threads. Each stays until the backend's guard for it drops.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[derive(Default)]
+pub(crate) struct Watchers {
+    sinks: parking_lot::Mutex<Vec<(u64, MidiEventSink)>>,
+    next_key: std::sync::atomic::AtomicU64,
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+impl Watchers {
+    /// Registers `sink`; the key removes it.
+    pub(crate) fn add(&self, sink: MidiEventSink) -> u64 {
+        let key = self
+            .next_key
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.sinks.lock().push((key, sink));
+        key
+    }
+
+    pub(crate) fn remove(&self, key: u64) {
+        self.sinks.lock().retain(|(sink_key, _)| *sink_key != key);
+    }
+
+    /// Tells every sink the ports changed. Called with the list unlocked: a sink may drop
+    /// its watch from here.
+    pub(crate) fn ports_changed(&self) {
+        let sinks: Vec<MidiEventSink> = self
+            .sinks
+            .lock()
+            .iter()
+            .map(|(_, sink)| sink.clone())
+            .collect();
+        for sink in sinks {
+            sink(MidiDeviceEvent::PortsChanged);
+        }
+    }
 }
 
 /// What every backend sends as MIDI 1.0: exactly one well-formed message

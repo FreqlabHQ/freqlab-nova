@@ -11,17 +11,12 @@ use std::ops::{Deref, DerefMut};
     repr(align(64))
 )]
 #[derive(Debug, Default)]
-pub struct CachePadded<T>(T);
+pub(crate) struct CachePadded<T>(T);
 
 impl<T> CachePadded<T> {
     /// Pads `value`.
-    pub const fn new(value: T) -> Self {
+    pub(crate) const fn new(value: T) -> Self {
         Self(value)
-    }
-
-    /// The padded value.
-    pub fn into_inner(self) -> T {
-        self.0
     }
 }
 
@@ -49,7 +44,6 @@ mod tests {
         let distance =
             std::ptr::from_ref(&*pair[1]) as usize - std::ptr::from_ref(&*pair[0]) as usize;
         assert!(distance >= 64, "{distance}");
-        let [first, second] = pair;
-        assert_eq!((first.into_inner(), *second), (1, 2));
+        assert_eq!((*pair[0], *pair[1]), (1, 2));
     }
 }

@@ -12,17 +12,22 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use nova_sync::SlotError;
+
 use crate::decode::{OscMessageRef, OscPacketRef};
 use crate::encode::encode_message;
 use crate::error::{NetError, OscError};
 use crate::owned::OscPacket;
-use crate::queue::{Consumer, Producer, WriteError, packet_queue};
+use crate::queue::{Consumer, Producer, packet_queue};
 use crate::types::{OscArgRef, OscTimeTag};
 
 /// The largest UDP payload over IPv4.
 const MAX_DATAGRAM: usize = 65_507;
 /// How often the receiver thread checks for shutdown if the wake-up datagram is lost.
 const RECEIVE_TIMEOUT: Duration = Duration::from_millis(200);
+/// How long the receiver thread waits after a socket error, so a socket that keeps
+/// failing doesn't spin it.
+const ERROR_BACKOFF: Duration = Duration::from_millis(10);
 
 /// Counters a receiver keeps (read them from any thread).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -233,7 +238,7 @@ impl OscReceiver {
                             ) => {}
                         Err(_) => {
                             bump(&thread_counters.socket_errors);
-                            std::thread::sleep(Duration::from_millis(10));
+                            std::thread::sleep(ERROR_BACKOFF);
                         }
                     }
                 }
@@ -268,6 +273,7 @@ impl Drop for OscReceiver {
             let _ = wake.send_to(&[], reachable(self.local_addr));
         }
         if let Some(thread) = self.thread.take() {
+            // A panic there was reported when it happened; a drop has nowhere to pass it.
             let _ = thread.join();
         }
     }
@@ -543,6 +549,7 @@ impl Drop for OscSenderThread {
         self.stop.store(true, Ordering::Release);
         if let Some(thread) = self.thread.take() {
             thread.thread().unpark();
+            // A panic there was reported when it happened; a drop has nowhere to pass it.
             let _ = thread.join();
         }
     }
@@ -594,11 +601,11 @@ impl OscOutbox {
             .write(|buf| encode(buf).map(|len| (OscTimeTag::IMMEDIATELY, len)))
         {
             Ok(()) => Ok(()),
-            Err(WriteError::Full) => {
+            Err(SlotError::Full) => {
                 bump(&self.counters.dropped_full);
                 Err(OscError::QueueFull)
             }
-            Err(WriteError::Fill(e)) => Err(e),
+            Err(SlotError::Fill(e)) => Err(e),
         }
     }
 

@@ -340,6 +340,17 @@ impl<'a> OscBundleRef<'a> {
     }
 
     fn parse_at_depth(raw: &'a [u8], depth: usize) -> Result<Self, OscError> {
+        let bundle = Self::header(raw, depth)?;
+        let mut walker = ElementWalker::new(bundle.elements);
+        while let Some(element) = walker.next_raw()? {
+            OscPacketRef::parse_at_depth(element, depth + 1)?;
+        }
+        Ok(bundle)
+    }
+
+    /// The bundle's tag and time tag, without its elements: for a bundle inside one that
+    /// was parsed, whose elements were validated with it.
+    fn header(raw: &'a [u8], depth: usize) -> Result<Self, OscError> {
         check_packet(raw)?;
         if depth >= MAX_BUNDLE_DEPTH {
             return Err(OscError::TooDeep);
@@ -349,18 +360,12 @@ impl<'a> OscBundleRef<'a> {
             return Err(OscError::BadAddress);
         }
         let time = OscTimeTag(reader.u64()?);
-        let elements = &raw[reader.pos..];
-        let bundle = Self {
+        Ok(Self {
             raw,
             time,
-            elements,
+            elements: &raw[reader.pos..],
             depth,
-        };
-        let mut walker = ElementWalker::new(elements);
-        while let Some(element) = walker.next_raw()? {
-            OscPacketRef::parse_at_depth(element, depth + 1)?;
-        }
-        Ok(bundle)
+        })
     }
 
     /// When the bundle's messages should take effect.
@@ -433,8 +438,15 @@ impl<'a> Iterator for OscElements<'a> {
     type Item = OscPacketRef<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        // Validated by `OscBundleRef::parse`; errors can't happen and end the iteration.
+        // Validated by `OscBundleRef::parse`, nested bundles included, so a bundle's
+        // elements aren't walked again; errors can't happen and end the iteration.
         let raw = self.walker.next_raw().ok()??;
-        OscPacketRef::parse_at_depth(raw, self.depth).ok()
+        if raw[0] == b'#' {
+            OscBundleRef::header(raw, self.depth)
+                .map(OscPacketRef::Bundle)
+                .ok()
+        } else {
+            OscMessageRef::parse(raw).map(OscPacketRef::Message).ok()
+        }
     }
 }

@@ -61,9 +61,7 @@ impl LevelAnalyzer {
             scratch: vec![0.0; LEVEL_MAX_WINDOW],
         }
     }
-}
 
-impl LevelAnalyzer {
     /// The frame for the samples up to `end`, a position the tap has reached. The audio
     /// thread may have written any amount since `end` was read: a window it has lapped is
     /// refused by the copy, so nothing here reads the tap's position again.

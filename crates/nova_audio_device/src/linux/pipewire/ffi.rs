@@ -3,6 +3,7 @@
 //! their sizes and offsets checked against the headers at compile time.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::ptr::NonNull;
 
 use nova_format_runtime::system_library;
 
@@ -62,9 +63,15 @@ pub(super) struct Hook {
     priv_: *mut c_void,
 }
 
-impl Hook {
-    pub(super) fn new() -> Box<Hook> {
-        Box::new(Hook {
+/// A [`Hook`] on the heap for an object's `add_listener`. PipeWire writes it while it is
+/// on the object's list (when it is added, and when its neighbours come and go), so this
+/// side holds only a raw pointer to it, never a reference or a `Box`, whose claims those
+/// writes would break. Drop it after the object is destroyed.
+pub(super) struct OwnedHook(NonNull<Hook>);
+
+impl OwnedHook {
+    pub(super) fn new() -> Self {
+        let hook = Box::new(Hook {
             link: [std::ptr::null_mut(); 2],
             cb: Callbacks {
                 funcs: std::ptr::null(),
@@ -72,7 +79,21 @@ impl Hook {
             },
             removed: None,
             priv_: std::ptr::null_mut(),
-        })
+        });
+        Self(NonNull::from(Box::leak(hook)))
+    }
+
+    /// The hook's address, for `add_listener` to fill in.
+    pub(super) fn as_ptr(&self) -> *mut Hook {
+        self.0.as_ptr()
+    }
+}
+
+impl Drop for OwnedHook {
+    fn drop(&mut self) {
+        // SAFETY: the `Box` `new` leaked, freed once. Its object was destroyed first, so
+        // PipeWire no longer reaches it.
+        drop(unsafe { Box::from_raw(self.0.as_ptr()) });
     }
 }
 
@@ -344,12 +365,6 @@ pub(super) unsafe fn methods<'a, M>(object: *mut c_void) -> (&'a M, *mut c_void)
         let interface = &*(object as *const Interface);
         (&*(interface.cb.funcs as *const M), interface.cb.data)
     }
-}
-
-/// A hook's address for `add_listener`, which fills it in: hooks are written only by the
-/// loop's own calls, under its lock.
-pub(super) fn hook_ptr(hook: &Hook) -> *mut Hook {
-    hook as *const Hook as *mut Hook
 }
 
 #[cfg(test)]

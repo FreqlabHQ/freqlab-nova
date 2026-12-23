@@ -31,10 +31,11 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::analysis::AnalyzerInput;
+
 pub use analysis::{FFT_MAX_DB, FFT_MIN_DB, fft_band_frequency};
 pub use frame::{SignalFrame, decode_batch, encode_batch, fnv1a_32};
 pub use notes::{NOTE_FIELDS, NOTE_KEYS, NoteState};
-pub use nova_sync::SpscRing;
 pub use offline::OfflineAnalysis;
 pub use record_request::{record_request_dir, record_request_file};
 pub use session::{DEFAULT_ANALYSIS_INTERVAL, DEFAULT_BUDGET_BYTES, SessionStats, SignalSession};
@@ -140,6 +141,21 @@ impl SignalSources {
     pub fn set_sample_rate(&self, sample_rate: f64) {
         for (_, tap) in &self.taps {
             tap.set_sample_rate(sample_rate);
+        }
+    }
+
+    /// What an analyser of `source` reads, and the sample rate its frames carry (notes
+    /// take the first tap's rate).
+    pub(crate) fn input(&self, source: SignalSource) -> (AnalyzerInput<'_>, f64) {
+        match source {
+            SignalSource::Tap(tap) => {
+                let tap = &self.taps[tap].1;
+                (AnalyzerInput::Tap(tap), tap.sample_rate())
+            }
+            SignalSource::Notes => (
+                AnalyzerInput::Notes(&self.notes),
+                self.taps.first().map_or(0.0, |(_, tap)| tap.sample_rate()),
+            ),
         }
     }
 }
