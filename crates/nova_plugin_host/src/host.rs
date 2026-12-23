@@ -104,10 +104,11 @@ pub enum HostRequest {
     GuiShow,
     /// The plugin asks the host to hide its editor.
     GuiHide,
-    /// A floating editor window was closed by the user (`destroyed`: the plugin also
-    /// destroyed its GUI; call `destroy_gui` otherwise).
+    /// A floating editor window was closed by the user, or the editor is gone (it failed
+    /// to open, say). `destroyed`: the GUI is gone and the host has destroyed it, as CLAP
+    /// asks; otherwise only the window closed, and `destroy_gui` ends the GUI.
     GuiClosed {
-        /// Whether the plugin destroyed its GUI as well.
+        /// Whether the GUI is gone and was destroyed.
         destroyed: bool,
     },
     /// The plugin's set of audio-port configurations changed (`audio-ports-config.rescan`).
