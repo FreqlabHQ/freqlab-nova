@@ -102,6 +102,8 @@ fn download_pinned(tool: &str, url: &str, archive: &PinnedArchive, dir: &Path) -
     } else {
         let mut curl = Command::new("curl");
         curl.args(["--location", "--fail", "--silent", "--show-error"])
+            // A dropped connection or a DNS lookup that fails once shouldn't fail a build.
+            .args(["--retry", "3", "--retry-all-errors"])
             .arg(url);
         Run::new(&mut curl).output()?.stdout
     };

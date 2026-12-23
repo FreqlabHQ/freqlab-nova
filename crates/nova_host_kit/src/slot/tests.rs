@@ -232,18 +232,23 @@ fn a_reload_carries_the_state_and_a_new_identity_starts_fresh() {
         "fresh"
     );
     // Each reload of a bundle loaded before ran from a copy of its own, and each copy
-    // went with its plugin: only the running one's is left, until the slot goes too.
-    let copies = || std::fs::read_dir(dir.join("shadow")).unwrap().count();
-    for _ in 0..200 {
-        slot.poll();
-        if copies() == 1 {
-            break;
+    // went with its plugin: only the running one's is left, until the slot goes too. A
+    // library is never unloaded, and Windows can't delete a loaded one: there the copies
+    // go with the process (`BundleCopy`).
+    #[cfg(not(windows))]
+    {
+        let copies = || std::fs::read_dir(dir.join("shadow")).unwrap().count();
+        for _ in 0..200 {
+            slot.poll();
+            if copies() == 1 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
         }
-        std::thread::sleep(Duration::from_millis(10));
+        assert_eq!(copies(), 1);
+        drop(slot);
+        assert_eq!(copies(), 0);
     }
-    assert_eq!(copies(), 1);
-    drop(slot);
-    assert_eq!(copies(), 0);
 }
 
 #[test]
