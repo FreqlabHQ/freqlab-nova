@@ -66,12 +66,12 @@ pub struct ClapProcessor {
     steady_time: i64,
     status: ProcessStatus,
     sleeping: bool,
-    /// The plugin's tail extension (`get` is callable on the audio thread), and how long
-    /// the input has been quiet and event-free while the plugin answered
-    /// `CLAP_PROCESS_TAIL`: once that reaches its tail, it sleeps.
+    /// The plugin's tail extension (`get` is callable on the audio thread).
     tail: Option<*const clap_sys::ext::tail::clap_plugin_tail>,
     /// Parameter cookies for the events the host sends (read at activation).
     pub(crate) cookies: ParamCookies,
+    /// How long the input has been quiet and event-free while the plugin answered
+    /// `CLAP_PROCESS_TAIL`: once that reaches its tail, it sleeps.
     quiet_frames: u64,
     /// Prepared by a graph for another format than this activation's: silent.
     mismatched: bool,

@@ -1,12 +1,12 @@
 //! Writing Apple Lossless (ALAC) in a CAF file, at 16, 20, 24 or 32 bits and 1 to 8
 //! channels. Not real-time safe.
 //!
-//! The bitstream follows Apple's open-source ALAC (Apache-2.0): frames of 4096 samples,
-//! each channel predicted by Apple's adaptive filter (`pc_block`, mode 0, 4 or 8
-//! coefficients carried from frame to frame) and the residuals coded with its adaptive
-//! Golomb code (`dyn_comp`); stereo pairs try left/right and Apple's mid/side mix
-//! (mixBits 2, mixRes 2); 24- and 32-bit audio send their low byte(s) uncompressed, as
-//! Apple's encoder does. A prediction that would lean on an edge where decoders
+//! The bitstream follows Apple's open-source ALAC (Apache-2.0). Frames are 4096 samples.
+//! Each channel is predicted by Apple's adaptive filter (`pc_block`, mode 0, 4 or 8
+//! coefficients carried from frame to frame), and the residuals are coded with its
+//! adaptive Golomb code (`dyn_comp`). Stereo pairs try left/right and Apple's mid/side
+//! mix (mixBits 2, mixRes 2). 24- and 32-bit audio send their low byte(s) uncompressed,
+//! as Apple's encoder does. A prediction that would lean on an edge where decoders
 //! disagree (an intermediate sum outside 32 bits, a coefficient outside 16 bits) isn't
 //! used; no prediction (order 0) is always possible. An element that wouldn't come out
 //! smaller than its PCM, or that would hit the mean clamp right after a run of zeros

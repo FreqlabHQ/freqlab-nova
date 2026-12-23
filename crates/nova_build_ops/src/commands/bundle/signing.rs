@@ -101,9 +101,8 @@ fn sign_macos_aax(path: &Path, identity: Option<&str>) -> Result<String> {
 }
 
 /// An AAX on Windows. With PACE configured, wraptool wraps it and signs it with the
-/// Authenticode certificate in `NOVA_PACE_KEYFILE`.
-/// Without, it still gets the signature the other formats get from
-/// `NOVA_WINDOWS_SIGN_COMMAND`.
+/// Authenticode certificate in `NOVA_PACE_KEYFILE`. Without, it still gets the signature
+/// the other formats get from `NOVA_WINDOWS_SIGN_COMMAND`.
 fn sign_windows_aax(path: &Path) -> Result<String> {
     if let Some(pace) = PaceTool::from_env() {
         let key = WindowsKey::from_env().ok_or(

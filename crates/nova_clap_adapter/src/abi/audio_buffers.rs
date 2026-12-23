@@ -68,10 +68,10 @@ fn port_array(
     }
 }
 
-/// Zeroes every output channel of a block whose buffers were refused for
-/// aliasing (the host plays whatever is left in them). Writes through the raw pointers
-/// without forming slices, so the overlap that got the block refused can't be turned into
-/// overlapping references. Only for [`AudioBufferError::AliasedOutputBuffer`] and
+/// Zeroes every output channel of a block whose buffers were refused for aliasing (the host
+/// plays whatever is left in them). Writes through the raw pointers without forming slices,
+/// so the overlap that got the block refused can't be turned into overlapping references.
+/// Only for [`AudioBufferError::AliasedOutputBuffer`] and
 /// [`AudioBufferError::AliasedInputBuffer`]: those are reported after every port and
 /// channel pointer was checked to be non-null.
 ///

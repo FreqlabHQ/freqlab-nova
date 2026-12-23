@@ -670,7 +670,7 @@ fn m4a_atoms_that_wrap_or_overflow_their_parent_are_refused() {
 #[test]
 fn an_m4a_edit_starting_past_the_end_of_the_track_plays_nothing() {
     // The edit list's media time is where playback starts; one past the track's length
-    // leaves no frames (and once underflowed the padding).
+    // leaves no frames, without underflowing the padding.
     let mut bytes = fixture("tone-ffmpeg.m4a");
     let elst = find(&bytes, b"elst");
     // Version and flags, the entry count, the edit's duration, then its media time.

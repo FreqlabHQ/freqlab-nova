@@ -385,9 +385,9 @@ fn ffmpeg_and_core_audio_decode_novas_flac_bit_for_bit() {
             write_flac(&flac, &file, depth).unwrap();
             ffmpeg_decodes_it(&flac, &file, bits);
             libflac_tests_it(&flac, bits);
-            // Core Audio's FLAC decoder has no 8-bit format (its FLAC format flags are
-            // 16, 20, 24 and 32-bit source data), and refuses 32-bit FLAC too (macOS 26;
-            // FFmpeg's own 32-bit files the same): afconvert can't read either.
+            // Core Audio's FLAC decoder has no 8-bit format (its FLAC format flags cover
+            // 16-, 20-, 24- and 32-bit source data), and on macOS 26 it refuses 32-bit FLAC
+            // too, FFmpeg's own 32-bit files included. So afconvert gets 16 to 24 bits.
             if (16..32).contains(&bits) {
                 core_audio_decodes_it(&flac, &file, bits);
             }
@@ -427,8 +427,8 @@ fn libflac_tests_it(flac: &Path, bits: u32) {
     );
 }
 
-/// FFmpeg's FLAC decoder (where `ffmpeg` is installed) reads the file bit for bit, and
-/// the MD5 of its output is the one in STREAMINFO.
+/// FFmpeg's FLAC decoder (where `ffmpeg` is installed) reads the file bit for bit, and,
+/// where `md5` is installed, the MD5 of its output is the one in STREAMINFO.
 fn ffmpeg_decodes_it(flac: &Path, file: &AudioFile, bits: u32) {
     let raw = flac.with_extension("ffmpeg.raw");
     let Ok(output) = Command::new("ffmpeg")

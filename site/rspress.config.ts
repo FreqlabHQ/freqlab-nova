@@ -98,8 +98,7 @@ export default defineConfig({
     link: { checkDeadLinks: { excludes: outsideRoutes }, checkAnchors: { excludes: outsideRoutes } },
   },
   // Local search (FlexSearch, built into the site), with the Rust and TypeScript API items
-  // in a tab of their own (theme/searchHooks.ts). No AI-agent tool registration, no
-  // llms.txt: the site is for people reading the docs.
+  // in a tab of their own (theme/searchHooks.ts).
   search: { codeBlocks: true, searchHooks: fileURLToPath(new URL("./theme/searchHooks.ts", import.meta.url)) },
   webMcp: false,
   llms: false,

@@ -9,7 +9,8 @@ use crate::SignalKind;
 use crate::notes::NoteState;
 use crate::tap::SignalTap;
 
-/// Displayed FFT range. Magnitudes are mapped from dBFS to 0..=1 over this range.
+/// The level an `fft` value of 0 stands for, in dBFS. Magnitudes map to 0..=1 between this
+/// and `FFT_MAX_DB`.
 pub const FFT_MIN_DB: f32 = -90.0;
 /// The level an `fft` value of 1 stands for, in dBFS.
 pub const FFT_MAX_DB: f32 = 0.0;

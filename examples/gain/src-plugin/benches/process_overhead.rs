@@ -2,10 +2,11 @@
 //!
 //! `cargo bench -p nova_gain --bench process_overhead` (release, fat LTO, like a shipped
 //! plugin). Stereo noise through Nova Gain in 32-, 64- and 512-frame blocks, the same
-//! buffers every call: without automation, with a gain change at sample 0 of every block,
-//! and with one in the middle of every block (which splits 64- and 512-frame blocks in
-//! two; in a 32-frame block it is closer than the default `Dsp::MIN_SEGMENT` to the start,
-//! so it applies from sample 0 without a split).
+//! buffers every call, in three modes: without automation, with a gain change at sample 0
+//! of every block, and with one in the middle of every block. The mid-block change splits
+//! 64- and 512-frame blocks in two. In a 32-frame block it falls closer to the start than
+//! the default `Dsp::MIN_SEGMENT`, so it applies from sample 0 without a split.
+//!
 //! The fixed cost per call is fitted from the 32- and 512-frame times. Measured twice: on
 //! a thread without flush-to-zero (this test host, like `nova_plugin_host`), then with it
 //! set (as most DAWs run their audio threads). The numbers include this minimal host's own

@@ -13,7 +13,7 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-# ID3v2 for MP3 tags; 0.6 moved the tag readers behind their own features.
+# `id3v2` reads MP3 tags (symphonia's tag readers are features of their own).
 symphonia = { version = "0.6.1", default-features = false, features = ["wav", "aiff", "flac", "mp3", "ogg", "vorbis", "pcm", "caf", "isomp4", "alac", "aac", "id3v2"] }
 rubato = "0.16"
 nova_dsp = { workspace = true }

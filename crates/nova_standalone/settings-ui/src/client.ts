@@ -26,8 +26,8 @@ function bridgeInvoke(): Invoke {
   return (command, args) => runtime.invoke(command, args);
 }
 
-/** A client over `invoke` (the wxp bridge by default). Arguments go under `request`, as the
- * Rust commands read them with `ctx.arg("request")`. */
+/** A client over `invoke` (the wxp bridge by default). Arguments go under `request`, where
+ * the Rust commands read them. */
 export function createStandaloneClient(invoke: Invoke = bridgeInvoke()): StandaloneClient {
   return {
     getState: () => invoke("standalone_get_state"),

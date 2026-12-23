@@ -108,8 +108,8 @@ pub(super) fn plugin_cargo_command(
         command.arg("--target").arg(triple);
     }
     link_c_runtime(&mut command, ctx);
-    // Always derived from the manifest, never inherited, so a value left in
-    // the shell by another product can't make two products share Objective-C classes.
+    // Always derived from the manifest, never inherited, so a value left in the shell by
+    // another product can't make two products share Objective-C classes.
     command.env(
         crate::metadata::WRY_OBJC_SUFFIX_ENV,
         ctx.metadata.objc_class_suffix(),

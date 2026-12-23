@@ -21,7 +21,7 @@ fn next_index(index: usize, len: usize) -> usize {
     if index + 1 == len { 0 } else { index + 1 }
 }
 
-/// Comb delays in samples at 44.1 kHz (scaled to the session rate).
+/// Comb delays in samples at 44.1 kHz (scaled to the sample rate).
 const COMBS: [usize; 8] = [1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617];
 const ALLPASSES: [usize; 4] = [556, 441, 341, 225];
 /// Extra samples on the right channel's delays.

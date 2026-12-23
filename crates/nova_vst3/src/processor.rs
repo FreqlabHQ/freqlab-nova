@@ -53,8 +53,7 @@ impl Class for Processor {
     );
 }
 
-/// Why a block was not rendered. Its outputs are silenced: hosts don't clear them, and
-/// not all honour a refused `setProcessing`, so the last block would repeat.
+/// Why a block was not rendered. Its outputs are silenced (`silence_outputs`).
 enum Skipped {
     /// The UI thread holds the instance or the processor.
     Busy,

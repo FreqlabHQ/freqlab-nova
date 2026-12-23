@@ -8,7 +8,6 @@
     reason = "a module test binaries share has to be a `mod.rs`; clippy exempts tests/ only outside a workspace"
 )]
 #![cfg(all(feature = "opus", feature = "vorbis-encoder"))]
-// Channel-by-channel comparisons read best as index loops.
 #![expect(
     clippy::needless_range_loop,
     reason = "the loops index several channels by the same frame"
@@ -153,8 +152,8 @@ fn ogg_vorbis_round_trips_with_its_comments() {
                 .contains(&("INAM".to_string(), "Nova tone".to_string()))
         );
         // ffmpeg starts at the same sample but stops up to a short block (128 frames
-        // here) before the last page's granule position, which is the length (its own
-        // ffprobe reports 44100).
+        // here) before the last page's granule position. That position is the length;
+        // ffprobe reports 44100.
         if let Some(frames) = ffmpeg_frames(&path, 44_100) {
             assert!(
                 frames <= 44_100 && frames + 256 >= 44_100,

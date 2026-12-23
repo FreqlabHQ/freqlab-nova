@@ -251,10 +251,11 @@ impl Graph {
         }
     }
 
-    /// Replaces the graph's nodes and connections with a saved layout: `make` makes each
-    /// node from its description (`None` leaves it out), which keeps its saved ID; then
-    /// the connections are made and bypass set. Commit afterwards. What couldn't come back
-    /// is reported, not an error: a plugin may be missing, or have fewer channels now.
+    /// Replaces the graph's nodes and connections with a saved layout: `make` builds each
+    /// node from its description (`None` leaves it out) and the node is added under its
+    /// saved ID; then the connections are made and bypass set. Commit afterwards. What
+    /// couldn't come back is reported, not an error: a plugin may be missing, or have fewer
+    /// channels now.
     pub fn restore_layout(
         &mut self,
         layout: &GraphLayout,

@@ -259,8 +259,8 @@ impl Convolution {
         if let Some(old) = self.retiring.take() {
             self.retiring = self.shared.handoff.retire(old).err();
         }
-        // A new IR only starts once the previous old one has been handed back, so there
-        // is never a second engine to free here.
+        // A new IR only starts once the old engine has been handed back, so there is never
+        // a second engine to free here.
         if self.next.is_none()
             && self.retiring.is_none()
             && let Some(engine) = self.shared.handoff.take()

@@ -25,8 +25,7 @@ impl fmt::Display for DotenvError {
 
 impl std::error::Error for DotenvError {}
 
-/// Parses every assignment in order. A later assignment of the same key comes later in the
-/// list; callers decide which wins.
+/// Parses every assignment in order, repeated keys included; callers decide which wins.
 ///
 /// # Errors
 ///

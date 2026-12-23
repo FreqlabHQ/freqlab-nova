@@ -87,7 +87,7 @@ pub struct AudioPortsConfig {
 /// terms, which every format is translated to).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PortLayout {
-    /// Just a channel count.
+    /// A bare channel count.
     Channels,
     /// CLAP's mono port type (one channel).
     Mono,
@@ -254,8 +254,8 @@ pub struct RemoteControlsPage {
     pub id: u32,
     /// Display name.
     pub name: String,
-    /// CLAP doesn't fix a value for an empty slot; `CLAP_INVALID_ID` (`u32::MAX`) is the
-    /// convention, and what Nova plugins write.
+    /// The parameter in each slot. CLAP doesn't fix a value for an empty slot;
+    /// `CLAP_INVALID_ID` (`u32::MAX`) is the convention, and what Nova plugins write.
     pub params: [u32; 8],
     /// Whether the page belongs to the current preset rather than the plugin as a whole.
     pub for_preset: bool,

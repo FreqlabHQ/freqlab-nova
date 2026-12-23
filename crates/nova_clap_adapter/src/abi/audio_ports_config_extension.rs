@@ -1,5 +1,5 @@
-//! CLAP audio-ports-config and audio-ports-config-info, plus Nova's
-//! per-port default-active extension for wrappers.
+//! CLAP audio-ports-config and audio-ports-config-info, plus Nova's per-port default-active
+//! extension for wrappers.
 
 use clap_sys::ext::audio_ports::clap_audio_port_info;
 use clap_sys::ext::audio_ports_config::{

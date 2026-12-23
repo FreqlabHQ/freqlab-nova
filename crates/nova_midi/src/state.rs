@@ -463,10 +463,11 @@ impl MidiState {
         }
     }
 
-    /// What a report in `protocol` can hold, of `requested`: everything but per-note
-    /// controllers (not kept), and per-note bend in MIDI 1.0 (no such message). System
-    /// messages only for a whole-function-block request (`channel` `None`), as MIDI-CI
-    /// asks. `data_control` is kept.
+    /// The part of `requested` a report in `protocol` can hold.
+    ///
+    /// That is everything but per-note controllers (not kept) and, in MIDI 1.0, per-note
+    /// bend (no such message). System messages are included only for a whole-function-block
+    /// request (`channel` `None`), as MIDI-CI asks. `data_control` is kept.
     pub fn supported(
         requested: ReportSelection,
         protocol: Protocol,

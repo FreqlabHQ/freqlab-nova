@@ -27,7 +27,7 @@ use super::*;
 pub(crate) struct ObjcObject(pub(crate) Retained<AnyObject>);
 
 // SAFETY: the objects held (AVAudioUnit, AUAudioUnit, view controllers) are only messaged
-// from the instance's thread; moving the reference between threads is just a pointer move.
+// from the instance's thread; moving the reference between threads is a pointer move.
 unsafe impl Send for ObjcObject {}
 // SAFETY: as above; shared references don't message them.
 unsafe impl Sync for ObjcObject {}
@@ -62,9 +62,9 @@ pub enum AuLoading {
 
 /// Which Audio Unit API a component found by its codes must implement. A plugin may ship
 /// an AU v2 component and an AUv3 extension with the same codes, so sessions move between
-/// them (Nova plugins do). macOS's registry then lists one component
-/// for the codes, and with both installed it is the extension's. An AU v2 is reached for
-/// sure only through its bundle ([`AuInstance::from_bundle`]).
+/// them (Nova plugins do). macOS's registry then lists one component for the codes, and
+/// with both installed it is the extension's. An AU v2 is reached for sure only through
+/// its bundle ([`AuInstance::from_bundle`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AuApi {
     /// Whatever the registry lists for the codes.

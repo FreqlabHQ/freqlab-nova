@@ -9,7 +9,7 @@
 use std::fmt::Write;
 use std::path::Path;
 
-/// One registry key's values, or why it couldn't be read.
+/// One registry key and its values.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegistryKey {
     /// The key's full path, root included (`HKLM\SOFTWARE\...`).

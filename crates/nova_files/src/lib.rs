@@ -12,7 +12,8 @@
 //!
 //! Only the bytes change: a target that exists keeps its permissions, and a target that
 //! is a link is written through, to the file the link names. On Unix the temporary file
-//! is never open to anyone the target isn't, from before its first byte.
+//! is created with the target's permissions, so no one who can't open the target can open
+//! it, even before its first byte.
 //!
 //! Two limits. The file's bytes are synced but the folder is not, so after a power cut
 //! the path may still hold the old file. And a process killed while writing leaves its

@@ -30,8 +30,8 @@ impl Drop for ModuleRef {
 /// at shutdown, after the instances are gone: a module stays loaded while an instance or
 /// a [`Vst3Module`] holds it. A later [`Vst3Module::load`] loads the module afresh.
 ///
-/// Without it the exit functions never run, which modules survive but which leaves their
-/// own shutdown undone.
+/// Without it the exit functions never run: modules survive that, but their own shutdown
+/// is left undone.
 pub fn unload_modules() {
     let loaded = std::mem::take(&mut *MODULES.lock().unwrap_or_else(|poison| poison.into_inner()));
     for module in loaded.into_iter().rev() {

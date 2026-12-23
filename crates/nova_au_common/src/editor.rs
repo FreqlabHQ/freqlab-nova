@@ -107,13 +107,13 @@ pub fn destroy_if_open(editor_open: &AtomicBool, gui: Option<&Arc<dyn PluginGuiE
     }
 }
 
-/// The unit closes with its editor open: `close_now` runs on the main thread, waited for
-/// only until [`MAIN_THREAD_WAIT`] has passed without the main thread taking it up. A host
-/// that disposes of a unit on a worker while its main thread waits for that worker never
-/// does: the editor is then closed from the calling thread, which the editor host
-/// tolerates (it closes to every later call at once and drops its native objects on the
-/// main thread when that runs again). A close that panicked on the main thread is not run
-/// a second time.
+/// The unit closes with its editor open. `close_now` runs on the main thread, waited for
+/// only until [`MAIN_THREAD_WAIT`] passes without the main thread taking it up. A host that
+/// disposes of a unit on a worker while its main thread waits for that worker never takes
+/// it up, so the editor is then closed from the calling thread. The editor host tolerates
+/// that: it closes to every later call at once and drops its native objects on the main
+/// thread when that runs again. A close that panicked on the main thread is not run a
+/// second time.
 pub fn close_with_unit<U: Send + Sync + 'static>(
     label: &str,
     unit: &Arc<U>,

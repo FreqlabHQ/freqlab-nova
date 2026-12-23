@@ -1,7 +1,7 @@
-// Inside the plugin the editor talks to the rack's commands; in a browser (`pnpm dev`, the
-// browser tests) an in-memory rack stands in, loaded only there: `?kind=instrument` or
-// `?kind=note-effect` for the other racks, `?layout=7.1.4` for the main buses' layout,
-// `?plugin=<identifier>` to start with one loaded.
+// Inside the plugin the editor talks to the rack's commands. In a browser (`pnpm dev`, the
+// browser tests) an in-memory rack stands in, loaded only there, and the query string sets
+// it up: `?kind=instrument` or `?kind=note-effect` for the other racks, `?layout=7.1.4` for
+// the main buses' layout, `?plugin=<identifier>` to start with one loaded.
 import { isNativeHost, reportAs, SURROUND_LAYOUTS } from "@freqlab/nova-core";
 import { createFrontendRuntime, installNativeCursorBridge } from "@freqlab/nova-frontend-runtime";
 import { createRackClient, RackApp, RackProvider, RackSettings, type RackClient } from "@freqlab/nova-host-kit";

@@ -10,7 +10,7 @@ import type { FrontendRuntime } from "./runtime";
 // Decides where keyboard input goes between the WebView GUI and the host (DAW).
 //
 // There is no path that forwards a key the WebView received to the host: the
-// VST3 onKeyDown/onKeyUp of the wrapper are stubs and WXP has no API to hand a
+// VST3 onKeyDown/onKeyUp of the wrapper are stubs and wxp has no API to hand a
 // key back. Instead of forwarding, keys are kept out of the WebView by
 // returning focus to the host whenever an operation ends. Without this, a single
 // click on the GUI makes Space scroll the page or open a focused `<select>`

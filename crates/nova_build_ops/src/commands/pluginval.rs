@@ -52,9 +52,8 @@ impl PluginvalRtcheck {
     }
 }
 
-/// Runs pluginval at each configured strictness level and writes its JSON
-/// report beside the validation report, in
-/// `<cargo target>/nova-plugins/<plugin dir>/validation/<package>/`.
+/// Runs pluginval at each configured strictness level and writes its JSON report beside
+/// the validation report, in `<cargo target>/nova-plugins/<plugin dir>/validation/<package>/`.
 ///
 /// `plugin` is the bundle, or (for one AU of a component with several) the AU's
 /// identifier from [`au_identifier`]; `tag` then names its reports

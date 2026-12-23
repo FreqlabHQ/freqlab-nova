@@ -243,7 +243,7 @@ pub(crate) struct Requests {
     pub(crate) callback: AtomicBool,
     pub(crate) restart: AtomicBool,
     pub(crate) latency_changed: AtomicBool,
-    /// The busses changed during `setActive(false)`: `kIoChanged`
+    /// The buses changed during `setActive(false)`: `kIoChanged`
     /// (`quirks::announce_after_set_active`).
     pub(crate) io_changed: AtomicBool,
     /// The plugin's MIDI mapping changed (a learn): `kMidiCCAssignmentChanged`.
@@ -771,7 +771,7 @@ impl Instance {
     }
 
     /// Applies a port rescan the plugin asked for while it was being deactivated. The
-    /// busses change before `setActive(false)` returns, so a host that reads them or
+    /// buses change before `setActive(false)` returns, so a host that reads them or
     /// reactivates straight away gets the new set; the host hears `kIoChanged` from the
     /// next idle tick (`quirks::announce_after_set_active`). `[main-thread]`
     pub(crate) fn apply_rescan_from_deactivation(&self) {

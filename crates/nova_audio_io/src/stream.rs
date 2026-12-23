@@ -304,8 +304,9 @@ impl AudioStream {
         Ok(())
     }
 
-    /// [`decode_next`](Self::decode_next) with a decoder's panic caught; a decoder that
-    /// panicked has unknown state, so the stream ends there and is never used again.
+    /// [`decode_next`](Self::decode_next) with a decoder's panic caught. A decoder that
+    /// panicked has unknown state, so the stream ends there and the next seek opens the
+    /// file afresh.
     fn decode_next_guarded(&mut self) -> Result<bool, AudioIoError> {
         caught(|| self.decode_next()).unwrap_or_else(|| {
             self.finished = true;

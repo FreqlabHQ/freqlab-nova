@@ -283,8 +283,8 @@ fn tokenize(source: &str) -> Vec<Token> {
             tokens.push(Token::Punct(punct));
             index += punct.len();
         } else {
-            // Characters no declaration the scanner reads contains (`@`, `$`, `\`):
-            // skipped, as the statement they belong to is skipped too.
+            // `@`, `$`, `\` and the like appear in no declaration the scanner reads: the
+            // statement holding one is skipped anyway, so the character is too.
             index += source[index..].chars().next().map_or(1, char::len_utf8);
         }
     }

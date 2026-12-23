@@ -561,7 +561,7 @@ pub struct ParamDecl {
     #[serde(default)]
     pub smoothing: Smoothing,
     /// Controls show the range reversed, maximum at the left or bottom. Nova's editor
-    /// controls follow it; hosts aren't told.
+    /// controls follow it; of the formats only AAX is told.
     #[serde(default)]
     pub inverted: bool,
     /// An output the DSP writes (`Block::set_output`), e.g. gain reduction for host meters.

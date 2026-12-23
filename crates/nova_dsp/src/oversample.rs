@@ -101,9 +101,9 @@ impl HalfBand {
     }
 }
 
-/// One 2× stage of an [`Oversampler::from_stages`]: the halfband on the way up and the
-/// one on the way down, designed separately: the way down can afford less stopband,
-/// since what it removes was made by the processing.
+/// One 2× stage of an [`Oversampler::from_stages`]: the halfbands on the way up and on
+/// the way down, designed separately. The way down can afford less stopband, since what
+/// it removes was made by the processing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StageDesign {
     /// The halfband that removes the images on the way up.

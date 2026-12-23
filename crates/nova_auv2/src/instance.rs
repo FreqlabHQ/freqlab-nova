@@ -454,7 +454,7 @@ impl Instance {
     }
 
     /// `AudioUnitUninitialize`. The editor stays open: it lives with its view, not with
-    /// initialization (`quirks::editor_survives_uninitialize`).
+    /// initialization (see the `quirks` module).
     pub(crate) fn uninitialize(self: &Arc<Self>) -> OSStatus {
         let mut host = self.enter();
         if self.with_host(|host| host.initialized) {

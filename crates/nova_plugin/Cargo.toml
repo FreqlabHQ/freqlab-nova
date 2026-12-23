@@ -139,8 +139,8 @@ osc = ["dep:nova_osc"]
 # host.
 testing = ["dep:nova_clap_host", "dep:clap-sys", "nova_plugin_api/testing"]
 
-# Native file dialogs for the editor (nova.dialog.*). No default features: those are Linux
-# portal backends, and Nova ships on macOS and Windows.
+# Native file dialogs for the editor (nova.dialog.*), on macOS and Windows: on Linux the
+# editor helper shows GTK's. No default features: those are Linux portal backends.
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 rfd = { version = "0.17.2", default-features = false, optional = true }
 

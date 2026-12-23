@@ -1,5 +1,5 @@
 //! [`MidiApi::WinMm`]: Windows' MIDI 1.0 API. On Windows 11 with Windows MIDI Services
-//! (24H2 and later) WinMM is routed through the new service, multi-client, with the same
+//! (24H2 and later) WinMM is routed through that service, multi-client, with the same
 //! calls.
 //!
 //! WinMM knows a port by its place in a list that changes whenever a device comes or goes,

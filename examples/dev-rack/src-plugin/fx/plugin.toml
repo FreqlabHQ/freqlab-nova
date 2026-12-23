@@ -21,8 +21,8 @@ au_manufacturer = "Frql"
 au_subtype = "NvDF"
 vst3_component = "6b293ace-4fe2-4a51-92f0-029fe5f183bd"
 
-# Every layout Nova knows: speakers, ambisonics, then discrete widths, which a host giving
-# only a count gets where no named layout has it. The rack takes any input with any output
+# Every layout Nova knows: speakers, ambisonics, then discrete widths for a host that gives
+# only a channel count no named layout has. The rack takes any input with any output
 # (`with_any_pair` in src/lib.rs). Stereo first: the layout a host that asks for none gets.
 [audio]
 layouts = [

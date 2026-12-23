@@ -692,7 +692,7 @@ mod tests {
             0xb000_0000,
             0,
             0,
-            0x2090, // cut short: a lone 0x0 word is utility, so add a truncated type 4
+            0x2090, // a utility word, then a MIDI 2.0 packet cut short (left out)
             0x4000_0000,
         ];
         let sizes: Vec<usize> = packets(&words).map(<[u32]>::len).collect();

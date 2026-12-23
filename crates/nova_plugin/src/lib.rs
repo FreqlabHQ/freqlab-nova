@@ -211,9 +211,8 @@ pub use nova_dsp::level::db_to_gain;
 /// and [`nova_error!`] (see [`debug`]).
 pub use log;
 /// Runs `f` with allocation allowed again inside `process`, where debug builds otherwise
-/// abort on one: for a deliberate, rare exception, such as growing a buffer the first time
-/// an unusual host setting appears. It only silences the check. Release builds just run
-/// `f`.
+/// abort on one: for a rare exception, such as growing a buffer the first time an unusual
+/// host setting appears. It only silences the check; release builds run `f` unchecked.
 pub use nova_alloc_check::permit_alloc;
 /// A bounded, lock-free, single-producer single-consumer queue for a plugin's own
 /// threads: a `MainThread` or task feeding the DSP, or the DSP feeding a worker. `push`
@@ -295,7 +294,7 @@ pub mod testing {
     }
 
     /// Runs `f`, aborting (with a backtrace) if it allocates. The check needs the allocator
-    /// `export_plugin!` installs in debug builds; in release builds this just runs `f`, so
+    /// `export_plugin!` installs in debug builds; release builds run `f` unchecked, so
     /// tests can call it either way.
     pub fn assert_no_alloc<T>(f: impl FnOnce() -> T) -> T {
         nova_alloc_check::assert_no_alloc(f)

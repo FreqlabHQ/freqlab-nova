@@ -565,7 +565,7 @@ fn the_threaded_writer_records_from_the_audio_thread() {
                 nova_alloc_check::assert_no_alloc(|| writer.push(&[&left[done..], &right[done..]]));
             refused += (128 - done - pushed) as u64;
             done += pushed;
-            // About real time, so the thread writes while the audio thread pushes.
+            // Paced, so the thread writes while the audio thread pushes.
             std::thread::sleep(Duration::from_micros(200));
         }
         expected += 128;

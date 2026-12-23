@@ -219,9 +219,9 @@ fn configure_wrapper_with_options(
             push_cmake_arg(&mut args, "-DCLAP_WRAPPER_BUILDER_BUILD_STANDALONE=OFF");
         }
         WrapperBuild::Aax => {
-            // AAX target creation happens during CMake configure and requires
-            // the Avid SDK root. Keeping this in wrap-aax-* avoids rewriting the
-            // VST3/AU CMake cache when users switch between targets.
+            // CMake creates the AAX targets at configure time, and they need the AAX SDK.
+            // A build tree of their own (`wrap-aax-*`) keeps a switch between targets from
+            // rewriting the VST3/AU cache.
             push_cmake_arg(&mut args, "-DCLAP_WRAPPER_BUILDER_BUILD_VST3=OFF");
             push_cmake_arg(&mut args, "-DCLAP_WRAPPER_BUILDER_BUILD_AUV2=OFF");
             push_cmake_arg(&mut args, "-DCLAP_WRAPPER_BUILDER_BUILD_AAX=ON");
@@ -398,8 +398,8 @@ fn build_wrapper_target_in_dir(
             finish_release_binaries(ctx, profile, &ctx.aax_bundle(profile))?;
             embed(&ctx.aax_bundle(profile))?;
             if ctx.platform == Platform::Macos {
-                // AAX developer validation loads the bundle directly, so keep the
-                // local artifact ad-hoc signed before the validator sees it.
+                // AAX developer validation loads the bundle directly, so it is ad-hoc
+                // signed first.
                 sign_bundle(&ctx.aax_bundle(profile), Signer::AdHoc)?;
             }
         }

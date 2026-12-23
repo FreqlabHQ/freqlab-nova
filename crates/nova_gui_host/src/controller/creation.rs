@@ -55,8 +55,8 @@ impl CreationInFlight {
 
     /// Ends the creation once a runtime exists in `made_in`, reporting whether that
     /// runtime is stale: the session it was made for closed, was replaced, or was moved
-    /// to another parent meanwhile. The session there is now, if any, then becomes the
-    /// pending request, so it gets a runtime of its own.
+    /// to another parent meanwhile. Whatever session is current then becomes the pending
+    /// request, so it gets a runtime of its own.
     fn finish(&mut self, made_in: &Placement) -> bool {
         self.armed = false;
         let mut state = self.runtime.lock();

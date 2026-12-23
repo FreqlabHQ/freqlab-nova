@@ -276,7 +276,8 @@ fn a_mode_is_a_setting_that_keeps_the_state() {
     }
     ladder.set_mode(LadderMode::HighPass12);
     assert_eq!(ladder.mode(), LadderMode::HighPass12);
-    // Same state, so the low-pass run alongside still tracks; the outputs now differ.
+    // The outputs differ, but the state carries over: back in low-pass, the ladder
+    // matches the reference run alongside.
     let mut differs = false;
     for &x in &input[128..] {
         differs |= ladder.process_sample(x) != reference.process_sample(x);

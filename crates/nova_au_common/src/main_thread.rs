@@ -111,12 +111,13 @@ pub enum MainHop<R> {
     Panicked,
 }
 
-/// Runs `work` on the main thread and waits for it, for at most `limit` to start: the
-/// answer is [`MainHop::NotTakenUp`], and `work` is never run, when the main thread has
-/// not taken it up by then (it is blocked, perhaps waiting for the very call this one is
-/// made from, or runs no run loop). Once the main thread has started `work` the caller
-/// waits for it to finish, however long. On the main thread itself `work` runs at once,
-/// and a panic in it unwinds to the caller's own guard.
+/// Runs `work` on the main thread and waits for it.
+///
+/// If the main thread hasn't taken the work up within `limit` (it is blocked, perhaps
+/// waiting for the very call this one is made from, or runs no run loop), `work` never runs
+/// and the answer is [`MainHop::NotTakenUp`]. Once the main thread has started `work` the
+/// caller waits for it to finish, however long. On the main thread itself `work` runs at
+/// once, and a panic in it unwinds to the caller's own guard.
 ///
 /// The caller must hold no lock `work` waits for: that wait would never end.
 pub fn run_on_main_within<R: Send + 'static>(

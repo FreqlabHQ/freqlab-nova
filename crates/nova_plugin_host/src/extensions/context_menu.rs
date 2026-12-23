@@ -221,11 +221,13 @@ impl ClapInstance {
             .unwrap_or_default())
     }
 
-    /// The host's own context-menu items: a plugin that builds its own menu asks the host
-    /// for them (`context-menu.populate` on the host side) and shows them with its own;
-    /// when the user picks one, the plugin asks the host to perform it and
-    /// [`poll`](Self::poll) returns [`HostRequest::ContextMenuAction`](crate::HostRequest::ContextMenuAction)
-    /// with the item's action. The same items go in every menu; the request names its
+    /// Sets the host's own context-menu items, which a plugin that builds its own menu
+    /// shows with its items.
+    ///
+    /// The plugin asks for them with `context-menu.populate` on the host side. When the
+    /// user picks one, the plugin asks the host to perform it, and [`poll`](Self::poll)
+    /// returns [`HostRequest::ContextMenuAction`](crate::HostRequest::ContextMenuAction)
+    /// with the item's action. Every menu gets the same items; the request names the
     /// target.
     pub fn set_context_menu_items(&mut self, items: Vec<MenuItem>) {
         *self
@@ -236,7 +238,8 @@ impl ClapInstance {
             .unwrap_or_else(|poison| poison.into_inner()) = items;
     }
 
-    /// Runs the action of one of the plugin's menu items (from [`context_menu`](Self::context_menu)).
+    /// Runs the action of one of the plugin's menu items (from
+    /// [`context_menu`](Self::context_menu)).
     ///
     /// # Errors
     ///

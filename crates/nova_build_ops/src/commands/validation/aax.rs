@@ -105,9 +105,8 @@ fn run_aax_validator_dtt(
 
         let result_path = aax_validator_result_path(results_dir, index, test_id);
         let dtt_result = find_aax_validator_dtt_result(&test_dir, test_id)?;
-        // DTT writes result files with connection-specific suffixes. Copy each one to
-        // a deterministic per-test path so CI artifacts and final pass/fail checks do
-        // not depend on DigiShell connection IDs.
+        // DTT suffixes its result files with the DigiShell connection ID; a fixed per-test
+        // path keeps CI artifacts and the pass/fail check independent of it.
         fs::copy(&dtt_result, &result_path).map_err(|err| {
             format!(
                 "failed to copy AAX validator result {} to {}: {err}",

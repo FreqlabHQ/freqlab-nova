@@ -79,8 +79,9 @@ impl Instance {
             Restore::Reentered | Restore::Failed => return kAudioUnitErr_InvalidPropertyValue,
             Restore::Loaded => {}
         }
-        // The host that set `ClassInfo` reads the values back itself: none is announced (see
-        // `quirks::quiet_host_restore`). Unless the plugin already reported them.
+        // The cached values are read again unless the plugin already reported them. None is
+        // announced: the host that set `ClassInfo` reads them back itself
+        // (`quirks::quiet_host_restore`).
         if !self.values_synced.swap(false, Ordering::AcqRel) {
             self.engine.sync_values(self);
         }

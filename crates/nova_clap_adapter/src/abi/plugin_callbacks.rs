@@ -105,8 +105,7 @@ pub(super) unsafe extern "C" fn plugin_init(plugin: *const clap_plugin) -> bool 
             log::warn!("plugin.init: product factory returned no plugin core");
             return false;
         };
-        // Instance creation starts plugin logging before CLAP init. Emit immediately
-        // after product construction so wrapper/host routing is visible before
+        // Logged right after construction, so the host and format are on record before
         // capability queries or GUI attachment.
         let host = instance.host_context.host();
         log::info!(
@@ -144,9 +143,8 @@ pub(super) unsafe extern "C" fn plugin_init(plugin: *const clap_plugin) -> bool 
         let _ = instance.loaded_format.set(format);
         instance.put_inactive_processor_blocking(inactive_processor);
         *instance.core.lock() = Some(core);
-        // Product-held host extension proxies become live only after plugin capabilities are
-        // frozen. This keeps legal init-time `get_extension` re-entry from observing a
-        // partially initialized runtime.
+        // The product's host proxies go live only once capabilities are frozen, so a host
+        // re-entering `get_extension` during init never sees a half-built runtime.
         instance.host_gate.open();
         instance.host_lifecycle.ready();
         if let Some(core) = instance.call_core().as_mut() {
@@ -321,9 +319,8 @@ fn activate(
         }
     };
 
-    // A fresh processor: clear any panic latch from the previous activation.
+    // A fresh processor: the old one's panic latch and pending reset or stop don't apply.
     instance.processor_fault.rearm();
-    // A fresh processor: a reset or stop meant for the old one is moot.
     instance.reset_pending.store(false, Ordering::Release);
     instance.stop_pending.store(false, Ordering::Release);
     instance.put_processor_blocking(processor);
@@ -459,8 +456,8 @@ pub(super) unsafe extern "C" fn plugin_reset(plugin: *const clap_plugin) {
             }
         });
         if ran.is_none() {
-            // Busy (process or flush running on another thread): run it at
-            // the start of the next process call instead of dropping it.
+            // Busy (process or flush running on another thread): run it at the start of the
+            // next process call instead of dropping it.
             instance.reset_pending.store(true, Ordering::Release);
             nova_log::rtdebug!("plugin.reset: processor busy; deferred to the next process");
         }
@@ -484,9 +481,9 @@ pub(super) unsafe extern "C" fn plugin_process(
             return CLAP_PROCESS_SLEEP;
         };
         let _process_depth_guard = CallbackGuard::enter(&instance.rt_process_depth);
-        // A block larger than the activation's max_frames_count is passed on:
-        // the product splits it rather than failing the whole block (which loses its
-        // events). Buffers are still validated against frames_count below.
+        // A block larger than the activation's max_frames_count is passed on: the product
+        // splits it rather than failing the whole block (which loses its events). Buffers
+        // are still validated against frames_count below.
         //
         // SAFETY: the host's event lists for this call, the output list written only by
         // this callback while it runs.
@@ -502,9 +499,9 @@ pub(super) unsafe extern "C" fn plugin_process(
         let mut audio = match unsafe { audio_buffers(process) } {
             Ok(audio) => audio,
             Err(error) => {
-                // Aliased buffers: zero the outputs so the host doesn't play
-                // stale samples. A host that does this does it every block, so the log
-                // backs off (the 1st, 2nd, 4th, 8th... refusal).
+                // Buffers refused for aliasing have their outputs zeroed, so the host doesn't
+                // play stale samples. A host that sends bad buffers does it every block, so
+                // the log backs off (the 1st, 2nd, 4th, 8th... refusal).
                 //
                 // SAFETY: as `audio_buffers` above.
                 unsafe { super::audio_buffers::silence_refused_outputs(process, error) };
@@ -518,9 +515,9 @@ pub(super) unsafe extern "C" fn plugin_process(
             }
         };
 
-        // The audio callback never takes the `PluginInstance` lock. Processing is possible
-        // while an `ActiveProcessor` exists; there is no separate flag. A wrapper that breaks
-        // lifecycle ordering gets sleep or an error here, never a wait.
+        // The audio callback never takes the core lock, and processing needs only an
+        // `ActiveProcessor` (no separate flag). A wrapper that breaks lifecycle ordering is
+        // answered here without waiting.
         instance
             .with_processor_mut(|processor| {
                 let Some(processor) = processor else {

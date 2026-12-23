@@ -104,9 +104,9 @@ impl Graph {
 
     /// Nodes (retiring ones included) in processing order: every node after all its
     /// sources (Kahn's algorithm, ties by ID so the order is stable). `None` when the
-    /// connections fading out make a cycle with the graph's (`fading_out` only: the
-    /// graph's connections are checked for cycles, and a retiring node's inputs come from
-    /// the graph as it was).
+    /// connections fading out make a cycle with the graph's. Only `fading_out` can cause
+    /// one: the graph's own connections are checked for cycles when made, and a retiring
+    /// node's inputs come from the graph as it was.
     pub(super) fn order(&self, fading_out: bool) -> Option<Vec<Endpoint>> {
         let mut incoming: BTreeMap<Endpoint, usize> = self
             .nodes
@@ -277,8 +277,9 @@ impl Graph {
                     EventBuffer::with_capacity(0, 0)
                 }
             };
-            // What the graph compensates for the node, which a bypassed node delays by:
-            // its own latency unless that passes the limit.
+            // The latency the graph compensates for this node, which is also how long its
+            // bypass path delays: its own latency, cut short where the total would pass
+            // `max_latency`.
             let latency = output_latency[position] - input_latency[position];
             let kind = kind_of(*endpoint);
             let through = layout.audio_inputs.min(layout.audio_outputs);

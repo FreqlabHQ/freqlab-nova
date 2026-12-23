@@ -2,7 +2,7 @@
 //!
 //! **Opt-in, and it opens a socket.** Nova itself makes no network calls, and no Nova
 //! template uses this crate. [`OscReceiver::bind`] and [`OscSender::connect`] open a UDP
-//! socket on 127.0.0.1 unless the plugin chooses another address explicitly
+//! socket on 127.0.0.1 unless the plugin chooses another address
 //! ([`ReceiverConfig::with_address`], [`OscSender::connect_from`]). Tell users when a
 //! plugin listens on the network: hosts and firewalls may ask them, and some hosts
 //! sandbox plugins away from sockets.

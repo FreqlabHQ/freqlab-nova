@@ -217,8 +217,8 @@ impl State {
             .collect()
     }
 
-    /// Tells the watchers when the device list or the defaults read differently now: our
-    /// own filter's ports, for one, are no news.
+    /// Tells the watchers when the device list or the defaults differ from the last ones
+    /// seen: our own filter's ports, for one, don't count as a change.
     fn devices_may_have_changed(&mut self) {
         let devices = self.devices();
         let signature = format!("{devices:?}");

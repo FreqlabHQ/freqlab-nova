@@ -525,8 +525,8 @@ fn convolution_swaps_panners_oscillators_and_sources_never_allocate() {
     );
 }
 
-/// As above for the panner, ramped gain, function oscillator, swappable convolution,
-/// spec-designed cascade, load meter and tone source.
+/// As `degenerate_sample_rates_never_panic`, for the panner, ramped gain, function
+/// oscillator, swappable convolution, spec-designed cascade, load meter and tone source.
 #[test]
 fn design_time_and_utility_units_survive_degenerate_sample_rates() {
     use nova_dsp::chain::{Processor, RampedGain};

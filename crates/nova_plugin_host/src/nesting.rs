@@ -584,8 +584,7 @@ mod tests {
         let host_ptr: *const clap_host = &*host;
         // Not created through load_nested: no extension.
         assert!(hosting_chain_extension(host_ptr).is_null());
-        // SAFETY: `host_ptr` is the test's `fake_host`, which outlives every call here; a buffer
-        // passed with it is as long as the capacity given.
+        // SAFETY: `host_ptr` is the test's `fake_host`, which outlives every call here.
         assert_eq!(unsafe { HostingChain::from_clap_host(host_ptr) }, None);
 
         let chain = Arc::new(
@@ -598,15 +597,13 @@ mod tests {
         CREATING.with(|stack| stack.borrow_mut().push(chain.clone()));
         let creating = Creating;
         // The plugin asks during its creation (binding the host)...
-        // SAFETY: `host_ptr` is the test's `fake_host`, which outlives every call here; a buffer
-        // passed with it is as long as the capacity given.
+        // SAFETY: as above.
         let read = unsafe { HostingChain::from_clap_host(host_ptr) }.unwrap();
         drop(creating);
         assert_eq!(read, *chain);
         // ...and gets the same answer later, from any thread.
         let address = host_ptr as usize;
-        // SAFETY: `host_ptr` is the test's `fake_host`, which outlives every call here; a buffer
-        // passed with it is as long as the capacity given.
+        // SAFETY: as above.
         let later = std::thread::spawn(move || unsafe {
             HostingChain::from_clap_host(address as *const clap_host)
         })
@@ -615,17 +612,14 @@ mod tests {
         assert_eq!(later.as_ref(), Some(&*chain));
         // A buffer too small for an ID is refused rather than overrun.
         let mut small = [0 as c_char; 4];
-        // SAFETY: `host_ptr` is the test's `fake_host`, which outlives every call here; a buffer
-        // passed with it is as long as the capacity given.
+        // SAFETY: as above; `small` holds the 4 bytes passed as its capacity.
         assert!(!unsafe { chain_get(host_ptr, 0, small.as_mut_ptr(), 4) });
-        // SAFETY: `host_ptr` is the test's `fake_host`, which outlives every call here; a buffer
-        // passed with it is as long as the capacity given.
+        // SAFETY: as above.
         assert!(!unsafe { chain_get(host_ptr, 7, small.as_mut_ptr(), 4) });
         // Once the instance (and so its chain) is gone, the host answers nothing.
         drop(chain);
         assert!(hosting_chain_extension(host_ptr).is_null());
-        // SAFETY: `host_ptr` is the test's `fake_host`, which outlives every call here; a buffer
-        // passed with it is as long as the capacity given.
+        // SAFETY: as above.
         assert_eq!(unsafe { HostingChain::from_clap_host(host_ptr) }, None);
     }
 }

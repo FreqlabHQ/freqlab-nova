@@ -195,9 +195,9 @@ const BINDGEN_HEADERS: &[&str] = &[
     "AAX_Properties.h",
 ];
 
-/// The ACF result codes, macros built from a function-like macro bindgen can't evaluate
-/// on its own: each is evaluated by libclang as an `ACFRESULT` constant (the type ACF
-/// methods return) and emitted under its own name.
+/// The ACF result codes. Each is built from a function-like macro bindgen can't evaluate on
+/// its own, so libclang evaluates it as an `ACFRESULT` constant (the type ACF methods
+/// return) and it is emitted under its own name.
 const EVALUATED_MACROS: &[&str] = &[
     "ACF_OK",
     "ACF_FALSE",

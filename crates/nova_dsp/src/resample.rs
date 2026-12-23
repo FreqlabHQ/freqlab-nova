@@ -14,9 +14,9 @@
 //! device at one rate, a network stream, a sidechain), pull what the other side needs.
 //!
 //! Output sample `n` is the input at position `n × ratio − latency` for a constant ratio,
-//! where [`latency`](Interpolator::latency) is in input samples (0, 1, 2, 2, and the
-//! sinc kernel's reach). Constructors allocate; the processing calls never do. One per
-//! channel.
+//! where [`latency`](Interpolator::latency) is in input samples (0 for zero-order hold, 1
+//! for linear, 2 for Hermite and Lagrange, the kernel's reach for sinc). Constructors
+//! allocate; the processing calls never do. One per channel.
 //!
 //! [`resample_adding`]: Interpolator::resample_adding
 
@@ -342,10 +342,11 @@ impl FixedRate {
         let inner_block = (max_block as f64 * ratio).ceil() as usize + 4;
         let mut up = Resampler::new(interpolation.clone(), 2 * max_block + 64);
         up.set_rates(host_rate, inner_rate);
-        // The way back starts primed with silence so every host block can be filled,
-        // whatever the rounding of the frames each block brings: a few inner frames
-        // beyond the most one block can come up short. Its FIFO holds that silence and
-        // two blocks on top. Both ways share the interpolation, hence the delay.
+        // The way back starts with `prime` frames of silence, so every host block can be
+        // filled however the inner frame counts round: the interpolator's reach plus a
+        // few frames more than one block can come up short. Its FIFO holds that silence
+        // and two blocks on top. Both ways use the same interpolation, so each adds its
+        // reach to the latency.
         let reach = up.latency() as usize;
         let prime = reach + (ratio.ceil() as usize) * 2 + 4;
         let mut down = Resampler::new(interpolation, prime + 2 * inner_block);

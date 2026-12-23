@@ -6,10 +6,10 @@ use nova_midi::message::{pitch_bend_value, unit_from_7bit};
 use super::*;
 
 /// The audio-thread half of a [`Vst3Instance`]: processes without allocating; a graph
-/// node. Parameter events take normalised values; MIDI 1.0 notes and poly pressure become
-/// note events, controllers, channel pressure and pitch bend become changes of the
-/// parameters the plugin's IMidiMapping names (per event bus: an event's port is its bus),
-/// and program changes select through the program-change parameter of the channel's unit.
+/// node. Parameter events take normalised values. MIDI 1.0 notes and poly pressure become
+/// note events; controllers, channel pressure and pitch bend become changes of the
+/// parameters the plugin's IMidiMapping names (per event bus: an event's port is its bus);
+/// program changes select through the program-change parameter of the channel's unit.
 /// What the plugin sends back becomes notes, note expressions (poly pressure among them),
 /// SysEx, MIDI 1.0 (its legacy MIDI CC events) and parameter changes.
 pub struct Vst3Processor {

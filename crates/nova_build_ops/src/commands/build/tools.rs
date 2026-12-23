@@ -8,8 +8,8 @@ use std::process::Command;
 use crate::Result;
 use crate::targets::Platform;
 
-/// A `Command` for a tool on PATH, resolving Windows' `.cmd`/`.exe`
-/// shims (`pnpm` is `pnpm.cmd` there, which `Command::new("pnpm")` doesn't find).
+/// A `Command` for a tool on PATH, resolving Windows' `.cmd`/`.exe` shims (`pnpm` is
+/// `pnpm.cmd` there, which `Command::new("pnpm")` doesn't find).
 pub fn tool_command(command: &str) -> Command {
     let platform = Platform::detect().unwrap_or(Platform::Linux);
     Command::new(command_for_platform(platform, command).unwrap_or_else(|_| command.into()))
@@ -48,9 +48,9 @@ pub(crate) fn windows_command_in_paths(
     command: &str,
     paths: impl IntoIterator<Item = PathBuf>,
 ) -> Result<Option<PathBuf>> {
-    // Respect PATH precedence across extensions so an earlier managed executable
-    // cannot be shadowed by a later Corepack shim. Keep the resolved path because
-    // the child process may run in a different working directory.
+    // PATH order comes before extension order, so a later Corepack shim can't shadow an
+    // earlier managed executable. The path is made absolute because the child process may
+    // run in another working directory.
     let candidates = [
         format!("{command}.cmd"),
         format!("{command}.exe"),

@@ -133,7 +133,7 @@ impl Smoother {
     /// target is unchanged (Nova calls this for every parameter at every automation split).
     #[inline]
     pub fn set_target(&mut self, value: f32) {
-        // NaN and infinities are ignored: once in the state they would never leave.
+        // Once in the state, a NaN or an infinity would never leave.
         if value == self.target_plain || !value.is_finite() {
             return;
         }
@@ -156,8 +156,8 @@ impl Smoother {
             return self.target_plain;
         }
         let distance = self.target - self.current;
-        // In f32 a one-pole filter stalls a few ULPs short of its target once the step
-        // drops below the float resolution; snap so it actually settles.
+        // A one-pole filter stalls a few ULPs short of its target once the step drops
+        // below the float resolution; snap so it settles.
         if distance.abs() <= self.snap_distance() {
             self.current = self.target;
             return self.target_plain;

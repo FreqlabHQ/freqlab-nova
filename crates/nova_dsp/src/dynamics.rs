@@ -413,8 +413,8 @@ impl Limiter {
 
     /// `lookahead_ms` (1–5 ms is typical, at most
     /// [`MAX_LOOKAHEAD_MS`](Self::MAX_LOOKAHEAD_MS)) and `true_peak` are fixed here (they
-    /// size the buffers); `max_block` is the largest block `process_block` gets. An
-    /// unusable sample rate (0, NaN, infinite) is taken as 48 kHz.
+    /// size the buffers); `max_block` is how many samples are processed at a time (longer
+    /// blocks are split). An unusable sample rate (0, NaN, infinite) is taken as 48 kHz.
     pub fn new(lookahead_ms: f32, sample_rate: f64, max_block: usize, true_peak: bool) -> Self {
         let sample_rate = usable_rate_or_default(sample_rate);
         let lookahead_ms = clamp(lookahead_ms, 0.0, Self::MAX_LOOKAHEAD_MS);

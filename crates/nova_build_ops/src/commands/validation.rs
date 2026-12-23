@@ -23,8 +23,7 @@ pub struct ExternalValidatorConfig {
     pub clap: ClapValidatorConfig,
     /// The AAX Validator's settings.
     pub aax: AaxValidatorConfig,
-    /// pluginval runs on VST3 and AU after their own validators. `None`
-    /// skips it.
+    /// pluginval runs on VST3 and AU after their own validators. `None` skips it.
     pub pluginval: Option<super::pluginval::PluginvalConfig>,
 }
 
@@ -92,10 +91,10 @@ pub fn validate_plugin_target(
     }
 }
 
-/// A plugin library without the WebView editor (nova_plugin's `editor`
-/// feature off; the CLAP, cargo's own dylib, links neither AppKit nor WebKit) gets
-/// wrappers that don't load WebKit either (`CLAP_WRAPPER_BUILDER_LINK_WEBVIEW=OFF`).
-/// macOS only: `otool`.
+/// Fails when a wrapper loads WebKit though the plugin library has no WebView editor. A
+/// library built without nova_plugin's `editor` feature links neither AppKit nor WebKit
+/// (judged from the CLAP, cargo's own dylib), and its wrappers are built with
+/// `CLAP_WRAPPER_BUILDER_LINK_WEBVIEW=OFF`. macOS only, through `otool`.
 pub(super) fn validate_no_webview_without_editor(
     ctx: &BuildContext,
     profile: BuildProfile,

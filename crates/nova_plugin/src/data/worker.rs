@@ -315,9 +315,9 @@ impl Worker {
         }
     }
 
-    /// Stops the thread and waits (up to [`WORKER_JOIN_TIMEOUT`]) for it to finish, so no plugin code
-    /// is still running when the host unloads the library. Doesn't wait when called on the
-    /// worker itself (it dropped the last reference to the plugin).
+    /// Stops the thread and waits (up to [`WORKER_JOIN_TIMEOUT`]) for it to finish, so no
+    /// plugin code is still running when the host unloads the library. Doesn't wait when
+    /// called on the worker itself (it dropped the last reference to the plugin).
     pub(crate) fn stop(&self) {
         let mut queue = self.queue.lock();
         queue.stop = true;

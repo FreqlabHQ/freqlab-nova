@@ -465,7 +465,7 @@ fn crashes_in_every_kind_of_call_are_contained_and_reported() {
         let mut plugin = load("crash-gui").unwrap();
         crashed(plugin.open_editor("Crash").map(drop), "editor");
     }
-    // In process: a panic in `process` reaches the helper's audio thread.
+    // A panic in the plugin's `process`, on the helper's audio thread.
     let mut plugin = load("panic-process").unwrap();
     let mut node = plugin.activate(48_000.0, 64).unwrap();
     let silence = vec![vec![vec![0.0_f32; BLOCK]; 2]; 2];

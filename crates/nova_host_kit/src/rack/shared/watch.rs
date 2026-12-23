@@ -10,7 +10,7 @@ impl Main {
         self.settings.watch = watch;
         self.update_watch();
         if watch {
-            // Keep the build running now: the first rebuild overwrites its bundle.
+            // Copy the running build now: the first rebuild overwrites its bundle.
             let copies = self.builds_dir();
             self.slot.set_build_copies(copies);
             self.slot.keep_build();

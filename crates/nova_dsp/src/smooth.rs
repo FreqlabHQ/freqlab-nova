@@ -73,9 +73,10 @@ impl LinearRamp {
     }
 }
 
-/// A value approaching its target exponentially (a one-pole low-pass on the setting),
-/// set to it outright once within a millionth of it (of 1, for targets nearer 0) or once
-/// a step no longer moves it, as happens short of a large target in `f32`.
+/// A value approaching its target exponentially (a one-pole low-pass on the setting).
+/// It lands on the target outright once within a millionth of it (within 1e-6 for
+/// targets smaller than 1), or once a step no longer moves it, which happens short of a
+/// large target in `f32`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct OnePoleSmoother {
     value: f32,

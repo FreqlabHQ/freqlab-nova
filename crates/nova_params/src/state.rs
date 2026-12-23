@@ -473,11 +473,11 @@ mod tests {
         let new = ParamStore::new(V2);
         apply_params(&new, &chunk);
         assert_eq!(new.get_at(0), 2.0, "Square is index 2 now");
-        // A chunk without IDs (an older Nova) loads by index.
+        // A chunk without choice keys (an older Nova) loads by index.
         let plain = br#"{"nova":1,"plugin":"p","version":1,"params":{"wave":1.0}}"#;
         apply_params(&new, &parse(plain, "p", 1, &no_migrations).unwrap());
         assert_eq!(new.get_at(0), 1.0);
-        // An ID that no longer exists falls back to the index.
+        // A choice key that no longer exists falls back to the index.
         let gone = br#"{"nova":1,"plugin":"p","version":1,"params":{"wave":0.0},"choices":{"wave":"sine"}}"#;
         apply_params(&new, &parse(gone, "p", 1, &no_migrations).unwrap());
         assert_eq!(new.get_at(0), 0.0);

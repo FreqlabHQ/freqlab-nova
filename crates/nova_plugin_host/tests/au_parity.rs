@@ -342,7 +342,7 @@ fn child() {
 
 /// One line per parameter, in the order the unit lists them: what a session, a mapping
 /// or a generic view depends on. Units are left out: the native build reports a unit's
-/// own AU unit where the wrapper builds reported generic (checked apart).
+/// own AU unit where the wrapper build reports generic (checked separately).
 fn id_list(path: &Path) -> String {
     let unit = raw::Unit::open(path);
     unit.parameter_ids()
@@ -399,7 +399,7 @@ fn both_builds_list_the_committed_parameters() {
     }
 }
 
-/// The wrapper builds reported every continuous parameter as generic; the native build
+/// The wrapper build reports every continuous parameter as generic; the native build
 /// reports the AU unit its unit text names. Stepped parameters (indexed, boolean) agree.
 #[test]
 fn units_differ_only_where_the_native_build_names_one() {
@@ -433,7 +433,7 @@ fn both_builds_list_the_same_factory_presets() {
     }
 }
 
-/// The plugin's own parameters a state carries: visible and writable.
+/// Compares the parameters a state carries: the plugin's own visible, writable ones.
 #[test]
 fn state_saved_by_either_build_loads_in_the_other() {
     for (project, name) in EXAMPLES {

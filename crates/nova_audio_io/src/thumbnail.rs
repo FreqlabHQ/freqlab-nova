@@ -104,7 +104,7 @@ impl Thumbnail {
         self.frames_per_bucket
     }
 
-    /// The buckets of one channel, oldest first.
+    /// The buckets of one channel, from the start of the file.
     pub fn buckets(&self, channel: usize) -> &[(f32, f32)] {
         self.channels.get(channel).map_or(&[], Vec::as_slice)
     }

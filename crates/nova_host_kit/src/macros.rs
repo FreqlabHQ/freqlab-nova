@@ -108,7 +108,7 @@ pub struct MacroMapping {
     pub param_id: u32,
     /// The hosted parameter's name.
     pub name: String,
-    /// `[min, max]`; absent in states saved before ranges were kept.
+    /// `[min, max]`; absent in older saved states.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<[f64; 2]>,
     /// The parameter takes whole steps only.

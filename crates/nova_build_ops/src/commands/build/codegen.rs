@@ -7,9 +7,9 @@ use nova_workflow::TaskOutcome;
 use crate::Result;
 use crate::context::BuildContext;
 
-/// Regenerates `params.lock` and `src-gui/src/nova.generated.ts` from
-/// plugin.toml. Runs before the GUI build so the UI compiles against current bindings.
-/// Skipped when `src-plugin` has no plugin.toml.
+/// Regenerates `params.lock` and `src-gui/src/nova.generated.ts` from plugin.toml. Runs
+/// before the GUI build so the UI compiles against current bindings. Skipped when
+/// `src-plugin` has no plugin.toml.
 ///
 /// # Errors
 ///

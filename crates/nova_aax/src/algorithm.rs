@@ -1,9 +1,9 @@
 //! The algorithm: Nova's context block and the Native process callback.
 //!
 //! Every member of a context block is pointer-sized, and a member's field index is its
-//! position. The host fills each block per instance; the instance itself is reached
-//! through a private-data field the data model points at it (`ResetFieldData`), which a
-//! Native plug-in may do because its data model and algorithm share memory. Parameters,
+//! position. The host fills each block per instance. The algorithm reaches the instance
+//! through a private-data field that the data model's `ResetFieldData` points at it, which
+//! a Native plug-in may do because its data model and algorithm share memory. Parameters,
 //! the master bypass among them, therefore never travel as packets.
 //!
 //! The callback is real-time safe: no allocation, no lock it can wait on (the processing

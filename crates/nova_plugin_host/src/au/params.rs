@@ -291,7 +291,7 @@ fn leading_number(text: &str) -> Option<f32> {
             !(c.is_ascii_digit() || c == '.' || (index == 0 && c == '-') || c == 'e' || c == 'E')
         })
         .map_or(text.len(), |(index, _)| index);
-    // A trailing exponent marker without digits ("3 e"): back off to the digits.
+    // A trailing exponent marker without digits ("3e"): back off to the digits.
     let mut number = &text[..end];
     while let Some(stripped) = number.strip_suffix(['e', 'E', '-']) {
         number = stripped;

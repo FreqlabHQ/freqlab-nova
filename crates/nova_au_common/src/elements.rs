@@ -417,8 +417,8 @@ impl Buses {
         self.list_mut(is_input).resize_with(count, Element::new);
     }
 
-    /// The port caches as the plugin's ports stand, the elements renamed and resized from
-    /// them (ports past the element count get no element).
+    /// Rereads the port caches from the plugin's ports, and renames and resizes the
+    /// elements to match (ports past the element count get no element).
     fn refresh_ports(&mut self, sources: &PortSources) {
         for is_input in [true, false] {
             let mut cache = Vec::new();

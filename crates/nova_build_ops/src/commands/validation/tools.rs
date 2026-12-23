@@ -242,8 +242,8 @@ pub(super) fn ensure_vst3_validator(ctx: &BuildContext) -> Result<PathBuf> {
     ensure_vst3_sdk_tool(ctx, "validator")
 }
 
-/// The VST3 SDK's moduleinfotool, which writes and checks a bundle's
-/// moduleinfo.json (built next to the validator, from the same SDK build).
+/// The VST3 SDK's moduleinfotool, which writes and checks a bundle's moduleinfo.json
+/// (built next to the validator, from the same SDK build).
 pub(crate) fn ensure_vst3_moduleinfotool(ctx: &BuildContext) -> Result<PathBuf> {
     ensure_vst3_sdk_tool(ctx, "moduleinfotool")
 }
@@ -349,7 +349,7 @@ mod tests {
     fn the_sdk_tools_are_rebuilt_when_the_sdk_revision_changes() {
         let dir = std::env::temp_dir().join(format!("nova-vst3-tools-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        // Built before revisions were stamped: rebuilt.
+        // No stamp: rebuilt.
         assert!(!built_from(&dir, Some("aaaa")));
         fs::write(dir.join(SDK_REVISION_STAMP), "aaaa").unwrap();
         assert!(built_from(&dir, Some("aaaa")));

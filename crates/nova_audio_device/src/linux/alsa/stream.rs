@@ -62,8 +62,8 @@ enum Rate {
 }
 
 impl Side {
-    /// Opens `name` at `rate` and about `period` frames, with at least `channels` (or
-    /// the device's fewest). Returns the rate it runs at.
+    /// Opens `name` at `rate` and about `period` frames, with `channels` held to the
+    /// device's range. Returns the rate it runs at.
     fn open(
         alsa: &'static Asound,
         name: &str,

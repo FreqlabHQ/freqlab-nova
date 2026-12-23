@@ -208,9 +208,9 @@ public:
   {
     if (index < 0 || index >= static_cast<int32>(entries.size())) return kInvalidArgument;
     item = entries[static_cast<size_t>(index)].item;
-    // The target goes out without a reference added. The interface doesn't say which,
-    // and plugins don't release it: the VST3 host most of them are tested in adds none
-    // either.
+    // The target goes out without a reference added: the interface doesn't say whether
+    // to add one, plugins don't release it, and the VST3 host most of them are tested in
+    // adds none either.
     if (target) *target = entries[static_cast<size_t>(index)].target;
     return kResultOk;
   }
@@ -1306,9 +1306,9 @@ bool nova_vst3_pop_edit(NovaVst3Plugin *plugin, uint32_t *id, double *value, int
   return true;
 }
 
-// The parameter a MIDI controller drives (IMidiMapping): `controller` is a CC number,
-// 128 for channel pressure or 129 for pitch bend (kAfterTouch and kPitchBend in the SDK's
-// ControllerNumbers).
+// The parameter a MIDI controller drives (IMidiMapping): `controller` is a CC number or
+// one of the SDK's ControllerNumbers past 127 (kAfterTouch, kPitchBend,
+// kCtrlProgramChange).
 bool nova_vst3_midi_mapping(NovaVst3Plugin *plugin, int32_t bus, int16_t channel, int16_t controller,
                             uint32_t *id) noexcept
 {
@@ -1599,7 +1599,7 @@ int32_t nova_vst3_set_channel_context(NovaVst3Plugin *plugin, const uint16_t *na
 // that opens one by itself (feature `vst3-test-support`): asks the component handler for
 // a menu as a plugin's editor does (VST3's IContextMenuExample), reports how many host
 // items it came with, adds one item of its own (tag 42) and pops it up. The item's target
-// counts its executions.
+// records the tag it last ran with.
 static std::atomic<int32_t> emulatedMenuExecuted{-1};
 
 class EmulatedPluginTarget : public U::Implements<U::Directly<IContextMenuTarget>>

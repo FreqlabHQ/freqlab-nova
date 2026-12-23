@@ -208,7 +208,7 @@ pub(crate) fn update_transport(transport: &mut TransportEvent, context: Option<&
     } else {
         (4, 4)
     };
-    // The wrapper truncated the bar start to fixed point instead of rounding.
+    // Truncated to fixed point, not rounded, as the wrapper builds did.
     transport.bar_start_beats = if has(kBarPositionValid as u32) {
         ((context.barPositionMusic * FIXED_POINT) as i64) as f64 / FIXED_POINT
     } else {

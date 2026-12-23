@@ -4,9 +4,10 @@
 //! splitting, events, bypass, state loads, tail) and not just the DSP.
 //!
 //! It is single-threaded and opens no window: the GUI extension is only queried, through
-//! [`ClapTestHost::with_gui`]. It offers the tail, latency, note-ports (on request),
-//! timer-support and, on Unix, posix-fd-support host extensions, clap-wrapper's host
-//! information for [`ClapTestHost::wrapped`], and f32 or f64 buffers. Every audio port is
+//! [`ClapTestHost::with_gui`]. It offers the tail, latency, audio-ports, note-ports (on
+//! request), track-info (once set), transport-control, timer-support and, on Unix,
+//! posix-fd-support host extensions, clap-wrapper's host information for
+//! [`ClapTestHost::wrapped`], and f32 or f64 buffers. Every audio port is
 //! connected. Main-thread callbacks run on [`ClapTestHost::run_main_thread`], and timers and
 //! fds too on [`ClapTestHost::run_main_loop_once`].
 //!

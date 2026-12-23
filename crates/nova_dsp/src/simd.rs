@@ -237,8 +237,8 @@ fn dot_avx(a: &[f32], b: &[f32]) -> f32 {
 /// Sixteen partial sums: four NEON or SSE accumulators, so the loop isn't bound by the
 /// latency of one add chain (eight sums in two accumulators run at about half the speed
 /// from 128 taps up). Multiplies and adds stay separate (no fused multiply-add), so every
-/// target rounds alike. A last run of eight goes into the first eight sums; under eight
-/// values are added one by one.
+/// target rounds alike. A remaining run of eight goes into the first eight sums; anything
+/// shorter is added one value at a time.
 #[inline(always)]
 fn dot_lanes(a: &[f32], b: &[f32]) -> f32 {
     let len = a.len().min(b.len());

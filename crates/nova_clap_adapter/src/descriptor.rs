@@ -84,9 +84,8 @@ struct AaxExtensions {
     page_table: Option<ClapPluginAaxPageTable>,
 }
 
-// `clap_plugin_descriptor` holds only C string pointers, so the owners of the CString
-// and feature pointer arrays are placed in the same storage to keep their lifetimes
-// aligned with the descriptor pointer.
+// `clap_plugin_descriptor` holds only pointers, so the strings and the feature array they
+// point into live in the same storage.
 pub(crate) struct ClapDescriptorStorage {
     descriptor: PluginDescriptor,
     _id: CString,
@@ -95,21 +94,20 @@ pub(crate) struct ClapDescriptorStorage {
     _url: CString,
     _manual_url: CString,
     _support_url: CString,
-    /// The VST3 factory's contact e-mail: the support URL's address when it
-    /// is a `mailto:` link, else empty (clap-wrapper's fallback is the placeholder "info@").
+    /// The VST3 factory's contact e-mail: the support URL's address when it is a `mailto:`
+    /// link, else empty (clap-wrapper's fallback is the placeholder "info@").
     email_contact: CString,
     _version: CString,
     _description: CString,
     _feature_ptrs: Vec<*const c_char>,
     auv2_manufacturer_code: Option<CString>,
     auv2_manufacturer_name: Option<CString>,
-    // `vst3_info` exposes raw pointers to these owners through clap-wrapper's
-    // factory extension; keep them in the same storage as the descriptor.
+    // Owners of the pointers `vst3_info` hands to clap-wrapper's factory extension.
     _vst3_subcategories: Option<CString>,
     _vst3_component_id: Option<Box<[u8; 16]>>,
     vst3_info: Option<ClapPluginInfoAsVst3>,
-    // AAX package info is returned through a factory extension before any plugin
-    // instance exists, so the raw pointer owner must live with descriptor storage.
+    // Returned through a factory extension before any plugin instance exists, so it lives
+    // with the descriptor.
     aax_package_name: Option<CString>,
     // AAX MIDI node names, owned here like the package name.
     _aax_midi_in_name: Option<CString>,

@@ -97,9 +97,9 @@ mod tests {
     #[test]
     fn a_design_past_the_longest_filter_is_still_half_band() {
         // The length estimates are 1333 and 8667 taps. At 1023 taps the first falls just
-        // short; the second can't do better than about 5% ripple (the equiripple design),
-        // or less where the exchange doesn't converge and least squares stands in, which
-        // depends on the platform's rounding.
+        // short. The second gets about 5% ripple as an equiripple design, or less where the
+        // exchange doesn't converge and least squares stands in (that depends on the
+        // platform's rounding).
         for (width, db, ripple) in [(0.004, -90.0, 1e-3), (0.001, -140.0, 0.06)] {
             let h = half_band_equiripple(width, db);
             assert_eq!(h.len(), 1023);

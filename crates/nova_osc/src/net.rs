@@ -2,7 +2,7 @@
 //! messages for the audio thread's [`OscInbox`]) and [`OscSender`] (direct sends, or a
 //! thread that sends what the audio thread puts in an [`OscOutbox`]).
 //!
-//! Both bind 127.0.0.1 unless the caller chooses another address explicitly
+//! Both bind 127.0.0.1 unless the caller chooses another address
 //! ([`ReceiverConfig::with_address`], [`OscSender::connect_from`]).
 
 use std::io::ErrorKind;
@@ -371,8 +371,8 @@ impl OscSender {
         Self::connect_from(local, target)
     }
 
-    /// Sends to any `target` from the explicitly chosen local address `local` (for
-    /// example `0.0.0.0:0` to reach another machine).
+    /// Sends to any `target` from the local address `local` (for example `0.0.0.0:0` to
+    /// reach another machine).
     ///
     /// # Errors
     ///

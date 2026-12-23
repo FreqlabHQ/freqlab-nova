@@ -13,7 +13,7 @@ build = "build.rs"
 crate-type = ["rlib", "staticlib", "cdylib"]
 
 [dependencies]
-# `rack` is the host kit's rack runtime and what a rack's crate names beside it (the
+# `rack` is the host kit's rack runtime plus the crates a rack uses beside it (the
 # generated bindings, the plugin core, the allocation checker); the editor is the rack's
 # own. `hosting-vst3` lets it host VST3 plugins too.
 nova = { workspace = true, features = ["rack", "hosting-vst3"] }

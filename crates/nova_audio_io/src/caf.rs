@@ -427,7 +427,7 @@ pub(crate) fn read_metadata(bytes: &[u8]) -> Metadata {
         };
         keep(&mut metadata.cues, cue);
     }
-    // Loops: each start with the next end of the same kind.
+    // Loops: the first start and end marker of each kind.
     for (start_kind, end_kind) in [(SUSTAIN_START, SUSTAIN_END), (RELEASE_START, RELEASE_END)] {
         let start = markers.iter().find(|(kind, ..)| *kind == start_kind);
         let end = markers.iter().find(|(kind, ..)| *kind == end_kind);

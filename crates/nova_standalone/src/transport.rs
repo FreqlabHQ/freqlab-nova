@@ -17,7 +17,7 @@ pub struct TransportControl {
     rewind: AtomicBool,
 }
 
-/// The transport's tempo and time signature until something valid sets them.
+/// The tempo in BPM until something valid sets one.
 pub const DEFAULT_TEMPO: f64 = 120.0;
 /// The time signature until something valid sets one, as (numerator, denominator).
 pub const DEFAULT_TIME_SIGNATURE: (u16, u16) = (4, 4);

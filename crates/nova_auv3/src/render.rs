@@ -329,8 +329,8 @@ unsafe fn queue_render_events(
                         usize::from((*midi).length),
                     )
                 };
-                // The length is 16 bits: no message outgrows the queue's SysEx pool, which
-                // drops and counts one it has no room left for.
+                // The length is 16 bits, so no message is larger than the queue's SysEx
+                // pool. The pool drops (and counts) a message it has no room left for.
                 pending.push_sysex(bytes, at);
             }
             AURenderEventType::MIDIEventList => {

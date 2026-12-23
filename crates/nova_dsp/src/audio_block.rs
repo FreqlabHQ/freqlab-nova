@@ -320,7 +320,7 @@ impl<'a, C: AsRef<[f32]> + AsMut<[f32]>> AudioBlockMut<'a, C> {
         self.for_each_channel(|_, c| buffer::negate(c));
     }
 
-    /// `|x|`.
+    /// Replaces every sample with its absolute value.
     pub fn abs(&mut self) {
         self.for_each_channel(|_, c| buffer::abs(c));
     }

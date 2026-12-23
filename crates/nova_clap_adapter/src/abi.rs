@@ -216,8 +216,8 @@ struct PluginInstanceState {
     // extension callbacks earlier could make a re-entrant host cache half-initialized plugin
     // capabilities.
     host_gate: Arc<HostGate>,
-    /// The host, for extensions called back from main-thread plugin
-    /// callbacks (preset-load notifications).
+    /// The host, for extensions called back from main-thread plugin callbacks (preset-load
+    /// notifications).
     host_raw: *const clap_host,
     host_context: HostContext,
     /// The format the plugin is loaded as, resolved once at `plugin.init` (the first
@@ -230,9 +230,9 @@ struct PluginInstanceState {
     // Re-entry guard for GUI mutation callbacks. Fails immediately on re-entry to avoid
     // deadlock (GUI query callbacks do not go through this guard).
     gui_callback_busy: Mutex<()>,
-    // Owner check for CLAP GUI [main-thread] callbacks. The adapter cannot
-    // identify the OS UI thread portably here, but it can reject lifecycle callbacks
-    // that move between host threads within one GUI session.
+    // Owner check for CLAP GUI [main-thread] callbacks. The adapter cannot identify the OS
+    // UI thread portably, but it can reject lifecycle callbacks that move between host
+    // threads within one GUI session.
     gui_lifecycle_thread: Mutex<Option<ThreadId>>,
     host_params: Arc<HostParamsProxy>,
     host_state: Arc<HostStateProxy>,
@@ -725,8 +725,7 @@ impl PluginInstanceState {
     }
 
     fn put_processor_blocking(&self, processor: Box<dyn ActiveProcessor>) {
-        // activate is not realtime: rather than tracking processor presence separately,
-        // wait until the slot is free, then store.
+        // `activate` is not realtime, so it waits for the slot to be free.
         self.with_slot_blocking(&self.processor, |slot| {
             let old = slot.replace(processor);
             self.processor_active.store(true, Ordering::Release);

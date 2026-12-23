@@ -415,7 +415,8 @@ impl Screen {
         }
     }
 
-    /// Whether the window shows more than a single colour (something drew in it).
+    /// Whether a sample of the window's pixels holds more than two colours (something
+    /// drew in it).
     fn is_painted(&self, window: xlib::Window) -> bool {
         let (_, _, pixels) = self.pixels(window);
         let mut colours: Vec<u32> = pixels.iter().step_by(97).copied().collect();

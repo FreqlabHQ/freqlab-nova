@@ -481,8 +481,9 @@ pub(super) fn read(client: &Client, wake: OwnedFd) {
     }
 }
 
-/// Drops the parsers of subscriptions no open input has any more, (source, our port) as
-/// `open` lists them: an input closed, or a device that moved to another address.
+/// Drops the parsers of subscriptions no open input has any more: an input closed, or its
+/// device moved to another address. `open` lists the open subscriptions as (source, our
+/// port).
 fn keep_open_subscriptions<P>(
     parsers: &mut HashMap<(Addr, Addr), P>,
     open: impl Iterator<Item = (Addr, c_int)>,

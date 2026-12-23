@@ -41,8 +41,8 @@ struct Entry {
     /// something new).
     reported_latency: Arc<AtomicU32>,
     taken_latency: u32,
-    /// Sent to the audio thread by a commit (connections into a node a commit adds don't
-    /// fade: the connections out of it do).
+    /// Whether a commit has sent the node to the audio thread. Connections into a node
+    /// that a commit adds don't fade in; the connections out of it do.
     committed: bool,
 }
 
@@ -305,9 +305,9 @@ impl Graph {
     /// Puts another node in a node's place, under the same ID and with its connections
     /// and bypass (those the new node's layout still allows; the rest are returned). The
     /// audio thread switches at the next commit and hands the old node back to be dropped
-    /// here: a hosted plugin re-created after it asked for a restart (another instance, as
-    /// one instance can't be active twice). With [`GraphConfig::with_commit_fade`] the
-    /// switch is a crossfade.
+    /// here. Use it to re-create a hosted plugin that asked for a restart, as another
+    /// instance, since one instance can't be active twice. With
+    /// [`GraphConfig::with_commit_fade`] the switch is a crossfade.
     ///
     /// # Errors
     ///
@@ -388,7 +388,7 @@ impl Graph {
         self.leaving.contains_key(&id)
     }
 
-    /// Every node but the graph's input and output, with their connections.
+    /// Removes every node but the graph's input and output, and every connection.
     pub fn clear(&mut self) {
         let ids: Vec<NodeId> = self
             .nodes

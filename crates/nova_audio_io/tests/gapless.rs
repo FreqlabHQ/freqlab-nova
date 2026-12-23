@@ -45,9 +45,10 @@ fn assert_gapless(name: &str, source: &AudioFile) {
     let file = load(fixture(name)).unwrap_or_else(|error| panic!("{name}: {error}"));
     assert_eq!(file.frames(), FRAMES, "{name}");
     for (channel, (decoded, original)) in file.channels.iter().zip(&source.channels).enumerate() {
-        // Lined up: small against the signal with no shift, and far off half a cycle of
-        // either tone away (440 Hz is 100 frames, 660 Hz 67). The tones repeat, so this
-        // aligns within a cycle; the frame count and the start below rule out whole ones.
+        // Lined up: the error is small against the signal with no shift, and far larger
+        // half a cycle of either tone away (a 440 Hz cycle is 100 frames, 660 Hz 67). The
+        // tones repeat, so this pins the alignment within a cycle only; the frame count
+        // and the start check below rule out shifts by whole cycles.
         let aligned = error_at_lag(decoded, original, 0);
         let signal = rms(&original[2_500..8_500]);
         assert!(

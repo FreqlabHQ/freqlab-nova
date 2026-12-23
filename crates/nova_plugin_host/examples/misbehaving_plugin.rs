@@ -252,7 +252,7 @@ static TIMER_FROM_AUDIO_REFUSED: AtomicU32 = AtomicU32::new(0);
 /// Parameter events that came without the cookie `param_info` gave (some older plugins
 /// dereference it).
 static MISSING_COOKIES: AtomicU32 = AtomicU32::new(0);
-/// `stop_processing` calls the host's thread-check didn't call the audio thread.
+/// `stop_processing` calls the host's thread check placed off the audio thread.
 static STOPS_OFF_AUDIO: AtomicU32 = AtomicU32::new(0);
 /// What every parameter's cookie points at.
 static COOKIE: u8 = 0;

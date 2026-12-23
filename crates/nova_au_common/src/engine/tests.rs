@@ -280,9 +280,9 @@ fn a_panicking_processor_is_silenced_and_not_called_again_until_reactivated() {
     assert!(all(&list.channel(0), MARK));
 }
 
-/// The editor's side of a panic: the instance's fault record says so with the panic's
-/// text, and the plugin's restart request (a flag the front end's idle tick serves) is
-/// the engine's own restart underneath the host, whose new processor clears it.
+/// The editor's side of a panic. The instance's fault record holds the panic's text. The
+/// plugin's restart request is a flag the front end's idle tick serves with the engine's
+/// own restart underneath the host, and the new processor clears the record.
 #[test]
 fn a_panic_reaches_the_plugins_fault_record_and_the_restart_it_asks_for_clears_it() {
     let (unit, faults) = TestUnit::new();

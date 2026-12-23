@@ -1,7 +1,8 @@
-//! Lossy writers besides Opus: Ogg Vorbis ([vorbis_rs](https://crates.io/crates/vorbis_rs):
-//! libvorbis with the aoTuV and Lancer patches, built from source by `cc`, BSD-3-Clause)
-//! and MP3 ([rusty_mp3](https://crates.io/crates/rusty_mp3), pure Rust, Apache-2.0, behind
-//! the `mp3-encoder` feature). Neither is real-time safe.
+//! Lossy writers besides Opus. Ogg Vorbis uses
+//! [vorbis_rs](https://crates.io/crates/vorbis_rs) (libvorbis with the aoTuV and Lancer
+//! patches, built from source by `cc`, BSD-3-Clause); MP3 uses
+//! [rusty_mp3](https://crates.io/crates/rusty_mp3) (pure Rust, Apache-2.0), behind the
+//! `mp3-encoder` feature. Neither is real-time safe.
 
 #[cfg(any(
     feature = "mp3-encoder",

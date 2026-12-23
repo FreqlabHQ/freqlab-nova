@@ -47,7 +47,7 @@ mod timers;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
-/// What [`system_library!`] expands to paths of.
+/// The crates [`system_library!`]'s expansion refers to.
 #[cfg(target_os = "linux")]
 #[doc(hidden)]
 pub mod __private {

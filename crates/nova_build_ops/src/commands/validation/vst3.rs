@@ -91,8 +91,8 @@ fn validate_vst3_component_ids(
     Ok(())
 }
 
-/// The bundle's moduleinfo.json (written by the build) must describe what
-/// its factory really holds: the SDK's moduleinfotool loads the bundle and compares.
+/// The bundle's moduleinfo.json (written by the build) must describe what its factory
+/// really holds: the SDK's moduleinfotool loads the bundle and compares.
 fn validate_vst3_moduleinfo(ctx: &BuildContext, vst3: &Path) -> Result<()> {
     let info = vst3
         .join("Contents")
@@ -118,9 +118,9 @@ fn validate_vst3_moduleinfo(ctx: &BuildContext, vst3: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Factory presets reach VST3 hosts as the root unit's "Presets" program
-/// list (clap-wrapper, from CLAP preset discovery): every plugin with presets must show
-/// them all, by the time the validator first scans.
+/// Factory presets reach VST3 hosts as the root unit's "Presets" program list
+/// (clap-wrapper, from CLAP preset discovery): every plugin with presets must show them
+/// all by the time the validator first scans.
 fn validate_vst3_program_lists(ctx: &BuildContext, stdout: &str, stderr: &str) -> Result<()> {
     let Some(expected) = ctx
         .metadata

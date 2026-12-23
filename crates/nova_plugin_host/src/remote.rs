@@ -252,8 +252,8 @@ impl Inner {
                 Ok(latency) => {
                     self.crashed = None;
                     self.reports.push(HostRequest::Restarted);
-                    // The node in the graph still reports the latency it was made with;
-                    // as for a plugin in process, re-activating makes one with the new.
+                    // The graph node keeps the latency it was made with; as with an
+                    // in-process plugin, re-activating makes a node with the new one.
                     if latency != self.activation.map(|activation| activation.latency) {
                         self.reports.push(HostRequest::LatencyChanged);
                     }

@@ -872,7 +872,7 @@ pub(crate) fn param_event(change: Change) -> InputEvent<'static> {
 }
 
 /// Queues the plug-in's parameter edits among a block's or a flush's output events for
-/// the main thread, after the gesture ends an earlier one still owes the host.
+/// the main thread, after any gesture ends that an earlier call still owes the host.
 ///
 /// The ring can be full. `gestures` keeps each gesture's two ends paired then (a begin
 /// that doesn't fit takes its end with it; an end that doesn't fit is sent with a later

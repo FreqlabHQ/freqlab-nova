@@ -32,10 +32,10 @@ unsafe extern "C" fn get_num_midi_channels(plugin: *const clap_plugin, note_port
 }
 
 unsafe extern "C" fn supported_note_expressions(plugin: *const clap_plugin) -> u32 {
-    // A plugin that plays MPE (`[midi] mpe = true`) takes per-note pitch,
-    // pressure and brightness, which VST3 hosts send as note expressions only when the
-    // plugin lists them (INoteExpressionController). The wrapper delivers them as CLAP
-    // note expressions, which Nova hands the DSP like MPE.
+    // A plugin that plays MPE (`[midi] mpe = true`) takes per-note pitch, pressure and
+    // brightness, which VST3 hosts send as note expressions only when the plugin lists them
+    // (INoteExpressionController). The wrapper delivers them as CLAP note expressions, which
+    // Nova hands the DSP like MPE.
     ffi_u32(|| {
         // SAFETY: `plugin` is this callback's own argument (see `from_plugin`).
         let initialized = unsafe {

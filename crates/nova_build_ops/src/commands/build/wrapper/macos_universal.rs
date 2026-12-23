@@ -243,8 +243,7 @@ fn build_and_verify_wrappers(
 }
 
 fn verify_universal_binary(binary: &Path) -> Result<()> {
-    // Some Apple lipo versions require one architecture per -verify_arch invocation.
-    // Verify each slice separately so the same check works across toolchain versions.
+    // One architecture per call: some lipo versions take only one per `-verify_arch`.
     for (_, architecture) in MACOS_UNIVERSAL_TARGETS {
         run(Command::new("lipo")
             .arg(binary)
