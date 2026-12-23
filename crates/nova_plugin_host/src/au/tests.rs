@@ -193,7 +193,11 @@ fn a_unit_that_takes_64_bit_formats_renders_into_f64_buffers_as_they_are() {
         eprintln!("SKIP: no AUScheduledSoundPlayer on this system");
         return;
     };
-    assert!(player.supports_double_precision());
+    // macOS 15's player takes 32-bit formats only; macOS 26's takes 64-bit ones too.
+    if !player.supports_double_precision() {
+        eprintln!("SKIP: this system's AUScheduledSoundPlayer takes no 64-bit formats");
+        return;
+    }
     player.set_precision(Precision::F64).unwrap();
     let outputs: usize = player.bus_channels(false).iter().map(|&c| c as usize).sum();
     assert!(outputs > 0);

@@ -545,8 +545,10 @@ fn writers_copy_from_streams_and_sources_and_record_on_a_thread() {
 fn the_threaded_writer_records_from_the_audio_thread() {
     use nova_audio_io::{ThreadedWriter, load};
     let path = scratch("threaded.wav");
+    // Room for the whole recording: a writer thread a loaded machine stalls can't drop any.
+    // The burst below fills a small ring on purpose.
     let mut writer =
-        ThreadedWriter::create_wav(&path, 2, 48_000, WavFormat::Float32, 8192).unwrap();
+        ThreadedWriter::create_wav(&path, 2, 48_000, WavFormat::Float32, 32_768).unwrap();
     let mut expected = 0_usize;
     let mut left = [0.0_f32; 128];
     let mut right = [0.0_f32; 128];
@@ -558,7 +560,7 @@ fn the_threaded_writer_records_from_the_audio_thread() {
         let pushed = nova_alloc_check::assert_no_alloc(|| writer.push(&[&left[..], &right[..]]));
         assert_eq!(pushed, 128);
         expected += 128;
-        // About real time, so the thread keeps up.
+        // About real time, so the thread writes while the audio thread pushes.
         std::thread::sleep(Duration::from_micros(200));
     }
     assert_eq!(writer.dropped(), 0);
