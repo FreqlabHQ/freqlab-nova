@@ -564,11 +564,23 @@ fn native_editor(
         pump(0.05);
         frame = editor.frame();
     }
-    assert_eq!(
-        (frame.size.width, frame.size.height),
-        (400.0, 300.0),
-        "the view follows the host's size"
-    );
+    if (frame.size.width, frame.size.height) != (400.0, 300.0) {
+        let log = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples")
+            .join(example.project)
+            .join(format!(".log/{} Latest.log", example.name));
+        // SAFETY: reading a view's superview on the main thread.
+        let parented = unsafe { editor.superview() }.is_some();
+        panic!(
+            "the view stayed {:?} after the host's 400x300; host size {:?}; the view is {}in \
+             the parent, which holds {}; the plugin's log:\n{}",
+            frame.size,
+            gain.gui_size(),
+            if parented { "" } else { "not " },
+            view_classes(view),
+            std::fs::read_to_string(&log).unwrap_or_else(|error| format!("{log:?}: {error}")),
+        );
+    }
     println!("test a_native_editor_embeds_and_resizes ... ok");
 
     drag_and_glide(example, &mut gain, &editor, pump);
@@ -676,6 +688,26 @@ fn native_view_in(
             native_view_in(&child, class)
         }
     })
+}
+
+/// The classes and frames of the views under `view`, for a failure message.
+#[cfg(target_os = "macos")]
+fn view_classes(view: &objc2_app_kit::NSView) -> String {
+    let children = view.subviews();
+    let names: Vec<String> = (0..children.count())
+        .map(|index| {
+            let child = children.objectAtIndex(index);
+            let class = objc2::runtime::AnyObject::class(&child)
+                .name()
+                .to_string_lossy();
+            format!(
+                "{class} {:?} [{}]",
+                child.frame().size,
+                view_classes(&child)
+            )
+        })
+        .collect();
+    names.join(", ")
 }
 
 /// A drag upwards on the native editor's fader: a gesture around the new gain, which the
