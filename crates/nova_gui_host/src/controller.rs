@@ -7,7 +7,7 @@ use crate::window::StoredParentWindow;
 use nova_format_runtime::PLATFORM_GUI_API;
 use nova_host_context::HostContext;
 use nova_plugin_api::{
-    GuiApi, GuiConfig, GuiResizeHints, GuiSize, GuiSizeUnit, HostWindow, PluginError,
+    GuiApi, GuiConfig, GuiResizeHints, GuiSize, HostGui, HostWindow, PluginError,
     PluginGuiApiSupportExtension, PluginGuiExtension, PluginGuiMainThreadExtension,
     PluginGuiQueryExtension, PluginResult,
 };
@@ -63,6 +63,8 @@ pub struct GuiController {
     layout: Arc<HostGuiLayout>,
     runtime: Arc<Mutex<GuiRuntimeState>>,
     host_context: HostContext,
+    /// Told when an editor the host asked for couldn't be made (CLAP `gui.closed`).
+    host_gui: Arc<dyn HostGui>,
 }
 
 struct GuiRuntimeState {
@@ -158,15 +160,16 @@ const _: () = {
 
 impl GuiController {
     /// A controller making editors with `factory`, sharing size state with
-    /// `resize_handle` (which the editor uses to ask for resizes). `host_size_unit` is
-    /// whether the loaded format's host counts physical pixels or logical points.
+    /// `resize_handle` (which the editor uses to ask for resizes). `host_gui` is the
+    /// loaded format's host window: its size unit (physical pixels or logical points), and
+    /// where an editor that failed to open is reported.
     pub fn new_with_resize_handle(
         factory: impl GuiFactory,
         resize_handle: GuiResizeHandle,
         host_context: HostContext,
-        host_size_unit: GuiSizeUnit,
+        host_gui: Arc<dyn HostGui>,
     ) -> Self {
-        resize_handle.set_host_size_unit(host_size_unit);
+        resize_handle.set_host_size_unit(host_gui.size_unit());
         Self {
             factory: Arc::new(factory),
             layout: resize_handle.layout,
@@ -179,6 +182,7 @@ impl GuiController {
                 parked: None,
             })),
             host_context,
+            host_gui,
         }
     }
 
@@ -231,9 +235,12 @@ impl GuiController {
 
     fn schedule_runtime_creation(&self, generation: u64) -> PluginResult<()> {
         creation::schedule_runtime_creation(
-            self.factory.clone(),
-            self.runtime.clone(),
-            self.layout.clone(),
+            creation::Shared {
+                factory: self.factory.clone(),
+                runtime: self.runtime.clone(),
+                layout: self.layout.clone(),
+                host_gui: self.host_gui.clone(),
+            },
             generation,
         )
     }

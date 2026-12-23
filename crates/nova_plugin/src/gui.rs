@@ -126,7 +126,7 @@ mod host {
             factory,
             resize,
             context.host_context.clone(),
-            context.host_gui.size_unit(),
+            context.host_gui.clone(),
         ))
     }
 
