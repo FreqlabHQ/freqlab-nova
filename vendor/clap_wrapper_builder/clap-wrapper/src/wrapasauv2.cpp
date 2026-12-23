@@ -2676,6 +2676,10 @@ bool WrapAsAUV2::ValidFormat(AudioUnitScope inScope, AudioUnitElement inElement,
     return true;
   }
 
+  // [Freqlab Nova] Float32 only, as AUBase::ValidFormat checks: the plugin is handed
+  // data32 pointers, so a Float64 stream would be read and written as floats.
+  if (!AUBase::ValidFormat(inScope, inElement, inNewFormat)) return false;
+
   const auto &cache = (inScope == kAudioUnitScope_Input) ? _inputPortCache : _outputPortCache;
   if (inElement >= cache.size())
   {

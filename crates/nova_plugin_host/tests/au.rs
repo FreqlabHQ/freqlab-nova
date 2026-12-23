@@ -30,6 +30,10 @@ fn synth_bundle() -> Option<std::path::PathBuf> {
     common::wrapped_bundle("synth", "Nova Synth", "component")
 }
 
+fn widener_bundle() -> Option<std::path::PathBuf> {
+    common::wrapped_bundle("widener", "Nova Widener", "component")
+}
+
 /// Nova Gain's host value for a level (its range is -60..12 dB).
 fn db(level: f32) -> f32 {
     (level + 60.0) / 72.0
@@ -521,5 +525,46 @@ fn an_au_without_64_bit_formats_takes_f64_buffers_converted() {
         (output[1][BLOCK - 1] - 0.501).abs() < 0.01,
         "{}",
         output[1][BLOCK - 1]
+    );
+}
+
+#[test]
+fn only_the_native_au_takes_64_bit_formats_and_renders_them_unrounded() {
+    use nova_plugin_host::Precision;
+    // Nova Widener processes f64 samples. The native AU offers 64-bit formats; the
+    // wrapper's AU takes Float32 only, so the host converts at its end. At the default
+    // full width, equal channels come out as they went in.
+    let Some(path) = widener_bundle() else { return };
+    let native = std::env::var_os("NOVA_AU_BACKEND").is_some_and(|backend| backend == "native");
+    let mut widener = AuInstance::from_bundle(&path, None).unwrap();
+    assert_eq!(widener.supports_double_precision(), native);
+    if native {
+        widener.set_precision(Precision::F64).unwrap();
+    }
+    let mut processor = widener.activate(48_000.0, BLOCK as u32).unwrap();
+    // Past f32's precision: a round trip through 32-bit samples rounds it to 0.5.
+    let level = 0.5 + f64::powi(2.0, -40);
+    let expected = if native { level } else { 0.5 };
+    let input = vec![vec![level; BLOCK]; 2];
+    let mut output = vec![vec![f64::NAN; BLOCK]; 2];
+    let events_in = EventBuffer::default();
+    let mut events_out = EventBuffer::default();
+    for _ in 0..4 {
+        events_out.clear();
+        assert_no_alloc(|| {
+            processor.process_block_f64(
+                BLOCK,
+                &input,
+                &mut output,
+                (&events_in, &mut events_out),
+                None,
+            )
+        });
+    }
+    assert_eq!(processor.render_errors(), 0);
+    assert!(
+        output.iter().flatten().all(|x| *x == expected),
+        "expected {expected}: {:?}",
+        &output[0][..4]
     );
 }

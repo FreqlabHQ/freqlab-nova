@@ -184,8 +184,8 @@ fn packet_list_bytes_become_whole_messages() {
 
 #[test]
 fn a_unit_that_takes_64_bit_formats_renders_into_f64_buffers_as_they_are() {
-    // Apple's scheduled sound player (a generator) accepts 64-bit float stream formats;
-    // with nothing scheduled it renders silence.
+    // Apple's scheduled sound player (a generator); with nothing scheduled it renders
+    // silence.
     let Some(description) = AuDescription::from_id("augn:sspl:appl") else {
         return;
     };
@@ -193,7 +193,8 @@ fn a_unit_that_takes_64_bit_formats_renders_into_f64_buffers_as_they_are() {
         eprintln!("SKIP: no AUScheduledSoundPlayer on this system");
         return;
     };
-    // macOS 15's player takes 32-bit formats only; macOS 26's takes 64-bit ones too.
+    // macOS 15's player takes 32-bit formats only (macOS 26's takes 64-bit ones too);
+    // tests/au.rs also renders 64-bit samples through Nova Widener's native AU.
     if !player.supports_double_precision() {
         eprintln!("SKIP: this system's AUScheduledSoundPlayer takes no 64-bit formats");
         return;

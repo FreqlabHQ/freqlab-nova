@@ -540,7 +540,7 @@ jobs:
       matrix:
         os: [macos-15]
     env:
-      PACKAGES: nova_gain nova_synth nova_arp nova_ducker nova_latency_probe nova_drive
+      PACKAGES: nova_gain nova_synth nova_arp nova_ducker nova_latency_probe nova_drive nova_widener
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -578,7 +578,7 @@ jobs:
       - name: auval -strict against the installed native AUs
         run: |
           status=0
-          for unit in "aufx NvGn Frql" "aumu NvSy Frql" "aumi NvAr Frql" "aufx NvDk Frql" "aufx NvLp Frql" "aufx NvDv Frql"; do
+          for unit in "aufx NvGn Frql" "aumu NvSy Frql" "aumi NvAr Frql" "aufx NvDk Frql" "aufx NvLp Frql" "aufx NvDv Frql" "aufx NvWd Frql"; do
             auval -strict -v $unit || status=1
           done
           exit $status
