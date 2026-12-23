@@ -632,8 +632,15 @@ fn an_editor_reopened_at_once_waits_out_the_factorys_quiet_period() {
     );
 
     std::thread::sleep(std::time::Duration::from_millis(200));
-    turn(guard.local());
-    assert_eq!(sizes.count(), 2);
+    // The run loop's timer can fire a little late (Windows timers tick at about 16 ms).
+    for _ in 0..100 {
+        turn(guard.local());
+        if sizes.count() == 2 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(sizes.count(), 2, "the second opens after the quiet period");
     controller.destroy();
 }
 
