@@ -473,6 +473,8 @@ struct NativeExample {
     /// A right-click on the fader asks for the host's menu from the editor's own thread
     /// (`EditorHandle::request_param_menu`).
     param_menu: bool,
+    /// It draws with OpenGL, through a hardware-accelerated pixel format.
+    opengl: bool,
 }
 
 /// Nova Native Gain's editor in Rust, the same editor in C++ through nova_editor.h, and
@@ -488,6 +490,7 @@ const NATIVE_EXAMPLES: [NativeExample; 3] = [
         glides: true,
         on_screen: false,
         param_menu: false,
+        opengl: false,
     },
     NativeExample {
         clap: common::native_gain_cpp,
@@ -498,6 +501,7 @@ const NATIVE_EXAMPLES: [NativeExample; 3] = [
         glides: true,
         on_screen: false,
         param_menu: false,
+        opengl: false,
     },
     NativeExample {
         clap: common::egui_gain,
@@ -508,6 +512,7 @@ const NATIVE_EXAMPLES: [NativeExample; 3] = [
         glides: false,
         on_screen: true,
         param_menu: true,
+        opengl: true,
     },
 ];
 
@@ -540,6 +545,21 @@ fn native_editor(
     gain.set_gui_parent(handle).expect("gui.set_parent");
     gain.show_gui().expect("gui.show");
     pump(0.05);
+    if example.opengl && !accelerated_opengl() {
+        // A virtual machine has no accelerated OpenGL: the editor can't open, and the host
+        // hears that it is gone rather than showing an empty window.
+        let requests = gain.poll();
+        assert!(
+            requests.contains(&nova_plugin_host::HostRequest::GuiClosed { destroyed: true }),
+            "the failed editor is reported: {requests:?}"
+        );
+        println!("test a_native_editor_that_cannot_open_is_reported_to_the_host ... ok");
+        println!(
+            "SKIP: {}'s editor needs accelerated OpenGL, which this machine lacks",
+            example.name
+        );
+        return;
+    }
     let editor = native_view_in(view).expect("the native editor's view is inside the parent");
     assert!(
         web_view_in(view).is_none(),
@@ -688,6 +708,43 @@ fn native_view_in(
             native_view_in(&child, class)
         }
     })
+}
+
+/// Whether this machine can make the hardware-accelerated OpenGL pixel format the OpenGL
+/// examples' windows ask for (3.2 core, 24-bit colour, alpha, depth and stencil, double
+/// buffered). Virtual machines can't.
+#[cfg(target_os = "macos")]
+#[allow(
+    deprecated,
+    reason = "AppKit's OpenGL is deprecated; the examples still use it"
+)]
+fn accelerated_opengl() -> bool {
+    use objc2::AllocAnyThread;
+    use objc2_app_kit::{
+        NSOpenGLPFAAccelerated, NSOpenGLPFAAlphaSize, NSOpenGLPFAColorSize, NSOpenGLPFADepthSize,
+        NSOpenGLPFADoubleBuffer, NSOpenGLPFAOpenGLProfile, NSOpenGLPFAStencilSize,
+        NSOpenGLPixelFormat, NSOpenGLProfileVersion3_2Core,
+    };
+
+    let mut attributes = [
+        NSOpenGLPFAOpenGLProfile,
+        NSOpenGLProfileVersion3_2Core,
+        NSOpenGLPFAColorSize,
+        24,
+        NSOpenGLPFAAlphaSize,
+        8,
+        NSOpenGLPFADepthSize,
+        24,
+        NSOpenGLPFAStencilSize,
+        8,
+        NSOpenGLPFAAccelerated,
+        NSOpenGLPFADoubleBuffer,
+        0,
+    ];
+    let attributes = std::ptr::NonNull::new(attributes.as_mut_ptr()).expect("an array");
+    // SAFETY: a zero-terminated attribute list that outlives the call.
+    unsafe { NSOpenGLPixelFormat::initWithAttributes(NSOpenGLPixelFormat::alloc(), attributes) }
+        .is_some()
 }
 
 /// The classes and frames of the views under `view`, for a failure message.
