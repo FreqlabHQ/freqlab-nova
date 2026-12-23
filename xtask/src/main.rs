@@ -67,12 +67,9 @@ fn run() -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// The build configuration of this repository, at `root`.
+/// The build configuration of this repository, at `root`, which is also the Nova checkout.
 fn config(root: &Path) -> Result<BuildConfig> {
-    tasks::config(
-        root.to_path_buf(),
-        root.join("vendor").join("clap_wrapper_builder"),
-    )
+    tasks::config(root.to_path_buf(), root.to_path_buf())
 }
 
 #[cfg(test)]

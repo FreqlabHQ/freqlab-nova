@@ -20,6 +20,16 @@ pub enum BusDirection {
     Output,
 }
 
+impl BusDirection {
+    /// The plugin.toml spelling: `"input"` or `"output"`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Input => "input",
+            Self::Output => "output",
+        }
+    }
+}
+
 /// An audio bus besides the main input and output: a sidechain input, or an extra output
 /// of a multi-out instrument.
 #[derive(Debug, Clone, Deserialize)]

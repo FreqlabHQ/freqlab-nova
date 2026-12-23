@@ -141,7 +141,6 @@ fn write_plugin_products(
             plugin_feature_array_literal(&plugin.clap_features)?
         ));
         if uses_aax {
-            plugin_aax_metadata(plugin)?;
             write_aax_stem_config_statics(&mut rust, index, plugin)?;
             write_aax_meter_statics(&mut rust, index, plugin)?;
             write_aax_aux_output_statics(&mut rust, index, plugin)?;
@@ -213,10 +212,10 @@ fn write_plugin_products(
                 .map_err(to_invalid_data)?
         ));
         let derived_id = |suffix: &str| {
-            nova_manifest::vst3::tuid_order(nova_manifest::vst3::name_uuid(&format!(
-                "{}{suffix}",
-                plugin.plugin_id
-            )))
+            nova_manifest::vst3::tuid_order(nova_manifest::vst3::derived_uuid(
+                &plugin.plugin_id,
+                suffix,
+            ))
         };
         rust.push_str(&format!(
             "            controller_id: {:?},\n",

@@ -61,18 +61,13 @@ impl RustPluginBuild {
 }
 
 /// `cargo rustc` arguments for the libraries a plugin ships: the CLAP's dynamic library,
-/// and the static library where clap-wrapper formats exist.
-pub(crate) fn shipped_crate_types(platform: Platform) -> Vec<&'static str> {
-    let mut types = vec!["--crate-type", "cdylib"];
-    if platform.supports_wrappers() {
-        types.extend(["--crate-type", "staticlib"]);
-    }
-    types
-}
+/// and the static library the clap-wrapper formats link (VST3 builds on every platform).
+pub(crate) const SHIPPED_CRATE_TYPES: [&str; 4] =
+    ["--crate-type", "cdylib", "--crate-type", "staticlib"];
 
 /// `nova build --symbols`: line tables in the release build, and on macOS the object
 /// files kept where `dsymutil` finds them (rustc deletes them after linking by default).
-pub(crate) fn symbols_env(command: &mut Command, ctx: &BuildContext, profile: BuildProfile) {
+fn symbols_env(command: &mut Command, ctx: &BuildContext, profile: BuildProfile) {
     if !ctx.symbols || profile != BuildProfile::Release {
         return;
     }
@@ -90,12 +85,22 @@ pub(super) fn plugin_cargo_command(
     build: RustPluginBuild,
     crate_types: &[&str],
 ) -> Command {
+    plugin_cargo_command_in(ctx, profile, &build.cargo_target_dir(ctx), crate_types)
+}
+
+/// [`plugin_cargo_command`] with the target directory `target_dir`.
+pub(super) fn plugin_cargo_command_in(
+    ctx: &BuildContext,
+    profile: BuildProfile,
+    target_dir: &Path,
+    crate_types: &[&str],
+) -> Command {
     let mut command = Command::new("cargo");
     command
         .args(["rustc", "--lib"])
         .args(crate_types)
         .arg("--target-dir")
-        .arg(build.cargo_target_dir(ctx))
+        .arg(target_dir)
         .arg("--manifest-path")
         .arg(ctx.plugin_manifest());
     if !ctx.cargo_features.is_empty() {
@@ -199,27 +204,21 @@ pub(crate) fn build_rust_plugin(
     profile: BuildProfile,
     build: RustPluginBuild,
 ) -> Result<()> {
-    let types = shipped_crate_types(ctx.platform);
-    let mut command = plugin_cargo_command(ctx, profile, build, &types);
-    if ctx.platform.supports_wrappers() {
-        print_native_libraries(ctx, &mut command, &build.static_library(ctx, profile))?;
-    }
+    let mut command = plugin_cargo_command(ctx, profile, build, &SHIPPED_CRATE_TYPES);
+    // clap-wrapper links the static library directly rather than loading the CLAP bundle.
+    let static_library = build.static_library(ctx, profile);
+    print_native_libraries(ctx, &mut command, &static_library)?;
     run(&mut command)?;
 
     ensure_exists(
         &build.dynamic_library(ctx, profile),
         "dynamic plugin library",
     )?;
-    if ctx.platform.supports_wrappers() {
-        // clap-wrapper links the static library directly rather than loading the CLAP bundle.
-        let static_library = build.static_library(ctx, profile);
-        ensure_exists(&static_library, "static plugin library")?;
-        ensure_exists(
-            &native_libraries_file(&static_library),
-            "static plugin library's native library list",
-        )?;
-    }
-    Ok(())
+    ensure_exists(&static_library, "static plugin library")?;
+    ensure_exists(
+        &native_libraries_file(&static_library),
+        "static plugin library's native library list",
+    )
 }
 
 /// The file beside `static_library` that rustc writes the native libraries and frameworks

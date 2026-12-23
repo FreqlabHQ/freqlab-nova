@@ -13,3 +13,8 @@ pub(crate) fn print_section(title: &str) {
 pub(crate) fn print_detail(text: &str) {
     println!("  {text}");
 }
+
+/// A problem that doesn't stop the operation, on stderr.
+pub(crate) fn print_warning(text: &str) {
+    eprintln!("  warning: {text}");
+}

@@ -14,6 +14,8 @@ use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::targets::Platform;
+
 #[cfg(unix)]
 mod interrupt;
 
@@ -425,18 +427,46 @@ pub fn run(command: &mut Command) -> Result<(), CommandError> {
 
 /// Whether a program named `name` is in a `PATH` folder.
 pub fn is_on_path(name: &str) -> bool {
-    let Some(paths) = std::env::var_os("PATH") else {
-        return false;
-    };
-    let names: Vec<PathBuf> = if cfg!(windows) {
-        ["", ".exe", ".cmd", ".bat"]
-            .iter()
-            .map(|extension| PathBuf::from(format!("{name}{extension}")))
-            .collect()
+    let platform = Platform::detect().unwrap_or(Platform::Linux);
+    std::env::var_os("PATH").is_some_and(|paths| {
+        matches!(
+            command_in_paths(name, std::env::split_paths(&paths), platform),
+            Ok(Some(_))
+        )
+    })
+}
+
+/// The program `command` in the first of `paths` that has it, made absolute because the
+/// child process may run in another working directory. On Windows its `.cmd` and `.exe`
+/// shims count too, PATH order before extension order, so a later Corepack shim can't
+/// shadow an earlier managed executable.
+///
+/// # Errors
+///
+/// The working directory can't be read to make a relative path absolute.
+pub(crate) fn command_in_paths(
+    command: &str,
+    paths: impl IntoIterator<Item = PathBuf>,
+    platform: Platform,
+) -> io::Result<Option<PathBuf>> {
+    let candidates = if platform == Platform::Windows {
+        vec![
+            format!("{command}.cmd"),
+            format!("{command}.exe"),
+            command.to_owned(),
+        ]
     } else {
-        vec![PathBuf::from(name)]
+        vec![command.to_owned()]
     };
-    std::env::split_paths(&paths).any(|folder| names.iter().any(|name| folder.join(name).is_file()))
+    for directory in paths {
+        for candidate in &candidates {
+            let path = directory.join(candidate);
+            if path.is_file() {
+                return std::path::absolute(path).map(Some);
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// The command line as a person would type it (arguments with spaces quoted).
@@ -667,6 +697,52 @@ mod tests {
             }
             other => panic!("{other}"),
         }
+    }
+
+    #[test]
+    fn windows_command_resolution_respects_path_order_across_extensions() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "nova_build_ops_command_path_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        let managed = temp_dir.join("managed");
+        let corepack = temp_dir.join("corepack");
+        std::fs::create_dir_all(&managed).unwrap();
+        std::fs::create_dir_all(&corepack).unwrap();
+        std::fs::write(managed.join("pnpm.exe"), "").unwrap();
+        std::fs::write(corepack.join("pnpm.cmd"), "").unwrap();
+
+        // Model competing installations without changing the process-wide PATH.
+        assert_eq!(
+            command_in_paths(
+                "pnpm",
+                [managed.clone(), corepack.clone()],
+                Platform::Windows
+            )
+            .unwrap(),
+            Some(managed.join("pnpm.exe"))
+        );
+        assert_eq!(
+            command_in_paths(
+                "pnpm",
+                [corepack.clone(), managed.clone()],
+                Platform::Windows
+            )
+            .unwrap(),
+            Some(corepack.join("pnpm.cmd"))
+        );
+        std::fs::write(managed.join("pnpm.cmd"), "").unwrap();
+        assert_eq!(
+            command_in_paths("pnpm", [managed.clone()], Platform::Windows).unwrap(),
+            Some(managed.join("pnpm.cmd"))
+        );
+        assert_eq!(
+            command_in_paths("missing", [managed], Platform::Windows).unwrap(),
+            None
+        );
+
+        std::fs::remove_dir_all(temp_dir).unwrap();
     }
 
     #[test]

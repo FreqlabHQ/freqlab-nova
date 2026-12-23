@@ -1,13 +1,13 @@
 //! Signing the staged release bundles: a Developer ID on macOS, PACE's wraptool for
 //! AAX, and the developer's own signing command on Windows.
 
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use super::{Staged, env};
 use crate::Result;
 use crate::commands::codesign::{Signer, sign_bundle, sign_nested};
+use crate::paths::files_in;
 use crate::process::Run;
 use crate::process::split_command_line;
 use crate::targets::{Platform, PluginFormat};
@@ -240,9 +240,7 @@ impl WindowsSigner {
 
     /// Signs `path`, or every file Authenticode signs inside it when it is a folder.
     fn sign_code_in(&self, path: &Path) -> Result<()> {
-        let mut files = Vec::new();
-        collect_files(path, &mut files)?;
-        for file in files.iter().filter(|file| is_windows_code(file)) {
+        for file in files_in(path)?.iter().filter(|file| is_windows_code(file)) {
             self.sign_file(file)?;
         }
         Ok(())
@@ -258,17 +256,6 @@ fn is_windows_code(file: &Path) -> bool {
             Some("vst3" | "clap" | "dll" | "aaxplugin" | "exe")
         )
     })
-}
-
-fn collect_files(path: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
-    if path.is_dir() {
-        for entry in fs::read_dir(path)? {
-            collect_files(&entry?.path(), files)?;
-        }
-    } else {
-        files.push(path.to_path_buf());
-    }
-    Ok(())
 }
 
 #[cfg(test)]

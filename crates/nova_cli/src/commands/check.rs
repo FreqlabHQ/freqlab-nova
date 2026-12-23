@@ -13,10 +13,8 @@ use super::packages::PluginPackage;
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Checked {
-    codegen: bool,
     changed: Vec<String>,
     warnings: Vec<Warning>,
-    tests: bool,
     /// Whether there was an editor to typecheck.
     typecheck: bool,
     summary: &'static str,
@@ -63,10 +61,8 @@ pub(crate) fn check(config: &BuildConfig, package: Option<&str>) -> CliResult<Ch
         )?;
     }
     Ok(Checked {
-        codegen: true,
         changed: codegen.changed,
         warnings,
-        tests: true,
         typecheck,
         summary: "bindings current, tests pass, editor typechecks (run `nova validate` for the validators)",
     })

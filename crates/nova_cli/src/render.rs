@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use nova_audio_io::{AudioFile, WavFormat};
 use nova_graph::{Event, EventBuffer, EventKind, NoteTarget};
 use nova_plugin_host::{
-    ClapInstance, HostInfo, HostRequest, PluginFault, PresetLocation, ProcessStatus,
+    ClapInstance, HostError, HostInfo, HostRequest, PluginFault, PresetLocation, ProcessStatus,
 };
 use serde::{Deserialize, Serialize};
 
@@ -209,6 +209,23 @@ fn failed(message: impl std::fmt::Display) -> CliError {
     CliError::new(ErrorCode::RenderFailed, message.to_string())
 }
 
+/// Why `--preset` didn't load: a preset the plugin refuses is none it has; a plugin that
+/// can't load presets at all is the render's failure.
+fn preset_error(preset: &str, error: HostError) -> CliError {
+    match error {
+        HostError::Refused(_) => CliError::new(
+            ErrorCode::Usage,
+            format!(
+                "--preset {preset}: no such factory preset (a presets/*.json file name) or .novapreset file"
+            ),
+        ),
+        HostError::InvalidArgument(_) => {
+            CliError::new(ErrorCode::Usage, format!("--preset {preset}: {error}"))
+        }
+        error => failed(format!("--preset {preset}: {error}")),
+    }
+}
+
 /// The loadable binary inside a `.clap` bundle (macOS) or the `.clap` itself.
 pub fn binary_of(bundle: &Path) -> PathBuf {
     if cfg!(target_os = "macos") {
@@ -294,14 +311,7 @@ pub fn render(request: &RenderRequest<'_>) -> CliResult<RenderReport> {
         } else {
             plugin.load_preset(&PresetLocation::Plugin, preset)
         };
-        if loaded.is_err() {
-            return Err(CliError::new(
-                ErrorCode::Usage,
-                format!(
-                    "--preset {preset}: no such factory preset (a presets/*.json file name) or .novapreset file"
-                ),
-            ));
-        }
+        loaded.map_err(|error| preset_error(preset, error))?;
     }
     // --param key=value: applied at the first sample, through the plugin's own parser.
     let mut settings = Vec::new();
@@ -584,6 +594,21 @@ impl Run<'_> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_plugin_without_preset_loading_fails_the_render_rather_than_the_preset() {
+        use super::*;
+        let refused = preset_error("Warm", HostError::Refused("preset-load.from_location"));
+        assert_eq!(refused.code, ErrorCode::Usage);
+        assert!(refused.message.contains("no such factory preset"));
+        let unsupported = preset_error("Warm", HostError::Unsupported("clap.preset-load"));
+        assert_eq!(unsupported.code, ErrorCode::RenderFailed);
+        assert!(
+            unsupported.message.contains("clap.preset-load"),
+            "{}",
+            unsupported.message
+        );
+    }
+
     #[test]
     fn midi_files_become_notes() {
         use nova_midi::file::{Division, MidiFile, TimedEvent, TrackEvent};

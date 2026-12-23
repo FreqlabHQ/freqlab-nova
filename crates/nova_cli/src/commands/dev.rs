@@ -93,6 +93,10 @@ pub(crate) fn spawn_dsp_rebuilds(
     Ok(())
 }
 
+/// Where the editor's Vite dev server answers: the port its `vite.config.ts` fixes
+/// (`strictPort`, so it fails rather than move).
+const DEV_SERVER_URL: &str = "http://127.0.0.1:5173/";
+
 /// Runs the Vite dev server in `gui` until interrupted.
 pub(crate) fn serve(
     gui: &Path,
@@ -102,8 +106,8 @@ pub(crate) fn serve(
 ) -> CliResult<Value> {
     require_pnpm()?;
     let url = match replay {
-        Some(name) => format!("http://127.0.0.1:5173/?replay={name}"),
-        None => "http://127.0.0.1:5173/".to_string(),
+        Some(name) => format!("{DEV_SERVER_URL}?replay={name}"),
+        None => DEV_SERVER_URL.to_string(),
     };
     if json_mode {
         // The server runs until interrupted, so announce it first, as a JSON line.

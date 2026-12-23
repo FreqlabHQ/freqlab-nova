@@ -131,15 +131,8 @@ impl NovaManifest {
                 .filter(|value| !value.is_empty())
                 .ok_or_else(|| invalid(format_args!("ids.{key}"), "is required"))
         };
-        let four = |value: &str, key: &str| -> Result<()> {
-            if crate::four_ascii_bytes(value).is_ok() {
-                return Ok(());
-            }
-            Err(invalid(
-                format_args!("ids.{key}"),
-                format_args!("{} (got {value:?})", crate::FOUR_CHARACTER_RULE),
-            ))
-        };
+        let four =
+            |value: &str, key: &str| crate::check_four_ascii(format_args!("ids.{key}"), value);
         four(
             &required(&ids.au_manufacturer, "au_manufacturer")?,
             "au_manufacturer",
@@ -293,11 +286,10 @@ impl NovaManifest {
         Ok(specs)
     }
 
-    /// `[[param]]`: keys, IDs and the fields that refer to other parts of the file. Each
-    /// parameter's own numbers are checked by resolving it.
+    /// `[[param]]`: keys and the fields that refer to other parts of the file. Each
+    /// parameter's own numbers, and host IDs, are checked by resolving it.
     fn validate_params(&self) -> Result<()> {
         let mut keys = HashSet::new();
-        let mut ids = HashSet::new();
         let mut roles = HashSet::new();
         let mut old_ids = HashSet::new();
         for param in &self.params {
@@ -312,9 +304,6 @@ impl NovaManifest {
             }
             if !keys.insert(param.key.as_str()) {
                 return Err(in_param(param, "duplicate key"));
-            }
-            if !ids.insert(param_id(&param.key)) {
-                return Err(in_param(param, "ID hash collides with another param"));
             }
             // VST3 IRemapParamID: old IDs only mean something for a plugin
             // that replaces another, and each old ID moves to one parameter.
@@ -673,8 +662,11 @@ fn validate_param_text(param: &ParamDecl) -> Result<()> {
     }
     if let Some(short) = &param.short_name {
         check_text(key("short_name"), short)?;
-        if short.trim().is_empty() || short.chars().count() > 31 {
-            return Err(in_param(param, "short_name must be 1 to 31 characters"));
+        if short.trim().is_empty() || short.chars().count() > PARAM_SHORT_NAME_MAX {
+            return Err(in_param(
+                param,
+                format_args!("short_name must be 1 to {PARAM_SHORT_NAME_MAX} characters"),
+            ));
         }
     }
     Ok(())

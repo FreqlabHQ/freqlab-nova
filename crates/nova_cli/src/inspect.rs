@@ -74,11 +74,7 @@ fn inspect_plugin(manifest: &NovaManifest, presets_dir: &Path) -> CliResult<Valu
         .audio
         .io_config_specs(has_main_input)
         .map_err(|error| CliError::new(ErrorCode::ManifestInvalid, error.to_string()))?;
-    let kind = match manifest.plugin.kind {
-        PluginKind::Effect => "effect",
-        PluginKind::Instrument => "instrument",
-        PluginKind::NoteEffect => "note-effect",
-    };
+    let kind = manifest.plugin.kind.as_str();
     let params: Vec<Value> = params
         .iter()
         .enumerate()
@@ -88,7 +84,7 @@ fn inspect_plugin(manifest: &NovaManifest, presets_dir: &Path) -> CliResult<Valu
                 "key": param.key,
                 "id": format!("0x{:08x}", param.id),
                 "name": param.name,
-                "kind": format!("{:?}", param.kind).to_lowercase(),
+                "kind": param.kind.as_str(),
                 "range": [param.min, param.max],
                 "default": param.default,
                 "unit": param.unit,
@@ -121,7 +117,7 @@ fn inspect_plugin(manifest: &NovaManifest, presets_dir: &Path) -> CliResult<Valu
             json!({
                 "key": bus.key,
                 "name": bus.name,
-                "direction": format!("{:?}", bus.direction).to_lowercase(),
+                "direction": bus.direction.as_str(),
                 "channels": bus.channel_count(),
                 "layout": bus.layout_spec().map(|spec| spec.name).ok(),
             })
@@ -173,7 +169,7 @@ fn inspect_plugin(manifest: &NovaManifest, presets_dir: &Path) -> CliResult<Valu
             "name": manifest.plugin.name,
             "vendor": manifest.plugin.vendor,
             "kind": kind,
-            "formats": manifest.plugin.formats.iter().map(|format| format!("{format:?}").to_lowercase()).collect::<Vec<_>>(),
+            "formats": manifest.plugin.formats.iter().map(|format| format.key()).collect::<Vec<_>>(),
             "state_version": manifest.state.version,
         },
         "ui": { "option": manifest.ui.option.as_str(), "size": manifest.ui.size, "resizable": manifest.ui.resizable },

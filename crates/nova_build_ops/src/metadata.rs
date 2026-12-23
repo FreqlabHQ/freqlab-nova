@@ -33,9 +33,11 @@ pub(crate) struct PluginFormatPolicy {
 pub(crate) struct PluginProductMetadata {
     pub(crate) plugin_id: String,
     pub(crate) plugin_name: String,
-    pub(crate) vst3_component_id: String,
+    /// The VST3 class ID (plugin.toml `vst3_component`), as
+    /// [`vst3_class_id`](nova_manifest::vst3_class_id) spells it.
+    pub(crate) vst3_class_id: String,
     pub(crate) vst3_subcategories: String,
-    /// VST3 class IDs this plugin replaces (plugin.toml `vst3_replaces`).
+    /// VST3 class IDs this plugin replaces (plugin.toml `vst3_replaces`), spelled the same.
     pub(crate) vst3_replaces: Vec<String>,
     pub(crate) standalone_name: String,
     pub(crate) standalone_audio_input: bool,
@@ -216,28 +218,34 @@ impl PluginMetadata {
                 .plugins
                 .into_iter()
                 .zip(factory_presets.into_iter().chain(std::iter::repeat(0)))
-                .map(|(plugin, factory_presets)| PluginProductMetadata {
-                    plugin_id: plugin.plugin_id,
-                    plugin_name: plugin.plugin_name,
-                    vst3_component_id: plugin.vst3_component_id,
-                    vst3_subcategories: plugin.vst3_subcategories,
-                    vst3_replaces: plugin.vst3_replaces,
-                    standalone_name: plugin.standalone_name,
-                    standalone_audio_input: plugin.standalone_audio_input,
-                    midi_output: plugin.midi_output,
-                    output_params: plugin.output_params,
-                    factory_presets,
-                    au_channels: plugin.au_channels,
-                    auv2_type: plugin.auv2_type,
-                    auv2_subtype: plugin.auv2_subtype,
-                    clap_features: plugin.clap_features,
-                    description: plugin.description.unwrap_or_else(|| description.clone()),
-                    aax_page_table: plugin.aax_page_table,
-                    vst3_snapshot: plugin.vst3_snapshot,
-                    // Read from each plugin's `[ui]` by `read_discovered`.
-                    web_editor: false,
+                .map(|(plugin, factory_presets)| -> Result<_> {
+                    Ok(PluginProductMetadata {
+                        vst3_class_id: nova_manifest::vst3_class_id(&plugin.vst3_component_id)?,
+                        vst3_replaces: plugin
+                            .vst3_replaces
+                            .iter()
+                            .map(|id| nova_manifest::vst3_class_id(id))
+                            .collect::<std::result::Result<_, _>>()?,
+                        plugin_id: plugin.plugin_id,
+                        plugin_name: plugin.plugin_name,
+                        vst3_subcategories: plugin.vst3_subcategories,
+                        standalone_name: plugin.standalone_name,
+                        standalone_audio_input: plugin.standalone_audio_input,
+                        midi_output: plugin.midi_output,
+                        output_params: plugin.output_params,
+                        factory_presets,
+                        au_channels: plugin.au_channels,
+                        auv2_type: plugin.auv2_type,
+                        auv2_subtype: plugin.auv2_subtype,
+                        clap_features: plugin.clap_features,
+                        description: plugin.description.unwrap_or_else(|| description.clone()),
+                        aax_page_table: plugin.aax_page_table,
+                        vst3_snapshot: plugin.vst3_snapshot,
+                        // Read from each plugin's `[ui]` by `read_discovered`.
+                        web_editor: false,
+                    })
                 })
-                .collect(),
+                .collect::<Result<_>>()?,
         })
     }
 }
@@ -365,7 +373,7 @@ pub(crate) mod tests {
             plugins: vec![PluginProductMetadata {
                 plugin_id: "com.example.test-plugin".to_string(),
                 plugin_name: "Test Plugin".to_string(),
-                vst3_component_id: "5c65bb45-6f84-527b-915a-a51a30ea5854".to_string(),
+                vst3_class_id: "5C65BB456F84527B915AA51A30EA5854".to_string(),
                 vst3_subcategories: "Fx|Tools".to_string(),
                 standalone_name: "Test Plugin Standalone".to_string(),
                 standalone_audio_input: true,

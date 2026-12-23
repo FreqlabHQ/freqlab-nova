@@ -4,8 +4,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use nova_build_ops::BuildConfig;
-use nova_cli::errors::{CliError, CliResult, ErrorCode, classify};
+use nova_cli::errors::{CliResult, ErrorCode, classify};
 use serde::Serialize;
+
+use super::packages::find_package;
 
 /// What a sync changed.
 #[derive(Debug, Serialize)]
@@ -94,15 +96,7 @@ pub(crate) fn sync_all(config: &BuildConfig, package: Option<&str>) -> CliResult
     let mut warnings = Vec::new();
     let mut packages = BTreeMap::new();
     for name in names {
-        let found = discovered
-            .iter()
-            .find(|candidate| candidate.package_name == name)
-            .ok_or_else(|| {
-                CliError::new(
-                    ErrorCode::ProjectNotFound,
-                    format!("no plugin package {name}"),
-                )
-            })?;
+        let found = find_package(&discovered, &name)?;
         let result = sync(&found.plugin_root)?;
         changed.extend(result.changed.iter().cloned());
         warnings.extend(result.warnings.iter().cloned().map(|mut warning| {

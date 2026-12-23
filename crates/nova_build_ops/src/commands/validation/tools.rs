@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 
 use crate::Result;
 use crate::commands::install::macos_system_dir;
-use crate::commands::pinned::CLAP_VALIDATOR;
+use crate::commands::pinned::{CLAP_VALIDATOR, unzip};
 use crate::commands::sdk::ensure_vst3_sdk_input;
 use crate::context::BuildContext;
 use crate::paths::{ensure_exists, make_dir_whole, remove_inside};
@@ -166,24 +166,7 @@ pub(super) fn ensure_clap_validator(ctx: &BuildContext) -> Result<PathBuf> {
     fs::create_dir_all(&home)?;
     let archive = CLAP_VALIDATOR.fetch(ctx.platform, &home)?;
     make_dir_whole(&ctx.target_dir, &validator_dir, |dir| {
-        if ctx.platform == Platform::Linux {
-            // GNU tar does not extract zip archives, while unzip is available on the
-            // supported Ubuntu development and CI environments.
-            run(Command::new("unzip")
-                .arg("-o")
-                .arg(&archive)
-                .arg("-d")
-                .arg(dir)
-                .current_dir(&ctx.root))?;
-        } else {
-            // macOS and Windows provide bsdtar as `tar`, including zip support.
-            run(Command::new("tar")
-                .arg("-xf")
-                .arg(&archive)
-                .arg("-C")
-                .arg(dir)
-                .current_dir(&ctx.root))?;
-        }
+        run(unzip(ctx.platform, &archive, dir).current_dir(&ctx.root))?;
         if let Some(nested) = clap_validator_nested_archive(ctx.platform) {
             let nested = dir.join(nested);
             ensure_exists(&nested, "nested CLAP validator archive")?;

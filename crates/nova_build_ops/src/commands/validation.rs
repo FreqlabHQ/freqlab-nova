@@ -7,7 +7,7 @@ use crate::Result;
 use crate::console::print_detail;
 use crate::context::BuildContext;
 use crate::profile::BuildProfile;
-use crate::targets::{Platform, ValidateTarget};
+use crate::targets::{Platform, PluginTarget};
 
 mod aax;
 mod au;
@@ -80,14 +80,14 @@ pub struct SkippedValidatorTest {
 pub fn validate_plugin_target(
     ctx: &BuildContext,
     profile: BuildProfile,
-    target: ValidateTarget,
+    target: PluginTarget,
     config: &ExternalValidatorConfig,
 ) -> Result<()> {
     match target {
-        ValidateTarget::Clap => clap::validate_clap(ctx, profile, &config.clap),
-        ValidateTarget::Vst3 => vst3::validate_vst3(ctx, profile, config),
-        ValidateTarget::Au => au::validate_au(ctx, profile, config),
-        ValidateTarget::Aax => aax::validate_aax(ctx, profile, &config.aax),
+        PluginTarget::Clap => clap::validate_clap(ctx, profile, &config.clap),
+        PluginTarget::Vst3 => vst3::validate_vst3(ctx, profile, config),
+        PluginTarget::Au => au::validate_au(ctx, profile, config),
+        PluginTarget::Aax => aax::validate_aax(ctx, profile, &config.aax),
     }
 }
 

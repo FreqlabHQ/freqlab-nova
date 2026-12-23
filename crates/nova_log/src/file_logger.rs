@@ -590,9 +590,9 @@ fn write_dropped_record_notice_if_needed(shared: &LazyFileWriterShared) {
     let _ = write_log_bytes_blocking(&mut lock(&shared.destination), message.as_bytes());
 }
 
-/// The time now in UTC, `20261121_014302_096Z`: archived log names and real-time records.
-/// UTC like the regular records' timestamps, and cheap: a process's first local time
-/// loads the time zone database.
+/// The time now in UTC, `20261121_014302_096Z`, for archived log names. UTC like the
+/// records' timestamps, and cheap: a process's first local time loads the time zone
+/// database.
 fn utc_timestamp() -> String {
     let now = OffsetDateTime::now_utc();
     let format = format_description!("[year][month][day]_[hour][minute][second]");

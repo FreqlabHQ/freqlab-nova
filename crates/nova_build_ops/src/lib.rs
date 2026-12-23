@@ -45,7 +45,6 @@ pub use profile::BuildProfile;
 pub use settings::{DOTENV_KEYS, Settings};
 pub use target_resolution::{
     resolve_build_targets_from_metadata, resolve_plugin_targets_from_metadata,
-    resolve_validate_targets_from_metadata,
 };
 
 /// The result of every operation in this crate.
@@ -58,8 +57,11 @@ pub type Result<T> = std::result::Result<T, OpsError>;
 pub struct BuildConfig {
     /// The workspace root: where `Cargo.toml` and `.env` are.
     pub root: PathBuf,
-    /// The clap-wrapper CMake project the VST3, AU and AAX wrappers are built from
-    /// (`CLAP_WRAPPER_DIR` overrides it per build).
+    /// The Nova checkout: the clap-wrapper project and the licences bundles carry.
+    pub nova_home: PathBuf,
+    /// The clap-wrapper CMake project the VST3, AU and AAX wrappers are built from,
+    /// `vendor/clap_wrapper_builder` in the Nova checkout (`CLAP_WRAPPER_DIR` overrides it
+    /// per build).
     pub wrapper_dir: PathBuf,
     /// The folder under cargo's target directory that plugin builds go in (each plugin in
     /// its own [`WorkspacePackage::artifact_namespace`] below it).
@@ -69,20 +71,22 @@ pub struct BuildConfig {
 }
 
 impl BuildConfig {
-    /// The configuration for the workspace at `root`, with its `.env` read.
+    /// The configuration for the workspace at `root`, built with the Nova checkout at
+    /// `nova_home`, with its `.env` read.
     ///
     /// # Errors
     ///
     /// `<root>/.env` exists but can't be read or doesn't parse.
     pub fn load(
         root: PathBuf,
-        wrapper_dir: PathBuf,
+        nova_home: PathBuf,
         target_namespace: impl Into<String>,
     ) -> Result<Self> {
         let settings = Settings::load(&root)?;
         Ok(Self {
             root,
-            wrapper_dir,
+            wrapper_dir: nova_home.join("vendor").join("clap_wrapper_builder"),
+            nova_home,
             target_namespace: target_namespace.into(),
             settings,
         })

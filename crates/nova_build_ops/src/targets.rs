@@ -124,7 +124,7 @@ impl Auv3Platform {
     }
 }
 
-/// A plugin format `nova install` and `nova uninstall` act on.
+/// A plugin format `nova install`, `nova uninstall` and `nova validate` act on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, ValueEnum)]
 pub enum PluginTarget {
     /// The CLAP bundle.
@@ -137,55 +137,21 @@ pub enum PluginTarget {
     Aax,
 }
 
+impl From<PluginFormat> for PluginTarget {
+    fn from(format: PluginFormat) -> Self {
+        match format {
+            PluginFormat::Clap => Self::Clap,
+            PluginFormat::Vst3 => Self::Vst3,
+            PluginFormat::Au => Self::Au,
+            PluginFormat::Aax => Self::Aax,
+        }
+    }
+}
+
 impl PluginTarget {
     /// Its name in messages (`"VST3"`).
     pub fn display(self) -> &'static str {
-        match self {
-            Self::Clap => "CLAP",
-            Self::Vst3 => "VST3",
-            Self::Au => "AU",
-            Self::Aax => "AAX",
-        }
-    }
-
-    /// The build target that makes it.
-    pub fn target(self) -> Target {
-        self.format().into()
-    }
-
-    /// The plugin.toml format it is.
-    pub fn format(self) -> PluginFormat {
-        match self {
-            Self::Clap => PluginFormat::Clap,
-            Self::Vst3 => PluginFormat::Vst3,
-            Self::Au => PluginFormat::Au,
-            Self::Aax => PluginFormat::Aax,
-        }
-    }
-}
-
-/// A plugin format `nova validate` checks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, ValueEnum)]
-pub enum ValidateTarget {
-    /// The CLAP bundle.
-    Clap,
-    /// The VST3 bundle.
-    Vst3,
-    /// The Audio Unit (v2) component; macOS only.
-    Au,
-    /// The AAX bundle; macOS and Windows only.
-    Aax,
-}
-
-impl ValidateTarget {
-    /// Its name in messages (`"VST3"`).
-    pub fn display(self) -> &'static str {
-        match self {
-            Self::Clap => "CLAP",
-            Self::Vst3 => "VST3",
-            Self::Au => "AU",
-            Self::Aax => "AAX",
-        }
+        self.format().display()
     }
 
     /// The build target that makes it.
@@ -294,16 +260,6 @@ impl Platform {
         }
     }
 
-    /// Whether VST3 bundles build here (every supported platform).
-    pub fn supports_vst3(self) -> bool {
-        matches!(self, Self::Macos | Self::Windows | Self::Linux)
-    }
-
-    /// Whether any format the clap-wrapper builds (VST3, AU, AAX) builds here.
-    pub fn supports_wrappers(self) -> bool {
-        self.supports_vst3() || self.supports_au() || self.supports_aax()
-    }
-
     /// Whether Audio Units build here (macOS only).
     pub fn supports_au(self) -> bool {
         self == Self::Macos
@@ -314,14 +270,13 @@ impl Platform {
         matches!(self, Self::Macos | Self::Windows)
     }
 
-    /// Whether `target` builds here.
+    /// Whether `target` builds here. CLAP, VST3 and the standalone app build on every
+    /// platform.
     pub fn supports_target(self, target: Target) -> bool {
         match target {
-            Target::Clap => true,
-            Target::Vst3 => self.supports_vst3(),
+            Target::Clap | Target::Vst3 | Target::Standalone => true,
             Target::Au | Target::Auv3 => self.supports_au(),
             Target::Aax => self.supports_aax(),
-            Target::Standalone => matches!(self, Self::Macos | Self::Windows | Self::Linux),
         }
     }
 

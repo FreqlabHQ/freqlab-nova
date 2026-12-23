@@ -8,7 +8,7 @@ use std::collections::HashSet;
 
 use crate::{
     PluginFormat, PluginManifest, PluginProduct, Result, aax, aax_category_bits,
-    aax_stem_format_value, clap_feature_variant, file_name, four_ascii_bytes, invalid,
+    aax_stem_format_value, check_four_ascii, clap_feature_variant, file_name, invalid,
     vst3_class_id, vst3_component_id_bytes,
 };
 
@@ -17,16 +17,6 @@ fn required(key: &str, value: &str) -> Result<()> {
         Err(invalid(key, "must not be empty"))
     } else {
         Ok(())
-    }
-}
-
-fn four_ascii(key: &str, value: &str) -> Result<()> {
-    match four_ascii_bytes(value) {
-        Ok(_) => Ok(()),
-        Err(_) => Err(invalid(
-            key,
-            format_args!("{value:?} {}", crate::FOUR_CHARACTER_RULE),
-        )),
     }
 }
 
@@ -53,7 +43,7 @@ impl PluginManifest {
             ("plugin.name", "plugin.id")
         };
         required("plugin.vendor", &self.company_name)?;
-        four_ascii("ids.au_manufacturer", &self.auv2_manufacturer_code)?;
+        check_four_ascii("ids.au_manufacturer", &self.auv2_manufacturer_code)?;
         file_name::check(name_key, &self.bundle_name)?;
         crate::text::check_reverse_dns(id_key, &self.bundle_identifier)?;
         // URLs may be empty: plugin.toml's `url` is optional, and an empty
@@ -80,7 +70,7 @@ impl PluginManifest {
                     "is required when formats lists aax",
                 ));
             };
-            four_ascii("ids.aax_manufacturer", aax_manufacturer_id)?;
+            check_four_ascii("ids.aax_manufacturer", aax_manufacturer_id)?;
         }
         if self.plugins.is_empty() {
             return Err(invalid("[bundle] plugins", "must list at least one plugin"));
@@ -173,8 +163,8 @@ impl PluginProduct {
         // `<plugin.name> Standalone`, the standalone app's file name.
         file_name::check("plugin.name", &self.standalone_name)?;
         // The AU type follows from `plugin.kind` and `[midi] input`.
-        four_ascii("plugin.kind", &self.auv2_type)?;
-        four_ascii("ids.au_subtype", &self.auv2_subtype)?;
+        check_four_ascii("plugin.kind", &self.auv2_type)?;
+        check_four_ascii("ids.au_subtype", &self.auv2_subtype)?;
         if supports_aax {
             self.validate_aax()?;
         }
@@ -200,7 +190,7 @@ impl PluginProduct {
             required("ids.aax_plugin_ids", &stem_config.name)?;
             aax_stem_format_value(&stem_config.input)?;
             aax_stem_format_value(&stem_config.output)?;
-            four_ascii("ids.aax_plugin_ids", &stem_config.plugin_id)?;
+            check_four_ascii("ids.aax_plugin_ids", &stem_config.plugin_id)?;
             if !aax_plugin_ids.insert(stem_config.plugin_id.as_str()) {
                 return Err(invalid(
                     "ids.aax_plugin_ids",
@@ -237,7 +227,7 @@ impl PluginProduct {
                 "is required when formats lists aax",
             ));
         };
-        four_ascii("ids.aax_product", aax_product_id)?;
+        check_four_ascii("ids.aax_product", aax_product_id)?;
         if self.aax_stem_configs.is_empty() {
             return Err(invalid(
                 "ids.aax_plugin_ids",

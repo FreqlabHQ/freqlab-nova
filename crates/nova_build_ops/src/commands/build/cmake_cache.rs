@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::Result;
+use crate::console::print_detail;
 use crate::paths::remove_inside;
 
 fn cmake_configure_stamp_path(build_dir: &Path) -> PathBuf {
@@ -55,10 +56,10 @@ pub(super) fn remove_stale_cmake_cache(
         _ => Path::new(recorded) == wrapper_dir,
     };
     if !same {
-        eprintln!(
-            "  CMake cache in {} was configured from {recorded}; removing it to reconfigure",
+        print_detail(&format!(
+            "CMake cache in {} was configured from {recorded}; removing it to reconfigure",
             build_dir.display()
-        );
+        ));
         remove_inside(root, build_dir)?;
     }
     Ok(())
