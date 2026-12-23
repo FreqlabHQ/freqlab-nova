@@ -631,15 +631,15 @@ fn an_editor_reopened_at_once_waits_out_the_factorys_quiet_period() {
         "the second waits for the first's teardown"
     );
 
-    std::thread::sleep(std::time::Duration::from_millis(200));
-    // The run loop's timer can fire a little late (Windows timers tick at about 16 ms).
-    for _ in 0..100 {
-        turn(guard.local());
-        if sizes.count() == 2 {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    // Run until a later timer stops the loop: `turn` posts its stop, and on Windows a timer
+    // (WM_TIMER) fires only once no posted message is waiting.
+    let local = guard.local();
+    local
+        .schedule(std::time::Duration::from_millis(500), |run_loop| {
+            run_loop.stop();
+        })
+        .detach();
+    local.run();
     assert_eq!(sizes.count(), 2, "the second opens after the quiet period");
     controller.destroy();
 }
