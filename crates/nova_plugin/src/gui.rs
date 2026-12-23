@@ -14,6 +14,11 @@ use crate::info::UiOption;
 use crate::plugin_dsp::Dsp;
 use crate::shared::Shared;
 
+/// How often an open editor's idle work runs (about 30 Hz): the web editor pushes
+/// parameter changes to its page, a visible native editor's `EditorWindow::idle` runs.
+#[cfg(any(feature = "editor", feature = "native-editor"))]
+pub(crate) const EDITOR_TICK: std::time::Duration = std::time::Duration::from_millis(33);
+
 /// The editor for a new instance; `None` when the host shows its generic controls.
 #[cfg_attr(
     not(feature = "native-editor"),

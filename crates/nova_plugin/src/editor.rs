@@ -47,7 +47,6 @@ impl std::fmt::Debug for UiSource {
 
 /// The Vite dev server debug builds load the editor from, unless `NOVA_DEV_URL` is set.
 pub const DEFAULT_DEV_URL: &str = "http://127.0.0.1:5173/";
-const PARAM_PUSH_INTERVAL: Duration = Duration::from_millis(33);
 
 fn frontend(source: UiSource) -> FrontendSource {
     match source {
@@ -235,7 +234,7 @@ impl EditorRuntime {
             )
         });
 
-        let push_timer = Timer::new(PARAM_PUSH_INTERVAL, {
+        let push_timer = Timer::new(crate::gui::EDITOR_TICK, {
             let session = session.clone();
             let webview = webview.clone();
             move || {

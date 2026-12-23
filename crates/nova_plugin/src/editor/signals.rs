@@ -143,7 +143,7 @@ impl SignalBridge {
         }
     }
 
-    /// `[ui-thread]` Sends one batch of changed frames.
+    /// `[main-thread]` Sends one batch of changed frames.
     pub(crate) fn tick(&self) {
         let session = self.session.borrow();
         let transport = self.transport.borrow();

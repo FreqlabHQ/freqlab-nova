@@ -19,13 +19,13 @@ impl Handoff {
         Self(nova_sync::Handoff::new())
     }
 
-    /// `[main-thread or worker]` Replaces the pending value (freeing one the audio thread
-    /// never took) and frees anything the audio thread returned.
+    /// `[main-thread or background-thread]` Replaces the pending value (freeing one the
+    /// audio thread never took) and frees anything the audio thread returned.
     pub(crate) fn publish(&self, value: Data) {
         self.0.publish(value.0);
     }
 
-    /// `[main-thread or worker]` Frees the value the audio thread handed back.
+    /// `[main-thread or background-thread]` Frees the value the audio thread handed back.
     pub(crate) fn collect(&self) {
         self.0.collect();
     }

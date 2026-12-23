@@ -275,6 +275,8 @@ impl Shared {
             .iter()
             .find(|preset| preset.key == key)
             .ok_or_else(|| format!("no preset {key:?}"))?;
+        let extra = serde_json::from_str(preset.data)
+            .map_err(|error| format!("preset {key:?}'s data isn't JSON: {error}"))?;
         let params = preset.params.iter();
         let chunk = state::StateChunk {
             nova: state::CHUNK_FORMAT,
@@ -284,7 +286,7 @@ impl Shared {
                 .map(|&(key, value)| (key.to_string(), value))
                 .collect(),
             editor: serde_json::Value::Null,
-            extra: serde_json::from_str(preset.data).unwrap_or_default(),
+            extra,
             choices: Default::default(),
         };
         self.apply_state(chunk, Restore::Preset);
@@ -581,6 +583,37 @@ mod tests {
             shared.apply_preset("cold").unwrap_err(),
             r#"no preset "cold""#
         );
+    }
+
+    #[test]
+    fn a_built_in_preset_whose_data_is_not_json_is_an_error_and_changes_nothing() {
+        static PARAMS: &[ParamSpec] = &[ParamSpec::new("gain", ParamKind::Float, -60.0, 12.0, 0.0)];
+        static INFO: crate::PluginInfo = crate::PluginInfo {
+            params: PARAMS,
+            presets: &[crate::info::Preset {
+                key: "broken",
+                name: "Broken",
+                category: "",
+                description: "",
+                params: &[("gain", -6.0)],
+                data: "{",
+            }],
+            ..crate::offline::tests::INFO
+        };
+        let shared = Shared::bare(&INFO, Arc::new(NoHost), Arc::new(NoHost), Arc::new(NoHost));
+        shared.params.set_at(0, 3.0);
+        shared
+            .pipeline
+            .data
+            .lock()
+            .insert("sample".into(), "kick.wav".into());
+        let error = shared.apply_preset("broken").unwrap_err();
+        assert!(
+            error.starts_with(r#"preset "broken"'s data isn't JSON"#),
+            "{error}"
+        );
+        assert_eq!(shared.params.get_at(0), 3.0);
+        assert_eq!(shared.pipeline.data.lock()["sample"], "kick.wav");
     }
 
     #[test]

@@ -448,6 +448,7 @@ fn the_host_automation_mode_reaches_the_main_thread() {
 
 #[test]
 fn mapped_and_learned_controllers_move_parameters_and_show_in_menus() {
+    use super::MappedController;
     use crate::{ContextMenuItem, ContextMenuTarget, MidiController, MidiMapEntry};
     use nova_plugin_api::{
         InputEvent, MidiEvent, PluginContextMenuExtension, PluginMidiMappingExtension,
@@ -493,7 +494,10 @@ fn mapped_and_learned_controllers_move_parameters_and_show_in_menus() {
     // plugin.toml's mapping, on any channel; other controllers stay MIDI.
     assert_eq!(
         processor.midi_controller(&cc(7, 127)),
-        Some(Some((0, first.max)))
+        Some(MappedController::Set {
+            index: 0,
+            value: first.max
+        })
     );
     assert_eq!(shared.params.get_at(0), first.max);
     assert_eq!(processor.midi_controller(&cc(8, 127)), None);
@@ -518,13 +522,13 @@ fn mapped_and_learned_controllers_move_parameters_and_show_in_menus() {
     assert_eq!(label(&menu.items(target), 0).0, "Cancel MIDI Learn");
     assert_eq!(
         processor.midi_controller(&cc(20, 64)),
-        Some(None),
+        Some(MappedController::Learned),
         "learned"
     );
     assert!(
         processor
             .midi_controller(&cc(20, 0))
-            .is_some_and(|set| set.is_some_and(|(index, _)| index == 1))
+            .is_some_and(|mapped| matches!(mapped, MappedController::Set { index: 1, .. }))
     );
     assert_eq!(
         mapping.controller_param(0, 0, MidiController::Cc(20)),
@@ -546,7 +550,10 @@ fn mapped_and_learned_controllers_move_parameters_and_show_in_menus() {
         Some(second.id)
     );
     assert!(menu.perform(target, learn));
-    assert_eq!(processor.midi_controller(&cc(20, 64)), Some(None));
+    assert_eq!(
+        processor.midi_controller(&cc(20, 64)),
+        Some(MappedController::Learned)
+    );
 
     // Saved with the session, and back from it.
     shared.save_midi_map_changes();

@@ -78,11 +78,11 @@ impl DataPipeline {
         }
     }
 
-    /// `[worker]` Runs every task the DSP has queued with `run` (`Dsp::run_task`) and
-    /// queues the results for the audio thread, then frees what the DSP handed back (for
-    /// earlier results, and data it replaced). With `sample_rate` 0 (no active processor)
-    /// the tasks belong to an activation that is over and are dropped. Returns true when a
-    /// result was queued.
+    /// `[background-thread]` Runs every task the DSP has queued with `run`
+    /// (`Dsp::run_task`) and queues the results for the audio thread, then frees what the
+    /// DSP handed back (for earlier results, and data it replaced). With `sample_rate` 0
+    /// (no active processor) the tasks belong to an activation that is over and are
+    /// dropped. Returns true when a result was queued.
     pub(crate) fn run_tasks(
         &self,
         sample_rate: f64,
@@ -101,9 +101,9 @@ impl DataPipeline {
         delivered
     }
 
-    /// `[worker]` Queues task results for the audio thread, oldest first: any still
-    /// waiting from an earlier wake, then `result`. What doesn't fit waits for the next
-    /// wake. Returns true when something new was queued.
+    /// `[background-thread]` Queues task results for the audio thread, oldest first: any
+    /// still waiting from an earlier wake, then `result`. What doesn't fit waits for the
+    /// next wake. Returns true when something new was queued.
     fn deliver_task_results(&self, result: Option<Data>) -> bool {
         let mut backlog = self.task_backlog.lock();
         backlog.extend(result);

@@ -187,7 +187,7 @@ impl Dsp for NovaSynth {
         self.poly.set_limit(block.int(p::VOICES).max(1) as usize);
         self.release_samples = (f64::from(release) * 0.001 * sr) as u32;
 
-        let len = block.len().min(self.wet.len());
+        let len = block.len();
         let max_cutoff = (sr * 0.45) as f32;
         // Smoothed in the log domain (plugin.toml: taper = "log"), so sweeps move evenly
         // in octaves.

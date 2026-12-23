@@ -14,7 +14,7 @@ use nova_plugin::{Block, Dsp, DspContext};
 #[derive(Debug)]
 pub struct Widener {
     sample_rate: f64,
-    /// A short f64 delay line for the mono spread (up to 30 ms).
+    /// A short f64 delay line for the mono spread, as long as the longest spread.
     delay: Vec<f64>,
     write: usize,
 }
@@ -34,9 +34,11 @@ impl Dsp for Widener {
     type Sample = f64;
 
     fn new(context: &DspContext, _params: &[f32]) -> Self {
+        let longest = nova_generated::PARAMS[p::SPREAD].max * 0.001 * context.sample_rate;
         Self {
             sample_rate: context.sample_rate,
-            delay: vec![0.0; (context.sample_rate * 0.031) as usize + 2],
+            // Two more samples for the interpolation around the longest spread.
+            delay: vec![0.0; longest.ceil() as usize + 2],
             write: 0,
         }
     }

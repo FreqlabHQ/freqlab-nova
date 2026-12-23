@@ -6,12 +6,19 @@ use nova_plugin_api::InputEvent;
 use super::NovaProcessor;
 use crate::plugin_dsp::Dsp;
 
+/// What a mapped MIDI controller did. Either way the message isn't MIDI for the DSP.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum MappedController {
+    /// It moved parameter `index` to `value`, already stored.
+    Set { index: usize, value: f64 },
+    /// It completed a MIDI learn, which sets nothing.
+    Learned,
+}
+
 impl<D: Dsp> NovaProcessor<D> {
-    /// A MIDI controller the plugin maps to a parameter (`[[midi_map]]`, learned ones):
-    /// `Some(Some((index, value)))` with the parameter's new value, already stored;
-    /// `Some(None)` when it completed a learn; `None` for anything else, which stays MIDI.
-    /// `[realtime-safe]`
-    pub(super) fn midi_controller(&self, event: &InputEvent<'_>) -> Option<Option<(usize, f64)>> {
+    /// A MIDI controller the plugin maps to a parameter (`[[midi_map]]`, learned ones);
+    /// `None` for anything else, which stays MIDI. `[audio-thread]`
+    pub(super) fn midi_controller(&self, event: &InputEvent<'_>) -> Option<MappedController> {
         let map = &self.shared.midi.map;
         if !map.is_enabled() {
             return None;
@@ -22,7 +29,7 @@ impl<D: Dsp> NovaProcessor<D> {
             _ => return None,
         };
         if map.take_learn(channel, controller) {
-            return Some(None);
+            return Some(MappedController::Learned);
         }
         let index = map.param_for(channel, controller)?;
         let spec = &self.shared.info.params[index];
@@ -33,6 +40,6 @@ impl<D: Dsp> NovaProcessor<D> {
             .shared
             .params
             .set_at(index, spec.denormalize(normalized));
-        Some(Some((index, value)))
+        Some(MappedController::Set { index, value })
     }
 }

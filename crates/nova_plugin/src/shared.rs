@@ -57,6 +57,10 @@ pub(crate) use persistence::StateExtension;
 #[cfg(feature = "editor")]
 pub(crate) use persistence::set_nova_editor_setting;
 
+/// How long the worker waits for a main-thread callback it asked for before asking again
+/// (a host may drop a request).
+const CALLBACK_RETRY: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// One plugin instance's state, grouped by who it connects.
 pub(crate) struct Shared {
     pub(crate) info: &'static PluginInfo,
@@ -263,7 +267,7 @@ impl Shared {
                     .main_thread
                     .callback_pending
                     .swap(true, Ordering::AcqRel);
-                if !pending || callback_asked.elapsed() > std::time::Duration::from_secs(1) {
+                if !pending || callback_asked.elapsed() > CALLBACK_RETRY {
                     callback_asked = std::time::Instant::now();
                     shared.host.lifecycle.request_callback();
                 }

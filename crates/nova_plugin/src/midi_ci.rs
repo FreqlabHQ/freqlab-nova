@@ -134,10 +134,11 @@ pub(crate) struct CiShared {
     /// the worker and the main thread one producer.
     pub(crate) outgoing: SysExQueue,
     pub(crate) reports: SpscRing<ReportRequest>,
+    /// Profile changes for the DSP. Pushed only with `responder` locked, like `outgoing`.
     pub(crate) profiles: SpscRing<(Profile, bool)>,
-    /// Profile changes `profiles` had no room for (worker only). The responder has
-    /// already switched them and said so, so the DSP must hear each one: they wait here
-    /// for the next pass.
+    /// Profile changes `profiles` had no room for. The DSP must hear each one (the
+    /// responder has already switched it and said so, or a new DSP is told what is on):
+    /// they wait here for the worker's next pass.
     profile_backlog: Mutex<VecDeque<(Profile, bool)>>,
     /// The property set the main thread has yet to apply.
     pending_set: Mutex<Option<PropertySet>>,
@@ -172,14 +173,19 @@ impl CiShared {
         self.muid
     }
 
-    /// `[main-thread]` Tells a new DSP about every profile that is on.
+    /// `[main-thread]` Tells a new DSP about every profile that is on. What `profiles` has
+    /// no room for waits in the backlog for the worker's next pass.
     pub(crate) fn announce_profiles(&self) {
+        // Locked while queueing, so the worker and the main thread are one producer.
         let responder = self.responder.lock();
-        for &profile in self.config.profiles {
-            if responder.is_enabled(profile) {
-                let _ = self.profiles.push((profile, true));
-            }
-        }
+        self.profile_backlog.lock().extend(
+            self.config
+                .profiles
+                .iter()
+                .filter(|&&profile| responder.is_enabled(profile))
+                .map(|&profile| (profile, true)),
+        );
+        self.deliver_profiles();
     }
 
     /// Whether a property set is waiting for [`apply_set`](Self::apply_set) on the main
@@ -188,9 +194,9 @@ impl CiShared {
         self.pending_set.lock().is_some()
     }
 
-    /// `[worker]` Answers what the audio thread received, up to a property set (the rest
-    /// waits until the main thread has applied it). Returns true when something was
-    /// queued for the audio thread (the host should wake a sleeping plugin).
+    /// `[background-thread]` Answers what the audio thread received, up to a property set
+    /// (the rest waits until the main thread has applied it). Returns true when something
+    /// was queued for the audio thread (the host should wake a sleeping plugin).
     pub(crate) fn respond(&self, state: &dyn CiState) -> bool {
         let mut responder = self.responder.lock();
         let mut input = Vec::with_capacity(MAX_EDITOR_SYSEX);
@@ -246,8 +252,9 @@ impl CiShared {
         true
     }
 
-    /// `[worker]` Queues the profile changes still waiting, oldest first, as far as there
-    /// is room. True when one was queued.
+    /// `[main-thread or background-thread]` Queues the profile changes still waiting,
+    /// oldest first, as far as there is room. True when one was queued. Called with
+    /// `responder` locked.
     fn deliver_profiles(&self) -> bool {
         let mut backlog = self.profile_backlog.lock();
         let mut delivered = false;
@@ -261,9 +268,9 @@ impl CiShared {
         delivered
     }
 
-    /// `[worker]` Lets the responder answer `message` into `out` as far as it can alone,
-    /// and returns what is left for the plugin's side. Owned, so the borrow of `message`
-    /// ends before a hook's reply is written.
+    /// `[background-thread]` Lets the responder answer `message` into `out` as far as it
+    /// can alone, and returns what is left for the plugin's side. Owned, so the borrow of
+    /// `message` ends before a hook's reply is written.
     fn action_for(&self, responder: &mut Responder, message: &[u8], out: &mut Vec<u8>) -> Action {
         let properties = self.config.properties;
         let resource_of = |name: &str| properties.iter().copied().find(|known| *known == name);
@@ -289,10 +296,10 @@ impl CiShared {
         }
     }
 
-    /// `[worker]` Carries out `action`: queues profile changes and report requests for
-    /// the audio thread, leaves a property set for the main thread, and writes the replies
-    /// that need a hook into `out`. True when something was queued; a report request the
-    /// queue has no room for adds to `refused`.
+    /// `[background-thread]` Carries out `action`: queues profile changes and report
+    /// requests for the audio thread, leaves a property set for the main thread, and writes
+    /// the replies that need a hook into `out`. True when something was queued; a report
+    /// request the queue has no room for adds to `refused`.
     fn perform(
         &self,
         action: Action,
@@ -342,8 +349,8 @@ impl CiShared {
         }
     }
 
-    /// `[worker]` Properties the DSP said changed: their new value to each subscriber.
-    /// True when a message was queued.
+    /// `[background-thread]` Properties the DSP said changed: their new value to each
+    /// subscriber. True when a message was queued.
     fn notify_changed(
         &self,
         responder: &mut Responder,

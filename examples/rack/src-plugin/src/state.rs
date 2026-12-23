@@ -48,8 +48,8 @@ pub struct RackConfig {
     #[serde(rename = "macro")]
     pub macro_value: f64,
     /// The rack's bypass parameter: saved like any parameter, so a host restoring a state
-    /// gets the bypass it had (the VST3 validator's bypass persistence test). States from
-    /// before it load as not bypassed.
+    /// gets the bypass it had (the VST3 validator's bypass persistence test). A state
+    /// without it loads as not bypassed.
     pub bypass: bool,
     /// Load the child with this very state (a preset that leads back to itself: what the
     /// recursion guard is for). The child state bytes are then ignored.
@@ -161,7 +161,7 @@ mod tests {
     }
 
     #[test]
-    fn the_bypass_is_saved_and_older_states_load_unbypassed() {
+    fn the_bypass_is_saved_and_a_state_without_it_loads_unbypassed() {
         let bypassed = RackState {
             config: RackConfig {
                 bypass: true,
@@ -171,7 +171,7 @@ mod tests {
         };
         let encoded = bypassed.encode().unwrap();
         assert!(RackState::decode(&encoded).unwrap().config.bypass);
-        // A state saved before the field existed.
+        // A state that doesn't name the bypass.
         let config = br#"{"child":null,"macro":0.5}"#;
         let mut older = MAGIC.to_vec();
         older.extend_from_slice(&VERSION.to_le_bytes());
