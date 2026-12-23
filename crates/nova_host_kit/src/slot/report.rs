@@ -3,7 +3,7 @@
 
 use super::{Slot, counts};
 use crate::changes::BuildProfile;
-use crate::diagnostics::Diagnostics;
+use crate::diagnostics::{ASSUMED_SAMPLE_RATE, Diagnostics};
 use crate::plugin::Isolation;
 use crate::rematch::ParamShape;
 
@@ -18,7 +18,7 @@ impl Slot {
             reported_latency: self.reported_latency(),
             ..Diagnostics::default()
         };
-        let sample_rate = self.active.as_ref().map_or(48_000.0, |a| a.sample_rate);
+        let sample_rate = self.sample_rate().unwrap_or(ASSUMED_SAMPLE_RATE);
         if let Some(current) = &self.current {
             let plugin = &current.plugin;
             let description = plugin.description();
@@ -57,7 +57,7 @@ impl Slot {
     pub fn profile(&self) -> Option<BuildProfile> {
         let current = self.current.as_ref()?;
         let plugin = &current.plugin;
-        let sample_rate = self.active.as_ref().map_or(48_000.0, |a| a.sample_rate);
+        let sample_rate = self.sample_rate().unwrap_or(ASSUMED_SAMPLE_RATE);
         let ports = plugin.description().ports.as_ref();
         Some(BuildProfile {
             version: current.version.clone(),

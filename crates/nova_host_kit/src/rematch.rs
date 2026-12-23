@@ -42,6 +42,18 @@ pub struct ParamShape {
     pub enumerated: bool,
 }
 
+/// The plain value at a 0..1 `position` over `min..=max` (rounded when `stepped`). A
+/// position that isn't a number reads as 0. `[realtime-safe]`
+pub(crate) fn plain_value(min: f64, max: f64, stepped: bool, position: f64) -> f64 {
+    let position = if position.is_nan() {
+        0.0
+    } else {
+        position.clamp(0.0, 1.0)
+    };
+    let value = min + position * (max - min);
+    if stepped { value.round() } else { value }
+}
+
 impl ParamShape {
     /// The shape of a hosted parameter.
     pub fn of(info: &ParamInfo) -> Self {
@@ -58,13 +70,7 @@ impl ParamShape {
     /// The plain value for a 0..1 position over the range (rounded when stepped). A
     /// position that isn't a number reads as 0.
     pub fn to_plain(&self, normalized: f64) -> f64 {
-        let position = if normalized.is_nan() {
-            0.0
-        } else {
-            normalized.clamp(0.0, 1.0)
-        };
-        let value = self.min + position * (self.max - self.min);
-        if self.stepped { value.round() } else { value }
+        plain_value(self.min, self.max, self.stepped, normalized)
     }
 
     /// The 0..1 position of a plain value: 0 for an empty range or a value that isn't a

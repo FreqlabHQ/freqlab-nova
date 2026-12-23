@@ -53,7 +53,7 @@ pub use commands::COMMANDS;
 pub use layout::RackAudio;
 pub use shared::{DATA_ENV, RackSetup};
 
-use nova_plugin_host::PortSummary;
+use nova_plugin_host::{HostInfo, PortSummary};
 
 use crate::idler::Idler;
 use crate::plugin::Isolation;
@@ -246,7 +246,11 @@ impl PluginFactory for RackEntry {
             );
             return None;
         }
-        Some(Box::new(RackInstance::new(spec, &context)))
+        Some(Box::new(RackInstance::new(
+            spec,
+            host_info(spec, descriptor),
+            &context,
+        )))
     }
 }
 
@@ -275,14 +279,25 @@ fn start_idler(shared: &Arc<Shared>) -> Idler {
     })
 }
 
+/// How the rack introduces itself to the plugin it hosts: its name, and its plugin.toml's
+/// vendor, URL and version.
+fn host_info(spec: &RackSpec, descriptor: &PluginDescriptor) -> HostInfo {
+    HostInfo {
+        name: spec.name.into(),
+        vendor: descriptor.vendor.into(),
+        url: descriptor.url.into(),
+        version: descriptor.version.into(),
+    }
+}
+
 struct RackInstance {
     shared: Arc<Shared>,
     idler: Idler,
 }
 
 impl RackInstance {
-    fn new(spec: &'static RackSpec, context: &PluginInstanceContext) -> Self {
-        let shared = Arc::new(Shared::new(spec, context));
+    fn new(spec: &'static RackSpec, host: HostInfo, context: &PluginInstanceContext) -> Self {
+        let shared = Arc::new(Shared::new(spec, host, context));
         let idler = start_idler(&shared);
         Self { shared, idler }
     }
@@ -433,9 +448,34 @@ impl PluginTailExtension for RackTail {
 
 #[cfg(test)]
 mod tests {
+    use nova_plugin_api::{PluginDescriptor, PluginFeature};
     use nova_plugin_host::PortSummary;
 
     use super::RackKind;
+    use super::testing::SPEC;
+
+    #[test]
+    fn the_rack_introduces_itself_with_its_own_vendor_and_version() {
+        let descriptor = PluginDescriptor {
+            id: SPEC.plugin_id,
+            name: "Rack Unit",
+            vendor: "Example Audio",
+            url: "https://example.com",
+            manual_url: "",
+            support_url: "",
+            version: "2.3.0",
+            description: "",
+            features: &[PluginFeature::AudioEffect],
+            auv2: None,
+            vst3: None,
+            aax: None,
+        };
+        let host = super::host_info(&SPEC, &descriptor);
+        assert_eq!(host.name, SPEC.name);
+        assert_eq!(host.vendor, "Example Audio");
+        assert_eq!(host.url, "https://example.com");
+        assert_eq!(host.version, "2.3.0");
+    }
 
     #[test]
     fn a_note_effect_rack_refuses_a_plugin_without_note_ports() {

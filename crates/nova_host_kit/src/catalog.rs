@@ -17,7 +17,7 @@ use nova_plugin_host::{
 use serde::{Deserialize, Serialize};
 
 use crate::helper::HelperError;
-use crate::lock::UpdateLock;
+use crate::lock::{UpdateLock, lock};
 
 /// How many plugins "recent" remembers.
 pub const RECENT_LIMIT: usize = 20;
@@ -161,19 +161,19 @@ impl UserLibrary {
     /// Reads `path`; a missing or unreadable file is an empty library (logged), never an
     /// error: losing favourites must not stop the browser.
     pub fn load(path: &Path) -> Self {
+        Self::read(path).unwrap_or_else(|error| {
+            log::warn!("{}: {error}; starting empty", path.display());
+            Self::default()
+        })
+    }
+
+    /// The library in `path`: empty when there is no file, an error when it can't be read
+    /// or isn't a library.
+    fn read(path: &Path) -> std::io::Result<Self> {
         match nova_files::read(path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
-                log::warn!(
-                    "{}: not a plugin library ({error}); starting empty",
-                    path.display()
-                );
-                Self::default()
-            }),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::default(),
-            Err(error) => {
-                log::warn!("{}: {error}; starting empty", path.display());
-                Self::default()
-            }
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(error),
         }
     }
 
@@ -386,10 +386,6 @@ impl std::fmt::Debug for Catalog {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poison| poison.into_inner())
-}
-
 impl Catalog {
     /// Reads the cached list and the library (both may be missing).
     pub fn open(config: CatalogConfig) -> Self {
@@ -473,14 +469,30 @@ impl Catalog {
 
     /// Applies `change` to the library as it is on disk now, not as this catalog read it
     /// when it opened: other instances of the host keep their favourites in the same file.
+    /// A file that can't be read is left as it is: the change then holds for this instance
+    /// only.
     fn change_library(&mut self, change: impl FnOnce(&mut UserLibrary)) {
-        let _lock = UpdateLock::acquire(&self.config.library);
-        if self.config.library.exists() {
-            self.library = UserLibrary::load(&self.config.library);
-        }
-        change(&mut self.library);
-        if let Err(error) = self.library.save(&self.config.library) {
-            log::warn!("{}: {error}", self.config.library.display());
+        let path = &self.config.library;
+        let _lock = UpdateLock::acquire(path);
+        let on_disk = if path.exists() {
+            UserLibrary::read(path).map(Some)
+        } else {
+            Ok(None)
+        };
+        match on_disk {
+            Ok(on_disk) => {
+                if let Some(library) = on_disk {
+                    self.library = library;
+                }
+                change(&mut self.library);
+                if let Err(error) = self.library.save(path) {
+                    log::warn!("{}: {error}", path.display());
+                }
+            }
+            Err(error) => {
+                log::warn!("{}: {error}; the change isn't saved", path.display());
+                change(&mut self.library);
+            }
         }
         self.refresh();
     }
@@ -868,6 +880,24 @@ mod tests {
         );
         let saved = UserLibrary::load(&dir.join("library.json"));
         assert!(saved.favourites.contains("clap:a"));
+    }
+
+    #[test]
+    fn a_library_file_that_cant_be_read_is_never_written_over() {
+        let dir = crate::testing::scratch("unreadable-library");
+        let path = dir.join("library.json");
+        let unreadable = br#"{ "favourites": "from a newer version" }"#;
+        std::fs::write(&path, unreadable).unwrap();
+        let mut catalog = Catalog::open(CatalogConfig {
+            helper: Err(HelperError::Missing),
+            ..CatalogConfig::in_folder(&dir)
+        });
+        catalog.set_favourite("clap:a", true);
+        catalog.picked("clap:b");
+        assert_eq!(std::fs::read(&path).unwrap(), unreadable);
+        // The changes still hold in this instance.
+        assert!(catalog.library().favourites.contains("clap:a"));
+        assert_eq!(catalog.library().recent, vec!["clap:b"]);
     }
 
     #[test]

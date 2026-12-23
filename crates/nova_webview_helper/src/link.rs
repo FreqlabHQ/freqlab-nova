@@ -15,10 +15,8 @@ use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use nova_ipc::{Channel, Frame};
-use nova_webview::remote::protocol::{self, FromHelper, LogLevel, ToHelper};
+use nova_webview::remote::protocol::{self, FromHelper, HELPER_SOCKET_FD, LogLevel, ToHelper};
 
-/// The descriptor the plugin passes its socket on (`nova_gui_host::helper`).
-const SOCKET_FD: i32 = 3;
 /// How long the plugin may take to send `Open` after starting the helper.
 const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -98,24 +96,24 @@ pub(crate) struct Inbound {
     archive: Option<OwnedFd>,
 }
 
-/// The plugin's socket, or `None` when descriptor 3 isn't one.
+/// The plugin's socket, or `None` when [`HELPER_SOCKET_FD`] isn't one.
 pub(crate) fn connect() -> Option<Inbound> {
     // SAFETY: `stat` is plain integers, for which all-zero bytes are a valid value.
     let mut stat: libc::stat = unsafe { std::mem::zeroed() };
     // SAFETY: `fstat` takes any descriptor number (failing cleanly on a closed one) and
     // `stat` is a live, writable struct.
-    let is_open = unsafe { libc::fstat(SOCKET_FD, &mut stat) } == 0;
+    let is_open = unsafe { libc::fstat(HELPER_SOCKET_FD, &mut stat) } == 0;
     if !is_open || stat.st_mode & libc::S_IFMT != libc::S_IFSOCK {
         return None;
     }
     // The socket stays out of the processes this one starts (WebKit's): the plugin takes
     // its closing as the helper's end.
     // SAFETY: F_SETFD takes an open descriptor (checked above) and an int flag set.
-    if unsafe { libc::fcntl(SOCKET_FD, libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
+    if unsafe { libc::fcntl(HELPER_SOCKET_FD, libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
         return None;
     }
     // SAFETY: the plugin passed its socket at this descriptor, which nothing else owns.
-    let stream = unsafe { UnixStream::from_raw_fd(SOCKET_FD) };
+    let stream = unsafe { UnixStream::from_raw_fd(HELPER_SOCKET_FD) };
     let outbound = Channel::from_stream(stream.try_clone().ok()?).ok()?;
     let _ = OUTBOUND.set(Mutex::new(outbound));
     Some(Inbound {
@@ -209,9 +207,9 @@ pub(crate) fn send(message: &FromHelper, payload: &[u8]) {
     let Some(outbound) = OUTBOUND.get() else {
         return;
     };
-    let Ok(mut channel) = outbound.lock() else {
-        return;
-    };
+    // A sender that panicked mid-message leaves the stream broken either way; dropping
+    // every later message would only hide that.
+    let mut channel = outbound.lock().unwrap_or_else(PoisonError::into_inner);
     if let Err(error) = protocol::send(&mut channel, message, payload, &[])
         && error.kind() != io::ErrorKind::BrokenPipe
     {

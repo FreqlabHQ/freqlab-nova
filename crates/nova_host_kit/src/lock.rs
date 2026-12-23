@@ -1,8 +1,16 @@
-//! File locks shared with other processes: instances of a host keep one data folder.
+//! File locks shared with other processes (instances of a host keep one data folder), and
+//! mutexes that stay usable after a holder panicked.
 
 use std::fs::File;
 use std::io;
 use std::path::Path;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+/// Locks `mutex`, even if a thread panicked holding it: what it guards is plain data that
+/// each holder leaves whole.
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Takes the file's lock if no one holds it. The lock goes with the file handle.
 #[cfg(unix)]

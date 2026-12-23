@@ -12,7 +12,8 @@ crate (nova_plugin's `editor` feature).
 
 - `set_parent()` fixes the UI thread, and the editor is created on that thread
 - A single host UI thread per process is assumed; hosts that use several fail
-- Floating windows are not supported
+- Floating windows on Linux only (the editor helper's own X11 or Wayland window); elsewhere
+  the editor embeds
 
 ## Reference
 

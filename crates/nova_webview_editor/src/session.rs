@@ -377,8 +377,11 @@ impl WebViewSession {
             log::error!("failed to build the WebView: {error}");
             PluginError::Message("failed to build the WebView".into())
         })?;
-        if !self.visible {
-            let _ = webview.set_visible(false);
+        if !self.visible
+            && let Err(error) = webview.set_visible(false)
+        {
+            // It still works; it shows before the host asks.
+            log::warn!("the new WebView refused to hide: {error}");
         }
         self.page_load = Some(webview.page_load());
         self.web_view = Some(webview);

@@ -351,6 +351,11 @@ impl Slot {
 
     /// How the next loads load (isolation, helper, host info); a plugin already hosted
     /// keeps how it was loaded.
+    pub fn options(&self) -> &LoadOptions {
+        &self.options
+    }
+
+    /// Changes how the next loads load ([`options`](Self::options)).
     pub fn options_mut(&mut self) -> &mut LoadOptions {
         &mut self.options
     }

@@ -5,7 +5,9 @@ use std::sync::atomic::Ordering;
 
 use nova_plugin_api::{ParamFlags, ParamInfo, PluginError, PluginParamsQuery, PluginResult};
 
-use super::shared::{Shared, lock};
+use super::shared::Shared;
+use crate::lock::lock;
+use crate::macros::MACRO_DEFAULT;
 
 /// The rack's parameters: bypass, then the macro bank.
 pub(crate) struct RackParams(pub(crate) Arc<Shared>);
@@ -46,7 +48,7 @@ impl PluginParamsQuery for RackParams {
             unit: String::new(),
             min_value: 0.0,
             max_value: 1.0,
-            default_value: 0.5,
+            default_value: MACRO_DEFAULT,
             flags: ParamFlags {
                 is_automatable: true,
                 ..ParamFlags::default()

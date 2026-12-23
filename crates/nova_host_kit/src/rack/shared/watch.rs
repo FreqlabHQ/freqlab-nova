@@ -30,7 +30,7 @@ impl Main {
         let wanted = path.filter(|path| self.settings.watch && !path.as_os_str().is_empty());
         match wanted {
             Some(path) if self.dev.as_ref().is_none_or(|dev| dev.path() != path) => {
-                let helper = self.slot.options_mut().helper.as_deref();
+                let helper = self.slot.options().helper.as_deref();
                 self.dev = Some(WatchedBundleSource::new(path, helper));
             }
             Some(_) => {}
@@ -45,7 +45,7 @@ impl Main {
 
     /// Watches a bundle the user picked (a `nova build` output) and loads it.
     pub(crate) fn watch_bundle(&mut self, shared: &Shared, path: PathBuf) -> Result<(), String> {
-        let helper = self.slot.options_mut().helper.as_deref();
+        let helper = self.slot.options().helper.as_deref();
         let source = WatchedBundleSource::new(path.clone(), helper);
         if let Some(error) = source.error() {
             return Err(error.to_owned());

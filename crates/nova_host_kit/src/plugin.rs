@@ -502,8 +502,9 @@ impl LoadedPlugin {
     ///
     /// # Errors
     ///
-    /// - [`HostError::Unsupported`]: out of process, or the editor won't take the size.
-    /// - [`HostError::Refused`]: the editor won't take the size.
+    /// - [`HostError::Unsupported`]: out of process, or the plugin can't be resized (no
+    ///   CLAP `gui.set_size`).
+    /// - [`HostError::Refused`]: the editor refused the size.
     /// - [`HostError::InvalidArgument`]: no CLAP editor is open.
     pub fn set_editor_size(&mut self, wanted: Size) -> Result<(), HostError> {
         match &mut self.instance {

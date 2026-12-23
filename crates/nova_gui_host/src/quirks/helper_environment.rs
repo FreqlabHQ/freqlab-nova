@@ -120,9 +120,11 @@ pub(crate) fn clean(variables: &mut Variables, window_system: HelperWindowSystem
     }
 }
 
-fn set(variables: &mut Variables, key: &str, value: &str) {
-    variables.retain(|(existing, _)| existing != OsStr::new(key));
-    variables.push((key.into(), value.into()));
+/// Sets (or replaces) one variable.
+pub(crate) fn set(variables: &mut Variables, key: impl Into<OsString>, value: impl Into<OsString>) {
+    let key = key.into();
+    variables.retain(|(existing, _)| *existing != key);
+    variables.push((key, value.into()));
 }
 
 #[cfg(test)]

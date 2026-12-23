@@ -7,7 +7,6 @@
 //! in a view it may already have freed.
 
 use std::sync::Arc;
-use std::time::Instant;
 
 use nova_plugin_api::{GuiApi, GuiConfig, GuiSize, HostGui, PluginError, PluginResult};
 use novonotes_run_loop::{RunLoop, RunLoopLocal};
@@ -19,8 +18,8 @@ use crate::runtime::{
 };
 use crate::window::StoredParentWindow;
 
-use super::GuiRuntimeState;
 use super::resize::HostGuiLayout;
+use super::{GuiRuntimeState, destroy_runtime};
 
 /// Whether a runtime is being created. While one is, a session that asks for a runtime is
 /// only remembered (`GuiRuntimeState::pending_creation`).
@@ -246,10 +245,7 @@ fn attach_runtime(
         }
     };
     let runtime = job.shared.runtime.as_ref();
-    let destroy = |handle: GuiRuntimeHandle| {
-        handle.destroy();
-        runtime.lock().last_runtime_destroyed_at = Some(Instant::now());
-    };
+    let destroy = |handle| destroy_runtime(runtime, handle);
 
     let Some(latest) = latest_runtime_state(runtime, job.shared.layout.as_ref(), generation) else {
         destroy(handle);
@@ -349,8 +345,7 @@ fn create_runtime_on_gui_thread(
     else {
         log::debug!("gui controller: session {generation} closed before its editor was created");
         if let Some(reopened) = reopened {
-            reopened.destroy();
-            job.shared.runtime.lock().last_runtime_destroyed_at = Some(Instant::now());
+            destroy_runtime(&job.shared.runtime, reopened);
         }
         return Ok(None);
     };
@@ -381,8 +376,7 @@ fn create_runtime_on_gui_thread(
             "gui controller: session {generation} closed or moved while its editor was being \
              created"
         );
-        handle.destroy();
-        job.shared.runtime.lock().last_runtime_destroyed_at = Some(Instant::now());
+        destroy_runtime(&job.shared.runtime, handle);
         return Ok(None);
     }
     Ok(Some(handle))
@@ -405,7 +399,7 @@ fn reopen_parked(run_loop: &RunLoopLocal, job: &RuntimeCreationJob) -> Option<Gu
         log::debug!(
             "gui controller: the parked editor was closed to free the GUI thread; making a new one"
         );
-        job.shared.runtime.lock().last_runtime_destroyed_at = Some(Instant::now());
+        job.shared.runtime.lock().note_runtime_destroyed();
         return None;
     }
     let unparked = placement
@@ -423,8 +417,7 @@ fn reopen_parked(run_loop: &RunLoopLocal, job: &RuntimeCreationJob) -> Option<Gu
             log::warn!(
                 "gui controller: the parked editor didn't reopen ({error:?}); making a new one"
             );
-            parked.destroy();
-            job.shared.runtime.lock().last_runtime_destroyed_at = Some(Instant::now());
+            destroy_runtime(&job.shared.runtime, parked);
             None
         }
     }

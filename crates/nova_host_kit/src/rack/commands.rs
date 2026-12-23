@@ -21,7 +21,7 @@
 //! | `rack.stay` | | `{ ok }`: stay with the current build (leaves standby, declines the offer) |
 //! | `rack.bypass` | `on` | `{ ok }`: the rack's bypass parameter, as the host would set it |
 //! | `rack.isolation` | `mode` (`in-process`, `out-of-process`) | `{ ok }`: reloads in that mode |
-//! | `rack.latency` | `mode` (`{ mode: "exact" }` or `{ mode: "fixed", samples }`) | `{ ok }` |
+//! | `rack.latency` | `mode` (`{ mode: "exact" }`, `{ mode: "exact-when-stopped" }` or `{ mode: "fixed", samples }`) | `{ ok }` |
 //! | `rack.macros` | | `{ macros: [{ index, name, value, paramId, paramName, present, flag }], params }`; `flag` is `null`, `{ kind: "ambiguous", why, candidates: [{ paramId, name }] }` or `{ kind: "clamped", from, to }` |
 //! | `rack.macros.map` | `index`, `paramId` (`null` unmaps) | `{ ok }` |
 //! | `rack.macros.accept` | `index` | `{ ok }`: settles a flagged macro as suggested (its first candidate, or the clamped value) |

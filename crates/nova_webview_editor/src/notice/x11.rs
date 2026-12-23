@@ -19,8 +19,9 @@ use x11_dl::xlib::{self, Xlib};
 
 use super::*;
 
-/// The editor's own background and text colours (`fallback_page` uses them too), as 24-bit
-/// TrueColor pixels: the default visual on every X server a DAW runs on.
+/// The editor's own background ([`nova_webview::DEFAULT_BACKGROUND`]) and text colours
+/// (`fallback_page` uses them too), as 24-bit TrueColor pixels: the default visual on
+/// every X server a DAW runs on.
 const BACKGROUND: c_ulong = 0x15161c;
 const FOREGROUND: c_ulong = 0xd8d9e3;
 const BUTTON: c_ulong = 0x2a2c36;

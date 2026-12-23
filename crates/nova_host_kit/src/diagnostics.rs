@@ -9,6 +9,9 @@ use std::time::{Duration, Instant};
 use nova_graph::{Node, NodeLayout, ProcessContext};
 use serde::Serialize;
 
+/// The sample rate assumed until the host activates at one.
+pub(crate) const ASSUMED_SAMPLE_RATE: f64 = 48_000.0;
+
 /// Processing time of a node, measured on the audio thread without allocating or
 /// locking: total nanoseconds and the block time they were spent in.
 #[derive(Debug, Default)]
@@ -81,7 +84,7 @@ impl MeteredNode {
         Self {
             inner,
             meter,
-            sample_rate: 48_000.0,
+            sample_rate: ASSUMED_SAMPLE_RATE,
         }
     }
 }
