@@ -59,11 +59,8 @@ use crate::sys::{kAudioUnitProperty_ClassInfo, kAudioUnitProperty_PresentPreset}
 /// `sendAUEvent`) do: the host that set `ClassInfo` reads the values itself. Rescans that
 /// change the parameter list or its names are still announced, as property changes.
 ///
-/// Source: the host's `sendAllParametersChangedEvents` and `eventCallback`
-/// (<https://github.com/juce-framework/JUCE/blob/d60b7a7/modules/juce_audio_processors_headless/format_types/juce_AudioUnitPluginFormatImpl.h#L1554>)
-/// and its plugins' `RestoreState`
-/// (<https://github.com/juce-framework/JUCE/blob/d60b7a7/modules/juce_audio_plugin_client/juce_audio_plugin_client_AU_1.mm#L872>).
-/// Stays as long as AUBase and that host behave so (it is their convention, not a bug of
+/// Source: the host's `sendAllParametersChangedEvents` and `eventCallback`, and its
+/// plugins' `RestoreState`. Stays as long as AUBase and that host behave so (it is their convention, not a bug of
 /// one host). Test: `quirks::tests::a_restore_announces_no_value_changes`, and pluginval's
 /// state restoration test run repeatedly on Dev Rack.
 pub(crate) fn quiet_host_restore(flags: ParamRescanFlags, restoring: bool) -> bool {
@@ -88,9 +85,7 @@ pub(crate) fn quiet_host_restore(flags: ParamRescanFlags, restoring: bool) -> bo
 /// that set `ClassInfo` knows it did; a new name is still announced for its display.
 ///
 /// Source: the host's `respondToPropertyChange`, `sendAllParametersChangedEvents` and
-/// `eventCallback`
-/// (<https://github.com/juce-framework/JUCE/blob/d60b7a7/modules/juce_audio_processors_headless/format_types/juce_AudioUnitPluginFormatImpl.h#L2128>);
-/// `AUBase.cpp` (`RestoreState`). Stays while that host caches parameter values that way.
+/// `eventCallback`; `AUBase.cpp` (`RestoreState`). Stays while that host caches parameter values that way.
 /// Test: `quirks::tests::a_restore_announces_only_a_new_preset`, and pluginval's state
 /// tests on Dev Rack.
 pub(crate) fn restore_changes_preset(number: i32, name: &str, restored_name: &str) -> bool {

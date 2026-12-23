@@ -19,8 +19,8 @@
 //! block holds the plugin's state as base64 in a `<STATE` block.
 
 // The sources: REAPER-saved chains and projects published in a plugin framework's example
-// projects (<https://github.com/iPlug2/iPlug2>) and in reaper-analog-obsession-ui, that
-// framework's `duplicate.py` (the VST3 ID hash) and scythe's REAPER reader (Apache-2.0).
+// projects and in reaper-analog-obsession-ui, that framework's `duplicate.py` (the VST3 ID
+// hash) and scythe's REAPER reader (Apache-2.0).
 
 use std::path::{Path, PathBuf};
 

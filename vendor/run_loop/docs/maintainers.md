@@ -3,8 +3,6 @@
 This document is intended for **maintainers and porters**. For user-facing documentation, see
 [README.md](../README.md) and the [lib.rs crate docs](../src/lib.rs).
 
-> Japanese version: [maintainers_JA.md](./maintainers_JA.md)
-
 ---
 
 ## Relationship with upstream

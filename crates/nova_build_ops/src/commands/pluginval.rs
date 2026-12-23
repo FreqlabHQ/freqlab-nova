@@ -289,7 +289,7 @@ mod tests {
     }
 
     #[test]
-    fn au_identifiers_match_juces() {
+    fn au_identifiers_are_pluginvals() {
         assert_eq!(
             au_identifier("aufx", "NvBl", "Frql"),
             "AudioUnit:Effects/aufx,NvBl,Frql"

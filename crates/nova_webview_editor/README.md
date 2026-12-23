@@ -16,4 +16,4 @@ crate (nova_plugin's `editor` feature).
 
 ## Reference
 
-For wxp crate usage, see the [wxp README](https://github.com/novonotes/wxp/tree/main/crates/wxp).
+For wxp crate usage, see the [wxp README](../../vendor/wxp/README.md).

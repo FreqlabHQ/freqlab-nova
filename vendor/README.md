@@ -6,7 +6,7 @@ below to see every change.
 
 | Directory | Upstream | Version | License |
 | --- | --- | --- | --- |
-| `wxp/` | [novonotes/wxp](https://github.com/novonotes/wxp) `crates/wxp` | `novonotes-internal` commit `de6975a0c9e0` (imported at `099806003be8`, then updated) | MIT (`../licenses/wxp-LICENSE-MIT.txt`) |
+| `wxp/` | [novonotes/wxp](https://github.com/novonotes/wxp) `crates/wxp` | commit `de6975a0c9e0` (imported at `099806003be8`, then updated) | MIT (`../licenses/wxp-LICENSE-MIT.txt`) |
 | `wry/` | wxp's embedded fork of [tauri-apps/wry](https://github.com/tauri-apps/wry) 0.55.1 | same commit as `wxp/` | Apache-2.0 or MIT (`wry/LICENSE-*`) |
 | `run_loop/` (`novonotes_run_loop`) | wxp `crates/run_loop` | commit `099806003be863e2a26c7c5b25f0a54b73130b8f` (unchanged by `de6975a`) | MIT |
 | `run_loop_timer/` | wxp `crates/run_loop_timer` | same as `run_loop/` | MIT |
@@ -20,8 +20,8 @@ upstream stay small. Nova's own crates (`crates/nova_*`) wrap them.
 
 ## Rebasing
 
-Rebase `wry` on upstream about once a quarter. Keep Nova's patches small and marked: diff the
-vendored directory against its upstream version to list them before rebasing.
+When rebasing `wry` on upstream, keep Nova's patches small and marked: diff the vendored
+directory against its upstream version to list them first.
 
 ## Patches to wry
 
