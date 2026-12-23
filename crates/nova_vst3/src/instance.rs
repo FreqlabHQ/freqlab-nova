@@ -424,8 +424,6 @@ fn table_sources<'a>(
 
 /// Most edits the plugin can queue for the host between two idle ticks.
 const EDIT_QUEUE: usize = 4096;
-/// The idle tick's period: timers run no faster.
-const MIN_TIMER_MS: u32 = 30;
 static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
 
 impl Instance {
@@ -437,7 +435,7 @@ impl Instance {
     ) -> Option<Arc<Self>> {
         let descriptor = entry.descriptor(plugin_index)?;
         let host_name = host_application.as_ref().and_then(|host| {
-            let mut name: String128 = [0; 128];
+            let mut name: String128 = [0; _];
             // SAFETY: `name` is a writable String128.
             (unsafe { host.getName(&mut name) } == kResultOk)
                 // SAFETY: the host wrote a NUL-terminated name into the field.

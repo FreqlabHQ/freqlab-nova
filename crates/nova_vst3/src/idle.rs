@@ -20,7 +20,8 @@ use nova_format_runtime::InstanceRegistry;
 use crate::guard;
 use crate::instance::Instance;
 
-const TICK_MS: u32 = 30;
+/// The idle tick's period; plugin timers run no faster.
+pub(crate) const TICK_MS: u32 = 30;
 
 static INSTANCES: InstanceRegistry<Instance> = InstanceRegistry::new();
 

@@ -120,11 +120,7 @@ impl Ports {
             let count = self.channels[port] as usize;
             // SAFETY: guaranteed by the caller.
             let host_bus = unsafe { self.host_bus(host, host_count, active, port) };
-            let all_channels = if count >= 64 {
-                u64::MAX
-            } else {
-                (1u64 << count) - 1
-            };
+            let all_channels = super::all_channels(count);
             // SAFETY: the union holds the channel array of the sample size the ports were
             // made for (the caller's contract), with the bus's `count` pointers, each to
             // `offset + frames` samples; the scratch range is this port's channels.

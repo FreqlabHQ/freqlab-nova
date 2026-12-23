@@ -267,7 +267,7 @@ unsafe fn convert_port_type(port_type: *const std::ffi::c_char) -> AudioPortType
     } else if port_type == clap_sys::ext::ambisonic::CLAP_PORT_AMBISONIC {
         AudioPortType::Ambisonic
     } else {
-        // The port_type string lives only for the callback, so it can't go to product code
+        // The port_type string lives only for the callback, so it can't go to plugin code
         // as `Other`: an unknown type is Unspecified, judged by channel_count alone.
         AudioPortType::Unspecified
     }

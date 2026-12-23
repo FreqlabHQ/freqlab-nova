@@ -100,9 +100,8 @@ macro_rules! shapes {
             instance: Option<Arc<Instance>>,
         ) -> Option<ComPtr<FUnknown>> {
             let controller = Controller::new(entry, plugin_index, instance);
-            let ControllerShape { midi_mapping, function_names, remap } = shape;
             $(
-                if shapes!(@matches ($($optional),*), midi_mapping, function_names, remap) {
+                if shape == shapes!(@shape $($optional),*) {
                     return vst3::ComWrapper::new(ControllerObject::<$shape>(controller, PhantomData))
                         .to_com_ptr::<FUnknown>();
                 }
@@ -110,12 +109,45 @@ macro_rules! shapes {
             None
         }
     };
-    (@matches ($($optional:ident),*), $midi:ident, $names:ident, $remap:ident) => {{
-        let list: &[&str] = &[$(stringify!($optional)),*];
-        list.contains(&"IMidiMapping") == $midi
-            && list.contains(&"IParameterFunctionName") == $names
-            && list.contains(&"IRemapParamID") == $remap
-    }};
+    (@shape $($optional:ident),*) => {
+        ControllerShape {
+            midi_mapping: false $(|| <$optional as OptionalInterface>::SHAPE.midi_mapping)*,
+            function_names: false $(|| <$optional as OptionalInterface>::SHAPE.function_names)*,
+            remap: false $(|| <$optional as OptionalInterface>::SHAPE.remap)*,
+        }
+    };
+}
+
+/// The [`ControllerShape`] flag an optional interface stands for.
+trait OptionalInterface {
+    const SHAPE: ControllerShape;
+}
+
+const NO_OPTIONAL_INTERFACE: ControllerShape = ControllerShape {
+    midi_mapping: false,
+    function_names: false,
+    remap: false,
+};
+
+impl OptionalInterface for IMidiMapping {
+    const SHAPE: ControllerShape = ControllerShape {
+        midi_mapping: true,
+        ..NO_OPTIONAL_INTERFACE
+    };
+}
+
+impl OptionalInterface for IParameterFunctionName {
+    const SHAPE: ControllerShape = ControllerShape {
+        function_names: true,
+        ..NO_OPTIONAL_INTERFACE
+    };
+}
+
+impl OptionalInterface for IRemapParamID {
+    const SHAPE: ControllerShape = ControllerShape {
+        remap: true,
+        ..NO_OPTIONAL_INTERFACE
+    };
 }
 
 shapes! {

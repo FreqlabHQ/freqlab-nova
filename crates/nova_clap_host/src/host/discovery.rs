@@ -73,10 +73,15 @@ fn last(
 }
 
 pub(super) unsafe extern "C" fn on_error(
-    _: *const clap_preset_discovery_metadata_receiver,
-    _: i32,
-    _: *const c_char,
+    receiver: *const clap_preset_discovery_metadata_receiver,
+    os_error: i32,
+    message: *const c_char,
 ) {
+    let message = format!("{} (OS error {os_error})", text(message));
+    // SAFETY: `receiver` is the one `discover_presets` passed to the provider.
+    with(unsafe { (*receiver).receiver_data }, |d| {
+        d.error = Some(message)
+    });
 }
 
 pub(super) unsafe extern "C" fn begin_preset(

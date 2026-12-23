@@ -148,7 +148,7 @@ impl ClapDescriptorStorage {
         let support_url = cstring("support URL", descriptor.support_url)?;
         let email_contact = cstring(
             "support URL",
-            email_from_support_url(descriptor.support_url),
+            nova_format_runtime::support_email(descriptor.support_url),
         )?;
         let version = cstring("version", descriptor.version)?;
         let description = cstring("description", descriptor.description)?;
@@ -357,15 +357,6 @@ impl ClapDescriptorStorage {
 /// `value` as a C string, or which descriptor `field` it was when it holds a NUL.
 fn cstring(field: &'static str, value: impl Into<Vec<u8>>) -> Result<CString, NulInDescriptor> {
     CString::new(value).map_err(|_| NulInDescriptor { field })
-}
-
-/// The address of a `mailto:` support URL (without any `?subject=` part), else "".
-pub(crate) fn email_from_support_url(support_url: &str) -> &str {
-    support_url
-        .strip_prefix("mailto:")
-        .map(|address| address.split('?').next().unwrap_or(""))
-        .filter(|address| address.contains('@'))
-        .unwrap_or("")
 }
 
 #[cfg(test)]

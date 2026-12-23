@@ -23,7 +23,7 @@ unsafe impl ClapHostExtension for clap_host_posix_fd_support {
 /// CLAP host timer-support and posix-fd-support.
 ///
 /// Registering needs the host extensions to be live (after `plugin.init`). Unregistering
-/// only needs the timer or fd to be one this proxy registered, so a product can still clean
+/// only needs the timer or fd to be one this proxy registered, so a plugin can still clean
 /// up from `PluginInstance::destroy` (when lookups are already inert): the vtables used to
 /// register are kept for that. [`close`](Self::close) unregisters whatever is left.
 pub(crate) struct HostRunLoopProxy {
@@ -50,7 +50,7 @@ impl HostRunLoopProxy {
     }
 
     /// `[main-thread]` Unregisters every timer and fd still registered (`plugin.destroy`,
-    /// after the product's own teardown): the host must not call back into a destroyed
+    /// after the plugin's own teardown): the host must not call back into a destroyed
     /// instance.
     pub(crate) fn close(&self) {
         let registered = std::mem::take(&mut *self.registered.lock());

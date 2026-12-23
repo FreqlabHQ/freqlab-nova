@@ -133,34 +133,11 @@ mod tests {
     use nova_plugin_api::ParamRole;
 
     use super::*;
+    use crate::c_header::{declarations, strings};
 
     const HEADER: &str = include_str!(
         "../../../vendor/clap_wrapper_builder/clap-wrapper/include/clapwrapper/nova.h"
     );
-
-    /// The header with comments removed and whitespace runs collapsed, so a declaration
-    /// reads the same however clang-format wrapped it.
-    fn declarations() -> String {
-        let code: String = HEADER
-            .lines()
-            .map(|line| line.split("//").next().unwrap_or_default())
-            .collect::<Vec<_>>()
-            .join(" ");
-        code.split_whitespace().collect::<Vec<_>>().join(" ")
-    }
-
-    /// Every `static const CLAP_CONSTEXPR char NAME[] = "value";` of the header.
-    fn strings(declarations: &str) -> BTreeMap<&str, &str> {
-        declarations
-            .split("static const CLAP_CONSTEXPR char ")
-            .skip(1)
-            .map(|rest| {
-                let (name, rest) = rest.split_once("[] = \"").expect("a string constant");
-                let (value, _) = rest.split_once('"').expect("a closing quote");
-                (name, value)
-            })
-            .collect()
-    }
 
     /// Every `NAME = 1 << n` enumerator of the header, as its value.
     fn flags(declarations: &str) -> BTreeMap<&str, u32> {
@@ -192,7 +169,7 @@ mod tests {
 
     #[test]
     fn the_extension_ids_are_the_headers() {
-        let declarations = declarations();
+        let declarations = declarations(HEADER);
         let mirrored = BTreeMap::from([
             ("NOVA_PLUGIN_PARAM_SHORT_NAMES", PLUGIN_PARAM_SHORT_NAMES),
             ("NOVA_PLUGIN_PARAM_ROLES", PLUGIN_PARAM_ROLES),
@@ -221,7 +198,7 @@ mod tests {
 
     #[test]
     fn every_role_the_header_names_is_one_the_core_knows() {
-        let declarations = declarations();
+        let declarations = declarations(HEADER);
         let roles: Vec<&str> = strings(&declarations)
             .into_iter()
             .filter(|(name, _)| name.starts_with("NOVA_PARAM_ROLE_"))
@@ -247,12 +224,12 @@ mod tests {
             ("NOVA_AUTOMATION_WRITE", AUTOMATION_WRITE),
             ("NOVA_CONTROL_CLICK_SECONDARY", CONTROL_CLICK_SECONDARY),
         ]);
-        assert_eq!(flags(&declarations()), mirrored);
+        assert_eq!(flags(&declarations(HEADER)), mirrored);
     }
 
     #[test]
     fn each_struct_has_the_headers_one_callback() {
-        let declarations = declarations();
+        let declarations = declarations(HEADER);
         let signature = |name, field| callback(&declarations, name, field);
         // Each mirror is one function pointer whose Rust signature was written against the
         // C one quoted here: a change to the header fails this test at the struct to revisit.

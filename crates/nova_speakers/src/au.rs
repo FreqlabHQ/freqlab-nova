@@ -405,6 +405,24 @@ fn surround_tags() -> &'static [(AudioChannelLayoutTag, Vec<u8>)] {
     })
 }
 
+const TOP_SIDE_PAIR: [u8; 2] = [speaker::TOP_SIDE_LEFT, speaker::TOP_SIDE_RIGHT];
+const TOP_FRONT_PAIR: [u8; 2] = [speaker::TOP_FRONT_LEFT, speaker::TOP_FRONT_RIGHT];
+
+/// Whether `positions` has both speakers of `pair` and neither of `other`.
+fn has_pair_without(positions: &[u8], pair: [u8; 2], other: [u8; 2]) -> bool {
+    pair.iter().all(|position| positions.contains(position))
+        && !other.iter().any(|position| positions.contains(position))
+}
+
+/// `position`, with the top side pair moved to the top front pair.
+fn top_side_as_top_front(position: u8) -> u8 {
+    match position {
+        speaker::TOP_SIDE_LEFT => speaker::TOP_FRONT_LEFT,
+        speaker::TOP_SIDE_RIGHT => speaker::TOP_FRONT_RIGHT,
+        other => other,
+    }
+}
+
 /// Whether `positions` (a tag's) are the set `map`, in any order; on success, what the
 /// map's channels are called in the tag. A tag with a top middle pair and no top front
 /// pair holds a map with the top front pair instead: most plugins build 5.1.2 and 7.1.2 on
@@ -413,22 +431,11 @@ fn holds_set(mut positions: Vec<u8>, map: &[u8]) -> Option<Vec<u8>> {
     if positions.len() != map.len() {
         return None;
     }
-    let has = |list: &[u8], position| list.contains(&position);
-    if has(&positions, speaker::TOP_SIDE_LEFT)
-        && has(&positions, speaker::TOP_SIDE_RIGHT)
-        && !has(&positions, speaker::TOP_FRONT_LEFT)
-        && !has(&positions, speaker::TOP_FRONT_RIGHT)
-        && has(map, speaker::TOP_FRONT_LEFT)
-        && has(map, speaker::TOP_FRONT_RIGHT)
-        && !has(map, speaker::TOP_SIDE_LEFT)
-        && !has(map, speaker::TOP_SIDE_RIGHT)
+    if has_pair_without(&positions, TOP_SIDE_PAIR, TOP_FRONT_PAIR)
+        && has_pair_without(map, TOP_FRONT_PAIR, TOP_SIDE_PAIR)
     {
         for position in &mut positions {
-            *position = match *position {
-                speaker::TOP_SIDE_LEFT => speaker::TOP_FRONT_LEFT,
-                speaker::TOP_SIDE_RIGHT => speaker::TOP_FRONT_RIGHT,
-                other => other,
-            };
+            *position = top_side_as_top_front(*position);
         }
     }
     let mut sorted = positions.clone();
@@ -505,20 +512,11 @@ fn find_speaker_sets() -> Vec<SpeakerSet> {
     let mut sets = Vec::new();
     for (tag, positions) in surround_tags() {
         let mut variants = Vec::new();
-        let has = |position| positions.contains(&position);
-        if has(speaker::TOP_SIDE_LEFT)
-            && has(speaker::TOP_SIDE_RIGHT)
-            && !has(speaker::TOP_FRONT_LEFT)
-            && !has(speaker::TOP_FRONT_RIGHT)
-        {
+        if has_pair_without(positions, TOP_SIDE_PAIR, TOP_FRONT_PAIR) {
             variants.push(
                 positions
                     .iter()
-                    .map(|&position| match position {
-                        speaker::TOP_SIDE_LEFT => speaker::TOP_FRONT_LEFT,
-                        speaker::TOP_SIDE_RIGHT => speaker::TOP_FRONT_RIGHT,
-                        other => other,
-                    })
+                    .map(|&position| top_side_as_top_front(position))
                     .collect::<Vec<u8>>(),
             );
         }

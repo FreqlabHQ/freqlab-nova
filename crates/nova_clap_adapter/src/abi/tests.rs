@@ -216,7 +216,7 @@ fn a_latency_change_at_activation_is_announced_to_the_host() {
         ..Behaviour::default()
     });
     let instance = create_initialized(registration, &host);
-    // Nothing is asked of the host until the product needs it.
+    // Nothing is asked of the host until the plugin needs it.
     assert_eq!(RecordingHost::count(&recorder.get_extension), 0);
 
     assert!(activate(&instance));

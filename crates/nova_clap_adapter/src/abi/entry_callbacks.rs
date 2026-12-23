@@ -9,6 +9,7 @@ use clap_sys::host::clap_host;
 use clap_sys::plugin::{clap_plugin, clap_plugin_descriptor};
 use clap_sys::version::clap_version_is_compatible;
 use nova_host_context::{HostContext, LoadedFormat};
+use nova_plugin_api::PluginDescriptor;
 
 use super::PluginInstanceState;
 use super::ffi::{ffi_bool, ffi_ptr, ffi_u32, ffi_unit, four_char_code};
@@ -84,6 +85,13 @@ pub(crate) unsafe fn entry_get_factory(
         // SAFETY: checked non-null; NUL-terminated per the caller.
         let factory_id = unsafe { CStr::from_ptr(factory_id) };
         let storage = registration.storage();
+        // The format factories are offered only to a bundle with a plugin for the format.
+        let any_plugin = |for_format: fn(&PluginDescriptor) -> bool| {
+            storage
+                .descriptors
+                .iter()
+                .any(|descriptor| for_format(&descriptor.descriptor()))
+        };
         if factory_id == CLAP_PLUGIN_FACTORY_ID {
             storage.clap_factory.vtable_ptr()
         } else if (factory_id == CLAP_PRESET_DISCOVERY_FACTORY_ID
@@ -97,32 +105,20 @@ pub(crate) unsafe fn entry_get_factory(
         } else if factory_id == WRAC_PLUGIN_MAIN_THREAD_HOOK {
             storage.main_thread_hook.vtable_ptr()
         } else if factory_id == CLAP_PLUGIN_FACTORY_INFO_AUV2
-            && storage
-                .descriptors
-                .iter()
-                .any(|descriptor| descriptor.descriptor().auv2.is_some())
+            && any_plugin(|plugin| plugin.auv2.is_some())
         {
             storage.auv2_factory.vtable_ptr()
         } else if (factory_id == CLAP_PLUGIN_FACTORY_INFO_VST3
             || factory_id == CLAP_PLUGIN_FACTORY_INFO_VST3_V1)
-            && storage
-                .descriptors
-                .iter()
-                .any(|descriptor| descriptor.descriptor().vst3.is_some())
+            && any_plugin(|plugin| plugin.vst3.is_some())
         {
             storage.vst3_factory.vtable_ptr()
         } else if factory_id == CLAP_PLUGIN_FACTORY_INFO_AAX
-            && storage
-                .descriptors
-                .iter()
-                .any(|descriptor| descriptor.descriptor().aax.is_some())
+            && any_plugin(|plugin| plugin.aax.is_some())
         {
             storage.aax_factory.vtable_ptr()
         } else if factory_id == CLAP_PLUGIN_FACTORY_AAX_EXTENSIONS
-            && storage
-                .descriptors
-                .iter()
-                .any(|descriptor| descriptor.descriptor().aax.is_some())
+            && any_plugin(|plugin| plugin.aax.is_some())
         {
             storage.aax_extensions_factory.vtable_ptr()
         } else {
@@ -269,7 +265,7 @@ pub(crate) unsafe extern "C" fn auv2_get_info(
 pub(crate) unsafe extern "C" fn factory_get_plugin_count(
     factory: *const clap_plugin_factory,
 ) -> u32 {
-    // Inside ffi_u32: building the descriptors runs product code, and a
+    // Inside ffi_u32: building the descriptors runs plugin code, and a
     // panic must not unwind into (and abort) the host.
     ffi_u32(|| {
         // SAFETY: the host passes back the pointer `entry_get_factory` handed out.

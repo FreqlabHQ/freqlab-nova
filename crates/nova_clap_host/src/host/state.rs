@@ -80,7 +80,7 @@ impl ClapTestHost {
             let descriptor = unsafe { &*(factory.get_descriptor.unwrap())(factory, index) };
             let indexer = clap_preset_discovery_indexer {
                 clap_version: CLAP_VERSION,
-                name: c"nova-test".as_ptr(),
+                name: HOST_NAME.as_ptr(),
                 vendor: c"".as_ptr(),
                 url: c"".as_ptr(),
                 version: c"1".as_ptr(),
@@ -133,6 +133,7 @@ impl ClapTestHost {
             }
             for (kind, path, must_succeed) in targets {
                 let c_path = path.as_deref().map(|p| CString::new(p).unwrap());
+                found.error = None;
                 let receiver = clap_preset_discovery_metadata_receiver {
                     receiver_data: &mut found as *mut Discovery as *mut c_void,
                     on_error: Some(discovery::on_error),
@@ -153,7 +154,11 @@ impl ClapTestHost {
                     (provider.get_metadata.unwrap())(provider, kind, location, &receiver)
                 };
                 // Files in a crawled folder may be someone else's; the plugin may refuse them.
-                assert!(ok || !must_succeed, "get_metadata failed for {path:?}");
+                assert!(
+                    ok || !must_succeed,
+                    "get_metadata failed for {path:?}: {}",
+                    found.error.as_deref().unwrap_or("no error reported")
+                );
             }
             // SAFETY: main thread; the factory and what it returns are valid until `drop` deinits
             // the entry.

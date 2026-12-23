@@ -75,17 +75,7 @@ impl ClapTestHost {
     ///
     /// When the params extension lacks `count` or `get_info`.
     pub fn param_flags(&self, param_id: u32) -> Option<u32> {
-        use clap_sys::ext::params::{CLAP_EXT_PARAMS, clap_param_info, clap_plugin_params};
-        let params = self.extension::<clap_plugin_params>(CLAP_EXT_PARAMS)?;
-        // SAFETY: main thread, plugin valid until `drop`; the pointers passed outlive the call.
-        let count = unsafe { (params.count.unwrap())(self.plugin) };
-        (0..count).find_map(|index| {
-            // SAFETY: plain C data, for which all zeros is a value.
-            let mut info: clap_param_info = unsafe { std::mem::zeroed() };
-            // SAFETY: main thread, plugin valid until `drop`; the pointers passed outlive the call.
-            unsafe { (params.get_info.unwrap())(self.plugin, index, &mut info) };
-            (info.id == param_id).then_some(info.flags)
-        })
+        self.raw_param_info(param_id).map(|info| info.flags)
     }
 
     /// What `params.get_info` reports for the parameter with `param_id`; `None` without the
@@ -95,10 +85,7 @@ impl ClapTestHost {
     ///
     /// When the params extension lacks `count` or `get_info`.
     pub fn param_info(&self, param_id: u32) -> Option<ParamInfo> {
-        use clap_sys::ext::params::{CLAP_EXT_PARAMS, clap_param_info, clap_plugin_params};
-        let params = self.extension::<clap_plugin_params>(CLAP_EXT_PARAMS)?;
-        // SAFETY: main thread, plugin valid until `drop`; the pointers passed outlive the call.
-        let count = unsafe { (params.count.unwrap())(self.plugin) };
+        let info = self.raw_param_info(param_id)?;
         let text = |chars: &[c_char]| {
             let bytes: Vec<u8> = chars
                 .iter()
@@ -108,23 +95,29 @@ impl ClapTestHost {
                 .collect();
             String::from_utf8(bytes).ok()
         };
+        Some(ParamInfo {
+            flags: info.flags,
+            name: text(&info.name)?,
+            module: text(&info.module)?,
+            min: info.min_value,
+            max: info.max_value,
+            default: info.default_value,
+        })
+    }
+
+    /// The `params.get_info` answer for the parameter with `param_id`, skipping indices the
+    /// plugin refuses.
+    fn raw_param_info(&self, param_id: u32) -> Option<clap_sys::ext::params::clap_param_info> {
+        use clap_sys::ext::params::{CLAP_EXT_PARAMS, clap_param_info, clap_plugin_params};
+        let params = self.extension::<clap_plugin_params>(CLAP_EXT_PARAMS)?;
+        // SAFETY: main thread, plugin valid until `drop`; the pointers passed outlive the call.
+        let count = unsafe { (params.count.unwrap())(self.plugin) };
         (0..count).find_map(|index| {
             // SAFETY: plain C data, for which all zeros is a value.
             let mut info: clap_param_info = unsafe { std::mem::zeroed() };
             // SAFETY: main thread, plugin valid until `drop`; the pointers passed outlive the call.
-            if !unsafe { (params.get_info.unwrap())(self.plugin, index, &mut info) }
-                || info.id != param_id
-            {
-                return None;
-            }
-            Some(ParamInfo {
-                flags: info.flags,
-                name: text(&info.name)?,
-                module: text(&info.module)?,
-                min: info.min_value,
-                max: info.max_value,
-                default: info.default_value,
-            })
+            let answered = unsafe { (params.get_info.unwrap())(self.plugin, index, &mut info) };
+            (answered && info.id == param_id).then_some(info)
         })
     }
 

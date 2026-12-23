@@ -54,7 +54,7 @@ fn loaded_format(flavor: Option<&str>, from_host_name: LoadedFormat) -> LoadedFo
     flavor.and_then(from_flavor).unwrap_or(from_host_name)
 }
 
-/// What the product is constructed with: the instance's host proxies, inert until the end
+/// What the plugin is constructed with: the instance's host proxies, inert until the end
 /// of `plugin.init`, and a host context that names the same `format`.
 pub(super) fn instance_context(
     instance: &PluginInstanceState,
@@ -143,7 +143,7 @@ pub(super) unsafe extern "C" fn plugin_init(plugin: *const clap_plugin) -> bool 
         let _ = instance.loaded_format.set(format);
         instance.put_inactive_processor_blocking(inactive_processor);
         *instance.core.lock() = Some(core);
-        // The product's host proxies go live only once capabilities are frozen, so a host
+        // The plugin's host proxies go live only once capabilities are frozen, so a host
         // re-entering `get_extension` during init never sees a half-built runtime.
         instance.host_gate.open();
         instance.host_lifecycle.ready();
@@ -215,7 +215,7 @@ pub(super) unsafe extern "C" fn plugin_destroy(plugin: *const clap_plugin) {
         if let Some(core) = instance.call_core().as_mut() {
             core.destroy();
         }
-        // After the product's own teardown, which may unregister them itself.
+        // After the plugin's own teardown, which may unregister them itself.
         instance.host_run_loop.close();
 
         drop(guard);
@@ -481,7 +481,7 @@ pub(super) unsafe extern "C" fn plugin_process(
             return CLAP_PROCESS_SLEEP;
         };
         let _process_depth_guard = CallbackGuard::enter(&instance.rt_process_depth);
-        // A block larger than the activation's max_frames_count is passed on: the product
+        // A block larger than the activation's max_frames_count is passed on: the plugin
         // splits it rather than failing the whole block (which loses its events). Buffers
         // are still validated against frames_count below.
         //

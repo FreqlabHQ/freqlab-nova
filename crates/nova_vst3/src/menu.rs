@@ -34,13 +34,11 @@ impl IContextMenuTargetTrait for Target {
                 let Ok(action) = u32::try_from(tag) else {
                     return kResultFalse;
                 };
-                crate::guard("context menu", kResultFalse, || {
-                    if self.extension.perform(self.target, action) {
-                        kResultOk
-                    } else {
-                        kResultFalse
-                    }
-                })
+                if self.extension.perform(self.target, action) {
+                    kResultOk
+                } else {
+                    kResultFalse
+                }
             },
         )
     }

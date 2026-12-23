@@ -16,6 +16,8 @@
 )]
 #![cfg(unix)]
 
+mod common;
+
 use std::ffi::{CStr, c_char, c_void};
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
@@ -32,17 +34,10 @@ use clap_sys::ext::posix_fd_support::{
 use clap_sys::ext::timer_support::{
     CLAP_EXT_TIMER_SUPPORT, clap_host_timer_support, clap_plugin_timer_support,
 };
-use clap_sys::{
-    entry::clap_plugin_entry,
-    factory::plugin_factory::{CLAP_PLUGIN_FACTORY_ID, clap_plugin_factory},
-    host::clap_host,
-    plugin::{clap_plugin, clap_plugin_descriptor},
-    process::{CLAP_PROCESS_CONTINUE, clap_process, clap_process_status},
-    version::CLAP_VERSION,
-};
-use nova_clap_host::{ClapTestHost, MainLoopCalls};
-
-const ID: &CStr = c"com.freqlab.test.main-loop";
+use clap_sys::host::clap_host;
+use clap_sys::plugin::{clap_plugin, clap_plugin_descriptor};
+use common::Static;
+use nova_clap_host::MainLoopCalls;
 
 static HOST: AtomicPtr<clap_host> = AtomicPtr::new(ptr::null_mut());
 /// The plugin's end of the socket pair.
@@ -54,39 +49,17 @@ static BYTES_READ: AtomicU32 = AtomicU32::new(0);
 static TIMER_CALLS: AtomicU32 = AtomicU32::new(0);
 static MAIN_THREAD_CALLS: AtomicU32 = AtomicU32::new(0);
 
-/// Lets the descriptor and plugin structs (raw pointers to 'static data) be statics.
-struct Static<T>(T);
-// SAFETY: only ever read, and every pointer inside points at 'static immutable data.
-unsafe impl<T> Sync for Static<T> {}
-
-static FEATURES: Static<[*const c_char; 2]> = Static([c"audio-effect".as_ptr(), ptr::null()]);
-
-static DESCRIPTOR: Static<clap_plugin_descriptor> = Static(clap_plugin_descriptor {
-    clap_version: CLAP_VERSION,
-    id: ID.as_ptr(),
-    name: c"Main Loop".as_ptr(),
-    vendor: c"".as_ptr(),
-    url: c"".as_ptr(),
-    manual_url: c"".as_ptr(),
-    support_url: c"".as_ptr(),
-    version: c"1".as_ptr(),
-    description: c"".as_ptr(),
-    features: &FEATURES.0 as *const [*const c_char; 2] as *const *const c_char,
-});
+static DESCRIPTOR: Static<clap_plugin_descriptor> = Static(common::descriptor(
+    c"com.freqlab.test.main-loop",
+    c"Main Loop",
+));
 
 static PLUGIN: Static<clap_plugin> = Static(clap_plugin {
     desc: &DESCRIPTOR.0,
-    plugin_data: ptr::null_mut(),
     init: Some(init),
-    destroy: Some(destroy),
-    activate: Some(activate),
-    deactivate: Some(deactivate),
-    start_processing: Some(start_processing),
-    stop_processing: Some(stop_processing),
-    reset: Some(reset),
-    process: Some(process),
     get_extension: Some(get_extension),
     on_main_thread: Some(on_main_thread),
+    ..common::ACCEPTING
 });
 
 static TIMER_SUPPORT: clap_plugin_timer_support = clap_plugin_timer_support {
@@ -95,60 +68,6 @@ static TIMER_SUPPORT: clap_plugin_timer_support = clap_plugin_timer_support {
 
 static POSIX_FD_SUPPORT: clap_plugin_posix_fd_support =
     clap_plugin_posix_fd_support { on_fd: Some(on_fd) };
-
-static FACTORY: clap_plugin_factory = clap_plugin_factory {
-    get_plugin_count: Some(plugin_count),
-    get_plugin_descriptor: Some(plugin_descriptor),
-    create_plugin: Some(create_plugin),
-};
-
-static ENTRY: clap_plugin_entry = clap_plugin_entry {
-    clap_version: CLAP_VERSION,
-    init: Some(entry_init),
-    deinit: Some(entry_deinit),
-    get_factory: Some(get_factory),
-};
-
-unsafe extern "C" fn entry_init(_path: *const c_char) -> bool {
-    true
-}
-
-unsafe extern "C" fn entry_deinit() {}
-
-unsafe extern "C" fn get_factory(id: *const c_char) -> *const c_void {
-    if unsafe { CStr::from_ptr(id) } == CLAP_PLUGIN_FACTORY_ID {
-        &FACTORY as *const clap_plugin_factory as *const c_void
-    } else {
-        ptr::null()
-    }
-}
-
-unsafe extern "C" fn plugin_count(_factory: *const clap_plugin_factory) -> u32 {
-    1
-}
-
-unsafe extern "C" fn plugin_descriptor(
-    _factory: *const clap_plugin_factory,
-    index: u32,
-) -> *const clap_plugin_descriptor {
-    if index == 0 {
-        &DESCRIPTOR.0
-    } else {
-        ptr::null()
-    }
-}
-
-unsafe extern "C" fn create_plugin(
-    _factory: *const clap_plugin_factory,
-    host: *const clap_host,
-    id: *const c_char,
-) -> *const clap_plugin {
-    if unsafe { CStr::from_ptr(id) } != ID {
-        return ptr::null();
-    }
-    HOST.store(host.cast_mut(), SeqCst);
-    &PLUGIN.0
-}
 
 fn host_extension<T>(id: &CStr) -> &'static T {
     let host = HOST.load(SeqCst);
@@ -214,34 +133,6 @@ unsafe extern "C" fn on_main_thread(_plugin: *const clap_plugin) {
     assert!(unsafe { (timers.unregister_timer.unwrap())(host, TIMER_ID.load(SeqCst)) });
 }
 
-unsafe extern "C" fn destroy(_plugin: *const clap_plugin) {}
-
-unsafe extern "C" fn activate(
-    _plugin: *const clap_plugin,
-    _rate: f64,
-    _min: u32,
-    _max: u32,
-) -> bool {
-    true
-}
-
-unsafe extern "C" fn deactivate(_plugin: *const clap_plugin) {}
-
-unsafe extern "C" fn start_processing(_plugin: *const clap_plugin) -> bool {
-    true
-}
-
-unsafe extern "C" fn stop_processing(_plugin: *const clap_plugin) {}
-
-unsafe extern "C" fn reset(_plugin: *const clap_plugin) {}
-
-unsafe extern "C" fn process(
-    _plugin: *const clap_plugin,
-    _process: *const clap_process,
-) -> clap_process_status {
-    CLAP_PROCESS_CONTINUE
-}
-
 unsafe extern "C" fn get_extension(
     _plugin: *const clap_plugin,
     id: *const c_char,
@@ -262,8 +153,7 @@ fn the_main_loop_calls_back_for_ready_fds_due_timers_and_requested_callbacks() {
     *SOCKET.lock().unwrap() = Some(plugins);
     let (mut second_ours, second_plugins) = UnixStream::pair().unwrap();
     *SECOND_SOCKET.lock().unwrap() = Some(second_plugins);
-    // SAFETY: ENTRY is a valid 'static clap_plugin_entry.
-    let mut host = unsafe { ClapTestHost::new(&ENTRY as *const _ as usize, ID.to_str().unwrap()) };
+    let mut host = common::host(&PLUGIN.0, |host| HOST.store(host.cast_mut(), SeqCst));
 
     assert_eq!(host.registered_fds().len(), 2);
     assert_eq!(host.registered_timers(), [Duration::from_millis(5)]);

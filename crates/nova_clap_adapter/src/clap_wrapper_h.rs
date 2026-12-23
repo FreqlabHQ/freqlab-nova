@@ -52,7 +52,7 @@ unsafe impl Send for ClapPluginFactoryAsAuv2 {}
 // `vst3.h`
 
 /// The factory with a plugin's VST3 class IDs and browser categories. clap-wrapper can
-/// infer both from the CLAP descriptor, but a product needs them stable across wrapper
+/// infer both from the CLAP descriptor, but a plugin needs them stable across wrapper
 /// updates.
 pub(crate) const CLAP_PLUGIN_FACTORY_INFO_VST3: &CStr = c"clap.plugin-factory-info-as-vst3/0";
 /// Version 1 of the factory, answered with the same struct: it adds
@@ -112,7 +112,7 @@ pub(crate) const AS_VST3_NOTE_EXPRESSION_PRESSURE: u32 = 1 << 6;
 // `aax.h`
 
 /// The factory with a plugin's AAX identity. AAX declares manufacturer, product and stem
-/// IDs at factory time, and a product must provide them rather than rely on generated ones.
+/// IDs at factory time, and a plugin must provide them rather than rely on generated ones.
 pub(crate) const CLAP_PLUGIN_FACTORY_INFO_AAX: &CStr = c"clap.plugin-factory-info-as-aax/1";
 
 /// `clap_plugin_info_as_aax_t`. Part of the binary interface of every plugin built against
@@ -289,6 +289,7 @@ mod tests {
     use std::mem::{offset_of, size_of};
 
     use super::*;
+    use crate::c_header::{declarations, strings};
 
     macro_rules! header {
         ($name:literal) => {
@@ -297,30 +298,6 @@ mod tests {
                 $name
             ))
         };
-    }
-
-    /// A header with comments removed and whitespace runs collapsed, so a declaration
-    /// reads the same however clang-format wrapped it.
-    fn declarations(header: &str) -> String {
-        let code: String = header
-            .lines()
-            .map(|line| line.split("//").next().unwrap_or_default())
-            .collect::<Vec<_>>()
-            .join(" ");
-        code.split_whitespace().collect::<Vec<_>>().join(" ")
-    }
-
-    /// Every `static const CLAP_CONSTEXPR char NAME[] = "value";` of the declarations.
-    fn strings(declarations: &str) -> BTreeMap<&str, &str> {
-        declarations
-            .split("static const CLAP_CONSTEXPR char ")
-            .skip(1)
-            .map(|rest| {
-                let (name, rest) = rest.split_once("[] = \"").expect("a string constant");
-                let (value, _) = rest.split_once('"').expect("a closing quote");
-                (name, value)
-            })
-            .collect()
     }
 
     /// The member names of `struct name`, in order: the last identifier of each data

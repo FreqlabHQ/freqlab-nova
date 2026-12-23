@@ -8,7 +8,7 @@ By default the VST3, AU v2, AAX and standalone builds wrap this CLAP plugin with
 
 The CLAP headers say which thread may call each function (`[main-thread]`, `[audio-thread]`, `[thread-safe]`). A native CLAP host keeps to them. Behind `clap-wrapper`, a VST3, AU or AAX host may not: a `[main-thread]` query can arrive on a render or worker thread, and lifecycle calls can overlap processing.
 
-The adapter answers correctly either way, without exposing `unsafe` to product code:
+The adapter answers correctly either way, without exposing `unsafe` to plugin code:
 
 - Every callback runs inside a panic guard, so nothing unwinds into the host.
 - Queries read capabilities frozen at `plugin.init` and take no lock.
@@ -17,16 +17,16 @@ The adapter answers correctly either way, without exposing `unsafe` to product c
 
 ## Public API
 
-`export_clap_entry!` exports the CLAP entry point. Product implementations use the traits and
-related types from `nova_plugin_api`; this crate owns the ABI callbacks, registration storage,
+`export_clap_entry!` exports the CLAP entry point. A plugin implements the traits of
+`nova_plugin_api` and uses its types; this crate owns the ABI callbacks, registration storage,
 and concrete host proxy implementations.
 
 ## Internal boundaries
 
-- `abi`: CLAP callbacks that invoke product implementations. Every plugin extension
+- `abi`: CLAP callbacks that call the plugin's implementations. Every plugin extension
   `get_extension` can return is one entry in the table in `abi/plugin_extensions.rs`, with its
   stable and draft IDs and when it is offered.
-- `host_proxy`: private concrete proxies used by products to invoke CLAP host callbacks. Each
+- `host_proxy`: private concrete proxies the plugin calls CLAP host callbacks through. Each
   host extension is a lazily queried, cached `HostExtension<T>`, and every proxy of an instance
   shares its `HostGate`.
 - `convert`: the CLAP encodings of the core's flag sets and ambisonic formats.
@@ -37,11 +37,11 @@ and concrete host proxy implementations.
 
 ## Instance lifecycle
 
-`clap.plugin-factory.create_plugin` creates only the CLAP ABI shell. Product instance construction is deferred until `plugin.init`, where CLAP and clap-wrapper initialize the plugin-facing lifecycle. Capability objects such as ports, parameters, state, GUI, latency, and tail are frozen during `plugin.init` so later host callbacks can answer without taking the product lifecycle lock.
+`clap.plugin-factory.create_plugin` creates only the CLAP ABI shell. The plugin's own instance is built at `plugin.init`, where CLAP and clap-wrapper initialize the plugin-facing lifecycle. Capability objects such as ports, parameters, state, GUI, latency, and tail are frozen during `plugin.init` so later host callbacks can answer without taking the plugin's lifecycle lock.
 
-Calls that arrive before capability freeze do not wait for initialization to complete. They return `null`/`false`/`0` or do nothing, as the callback's signature allows. Product-held host extension proxies also remain inert until capability freeze is complete, preventing init-time host callbacks from observing half-initialized plugin capabilities.
+Calls that arrive before capability freeze do not wait for initialization to complete. They return `null`/`false`/`0` or do nothing, as the callback's signature allows. Host extension proxies the plugin holds also remain inert until capability freeze is complete, preventing init-time host callbacks from observing half-initialized plugin capabilities.
 
-Teardown callbacks wait instead: `deactivate` and `destroy` wait for in-flight processing access to finish so the adapter can reclaim processors before the host releases the instance, and `destroy` closes the host gate, waiting for any host call a product thread has in flight. After it, a proxy call does nothing.
+Teardown callbacks wait instead: `deactivate` and `destroy` wait for in-flight processing access to finish so the adapter can reclaim processors before the host releases the instance, and `destroy` closes the host gate, waiting for any host call a plugin thread has in flight. After it, a proxy call does nothing.
 
 ## Limitations
 
@@ -49,4 +49,4 @@ The API is Nova's internal contract and changes without backwards-compatibility 
 
 - `configurable-audio-ports` and `audio-ports-config`: layouts change only while inactive
 - Host callback proxies are thin wrappers and do not marshal calls to a different thread
-- Output events go straight to the host's list (sample-accurate ordering is the product's responsibility)
+- Output events go straight to the host's list (sample-accurate ordering is the plugin's responsibility)

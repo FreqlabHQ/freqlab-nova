@@ -16,8 +16,8 @@ use clap_sys::plugin::clap_plugin;
 
 use super::ffi::{ffi_bool, ffi_u32, ffi_unit, fill_c_char_array, write_c_str_buffer};
 use super::{CallbackGuard, PluginInstanceState, Via};
+use crate::convert::flag_bits;
 use crate::quirks;
-use nova_format_runtime::Outcome;
 use nova_plugin_api::ParamFlags;
 
 pub(super) static PARAMS: clap_plugin_params = clap_plugin_params {
@@ -77,15 +77,15 @@ unsafe extern "C" fn params_get_info(
             );
             return false;
         }
+        let flags = parameter_flags(info.flags);
         log::debug!(
-            "params.get_info: index={param_index} id={} name={} flags={}",
+            "params.get_info: index={param_index} id={} name={} flags={flags}",
             info.id,
             info.name,
-            parameter_flags(info.flags)
         );
 
         param_info.id = info.id;
-        param_info.flags = parameter_flags(info.flags);
+        param_info.flags = flags;
         param_info.cookie = ptr::null_mut();
         fill_c_char_array(&mut param_info.name, &info.name);
         fill_c_char_array(&mut param_info.module, &info.module);
@@ -216,13 +216,11 @@ unsafe extern "C" fn params_flush(
                     };
                     // SAFETY: the host's event lists for this `flush`, the output list
                     // written only by this callback while it runs.
-                    let mut lists = unsafe { ClapEventLists::for_flush(in_events, out_events) };
-                    let context = param_flush_context(&mut lists, in_events, out_events);
-                    flushed(
-                        instance
-                            .processor_fault
-                            .run("params.flush", || inactive.flush_params(context)),
-                    )
+                    unsafe {
+                        flush_through_latch(instance, in_events, out_events, |context| {
+                            inactive.flush_params(context)
+                        })
+                    }
                 });
                 if result.is_none() {
                     nova_log::rtwarn!("params.flush: inactive processor is busy");
@@ -251,13 +249,11 @@ fn flush_active_processor(
             return Ok(());
         };
         // SAFETY: the host's event lists for the running `flush`, as in `params_flush`.
-        let mut lists = unsafe { ClapEventLists::for_flush(in_events, out_events) };
-        let context = param_flush_context(&mut lists, in_events, out_events);
-        flushed(
-            instance
-                .processor_fault
-                .run("params.flush", || active.flush_params(context)),
-        )
+        unsafe {
+            flush_through_latch(instance, in_events, out_events, |context| {
+                active.flush_params(context)
+            })
+        }
     });
     if result.is_none() {
         nova_log::rtwarn!(
@@ -269,13 +265,29 @@ fn flush_active_processor(
     result
 }
 
-/// A flush's answer through the fault latch. A flush has no output to silence, so one
-/// that panicked (already logged by the latch) or was withheld after an earlier panic
-/// reads as done: the host's events for it are dropped with the faulted processor.
-fn flushed(
-    outcome: Outcome<nova_plugin_api::PluginResult<()>>,
+/// Runs a processor's `flush` on the host's lists through the fault latch. A flush has no
+/// output to silence, so one that panicked (already logged by the latch) or was withheld
+/// after an earlier panic reads as done: the host's events for it are dropped with the
+/// faulted processor.
+///
+/// # Safety
+///
+/// `in_events` and `out_events` must be the host's lists for the running `flush`, the
+/// output list written only by this callback while it runs.
+unsafe fn flush_through_latch(
+    instance: &PluginInstanceState,
+    in_events: *const clap_input_events,
+    out_events: *const clap_output_events,
+    flush: impl FnOnce(nova_plugin_api::ParamFlushContext<'_>) -> nova_plugin_api::PluginResult<()>,
 ) -> nova_plugin_api::PluginResult<()> {
-    outcome.ran().unwrap_or(Ok(()))
+    // SAFETY: guaranteed by the caller.
+    let mut lists = unsafe { ClapEventLists::for_flush(in_events, out_events) };
+    let context = param_flush_context(&mut lists, in_events, out_events);
+    instance
+        .processor_fault
+        .run("params.flush", || flush(context))
+        .ran()
+        .unwrap_or(Ok(()))
 }
 
 #[cfg_attr(
@@ -301,57 +313,47 @@ fn param_flush_context<'a>(
 }
 
 fn parameter_flags(flags: ParamFlags) -> u32 {
-    let mut raw = 0;
-    if flags.is_stepped {
-        raw |= CLAP_PARAM_IS_STEPPED;
-    }
-    if flags.is_periodic {
-        raw |= CLAP_PARAM_IS_PERIODIC;
-    }
-    if flags.is_hidden {
-        raw |= CLAP_PARAM_IS_HIDDEN;
-    }
-    if flags.is_readonly {
-        raw |= CLAP_PARAM_IS_READONLY;
-    }
-    if flags.is_bypass {
-        raw |= CLAP_PARAM_IS_BYPASS;
-    }
-    if flags.is_automatable {
-        raw |= CLAP_PARAM_IS_AUTOMATABLE;
-    }
-    if flags.is_automatable_per_note_id {
-        raw |= CLAP_PARAM_IS_AUTOMATABLE_PER_NOTE_ID;
-    }
-    if flags.is_automatable_per_key {
-        raw |= CLAP_PARAM_IS_AUTOMATABLE_PER_KEY;
-    }
-    if flags.is_automatable_per_channel {
-        raw |= CLAP_PARAM_IS_AUTOMATABLE_PER_CHANNEL;
-    }
-    if flags.is_automatable_per_port {
-        raw |= CLAP_PARAM_IS_AUTOMATABLE_PER_PORT;
-    }
-    if flags.is_modulatable {
-        raw |= CLAP_PARAM_IS_MODULATABLE;
-    }
-    if flags.is_modulatable_per_note_id {
-        raw |= CLAP_PARAM_IS_MODULATABLE_PER_NOTE_ID;
-    }
-    if flags.is_modulatable_per_key {
-        raw |= CLAP_PARAM_IS_MODULATABLE_PER_KEY;
-    }
-    if flags.is_modulatable_per_channel {
-        raw |= CLAP_PARAM_IS_MODULATABLE_PER_CHANNEL;
-    }
-    if flags.is_modulatable_per_port {
-        raw |= CLAP_PARAM_IS_MODULATABLE_PER_PORT;
-    }
-    if flags.requires_process {
-        raw |= CLAP_PARAM_REQUIRES_PROCESS;
-    }
-    if flags.is_enum {
-        raw |= CLAP_PARAM_IS_ENUM;
-    }
-    raw
+    flag_bits(&[
+        (flags.is_stepped, CLAP_PARAM_IS_STEPPED),
+        (flags.is_periodic, CLAP_PARAM_IS_PERIODIC),
+        (flags.is_hidden, CLAP_PARAM_IS_HIDDEN),
+        (flags.is_readonly, CLAP_PARAM_IS_READONLY),
+        (flags.is_bypass, CLAP_PARAM_IS_BYPASS),
+        (flags.is_automatable, CLAP_PARAM_IS_AUTOMATABLE),
+        (
+            flags.is_automatable_per_note_id,
+            CLAP_PARAM_IS_AUTOMATABLE_PER_NOTE_ID,
+        ),
+        (
+            flags.is_automatable_per_key,
+            CLAP_PARAM_IS_AUTOMATABLE_PER_KEY,
+        ),
+        (
+            flags.is_automatable_per_channel,
+            CLAP_PARAM_IS_AUTOMATABLE_PER_CHANNEL,
+        ),
+        (
+            flags.is_automatable_per_port,
+            CLAP_PARAM_IS_AUTOMATABLE_PER_PORT,
+        ),
+        (flags.is_modulatable, CLAP_PARAM_IS_MODULATABLE),
+        (
+            flags.is_modulatable_per_note_id,
+            CLAP_PARAM_IS_MODULATABLE_PER_NOTE_ID,
+        ),
+        (
+            flags.is_modulatable_per_key,
+            CLAP_PARAM_IS_MODULATABLE_PER_KEY,
+        ),
+        (
+            flags.is_modulatable_per_channel,
+            CLAP_PARAM_IS_MODULATABLE_PER_CHANNEL,
+        ),
+        (
+            flags.is_modulatable_per_port,
+            CLAP_PARAM_IS_MODULATABLE_PER_PORT,
+        ),
+        (flags.requires_process, CLAP_PARAM_REQUIRES_PROCESS),
+        (flags.is_enum, CLAP_PARAM_IS_ENUM),
+    ])
 }

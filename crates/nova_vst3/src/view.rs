@@ -52,6 +52,14 @@ impl Class for View {
     type Interfaces = (IPlugView, IPlugViewContentScaleSupport, IParameterFinder);
 }
 
+/// A rectangle with no size at the origin.
+const EMPTY_RECT: ViewRect = ViewRect {
+    left: 0,
+    top: 0,
+    right: 0,
+    bottom: 0,
+};
+
 fn rect_size(rect: &ViewRect) -> GuiSize {
     GuiSize {
         width: rect.right.saturating_sub(rect.left).max(0) as u32,
@@ -76,12 +84,7 @@ pub(crate) fn create(instance: &Arc<Instance>) -> Option<*mut IPlugView> {
         gui,
         state: Mutex::new(ViewState {
             frame: None,
-            rect: ViewRect {
-                left: 0,
-                top: 0,
-                right: 0,
-                bottom: 0,
-            },
+            rect: EMPTY_RECT,
             created: false,
             attached: false,
             sizing: HostSizing::default(),
@@ -275,12 +278,7 @@ impl IPlugViewTrait for View {
             match shared.gui.query().get_size() {
                 Ok(gui) => {
                     // The whole rectangle: the host's may hold anything.
-                    *size = ViewRect {
-                        left: 0,
-                        top: 0,
-                        right: 0,
-                        bottom: 0,
-                    };
+                    *size = EMPTY_RECT;
                     set_rect_size(size, gui);
                     shared.state.lock().rect = *size;
                     kResultOk
@@ -439,12 +437,7 @@ mod tests {
             gui: editor.clone(),
             state: Mutex::new(ViewState {
                 frame: None,
-                rect: ViewRect {
-                    left: 0,
-                    top: 0,
-                    right: 0,
-                    bottom: 0,
-                },
+                rect: EMPTY_RECT,
                 created: false,
                 attached: false,
                 sizing: HostSizing::default(),

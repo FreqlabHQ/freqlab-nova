@@ -153,7 +153,7 @@ unsafe extern "C" fn host_wrapper_flavor(host: *const clap_host) -> *const c_cha
 }
 
 unsafe extern "C" fn host_underlying_name(_: *const clap_host) -> *const c_char {
-    c"nova-test-host".as_ptr()
+    HOST_NAME.as_ptr()
 }
 
 static HOST_WRAPPER_INFORMATION: WrapperHostInformation = WrapperHostInformation {

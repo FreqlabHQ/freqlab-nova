@@ -54,6 +54,32 @@ struct Note {
     key: i16,
 }
 
+impl Note {
+    /// Whether the slot holds a sounding note with `note_id`.
+    fn has_id(&self, note_id: i32) -> bool {
+        self.used && self.note_id == note_id
+    }
+
+    /// Whether the slot holds a sounding note on `key` of `channel` of `port`.
+    fn plays(&self, port: i16, channel: i16, key: i16) -> bool {
+        self.used && self.port == port && self.channel == channel && self.key == key
+    }
+}
+
+/// A silence mask with a bit for each of `count` channels (VST3 masks hold 64).
+fn all_channels(count: usize) -> u64 {
+    if count >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << count) - 1
+    }
+}
+
+/// Whether `channel` and `key` address a MIDI note, as a VST3 note event must.
+fn is_midi_note(channel: i16, key: i16) -> bool {
+    (0..=15).contains(&channel) && (0..=127).contains(&key)
+}
+
 /// The processor's per-activation buffers and the bookkeeping that spans blocks.
 ///
 /// The three event buffers sit beside the rest (`state`) so that filling or draining one
@@ -90,8 +116,9 @@ struct BlockState {
     next_note_id: i32,
     transport: TransportEvent,
     gestures: Gestures,
-    supports_tuning: bool,
-    supports_pressure: bool,
+    /// The plugin takes MPE: a note's tuning and poly pressure reach it as note
+    /// expressions, not MIDI.
+    mpe: bool,
 }
 
 // SAFETY: the raw channel pointers point into the block's own scratch or at the host's
@@ -137,8 +164,7 @@ impl Block {
                 next_note_id: FIRST_INVENTED_NOTE_ID,
                 transport: TransportEvent::default(),
                 gestures: Gestures::new(),
-                supports_tuning: mpe,
-                supports_pressure: mpe,
+                mpe,
             },
         }
     }
@@ -492,7 +518,7 @@ impl BlockState {
                     };
                     block.push(InputEvent::NoteOn(note));
                     self.remember_input_note(&note);
-                    if self.supports_tuning && on.tuning != 0.0 {
+                    if self.mpe && on.tuning != 0.0 {
                         block.push(InputEvent::NoteExpression(NoteExpressionEvent {
                             time,
                             expression: NoteExpression::Tuning,
@@ -558,7 +584,7 @@ impl BlockState {
                     for note in self
                         .active_notes
                         .iter()
-                        .filter(|note| note.used && note.note_id == value.noteId)
+                        .filter(|note| note.has_id(value.noteId))
                     {
                         block.push(InputEvent::NoteExpression(NoteExpressionEvent {
                             time,
@@ -588,9 +614,9 @@ impl BlockState {
     ) {
         let named = (pressure.noteId >= 0)
             .then(|| {
-                let matching = |note: &&Note| note.used && note.note_id == pressure.noteId;
+                let matching = |note: &&Note| note.has_id(pressure.noteId);
                 // A note expression takes the last note with the ID, MIDI the first.
-                if self.supports_pressure {
+                if self.mpe {
                     self.active_notes.iter().rev().find(matching)
                 } else {
                     self.active_notes.iter().find(matching)
@@ -602,7 +628,7 @@ impl BlockState {
             None => (port as i16, pressure.channel, pressure.pitch),
         };
         let (channel, key) = (channel & 0x0f, key & 0x7f);
-        if self.supports_pressure {
+        if self.mpe {
             block.push(InputEvent::NoteExpression(NoteExpressionEvent {
                 time,
                 expression: NoteExpression::Pressure,
@@ -788,10 +814,6 @@ pub(crate) unsafe fn silence_outputs(data: &mut ProcessData) {
                 }
             }
         }
-        bus.silenceFlags = if channels >= 64 {
-            !0
-        } else {
-            (1u64 << channels) - 1
-        };
+        bus.silenceFlags = all_channels(channels);
     }
 }

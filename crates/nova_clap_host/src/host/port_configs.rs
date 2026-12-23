@@ -83,20 +83,14 @@ impl ClapTestHost {
         {
             return false;
         }
-        let was_active = self.active;
-        self.deactivate();
-        let ext = self
-            .extension::<clap_plugin_audio_ports_config>(CLAP_EXT_AUDIO_PORTS_CONFIG)
-            .expect("audio ports config");
-        // SAFETY: main thread, plugin valid until `drop`; the pointers passed outlive the call.
-        let accepted = unsafe { (ext.select.unwrap())(self.plugin, id) };
-        self.inputs = self.port_channels(true);
-        self.outputs = self.port_channels(false);
-        if was_active {
-            let (sample_rate, min_block, max_block) = self.activation;
-            self.activate(sample_rate, min_block, max_block);
-        }
-        accepted
+        self.with_ports_changing(|host| {
+            let ext = host
+                .extension::<clap_plugin_audio_ports_config>(CLAP_EXT_AUDIO_PORTS_CONFIG)
+                .expect("audio ports config");
+            // SAFETY: main thread, plugin valid until `drop`; the pointers passed outlive
+            // the call.
+            unsafe { (ext.select.unwrap())(host.plugin, id) }
+        })
     }
 
     /// Calls audio-ports-config `select` without deactivating first (to check that an

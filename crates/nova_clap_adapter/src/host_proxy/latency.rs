@@ -9,7 +9,7 @@ unsafe impl ClapHostExtension for clap_host_latency {
     const IDS: &'static [&'static std::ffi::CStr] = &[CLAP_EXT_LATENCY];
 }
 
-/// Adapter-internal: products ask for the notification through
+/// Adapter-internal: plugins ask for the notification through
 /// `ActivateNotifications::latency_changed`.
 pub(crate) struct HostLatencyProxy {
     latency: HostExtension<clap_host_latency>,
