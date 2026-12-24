@@ -129,7 +129,7 @@ set).
 | --- | --- |
 | `include/clapwrapper/wrac.h`, `detail/clap/fsutil.{h,cpp}`, `wrapasvst3*.cpp`, `wrapasauv2.cpp`, `detail/aax/wrapper.cpp` | `com.novonotes.wrac.plugin-main-thread-hook/0` (attach/detach around plugin creation) and `com.novonotes.wrac.au-host-identifier/1` (`kAudioUnitProperty_AUHostIdentifier` written late) |
 | `detail/aax/{wrapper,process,parameter}.*` | AAX master bypass (CLAP bypass parameter on the SDK's bypass ID, or wrapper bypass); restart of the plugin underneath the instance from the idle timer, the render outputting silence meanwhile; latency published once; text conversions normalized; null-safe display delegate |
-| `detail/auv2/{process,parameter}.*`, `wrapasauv2.cpp` | Parameter edits queued during a state recall are kept back from the load and survive it, and those made before it are dropped once it succeeds, active or not; an unnamed parameter gets a name; the bypass property notifies parameter listeners; `SupportedNumChannels` from the main busses only |
+| `detail/auv2/{process,parameter}.*`, `wrapasauv2.cpp` | Parameter edits queued during a state recall are kept back from the load and survive it, and those made before it are dropped once it succeeds, active or not; a restore announces the present preset only when it changes it, and after the load; an unnamed parameter gets a name; the bypass property notifies parameter listeners; `SupportedNumChannels` from the main busses only |
 | `detail/auv2/wrappedview.asinclude.mm`, `auv2_shared.h`, `wrapasauv2.cpp` | The CLAP GUI lives as long as the Cocoa view: a view detached from its window keeps it, `Cleanup` doesn't destroy it, a replacement view reuses it, a stale view's destroy is ignored |
 | `wrapasvst3.{h,cpp}`, `detail/vst3/process.{h,cpp}`, `detail/vst3/categories.cpp` | 64-bit processing when every port supports it; `setComponentState`/`setEditorState`/`getEditorState` route to the state; latency remembered across deactivation (Studio Pro offline render); `gui_request_resize` direct without a main-thread id (Audacity); note effects are `Fx`; MIDI output to the VST3 event bus of its CLAP port |
 | `detail/standalone/*` | `CLAP_WRAPPER_STANDALONE_ALLOW_AUDIO_INPUT` (no microphone request without physical input) |
@@ -175,7 +175,7 @@ thread (#628), fewer VST3 busses than declared (#621), a null VST3 `initialize` 
 
 | File | Covers |
 | --- | --- |
-| `au_state_recall.cpp` | Runs against the wrapper AU and the native one, as do the three below. Recall vs queued edits; a state restored before `AudioUnitInitialize` (Logic's order) keeps its parameters; input bus only when the AU has one |
+| `au_state_recall.cpp` | Runs against the wrapper AU and the native one, as do the three below. Recall vs queued edits; a restore announces the present preset only when it changes it, after the load; a state restored before `AudioUnitInitialize` (Logic's order) keeps its parameters; input bus only when the AU has one |
 | `au_latency_restart.cpp` | Latency restarts; `AudioUnitReset` clears the plugin's delay line (Latency Probe); skips instruments |
 | `au_channel_layouts.cpp` | Layout tags and the channel order, LCRS, 6.0 and 6.1 |
 | `au_wrapper.cpp`, `au_view_mac.mm` | MIDI out with offsets on both callbacks, host-callback tempo, SupportsMPE, CocoaUI, the Cocoa view resized by the host past the plugin's limits (offscreen), clumps, bus sets, plugin-picked bus sets, the meta flag, MPE and MIDI 2.0 input |

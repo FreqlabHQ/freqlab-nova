@@ -2611,8 +2611,33 @@ OSStatus WrapAsAUV2::RestoreState(CFPropertyListRef plist)
   // the plugin reports as loaded from it takes its place.
   const void *pName = CFDictionaryGetValue(tDict, CFSTR(kAUPresetNameKey));
   const bool hasName = pName && CFGetTypeID(CFTypeRef(pName)) == CFStringGetTypeID();
-  NewCustomPresetSet(AUPreset{-1, hasName ? static_cast<CFStringRef>(pName) : CFSTR("Untitled")});
-  PropertyChanged(kAudioUnitProperty_PresentPreset, kAudioUnitScope_Global, 0);
+  const CFStringRef restoredName = hasName ? static_cast<CFStringRef>(pName) : CFSTR("Untitled");
+
+  // [Freqlab Nova] A restore announces the present preset only when it changes
+  // it, and after the load, as AUBase::RestoreState announces it after restoring
+  // the parameters. pluginval's AU host answers the announcement on its main
+  // thread by reading every parameter and notifying the values it read; they
+  // reach its parameter cache later, when the events are delivered. A host that
+  // restores state from another thread and sets a parameter before each restore
+  // (pluginval's state restoration tests) got the sweep from one restore while
+  // it set the next value, and the sweep overwrote the next restore's values.
+  // The host that set ClassInfo knows it did; a new name is still announced,
+  // for its display.
+  bool presetChanged = true;
+  AUPreset present{};
+  if (DispatchGetProperty(kAudioUnitProperty_PresentPreset, kAudioUnitScope_Global, 0, &present) ==
+      noErr)
+  {
+    presetChanged = present.presetNumber != -1 || !present.presetName ||
+                    CFStringCompare(present.presetName, restoredName, 0) != kCFCompareEqualTo;
+    if (present.presetName) CFRelease(present.presetName);  // retained for the caller
+  }
+  NewCustomPresetSet(AUPreset{-1, restoredName});
+  auto announced = [this, presetChanged](OSStatus status)
+  {
+    if (presetChanged) PropertyChanged(kAudioUnitProperty_PresentPreset, kAudioUnitScope_Global, 0);
+    return status;
+  };
 
   /*
    * In the read side I fall through to default, whereas in the write
@@ -2640,9 +2665,9 @@ OSStatus WrapAsAUV2::RestoreState(CFPropertyListRef plist)
       UInt8 *streamData = (UInt8 *)(CFDataGetBytePtr(juceData));
 
       chunk.setData(streamData, numBytes);
-      return restoreClapState(chunk);
+      return announced(restoreClapState(chunk));
     }
-    return noErr;
+    return announced(noErr);
   }
 #endif
 
@@ -2657,10 +2682,10 @@ OSStatus WrapAsAUV2::RestoreState(CFPropertyListRef plist)
     {
       Clap::StateMemento chunk;
       chunk.setData(pData, lLen);
-      return restoreClapState(chunk);
+      return announced(restoreClapState(chunk));
     }
   }
-  return noErr;
+  return announced(noErr);
 }
 
 bool WrapAsAUV2::isEffectFacade()
