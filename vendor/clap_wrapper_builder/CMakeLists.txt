@@ -193,7 +193,7 @@ set(impl_link_libraries "")
 
 if(MSVC)
   # The Windows libraries Rust's std and the WebView need. rustc's list doesn't name the
-  # ones they import through raw-dylib or the windows-targets import library xtask leaves out.
+  # ones they import through raw-dylib.
   list(APPEND impl_link_libraries ntdll.lib ws2_32.lib userenv.lib bcrypt.lib runtimeobject.lib psapi.lib)
 endif()
 

@@ -198,7 +198,7 @@ fn configure_wrapper_with_options(
         &mut args,
         format!(
             "-DCLAP_WRAPPER_BUILDER_NATIVE_LIBS={}",
-            native_link_libraries(&native_libraries_file(&static_library))?.join(";")
+            native_link_libraries(ctx, &native_libraries_file(&static_library))?.join(";")
         ),
     );
     push_cmake_arg(&mut args, "-DCLAP_WRAPPER_DOWNLOAD_DEPENDENCIES=OFF");
