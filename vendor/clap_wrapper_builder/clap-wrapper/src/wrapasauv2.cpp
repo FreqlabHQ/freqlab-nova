@@ -2578,9 +2578,18 @@ OSStatus WrapAsAUV2::RestoreState(CFPropertyListRef plist)
   {
     // The adapter owns the recall boundary so parsing and host callbacks run
     // outside the process lock, while failed loads retain pending host edits.
-    const bool loaded = _processAdapter
-                            ? _processAdapter->restoreState(*_plugin->_ext._state, chunk, _processLock)
-                            : _plugin->_ext._state->load(_plugin->_plugin, chunk);
+    // [Freqlab Nova] An inactive plugin's edits wait on the flush adapter, so the
+    // boundary is drawn there too. Loaded straight, the state could meet an idle
+    // flush on the main thread handing the plugin edits made before the load,
+    // and whichever wrote a value last kept it.
+    Clap::AUv2::ProcessAdapter *adapter = _processAdapter.get();
+    if (!adapter)
+    {
+      ClapWrapper::detail::shared::SpinLockGuard processGuard(_processLock);
+      adapter = ensureFlushAdapter();
+    }
+    const bool loaded = adapter ? adapter->restoreState(*_plugin->_ext._state, chunk, _processLock)
+                                : _plugin->_ext._state->load(_plugin->_plugin, chunk);
     // An idle flush during load may have held edits back and consumed its
     // request. Re-arm it so retained edits also reach plugins that do not render.
     _requestedFlush = true;
