@@ -432,7 +432,11 @@ jobs:
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $dumpbin = & $vswhere -latest -products * -find "VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
           if (-not $dumpbin) { throw "dumpbin not found" }
-          $files = Get-ChildItem target/nova-plugins/*/nova/plugins/release -Recurse -File -Include *.clap,*.vst3,*.exe
+          # The release folders first: with -Recurse, a wildcard path's last part becomes a
+          # name filter, and nothing inside them would match.
+          $files = Get-Item target/nova-plugins/*/nova/plugins/release |
+            Get-ChildItem -Recurse -File |
+            Where-Object { $_.Extension -in '.clap', '.vst3', '.exe' }
           if (-not $files) { throw "no plugin binaries found" }
           $needing = $files | Where-Object { (& $dumpbin /nologo /dependents $_.FullName) -match '(?i)\b(vcruntime|msvcp)\d+' }
           if ($needing) { $needing | ForEach-Object { Write-Output "needs the VC++ runtime: $($_.FullName)" }; exit 1 }
