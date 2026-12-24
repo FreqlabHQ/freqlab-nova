@@ -79,7 +79,7 @@ impl KnownPluginList {
     /// [`ScanError::Io`] if the file can't be read, isn't a list, or is from a newer
     /// cache format.
     pub fn load(path: &Path) -> Result<Self, ScanError> {
-        let text = match std::fs::read_to_string(path) {
+        let text = match nova_files::read_to_string(path) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Self::new()),
             Err(error) => return Err(error.into()),

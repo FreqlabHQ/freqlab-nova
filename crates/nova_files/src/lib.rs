@@ -3,7 +3,9 @@
 //! file or the new one, never half of one.
 //!
 //! [`write_atomically`] takes the bytes in one call; [`AtomicFile`] is the same thing for
-//! a writer that streams or seeks.
+//! a writer that streams or seeks. [`read`] and [`read_to_string`] read a file another
+//! process may be replacing: on Windows, opening a file at the moment it is replaced can
+//! be refused, and they try again.
 //!
 //! [`PrivateTempDir`] is a folder of the process's own in the temp folder, for files it
 //! shares with the processes it starts.
@@ -23,6 +25,7 @@ use std::fs::{File, Permissions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 mod temp_dir;
 
@@ -38,6 +41,62 @@ pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = AtomicFile::create(path)?;
     file.write_all(bytes)?;
     file.commit()
+}
+
+/// [`std::fs::read`], for a file another process may be replacing.
+///
+/// On Windows, opening a file while it is being replaced can be refused with access
+/// denied or a sharing violation for a moment. The read is then tried again, for up to
+/// [`REPLACE_WAIT`]. Elsewhere a replace never refuses an open, and this is
+/// [`std::fs::read`].
+///
+/// # Errors
+///
+/// What [`std::fs::read`] reports; on Windows, a refusal that outlasts [`REPLACE_WAIT`].
+pub fn read(path: &Path) -> io::Result<Vec<u8>> {
+    #[cfg(windows)]
+    return retrying(|| std::fs::read(path), REPLACE_WAIT);
+    #[cfg(not(windows))]
+    std::fs::read(path)
+}
+
+/// [`std::fs::read_to_string`], for a file another process may be replacing (see
+/// [`read`]).
+///
+/// # Errors
+///
+/// As [`read`], and the file isn't UTF-8.
+pub fn read_to_string(path: &Path) -> io::Result<String> {
+    #[cfg(windows)]
+    return retrying(|| std::fs::read_to_string(path), REPLACE_WAIT);
+    #[cfg(not(windows))]
+    std::fs::read_to_string(path)
+}
+
+/// How long [`read`] keeps trying a file whose open Windows refuses: a replace takes far
+/// less, and a refusal that lasts is a real one.
+pub const REPLACE_WAIT: Duration = Duration::from_millis(500);
+
+/// `attempt`, tried again while it fails as an open of a file being replaced does on
+/// Windows (`ERROR_ACCESS_DENIED`, `ERROR_SHARING_VIOLATION`), until `wait` has passed.
+#[cfg(any(windows, test))]
+fn retrying<T>(mut attempt: impl FnMut() -> io::Result<T>, wait: Duration) -> io::Result<T> {
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        match attempt() {
+            Err(error)
+                if matches!(
+                    error.raw_os_error(),
+                    Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)
+                ) && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            result => return result,
+        }
+    }
 }
 
 /// A file being written beside the path it will replace.
@@ -216,7 +275,7 @@ mod tests {
                     let bytes = vec![b'a' + writer; 64 * 1024];
                     for _ in 0..20 {
                         write_atomically(&path, &bytes).unwrap();
-                        let read = std::fs::read(&path).unwrap();
+                        let read = read(&path).unwrap();
                         assert_eq!(read.len(), bytes.len());
                         assert!(
                             read.iter().all(|byte| *byte == read[0]),
@@ -230,6 +289,36 @@ mod tests {
             writer.join().unwrap();
         }
         assert_eq!(folder.names(), ["list.json"], "no temporary file stays");
+    }
+
+    #[test]
+    fn a_refused_open_is_tried_again_until_the_wait_runs_out() {
+        let refused = || io::Error::from_raw_os_error(5);
+        let mut tries = 0;
+        let read = retrying(
+            || {
+                tries += 1;
+                if tries < 3 { Err(refused()) } else { Ok(tries) }
+            },
+            Duration::from_secs(5),
+        );
+        assert_eq!(read.unwrap(), 3);
+
+        let started = std::time::Instant::now();
+        let error = retrying(|| Err::<(), _>(refused()), Duration::from_millis(20)).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(5));
+        assert!(started.elapsed() >= Duration::from_millis(20));
+
+        tries = 0;
+        let missing = retrying(
+            || {
+                tries += 1;
+                Err::<(), _>(io::Error::from(io::ErrorKind::NotFound))
+            },
+            Duration::from_secs(5),
+        );
+        assert_eq!(missing.unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert_eq!(tries, 1, "any other error is returned at once");
     }
 
     #[test]
