@@ -111,11 +111,25 @@ static size_t length16(const String128 text)
   return n;
 }
 
-// Lets the wrapper's main-thread timer (onIdle) run.
+// Runs the main thread's loop for `seconds`, as a host's UI thread would, so the plugin's
+// main-thread timer fires: the wrapper's onIdle, the native VST3's idle tick (a run loop
+// timer on macOS, a thread timer the message loop fires on Windows).
 static void pumpMainThread(double seconds)
 {
 #if defined(__APPLE__)
   CFRunLoopRunInMode(kCFRunLoopDefaultMode, seconds, false);
+#elif defined(_WIN32)
+  const auto end = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
+  do
+  {
+    MSG message;
+    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE))
+    {
+      TranslateMessage(&message);
+      DispatchMessageW(&message);
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  } while (std::chrono::steady_clock::now() < end);
 #else
   std::this_thread::sleep_for(std::chrono::duration<double>(seconds));
 #endif

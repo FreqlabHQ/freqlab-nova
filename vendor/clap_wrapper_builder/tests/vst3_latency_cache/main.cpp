@@ -1,6 +1,9 @@
 // Studio Pro 8.1.2 on Windows queries latency after switching to offline mode
 // and before reactivation, then renders without another query. Exercise that
 // sequence and latency changes with the plugin's state and a VST3 SDK host.
+// [Freqlab Nova] Also against the native VST3 build: its controller is a class of its
+// own, and it tells the host of a latency change from its idle tick, after setActive
+// returned, so the test runs the message loop until the notice comes.
 #include "public.sdk/source/vst/hosting/module.h"
 #include "public.sdk/source/vst/hosting/hostclasses.h"
 #include "public.sdk/source/common/memorystream.h"
@@ -8,11 +11,16 @@
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
+#include "pluginterfaces/vst/ivstmessage.h"
 #include "pluginterfaces/vst/vstspeaker.h"
 
+#include <windows.h>
+
+#include <chrono>
 #include <cstdio>
 #include <stdexcept>
 #include <string>
+#include <thread>
 
 using namespace Steinberg;
 using namespace Steinberg::Vst;
@@ -35,6 +43,24 @@ static void require(bool condition, const char *message)
   if (!condition) throw std::runtime_error(message);
 }
 
+// [Freqlab Nova] Runs the message loop, as a host's UI thread does, until the plugin
+// reports a latency change or a second passes.
+static bool latencyNoticed(const Handler &handler)
+{
+  const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+  while (!(handler.flags & kLatencyChanged) && std::chrono::steady_clock::now() < end)
+  {
+    MSG message;
+    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE))
+    {
+      TranslateMessage(&message);
+      DispatchMessageW(&message);
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  return (handler.flags & kLatencyChanged) != 0;
+}
+
 static void setLatency(IComponent *component, uint32 frames)
 {
   std::string state = "{\"gain\":1.0,\"bypass\":false,\"editor_page\":\"controls\",\"latency_frames\":" +
@@ -55,13 +81,37 @@ int main(int argc, char **argv)
     auto handler = owned(new Handler());
     auto &factory = module->getFactory();
     factory.setHostContext(host);
+    // [Freqlab Nova] The processor class: the native build lists its controller too.
+    const VST3::Hosting::ClassInfo *effect = nullptr;
     auto classes = factory.classInfos();
-    require(!classes.empty(), "no plugin classes");
-    auto component = factory.createInstance<IComponent>(classes[0].ID());
+    for (auto &info : classes)
+      if (info.category() == kVstAudioEffectClass)
+      {
+        effect = &info;
+        break;
+      }
+    require(effect != nullptr, "no audio effect class");
+    auto component = factory.createInstance<IComponent>(effect->ID());
     require(component && component->initialize(host) == kResultOk, "component initialization failed");
     auto processor = U::cast<IAudioProcessor>(component);
+    require(processor != nullptr, "the component is not an audio processor");
+    // [Freqlab Nova] A controller of its own is created and connected, as hosts do.
     auto controller = U::cast<IEditController>(component);
-    require(processor && controller, "missing plugin interfaces");
+    IPtr<IConnectionPoint> componentPoint;
+    IPtr<IConnectionPoint> controllerPoint;
+    if (!controller)
+    {
+      TUID controllerId{};
+      require(component->getControllerClassId(controllerId) == kResultTrue, "no controller class");
+      controller = factory.createInstance<IEditController>(VST3::UID::fromTUID(controllerId));
+      require(controller && controller->initialize(host) == kResultOk,
+              "controller initialization failed");
+      componentPoint = U::cast<IConnectionPoint>(component);
+      controllerPoint = U::cast<IConnectionPoint>(controller);
+      require(componentPoint && controllerPoint, "the component and controller can't connect");
+      componentPoint->connect(controllerPoint);
+      controllerPoint->connect(componentPoint);
+    }
     require(controller->setComponentHandler(handler) == kResultOk, "handler setup failed");
     SpeakerArrangement stereo = SpeakerArr::kStereo;
     require(processor->setBusArrangements(&stereo, 1, &stereo, 1) == kResultOk, "stereo setup failed");
@@ -76,7 +126,7 @@ int main(int argc, char **argv)
     require(processor->getLatencySamples() == 0, "initial inactive latency is not zero");
     handler->flags = 0;
     require(component->setActive(true) == kResultOk, "first activation failed");
-    require(handler->flags & kLatencyChanged, "missing first latency notification");
+    require(latencyNoticed(*handler), "missing first latency notification");
     // The host never queried while active: deactivation must still retain 256.
     require(component->setActive(false) == kResultOk, "first deactivation failed");
     require(processor->getLatencySamples() == 256, "inactive latency was not cached on activation");
@@ -85,7 +135,7 @@ int main(int argc, char **argv)
     require(processor->getLatencySamples() == 256, "offline setup lost cached latency");
     handler->flags = 0;
     require(component->setActive(true) == kResultOk, "offline activation failed");
-    require(handler->flags & kLatencyChanged, "missing latency notification after inactive query");
+    require(latencyNoticed(*handler), "missing latency notification after inactive query");
     require(processor->getLatencySamples() == 256, "offline active latency mismatch");
 
     require(component->setActive(false) == kResultOk, "offline deactivation failed");
@@ -93,7 +143,7 @@ int main(int argc, char **argv)
     require(processor->getLatencySamples() == 256, "inactive query did not return the last known value");
     handler->flags = 0;
     require(component->setActive(true) == kResultOk, "changed-latency activation failed");
-    require(handler->flags & kLatencyChanged, "missing changed-latency notification");
+    require(latencyNoticed(*handler), "missing changed-latency notification");
     require(component->setActive(false) == kResultOk, "changed-latency deactivation failed");
     require(processor->getLatencySamples() == 4096, "updated latency was not cached");
     setLatency(component, 0);
@@ -103,6 +153,12 @@ int main(int argc, char **argv)
     require(processor->getLatencySamples() == 0, "zero latency was not cached");
 
     require(controller->setComponentHandler(nullptr) == kResultOk, "handler removal failed");
+    if (controllerPoint)
+    {
+      componentPoint->disconnect(controllerPoint);
+      controllerPoint->disconnect(componentPoint);
+      require(controller->terminate() == kResultOk, "controller termination failed");
+    }
     require(component->terminate() == kResultOk, "component termination failed");
     std::puts("VST3 latency cache regression passed");
     return 0;
