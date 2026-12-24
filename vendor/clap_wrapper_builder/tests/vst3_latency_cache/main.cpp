@@ -3,7 +3,9 @@
 // sequence and latency changes with the plugin's state and a VST3 SDK host.
 // [Freqlab Nova] Also against the native VST3 build: its controller is a class of its
 // own, and it tells the host of a latency change from its idle tick, after setActive
-// returned, so the test runs the message loop until the notice comes.
+// returned, so the test runs the message loop until the notice comes. The latency is
+// set through the plugin's own state, as in au_latency_restart.cpp: a plugin whose state
+// has no "latency_frames" field (Nova Latency Probe's has) reports SKIP.
 #include "public.sdk/source/vst/hosting/module.h"
 #include "public.sdk/source/vst/hosting/hostclasses.h"
 #include "public.sdk/source/common/memorystream.h"
@@ -21,6 +23,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <vector>
 
 using namespace Steinberg;
 using namespace Steinberg::Vst;
@@ -61,11 +64,22 @@ static bool latencyNoticed(const Handler &handler)
   return (handler.flags & kLatencyChanged) != 0;
 }
 
-static void setLatency(IComponent *component, uint32 frames)
+// [Freqlab Nova] The plugin's saved state, as JSON.
+static std::string savedState(IComponent *component)
 {
-  std::string state = "{\"gain\":1.0,\"bypass\":false,\"editor_page\":\"controls\",\"latency_frames\":" +
-                      std::to_string(frames) + "}";
-  MemoryStream stream(state.data(), static_cast<TSize>(state.size()));
+  MemoryStream stream;
+  require(component->getState(&stream) == kResultOk, "state save failed");
+  return std::string(stream.getData(), static_cast<size_t>(stream.getSize()));
+}
+
+static const std::string kLatencyKey = "\"latency_frames\":";
+
+// [Freqlab Nova] Loads `saved` with its latency_frames value replaced by `frames`.
+static void setLatency(IComponent *component, std::string saved, uint32 frames)
+{
+  const auto at = saved.find(kLatencyKey) + kLatencyKey.size();
+  saved.replace(at, saved.find_first_of(",}", at) - at, std::to_string(frames));
+  MemoryStream stream(saved.data(), static_cast<TSize>(saved.size()));
   require(component->setState(&stream) == kResultOk, "state load failed");
 }
 
@@ -93,6 +107,13 @@ int main(int argc, char **argv)
     require(effect != nullptr, "no audio effect class");
     auto component = factory.createInstance<IComponent>(effect->ID());
     require(component && component->initialize(host) == kResultOk, "component initialization failed");
+    const std::string saved = savedState(component);
+    if (saved.find(kLatencyKey) == std::string::npos)
+    {
+      std::puts("SKIP: the plugin's state has no latency_frames field; latency cache not tested");
+      component->terminate();
+      return 0;
+    }
     auto processor = U::cast<IAudioProcessor>(component);
     require(processor != nullptr, "the component is not an audio processor");
     // [Freqlab Nova] A controller of its own is created and connected, as hosts do.
@@ -113,8 +134,13 @@ int main(int argc, char **argv)
       controllerPoint->connect(componentPoint);
     }
     require(controller->setComponentHandler(handler) == kResultOk, "handler setup failed");
-    SpeakerArrangement stereo = SpeakerArr::kStereo;
-    require(processor->setBusArrangements(&stereo, 1, &stereo, 1) == kResultOk, "stereo setup failed");
+    // [Freqlab Nova] Stereo on every bus the plugin has (the latency probe has an aux
+    // output besides its main one).
+    std::vector<SpeakerArrangement> inputs(component->getBusCount(kAudio, kInput), SpeakerArr::kStereo);
+    std::vector<SpeakerArrangement> outputs(component->getBusCount(kAudio, kOutput), SpeakerArr::kStereo);
+    require(processor->setBusArrangements(inputs.data(), static_cast<int32>(inputs.size()), outputs.data(),
+                                          static_cast<int32>(outputs.size())) == kResultOk,
+            "stereo setup failed");
     require(component->activateBus(kAudio, kInput, 0, true) == kResultOk, "input activation failed");
     require(component->activateBus(kAudio, kOutput, 0, true) == kResultOk, "output activation failed");
     ProcessSetup setup{kRealtime, kSample32, 512, 44100.0};
@@ -122,7 +148,7 @@ int main(int argc, char **argv)
 
     // No value is known before the first activation. The host must be notified
     // once the plugin can provide its actual latency.
-    setLatency(component, 256);
+    setLatency(component, saved, 256);
     require(processor->getLatencySamples() == 0, "initial inactive latency is not zero");
     handler->flags = 0;
     require(component->setActive(true) == kResultOk, "first activation failed");
@@ -139,14 +165,14 @@ int main(int argc, char **argv)
     require(processor->getLatencySamples() == 256, "offline active latency mismatch");
 
     require(component->setActive(false) == kResultOk, "offline deactivation failed");
-    setLatency(component, 4096);
+    setLatency(component, saved, 4096);
     require(processor->getLatencySamples() == 256, "inactive query did not return the last known value");
     handler->flags = 0;
     require(component->setActive(true) == kResultOk, "changed-latency activation failed");
     require(latencyNoticed(*handler), "missing changed-latency notification");
     require(component->setActive(false) == kResultOk, "changed-latency deactivation failed");
     require(processor->getLatencySamples() == 4096, "updated latency was not cached");
-    setLatency(component, 0);
+    setLatency(component, saved, 0);
     require(component->setActive(true) == kResultOk, "zero-latency activation failed");
     require(processor->getLatencySamples() == 0, "zero-latency update failed");
     require(component->setActive(false) == kResultOk, "final deactivation failed");
