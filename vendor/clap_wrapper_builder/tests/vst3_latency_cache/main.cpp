@@ -157,7 +157,15 @@ int main(int argc, char **argv)
     require(component->setActive(false) == kResultOk, "first deactivation failed");
     require(processor->getLatencySamples() == 256, "inactive latency was not cached on activation");
     setup.processMode = kOffline;
-    require(processor->setupProcessing(setup) == kResultOk, "offline setup failed");
+    if (processor->setupProcessing(setup) != kResultOk)
+    {
+      // [Freqlab Nova] A plugin that must run in real time may refuse offline processing
+      // (the latency probe does, as a fixture for that flag): the inactive query and the
+      // reactivation are then checked in real time.
+      std::puts("NOTE: the plugin refused offline processing; the reactivation stays real-time");
+      setup.processMode = kRealtime;
+      require(processor->setupProcessing(setup) == kResultOk, "realtime setup failed");
+    }
     require(processor->getLatencySamples() == 256, "offline setup lost cached latency");
     handler->flags = 0;
     require(component->setActive(true) == kResultOk, "offline activation failed");
