@@ -14,8 +14,8 @@ python3 -I tools/plugin-zoo/zoo.py --zoo /path/to/scratch/zoo [--only dexed surg
 
 ## What it does
 
-1. Reads `zoo.json`: each plugin's pinned version, macOS download URL, SHA-256, licence,
-   framework and formats (plus `include` to take only some bundles from an archive).
+1. Reads `zoo.json`: each plugin's pinned version, macOS download URL, SHA-256, licence
+   and formats (plus `include` to take only some bundles from an archive).
 2. Downloads each archive into its own new folder under `<zoo>/downloads`, refuses it if
    the SHA-256 differs from the pin, and extracts only the plugin bundles to
    `<zoo>/plugins/<name>/<format>/`: zips with `ditto`, tarballs with `tar`, disk images

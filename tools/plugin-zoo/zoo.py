@@ -328,11 +328,11 @@ def nesting_markdown(summary):
 
 def markdown_report(manifest, installs, peak_bytes, results_md):
     lines = ["# Nova plugin zoo", "",
-             "| Plugin | Framework | Version | Licence | Formats | SHA-256 | Install |",
-             "|---|---|---|---|---|---|---|"]
+             "| Plugin | Version | Licence | Formats | SHA-256 | Install |",
+             "|---|---|---|---|---|---|"]
     for entry in manifest["plugins"]:
         status, detail, _ = installs.get(entry["name"], ("not selected", "", []))
-        lines.append(f"| {entry['title']} | {entry.get('framework', '?')} | {entry['version']} | "
+        lines.append(f"| {entry['title']} | {entry['version']} | "
                      f"{entry['licence']} | "
                      f"{', '.join(entry['formats'])} | `{entry['sha256'][:16]}...` | "
                      f"{status}{': ' + detail if detail else ''} |")
