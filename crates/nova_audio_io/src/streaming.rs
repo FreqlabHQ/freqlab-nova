@@ -218,8 +218,11 @@ impl StreamingReader {
             .store(end.unwrap_or(NO_END), Ordering::Relaxed);
     }
 
-    /// Turns looping on or off; off, reads end at the file's end.
-    /// Turning it on after the end was reached doesn't restart: seek. `[audio-thread]`
+    /// Turns looping on or off; off, reads end at the file's end. Like a new range, it
+    /// reaches frames not yet decoded, and the worker starts decoding at
+    /// [`open`](Self::open): to loop from the first frame, set the loop and
+    /// [`seek`](Self::seek)`(0)`. Turning it on after the end was reached doesn't restart:
+    /// seek. `[audio-thread]`
     pub fn set_looping(&mut self, looping: bool) {
         self.inner.looping.store(looping, Ordering::Relaxed);
     }
