@@ -33,7 +33,8 @@
 // - a plugin with more than one audio bus in a direction: a host that hands process()
 //   fewer busses than declared (only the main one, or none) doesn't crash it, and the main
 //   output stays finite (examples/ducker's side-chain, examples/synth's Dry Out); a bus the
-//   host switched off, handed over with null channels, leaves the plugin rendering.
+//   host switched off, handed over with null channels, leaves the plugin rendering, and so
+//   does an input bus on another bus's output memory (a host rendering in one buffer).
 //
 // Checks a plugin has nothing for print SKIP. Any failure exits non-zero.
 #include "public.sdk/source/vst/hosting/module.h"
@@ -1194,6 +1195,58 @@ static void checkSwitchedOffBusses(VST3::Hosting::PluginFactory &factory, const 
               switchedOff);
 }
 
+// [Freqlab Nova] A host that renders in one buffer puts a bus's input channels on whatever
+// output memory the same channel index has, another bus's when it skipped a switched-off bus
+// before it. VST3 allows that; CLAP pairs an input only with its in-place partner. The plugin
+// must still render, reading the input as it was when the block began.
+static void checkInputOnAnotherBussesOutput(VST3::Hosting::PluginFactory &factory,
+                                            const VST3::UID &cid, FUnknown *host)
+{
+  Instance plugin(factory, cid, host);
+  if (plugin.busCount(kAudio, kInput) < 2)
+  {
+    std::printf("SKIP: one audio input bus; an input on another bus's output not tested\n");
+    return;
+  }
+  plugin.activate();
+  require(plugin.data.numOutputs > 0 && plugin.data.outputs[0].numChannels > 0, "no audio output");
+  require(plugin.data.inputs[0].numChannels > 0, "no main input");
+
+  // The second input bus's channels on the main output's, given back before HostProcessData
+  // frees the arrays it made, also when a check fails.
+  AudioBusBuffers &second = plugin.data.inputs[1];
+  struct Restore
+  {
+    AudioBusBuffers &bus;
+    Sample32 **channels;
+    ~Restore()
+    {
+      bus.channelBuffers32 = channels;
+    }
+  } restore{second, second.channelBuffers32};
+  std::vector<Sample32 *> shared(static_cast<size_t>(second.numChannels));
+  for (int32 c = 0; c < second.numChannels; ++c)
+    shared[c] = plugin.data.outputs[0].channelBuffers32[c % plugin.data.outputs[0].numChannels];
+  second.channelBuffers32 = shared.data();
+
+  plugin.inputLevel = 0.25f;
+  bool sounded = false;
+  for (int block = 0; block < 8; ++block)
+  {
+    plugin.process();
+    for (int32 c = 0; c < plugin.data.outputs[0].numChannels; ++c)
+      for (int32 i = 0; i < kBlock; ++i)
+      {
+        const float sample = plugin.data.outputs[0].channelBuffers32[c][i];
+        require(std::isfinite(sample), "non-finite main output with an input on the output's memory");
+        sounded |= sample != 0.0f;
+      }
+  }
+  require(sounded, "the main output stays silent with an input bus on another bus's output memory "
+                   "(the plugin refused the block)");
+  std::printf("PASS: an input bus on another bus's output memory leaves the plugin rendering\n");
+}
+
 static void checkPluginBusChange(VST3::Hosting::PluginFactory &factory, const VST3::UID &cid,
                                  FUnknown *host)
 {
@@ -1719,6 +1772,7 @@ int main(int argc, char **argv)
     checkBusSets(factory, cid, host, name);
     checkFewerBusses(factory, cid, host);
     checkSwitchedOffBusses(factory, cid, host);
+    checkInputOnAnotherBussesOutput(factory, cid, host);
     checkPluginBusChange(factory, cid, host);
     checkParamRemap(factory, cid, host);
     checkPitchNames(factory, cid, host, name);

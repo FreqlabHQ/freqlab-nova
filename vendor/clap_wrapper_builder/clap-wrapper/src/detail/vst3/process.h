@@ -153,6 +153,14 @@ class ProcessAdapter
   static std::vector<PortChannels> makePortChannels(const clap_audio_buffer_t *ports, uint32_t count,
                                                     uint32_t numSamples,
                                                     Steinberg::int32 symbolicSampleSize);
+  // [Freqlab Nova] Copies each input channel that shares memory with an output channel other
+  // than its in-place partner (same port, same channel, same address) into its scratch, and
+  // points it there. A host that renders in one buffer does this when it skips a bus it
+  // switched off: the channels of the busses after it land on other busses' memory. VST3
+  // allows it; CLAP pairs an input with its in-place partner only. [audio-thread]
+  template <typename T>
+  void copyAliasedInputs(std::vector<T *> PortChannels::*pointers,
+                         std::vector<std::vector<T>> PortChannels::*scratch, uint32_t frames);
 
   clap_process_t _processData = {-1, 0, &_transport, nullptr, nullptr, 0, 0, &_in_events, &_out_events};
 

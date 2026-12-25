@@ -6,6 +6,7 @@
 
 #include "parameter.h"
 #include <algorithm>
+#include <cstdint>
 #include <cstring>
 
 #include <cmath>
@@ -59,6 +60,44 @@ static bool bindChannels(std::vector<T *> &pointers, std::vector<std::vector<T>>
     pointers[ch] = data;
   }
   return true;
+}
+
+template <typename T>
+void ProcessAdapter::copyAliasedInputs(std::vector<T *> PortChannels::*pointers,
+                                       std::vector<std::vector<T>> PortChannels::*scratch,
+                                       uint32_t frames)
+{
+  const auto bytes = static_cast<uintptr_t>(frames) * sizeof(T);
+  const auto overlaps = [bytes](const T *a, const T *b)
+  {
+    const auto x = reinterpret_cast<uintptr_t>(a);
+    const auto y = reinterpret_cast<uintptr_t>(b);
+    return x < y + bytes && y < x + bytes;
+  };
+  for (size_t port = 0; port < _inputChannels.size(); ++port)
+  {
+    auto &in = _inputChannels[port].*pointers;
+    auto &own = _inputChannels[port].*scratch;
+    for (size_t ch = 0; ch < in.size(); ++ch)
+    {
+      if (ch >= own.size() || frames > own[ch].size() || in[ch] == own[ch].data()) continue;
+      bool aliased = false;
+      for (size_t outPort = 0; outPort < _outputChannels.size() && !aliased; ++outPort)
+      {
+        const auto &out = _outputChannels[outPort].*pointers;
+        for (size_t outCh = 0; outCh < out.size() && !aliased; ++outCh)
+        {
+          const bool partner = outPort == port && outCh == ch && out[outCh] == in[ch];
+          aliased = !partner && overlaps(in[ch], out[outCh]);
+        }
+      }
+      if (aliased)
+      {
+        std::copy_n(in[ch], frames, own[ch].data());
+        in[ch] = own[ch].data();
+      }
+    }
+  }
 }
 
 void ProcessAdapter::setupProcessing(const clap_plugin_t *plugin, const clap_plugin_params_t *ext_params,
@@ -528,7 +567,15 @@ void ProcessAdapter::process(Steinberg::Vst::ProcessData &data)
       }
     }
     if (doProcess)
+    {
+      // [Freqlab Nova] \see copyAliasedInputs()
+      const auto frames = static_cast<uint32_t>(_vstdata->numSamples);
+      if (_vstdata->symbolicSampleSize == Steinberg::Vst::kSample64)
+        copyAliasedInputs(&PortChannels::pointers64, &PortChannels::scratch64, frames);
+      else
+        copyAliasedInputs(&PortChannels::pointers32, &PortChannels::scratch32, frames);
       _plugin->process(_plugin, &_processData);
+    }
     else
     {
       if (_ext_params)

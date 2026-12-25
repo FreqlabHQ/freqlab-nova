@@ -397,7 +397,8 @@ impl BlockState {
             let outputs_moved =
                 self.outputs
                     .bind(data.outputs, outputs, &self.outputs_active, offset, len);
-            inputs_moved || outputs_moved
+            let inputs_copied = self.inputs.copy_aliased_inputs(&self.outputs, len);
+            inputs_moved || outputs_moved || inputs_copied
         };
         self.output_frames = len as u32;
         let events = EventLists {
