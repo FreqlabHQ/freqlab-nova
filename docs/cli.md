@@ -98,7 +98,7 @@ flags, which are the same as `cargo xtask`'s:
 | `--continue-on-error` | build, validate, install, uninstall | Keep going when one target fails |
 | `--checks` | validate | `build-artifacts`, `external-validators` or both (default) |
 | `--pluginval-strictness` | validate | pluginval levels to run, each separately. Default `5,10` |
-| `--pluginval-rtcheck` | validate | pluginval's real-time checks: `enabled` (default), `relaxed` or `disabled`. macOS and Linux |
+| `--pluginval-rtcheck` | validate | pluginval's real-time checks: `enabled` (default), `relaxed` or `disabled`. macOS only |
 | `--no-pluginval` | validate | Skip pluginval |
 | `--skip-gui-tests` | validate | Skip validator tests that open the editor |
 

@@ -20,8 +20,8 @@
 # script refuses to run.
 #
 # The native VST3, AU and AAX render paths aren't in these tests (they need a host to
-# load the bundle): `nova validate` runs pluginval with `--rtcheck enabled`, which is
-# RTSan inside pluginval's process over the bundle's render calls.
+# load the bundle): on macOS, `nova validate` runs pluginval with `--rtcheck enabled`,
+# which is RTSan inside pluginval's process over the bundle's render calls.
 #
 # Build output goes to $NOVA_RTSAN_TARGET (default: target/rtsan); delete it afterwards.
 set -euo pipefail
