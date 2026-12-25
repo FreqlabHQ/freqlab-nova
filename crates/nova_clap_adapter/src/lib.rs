@@ -2,6 +2,8 @@
 //! ABI, and exports the `clap_entry` that clap-wrapper's AAX build wraps.
 
 mod abi;
+#[cfg(test)]
+mod c_header;
 mod clap_wrapper_h;
 mod convert;
 mod descriptor;
@@ -10,6 +12,7 @@ mod factory;
 mod host_proxy;
 mod nova_h;
 mod quirks;
+mod yield_wait;
 
 /// Macro support items used by [`export_clap_entry!`].
 ///
@@ -61,7 +64,7 @@ macro_rules! export_clap_entry {
     (entry: $entry:expr $(,)?) => {
         mod __nova_clap_export {
             // The CLAP entry symbol must appear exactly once per binary, so this macro
-            // expands in the product crate rather than in the adapter.
+            // expands in the plugin crate rather than in the adapter.
             static NOVA_CLAP_ENTRY_REGISTRATION: $crate::__private::EntryRegistration =
                 $crate::__private::EntryRegistration::new($entry);
 

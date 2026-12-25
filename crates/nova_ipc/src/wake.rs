@@ -178,9 +178,10 @@ pub fn wake(word: &AtomicU32) {
         }
         #[cfg(target_os = "linux")]
         Wake::Futex => {
+            // Wakes one waiter, as the other platforms do.
             // SAFETY: `address` comes from a live `&AtomicU32`; `FUTEX_WAKE` uses it only as
             // the key the waiter passed.
-            unsafe { libc::syscall(libc::SYS_futex, address, libc::FUTEX_WAKE, i32::MAX) };
+            unsafe { libc::syscall(libc::SYS_futex, address, libc::FUTEX_WAKE, 1) };
         }
         #[cfg(not(target_os = "linux"))]
         Wake::Sleep => {}

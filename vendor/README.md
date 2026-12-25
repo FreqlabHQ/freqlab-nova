@@ -6,7 +6,7 @@ below to see every change.
 
 | Directory | Upstream | Version | License |
 | --- | --- | --- | --- |
-| `wxp/` | [novonotes/wxp](https://github.com/novonotes/wxp) `crates/wxp` | `novonotes-internal` commit `de6975a0c9e0` (imported at `099806003be8`, then updated) | MIT (`../licenses/wxp-LICENSE-MIT.txt`) |
+| `wxp/` | [novonotes/wxp](https://github.com/novonotes/wxp) `crates/wxp` | commit `de6975a0c9e0` (imported at `099806003be8`, then updated) | MIT (`../licenses/wxp-LICENSE-MIT.txt`) |
 | `wry/` | wxp's embedded fork of [tauri-apps/wry](https://github.com/tauri-apps/wry) 0.55.1 | same commit as `wxp/` | Apache-2.0 or MIT (`wry/LICENSE-*`) |
 | `run_loop/` (`novonotes_run_loop`) | wxp `crates/run_loop` | commit `099806003be863e2a26c7c5b25f0a54b73130b8f` (unchanged by `de6975a`) | MIT |
 | `run_loop_timer/` | wxp `crates/run_loop_timer` | same as `run_loop/` | MIT |
@@ -20,8 +20,8 @@ upstream stay small. Nova's own crates (`crates/nova_*`) wrap them.
 
 ## Rebasing
 
-Rebase `wry` on upstream about once a quarter. Keep Nova's patches small and marked: diff the
-vendored directory against its upstream version to list them before rebasing.
+When rebasing `wry` on upstream, keep Nova's patches small and marked: diff the vendored
+directory against its upstream version to list them first.
 
 ## Patches to wry
 
@@ -108,6 +108,9 @@ set).
 | `vst3/factory-thread-safe` | `wrapasvst3_entry.cpp` | `GetPluginFactory` builds the library, factory and class list under a lock (concurrent first calls could build two factories and race on the class list); the SDK's singleton lock is created while the image loads (concurrent first instances registered a singleton twice, and static destruction crashed releasing it again) |
 | `vst3/hidden-params-not-automatable` | `detail/vst3/parameter.cpp` | Hidden and read-only parameters don't get `kCanAutomate` (the SDK: `kIsHidden` implies it isn't set) |
 | `vst3/silence-unrendered-block` | `detail/vst3/process.{h,cpp}` | A block the plugin can't render (fewer busses or other channel counts than declared) leaves silence in the host's outputs, not what they held |
+| `vst3/null-channels` | `detail/vst3/process.{h,cpp}`, `wrapasvst3.{h,cpp}` | A channel the host passes as null (a switched-off bus arrives with its channel count and null channels) reaches the plugin as scratch: zeroed and constant for an input, discarded for an output. CLAP has no null channels, and the plugin refused the block |
+| `vst3/aliased-inputs` | `detail/vst3/process.{h,cpp}` | An input channel on an output channel's memory other than its in-place partner (a host rendering in one buffer, past a switched-off bus) is copied to the port's scratch before the plugin runs. CLAP pairs an input with its in-place partner only, and the plugin refused the block |
+| `os/idle-list-lock` | `detail/os/windows.cpp`, `detail/os/macos.mm` | The list of instances the idle timer ticks is locked across each pass, as on Linux, and an instance detached during a pass is cleared from it and dropped when the pass ends; macOS stops its timer when that leaves the list empty. Instances made and destroyed on other threads than the timer's raced the unlocked list (access violations in Windows hosting tests) |
 | `vst3/ambisonic-orders-4-to-7` | `detail/vst3/channelmap.cpp` | Speaker arrangements for ambisonic orders 4 to 7 |
 | `host/audio-ports` | `clap_proxy.{h,cpp}`, `wrapasvst3.{h,cpp}` | Host side of `clap.audio-ports`; VST3 rebuilds its busses on a rescan (`kIoChanged`, names alone `kIoTitlesChanged`), a rescan from inside `deactivate` applied after it |
 | `vst3/bus-sets` | `clap_proxy.{h,cpp}`, `wrapasvst3.{h,cpp}` | Every bus of the largest audio-ports-config set is a VST3 bus, matched by port id, the added ones not `kDefaultActive`; null buffers for inactive busses |
@@ -131,7 +134,7 @@ set).
 | `detail/aax/{wrapper,process,parameter}.*` | AAX master bypass (CLAP bypass parameter on the SDK's bypass ID, or wrapper bypass); restart of the plugin underneath the instance from the idle timer, the render outputting silence meanwhile; latency published once; text conversions normalized; null-safe display delegate |
 | `detail/auv2/{process,parameter}.*`, `wrapasauv2.cpp` | Parameter edits queued during a state recall are kept back from the load and survive it, and those made before it are dropped once it succeeds, active or not; a restore announces the present preset only when it changes it, and after the load; an unnamed parameter gets a name; the bypass property notifies parameter listeners; `SupportedNumChannels` from the main busses only |
 | `detail/auv2/wrappedview.asinclude.mm`, `auv2_shared.h`, `wrapasauv2.cpp` | The CLAP GUI lives as long as the Cocoa view: a view detached from its window keeps it, `Cleanup` doesn't destroy it, a replacement view reuses it, a stale view's destroy is ignored |
-| `wrapasvst3.{h,cpp}`, `detail/vst3/process.{h,cpp}`, `detail/vst3/categories.cpp` | 64-bit processing when every port supports it; `setComponentState`/`setEditorState`/`getEditorState` route to the state; latency remembered across deactivation (Studio Pro offline render); a restart asked for from inside `setActive` goes to the host from the next idle tick (pluginval's `prepareToPlay` holds the lock its `kIoChanged` answer takes, and hung); `setActive` takes the main-thread lock, as `setupProcessing` and `activateBus` do (the Linux idle thread ran `on_main_thread` beside an `activate`, which Nova refuses); `gui_request_resize` direct without a main-thread id (Audacity); note effects are `Fx`; MIDI output to the VST3 event bus of its CLAP port |
+| `wrapasvst3.{h,cpp}`, `detail/vst3/process.{h,cpp}`, `detail/vst3/categories.cpp` | 64-bit processing when every port supports it; `setComponentState`/`setEditorState`/`getEditorState` route to the state; latency remembered across deactivation (Studio Pro offline render); a restart asked for from inside `setActive` or the idle tick's own work goes to the host from the next idle tick, after the main-thread lock is released (pluginval's `prepareToPlay` holds the lock its `kIoChanged` answer takes, and hung; on macOS its bus listing holds that lock while `activateBus` waits for the main-thread lock, and an idle tick restarting with it held hung); `setActive` takes the main-thread lock, as `setupProcessing` and `activateBus` do (the Linux idle thread ran `on_main_thread` beside an `activate`, which Nova refuses); `gui_request_resize` direct without a main-thread id (Audacity); note effects are `Fx`; MIDI output to the VST3 event bus of its CLAP port |
 | `detail/standalone/*` | `CLAP_WRAPPER_STANDALONE_ALLOW_AUDIO_INPUT` (no microphone request without physical input) |
 
 ### Nova-only (`[Freqlab Nova]`)
@@ -179,7 +182,7 @@ thread (#628), fewer VST3 busses than declared (#621), a null VST3 `initialize` 
 | `au_latency_restart.cpp` | Latency restarts; `AudioUnitReset` clears the plugin's delay line (Latency Probe); skips instruments |
 | `au_channel_layouts.cpp` | Layout tags and the channel order, LCRS, 6.0 and 6.1 |
 | `au_wrapper.cpp`, `au_view_mac.mm` | MIDI out with offsets on both callbacks, host-callback tempo, SupportsMPE, CocoaUI, the Cocoa view resized by the host past the plugin's limits (offscreen), clumps, bus sets, plugin-picked bus sets, the meta flag, MPE and MIDI 2.0 input |
-| `vst3_wrapper.cpp` | Runs against the wrapper VST3 and the native one (a separate controller is created and connected as hosts do). Interfaces, short titles, function names, IMidiMapping, controllers and program changes reaching the plugin, note expression in and out, pitch bend, MIDI/SysEx out, preset load reaching the host, track info, bus sets (their `kIoChanged` from the next idle tick, not from inside `setActive`), `process()` with fewer busses than declared (Ducker side-chain, Synth Dry Out), IRemapParamID, IParameterFinder with the editor open offscreen (`test_view_mac.mm`; a hidden window on Windows), a view attached before `getSize`; builds on macOS too |
+| `vst3_wrapper.cpp` | Runs against the wrapper VST3 and the native one (a separate controller is created and connected as hosts do). Interfaces, short titles, function names, IMidiMapping, controllers and program changes reaching the plugin, note expression in and out, pitch bend, MIDI/SysEx out, preset load reaching the host, track info, bus sets (their `kIoChanged` from the next idle tick, not from inside `setActive`), `process()` with fewer busses than declared with switched-off busses' null channels, and with an input bus on another bus's output memory (Ducker side-chain, Synth Dry Out), IRemapParamID, IParameterFinder with the editor open offscreen (`test_view_mac.mm`; a hidden window on Windows), a view attached before `getSize`; builds on macOS too |
 | `standalone_smoke.cpp` | Launch, then `--no-audio` with launch flags and `--report-param` |
 | `standalone_device_lookup.cpp` | A saved audio device is found by its stable ID, then the name an older build saved, then the display name, among devices with channels in the direction asked for |
 | `vst3_latency_cache/main.cpp` | Latency asked for after a switch to offline mode and before reactivation (Studio Pro's order), and latency changes with the plugin's state |

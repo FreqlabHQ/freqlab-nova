@@ -13,9 +13,15 @@
               them do (clippy.toml exempts only the tests); what they use depends on the \
               target"
 )]
+#![allow(
+    clippy::mod_module_files,
+    reason = "a module test binaries share has to be a `mod.rs`; clippy exempts tests/ only outside a workspace"
+)]
 #![cfg(target_os = "macos")]
 
-use std::path::{Path, PathBuf};
+mod common;
+
+use std::path::Path;
 
 use nova_export::{PluginExport, aupreset};
 use nova_plugin_host::au::AuInstance;
@@ -26,33 +32,10 @@ const EXAMPLES: [(&str, &str); 3] = [
     ("synth", "Nova Synth"),
 ];
 
-fn native_bundle(project: &str, name: &str) -> Option<PathBuf> {
-    let root = std::env::var_os("NOVA_PLUGINS_DIR").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/nova-plugins"),
-        PathBuf::from,
-    );
-    let found = ["release", "debug"]
-        .iter()
-        .map(|profile| {
-            root.join(project)
-                .join("nova/plugins")
-                .join(profile)
-                .join("native")
-                .join(format!("{name}.component"))
-        })
-        .find(|path| path.exists());
-    if found.is_none() {
-        eprintln!(
-            "SKIP: no native AU of {project}: run `nova build -p nova_{project} -t au --backend au=native`"
-        );
-    }
-    found
-}
-
 #[test]
 fn native_au_loads_every_exported_aupreset() {
     for (project, name) in EXAMPLES {
-        let Some(bundle) = native_bundle(project, name) else {
+        let Some(bundle) = common::native_bundle(project, name, "component") else {
             continue;
         };
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))

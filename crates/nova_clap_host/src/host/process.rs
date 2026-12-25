@@ -249,9 +249,11 @@ impl ClapTestHost {
             notes_off: Vec::with_capacity(OUTPUT_CAPACITY),
             midi: Vec::with_capacity(OUTPUT_CAPACITY),
             midi2: Vec::with_capacity(OUTPUT_CAPACITY),
-            sysex: Vec::with_capacity(64),
+            sysex: Vec::with_capacity(SYSEX_CAPACITY),
             order: Vec::with_capacity(OUTPUT_CAPACITY),
-            sysex_scratch: (0..64).map(|_| Vec::with_capacity(4096)).collect(),
+            sysex_scratch: (0..SYSEX_CAPACITY)
+                .map(|_| Vec::with_capacity(SYSEX_MAX_BYTES))
+                .collect(),
             ..TestOutput::default()
         };
         let out_events = clap_output_events {

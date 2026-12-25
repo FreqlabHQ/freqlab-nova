@@ -284,7 +284,8 @@ pub struct NovaEditorHandle {
         Option<unsafe extern "C" fn(*mut c_void, *const NovaMessage)>,
     ),
     /// Asks for the host's parameter menu at x, y; the editor's next idle tick on the GUI
-    /// thread opens it ([`EditorHandle::request_param_menu`](super::EditorHandle::request_param_menu)).
+    /// thread opens it
+    /// ([`EditorHandle::request_param_menu`](super::EditorHandle::request_param_menu)).
     pub request_param_menu: unsafe extern "C" fn(HandlePtr, u32, f64, f64),
     /// As [`NovaEditorHost::plugin_format`].
     pub plugin_format: unsafe extern "C" fn(HandlePtr) -> u32,

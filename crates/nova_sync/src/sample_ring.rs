@@ -38,7 +38,7 @@ impl SampleRing {
     /// # Panics
     ///
     /// When `capacity` rounded up to a power of two overflows `usize`.
-    #[allow(
+    #[expect(
         clippy::expect_used,
         reason = "a capacity past half the address space could not be allocated either"
     )]

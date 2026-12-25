@@ -8,15 +8,24 @@ type ResizeDragState = {
   lastY: number;
 };
 
+/** A resize drag, from the pointer's screen positions to the host's resize requests. */
 export type ResizeController = {
+  /** Starts a drag at the window's size now and the pointer's position. */
   begin: (args: { dragId: number; width: number; height: number; screenX: number; screenY: number }) => void;
+  /** Follows the pointer; false when no drag is under way. */
   move: (args: { screenX: number; screenY: number }) => boolean;
+  /** Ends the drag once its last resize request has been answered. */
   end: () => void;
+  /** Ends the drag now. */
   cancel: () => void;
-  requestResize: (width: number, height: number, dragId?: number) => Promise<void>;
-  flush: () => Promise<void>;
 };
 
+/**
+ * A resize drag over `runtime`.
+ *
+ * One resize request is in flight at a time: sizes asked for meanwhile replace each other,
+ * and only the latest is sent next.
+ */
 export function createResizeController(runtime: FrontendRuntime): ResizeController {
   let dragState: ResizeDragState | null = null;
   let inFlight = false;
@@ -37,13 +46,11 @@ export function createResizeController(runtime: FrontendRuntime): ResizeControll
         while (queuedSize) {
           const size = queuedSize;
           queuedSize = null;
+          // A size the host refuses leaves the window as it was; the next one is still sent.
           await runtime.requestGuiResize(size).catch(() => undefined);
         }
       } finally {
         inFlight = false;
-      }
-      if (queuedSize) {
-        await flush();
       }
     })().finally(() => {
       if (!inFlight && !queuedSize) {
@@ -67,6 +74,7 @@ export function createResizeController(runtime: FrontendRuntime): ResizeControll
       // Keep the native drag snapshot alive until the final queued resize request
       // returns; otherwise the last request may fall back to WebView-relative deltas.
       await flush();
+      // Nothing to undo: the next drag replaces this one's start.
       await runtime.endGuiResizeDrag({ dragId }).catch(() => undefined);
     })();
   };
@@ -80,6 +88,8 @@ export function createResizeController(runtime: FrontendRuntime): ResizeControll
         lastX: screenX,
         lastY: screenY,
       };
+      // A drag the plugin can't follow on the desktop uses the page's own sizes, which
+      // still resize the window.
       void runtime
         .beginGuiResizeDrag({
           dragId,
@@ -117,10 +127,9 @@ export function createResizeController(runtime: FrontendRuntime): ResizeControll
       const dragId = dragState?.dragId;
       dragState = null;
       if (dragId !== undefined) {
+        // As in `end`: the next drag replaces this one's start.
         void runtime.endGuiResizeDrag({ dragId }).catch(() => undefined);
       }
     },
-    requestResize,
-    flush,
   };
 }

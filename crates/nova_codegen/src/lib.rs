@@ -296,9 +296,9 @@ pub fn build_script() -> Result<PathBuf> {
         Mode::Check
     };
     let report = sync_crate(&crate_dir, mode)?;
-    // DSP hot reload (debug builds): cargo's profile directory, where the plugin's own
-    // library is rebuilt (OUT_DIR is <profile>/build/<package>-<hash>/out), and a
-    // fingerprint of what a reloaded library must match.
+    // For DSP hot reload in debug builds: the cargo profile directory the plugin's library
+    // is rebuilt in (OUT_DIR is <profile>/build/<package>-<hash>/out), and a fingerprint a
+    // reloaded library must match.
     if let Some(profile_dir) = out_dir.ancestors().nth(3) {
         println!(
             "cargo:rustc-env=NOVA_HOT_PROFILE_DIR={}",

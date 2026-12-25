@@ -202,7 +202,7 @@ pub(super) struct PipeWireStream {
     filter: NonNull<Filter>,
     links: Vec<NonNull<Proxy>>,
     /// Kept until the filter is destroyed: the filter's listener points at both.
-    _hook: Box<Hook>,
+    _hook: OwnedHook,
     data: Box<FilterData>,
     monitor: Option<Monitor>,
     closed: bool,
@@ -297,12 +297,13 @@ impl PipeWireStream {
                 callback: None,
             }),
         });
-        let hook = Hook::new();
-        // SAFETY: the new filter, a boxed hook and data that live until it is destroyed.
+        let hook = OwnedHook::new();
+        // SAFETY: the new filter, and a hook and data on the heap that live until it is
+        // destroyed.
         unsafe {
             (pw.pw_filter_add_listener)(
                 filter.as_ptr(),
-                hook_ptr(&hook),
+                hook.as_ptr(),
                 &FILTER_EVENTS,
                 data.as_mut() as *mut FilterData as *mut c_void,
             )

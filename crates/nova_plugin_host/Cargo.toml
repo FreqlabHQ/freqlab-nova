@@ -7,13 +7,12 @@ description = "Hosting CLAP, VST3 and AU plugins from Nova: search paths, out-of
 license.workspace = true
 repository.workspace = true
 publish = false
+build = "build.rs"
 
 # Feature-gated items are documented and labelled with the feature they need.
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
-
-build = "build.rs"
 
 [features]
 # VST3 hosting: builds a C++ shim over the vendored VST3 SDK's hosting helpers, which

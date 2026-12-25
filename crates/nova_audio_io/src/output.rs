@@ -103,12 +103,15 @@ impl Output {
     }
 
     /// Drops the buffer and cuts the sink back to where the last complete buffer left it.
-    /// Returns the frames the sink holds.
-    pub(crate) fn roll_back(&mut self) -> io::Result<u64> {
+    /// Returns the frames the sink holds there, which is what the header must give even
+    /// when the cut fails.
+    pub(crate) fn roll_back(&mut self) -> u64 {
         self.buffer.clear();
-        self.sink.truncate(self.len)?;
-        self.sink.seek(SeekFrom::Start(self.len))?;
-        Ok(self.frames)
+        // The write that failed has the error to report. Bytes a failed cut leaves are
+        // overwritten by the next block, or lie past the end the header gives.
+        let _ = self.sink.truncate(self.len);
+        let _ = self.sink.seek(SeekFrom::Start(self.len));
+        self.frames
     }
 
     /// Overwrites the start of the sink with `header` (the same length as the one already
@@ -176,6 +179,8 @@ pub(crate) mod testing {
     pub(crate) struct FullDisk {
         file: Arc<Mutex<Cursor<Vec<u8>>>>,
         capacity: usize,
+        /// Cutting the file back fails.
+        stuck: bool,
     }
 
     impl FullDisk {
@@ -183,6 +188,15 @@ pub(crate) mod testing {
             Self {
                 file: Arc::default(),
                 capacity,
+                stuck: false,
+            }
+        }
+
+        /// The same disk, but a file on it can't be cut back.
+        pub(crate) fn that_cannot_truncate(self) -> Self {
+            Self {
+                stuck: true,
+                ..self
             }
         }
 
@@ -214,6 +228,9 @@ pub(crate) mod testing {
 
     impl Sink for FullDisk {
         fn truncate(&mut self, len: u64) -> io::Result<()> {
+            if self.stuck {
+                return Err(io::Error::other("can't truncate"));
+            }
             self.file.lock().unwrap().get_mut().truncate(len as usize);
             Ok(())
         }

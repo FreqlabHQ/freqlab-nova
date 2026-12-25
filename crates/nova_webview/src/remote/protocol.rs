@@ -16,6 +16,9 @@ use wxp::keyboard::KeyboardRouting;
 
 use crate::{ContentSecurityPolicy, FileDialogRequest, NavigationPolicy};
 
+/// The descriptor the helper finds the plugin's socket on.
+pub use nova_gui_host::helper::HELPER_SOCKET_FD;
+
 /// Bumped whenever a message changes shape.
 pub const PROTOCOL_VERSION: u32 = 1;
 /// The helper's first argument; the second is [`PROTOCOL_VERSION`].
@@ -204,8 +207,6 @@ pub struct OpenEditor {
     pub background: Option<(u8, u8, u8)>,
     /// Whether the WebKit inspector is available.
     pub devtools: bool,
-    /// When false, the context menu appears only on editable elements.
-    pub context_menu: bool,
     /// What to load.
     pub page: Page,
     /// The URLs the page may navigate to.
@@ -276,7 +277,6 @@ mod tests {
             scale: 1.5,
             background: Some((21, 22, 28)),
             devtools: false,
-            context_menu: false,
             page: Page::Assets {
                 len: 1024,
                 csp: ContentSecurityPolicy::default(),

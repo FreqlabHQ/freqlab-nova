@@ -91,6 +91,7 @@ impl Listener {
         };
         if made != 0 || listener.is_null() {
             log::debug!(
+                target: "nova_plugin_host::au",
                 "AUEventListenerCreateWithDispatchQueue failed with OSStatus {}",
                 crate::os_status_text(made)
             );

@@ -88,9 +88,7 @@ impl FaultLatch {
             }
         }
     }
-}
 
-impl FaultLatch {
     /// Takes the processor's answer for a block: its status, or `None` when it answered
     /// an error and the backend must output silence for the block.
     ///

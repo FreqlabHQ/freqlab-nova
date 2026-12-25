@@ -106,6 +106,11 @@ impl Vst3Instance {
         if index >= count {
             return Err(HostError::InvalidArgument(format!("no program {index}")));
         }
+        self.set_program_param(list, index)
+    }
+
+    /// Sets a program list's program-change parameter to program `index`.
+    pub(super) fn set_program_param(&mut self, list: i32, index: usize) -> Result<(), HostError> {
         let (id, steps) = self
             .program_param(list)
             .ok_or(HostError::Unsupported("a program-change parameter"))?;
@@ -155,6 +160,17 @@ impl Vst3Instance {
     /// else the program-change parameter of the program list of the unit that channel
     /// plays (IUnitInfo::getUnitByBus), as the VST3 SDK describes program changes.
     pub fn program_change_param(&self, bus: u32, channel: u8) -> Option<(u32, i32)> {
+        self.program_change_param_among(&self.units(), bus, channel)
+    }
+
+    /// As [`program_change_param`](Self::program_change_param), with the units already
+    /// read.
+    pub(super) fn program_change_param_among(
+        &self,
+        units: &[Vst3Unit],
+        bus: u32,
+        channel: u8,
+    ) -> Option<(u32, i32)> {
         if let Some(id) = self.midi_mapping_on(bus, channel, PROGRAM_CHANGE) {
             let steps = self.step_count(id).unwrap_or(127);
             return Some((id, steps));
@@ -165,11 +181,7 @@ impl Vst3Instance {
         {
             return None;
         }
-        let list = self
-            .units()
-            .into_iter()
-            .find(|u| u.id == unit)?
-            .program_list?;
+        let list = units.iter().find(|u| u.id == unit)?.program_list?;
         self.program_param(list)
     }
 

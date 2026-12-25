@@ -18,7 +18,7 @@ type Prepared = Box<dyn Any + Send>;
 pub struct Data(Box<Prepared>);
 
 impl Data {
-    /// `[main-thread or background thread]` Wraps a prepared value. Allocates, so never on
+    /// `[main-thread or background-thread]` Wraps a prepared value. Allocates, so never on
     /// the audio thread.
     pub fn new<T: Send + 'static>(value: T) -> Self {
         Self(Box::new(Box::new(value)))

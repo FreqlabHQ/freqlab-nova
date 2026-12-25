@@ -1,7 +1,7 @@
 //! The Linux editor helper (`nova-webview-helper`, crate `nova_webview_helper`): the
-//! program a plugin's WebView editor runs in on Linux. `nova build` builds
-//! it before the plugin, and the plugin's build script embeds it
-//! (`nova_build::EDITOR_HELPER_ENV`), so a `.clap`, which is one file on Linux, carries it.
+//! program a plugin's WebView editor runs in on Linux. `nova build` builds it before the
+//! plugin, and the plugin's build script embeds it (`nova_build::EDITOR_HELPER_ENV`), so a
+//! `.clap`, which is one file on Linux, carries it.
 //!
 //! The helper comes from the Nova checkout the plugin depends on: its manifest sits beside
 //! `nova_webview`'s, found through cargo metadata

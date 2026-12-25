@@ -3,10 +3,11 @@
 
 use crate::limits::snap;
 
-/// Stopband of the IIR halfbands, dB, and their transition band (as a fraction of the
-/// higher rate, below a quarter of it): passband flat to 0.2 × the higher rate (0.4 × the
-/// host rate at the first stage, about 19 kHz at 48 kHz).
+/// Stopband of the IIR halfbands, dB.
 pub(super) const IIR_ATTENUATION_DB: f64 = 90.0;
+/// Transition band of the IIR halfbands, as a fraction of the higher rate, below a
+/// quarter of it. The passband is flat to 0.2 × the higher rate: 0.4 × the host rate at
+/// the first stage, about 19 kHz at 48 kHz.
 pub(super) const IIR_TRANSITION: f64 = 0.05;
 
 /// First-order allpass at the lower rate, `(a + z⁻¹)/(1 + a·z⁻¹)`: one branch section of a
@@ -36,12 +37,13 @@ fn chain(sections: &mut [Allpass], x: f32) -> f32 {
 /// Most coefficients [`iir_coefficients`] returns (an order-255 halfband).
 pub(super) const MAX_IIR_COEFFICIENTS: usize = 127;
 
-/// The polyphase IIR half-band design (as in Laurent de Soras' HIIR): first-order
-/// allpass coefficients (in z⁻², alternating between the two branches) for a half-band with
-/// `attenuation_db` of stopband and a transition `transition` wide as a fraction of the
-/// rate (centred on a quarter of it). The low-pass is the average of the two branches,
-/// the second one delayed by a sample. Allocates; the order grows with the spec (capped
-/// at 127 coefficients, for specs no audio use needs).
+/// Coefficients of a polyphase IIR half-band, designed as in Laurent de Soras' HIIR.
+///
+/// Returns first-order allpass coefficients in z⁻², alternating between the two
+/// branches, for `attenuation_db` of stopband and a transition band `transition` wide (a
+/// fraction of the rate, centred on a quarter of it). The low-pass is the average of the
+/// two branches, the second delayed by a sample. Allocates; the order grows with the
+/// spec, capped at 127 coefficients (more than any audio use needs).
 pub fn iir_coefficients(attenuation_db: f64, transition: f64) -> Vec<f64> {
     use std::f64::consts::PI as PI64;
     let mut k = ((1.0 - transition * 2.0) * PI64 / 4.0).tan();

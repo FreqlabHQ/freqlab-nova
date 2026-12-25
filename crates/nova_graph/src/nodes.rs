@@ -131,17 +131,8 @@ impl Node for Delay {
             }
         }
         let (events_in, events_out) = context.events();
-        for event in events_in {
-            self.events
-                .push_from(events_in, event, event.time.saturating_add(self.samples));
-        }
-        for event in self.events.iter() {
-            if event.time as usize >= frames {
-                break;
-            }
-            events_out.push_from(&self.events, event, event.time);
-        }
-        self.events.advance(frames as u32);
+        self.events.push_delayed(events_in, self.samples);
+        self.events.deliver_due(frames, events_out);
     }
 
     fn reset(&mut self) {

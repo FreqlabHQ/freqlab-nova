@@ -62,7 +62,7 @@ fn all(samples: &[f32], value: f32) -> bool {
     samples.iter().all(|&sample| sample == value)
 }
 
-/// Render notifies seen, as `(pre or post flags, status-independent)`.
+/// The flags each render notify was called with.
 static NOTIFIED: parking_lot::Mutex<Vec<u32>> = parking_lot::Mutex::new(Vec::new());
 
 unsafe extern "C-unwind" fn record_notify(

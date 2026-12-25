@@ -33,6 +33,12 @@ pub fn name_uuid(name: &str) -> [u8; 16] {
     uuid
 }
 
+/// The UUID of a class derived from `plugin_id`: [`CONTROLLER_SUFFIX`] names the native
+/// build's controller, [`COMPATIBILITY_SUFFIX`] the compatibility class.
+pub fn derived_uuid(plugin_id: &str, suffix: &str) -> [u8; 16] {
+    name_uuid(&format!("{plugin_id}{suffix}"))
+}
+
 /// A UUID in the byte order Nova's descriptors carry VST3 class IDs in
 /// (`Vst3Descriptor::component_id`): the first three fields byte-swapped, which is the
 /// order clap-wrapper hands the SDK on Windows. Applying it twice restores the input.
@@ -73,20 +79,14 @@ pub fn vst3_class_id(value: &str) -> Result<String> {
 }
 
 /// A plugin.toml `vst3_component` UUID as the 16 bytes of the class ID, in
-/// [`tuid_order`].
+/// [`tuid_order`]. It is read as [`vst3_class_id`] reads it.
 ///
 /// # Errors
 ///
-/// [`Error::Invalid`](crate::Error::Invalid) when `value` without its dashes isn't exactly 32
-/// hex digits.
+/// [`Error::Invalid`](crate::Error::Invalid) when [`vst3_class_id`] refuses `value`.
 pub fn vst3_component_id_bytes(value: &str) -> Result<[u8; 16]> {
-    let hex = value.replace('-', "");
-    if hex.len() != 32 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(invalid(
-            "vst3_component",
-            format_args!("{value:?} must be a UUID"),
-        ));
-    }
+    let hex = vst3_class_id(value)
+        .map_err(|_| invalid("vst3_component", format_args!("{value:?} must be a UUID")))?;
     let mut bytes = [0_u8; 16];
     for (byte, digits) in bytes.iter_mut().zip(hex.as_bytes().chunks_exact(2)) {
         let nibble = |digit: u8| (digit as char).to_digit(16).unwrap_or(0) as u8;
@@ -193,12 +193,19 @@ mod tests {
 
     #[test]
     fn component_ids_are_carried_in_tuid_order() {
+        let bytes = [
+            0x36, 0xbf, 0x05, 0xc9, 0x4a, 0x23, 0xd0, 0x54, 0x94, 0xf6, 0x70, 0xd7, 0x3f, 0x16,
+            0xa0, 0x8e,
+        ];
         assert_eq!(
             vst3_component_id_bytes("c905bf36-234a-54d0-94f6-70d73f16a08e").unwrap(),
-            [
-                0x36, 0xbf, 0x05, 0xc9, 0x4a, 0x23, 0xd0, 0x54, 0x94, 0xf6, 0x70, 0xd7, 0x3f, 0x16,
-                0xa0, 0x8e,
-            ]
+            bytes
         );
+        // Spelled any way a class ID is.
+        assert_eq!(
+            vst3_component_id_bytes("{C905BF36234A54D094F670D73F16A08E}").unwrap(),
+            bytes
+        );
+        assert!(vst3_component_id_bytes("c905bf36-234a-54d0-94f6").is_err());
     }
 }

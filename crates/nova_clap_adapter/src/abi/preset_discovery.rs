@@ -1,5 +1,5 @@
-//! CLAP preset discovery for presets compiled into the plugin, and the
-//! preset-load extension that loads them.
+//! CLAP preset discovery for presets compiled into the plugin, and the preset-load extension
+//! that loads them.
 //!
 //! The factory exposes one provider with a location of kind `PLUGIN` (no path: the
 //! factory presets live in the binary), reporting each preset with its `load_key`, and,

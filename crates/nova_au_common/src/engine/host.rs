@@ -156,7 +156,12 @@ impl<U: UnitHost> HostParams for HostProxy<U> {
     }
 
     fn clear(&self, param_id: u32, _flags: ParamClearFlags) {
-        log::info!("Audio Unit: params.clear({param_id}) has no equivalent");
+        self.with((), |unit| {
+            log::info!(
+                "{}: params.clear({param_id}) has no equivalent",
+                unit.engine().label()
+            );
+        });
     }
 
     fn midi_mappings_changed(&self) {
@@ -195,7 +200,12 @@ impl<U: UnitHost> HostNotePorts for HostProxy<U> {
     }
 
     fn rescan(&self, _flags: NotePortsRescanFlags) {
-        log::info!("Audio Unit: note_ports.rescan has no equivalent");
+        self.with((), |unit| {
+            log::info!(
+                "{}: note_ports.rescan has no equivalent",
+                unit.engine().label()
+            );
+        });
     }
 }
 

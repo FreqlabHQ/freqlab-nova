@@ -185,7 +185,6 @@ impl RemoteWebView {
             scale: 1.0,
             background: config.background,
             devtools: config.devtools,
-            context_menu: config.context_menu,
             ipc_origin: config.source.ipc_origin(),
             page,
             navigation: config.navigation,

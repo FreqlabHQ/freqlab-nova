@@ -69,7 +69,8 @@ class ProcessAdapter
   // dialect cannot be represented by a VST3 event bus.
   void setupProcessing(const clap_plugin_t *plugin, const clap_plugin_params_t *ext_params,
                        Steinberg::Vst::BusList &audioinputs, Steinberg::Vst::BusList &audiooutputs,
-                       uint32_t numSamples, size_t numEventInputs,
+                       uint32_t numSamples, Steinberg::int32 symbolicSampleSize,
+                       size_t numEventInputs,
                        const std::vector<int32_t> &outputEventBusByPort,
                        Steinberg::Vst::ParameterContainer &params,
                        Steinberg::Vst::IComponentHandler *componenthandler, IAutomation *automation,
@@ -136,8 +137,30 @@ class ProcessAdapter
   clap_input_events_t _in_events = {};
   clap_output_events_t _out_events = {};
 
-  std::unique_ptr<float[]> _silent_input;
-  std::unique_ptr<float[]> _silent_output;
+  // [Freqlab Nova] The channel pointers each port hands the plugin, and scratch for the
+  // channels a host passes as null: a bus the host switched off arrives with its channel
+  // count and null channels, which CLAP doesn't allow. Scratch is in the sample size of
+  // setupProcessing(), one channel of the largest block each. \see bindChannels()
+  struct PortChannels
+  {
+    std::vector<float *> pointers32;
+    std::vector<double *> pointers64;
+    std::vector<std::vector<float>> scratch32;
+    std::vector<std::vector<double>> scratch64;
+  };
+  std::vector<PortChannels> _inputChannels;
+  std::vector<PortChannels> _outputChannels;
+  static std::vector<PortChannels> makePortChannels(const clap_audio_buffer_t *ports, uint32_t count,
+                                                    uint32_t numSamples,
+                                                    Steinberg::int32 symbolicSampleSize);
+  // [Freqlab Nova] Copies each input channel that shares memory with an output channel other
+  // than its in-place partner (same port, same channel, same address) into its scratch, and
+  // points it there. A host that renders in one buffer does this when it skips a bus it
+  // switched off: the channels of the busses after it land on other busses' memory. VST3
+  // allows it; CLAP pairs an input with its in-place partner only. [audio-thread]
+  template <typename T>
+  void copyAliasedInputs(std::vector<T *> PortChannels::*pointers,
+                         std::vector<std::vector<T>> PortChannels::*scratch, uint32_t frames);
 
   clap_process_t _processData = {-1, 0, &_transport, nullptr, nullptr, 0, 0, &_in_events, &_out_events};
 

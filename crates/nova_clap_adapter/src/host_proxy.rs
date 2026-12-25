@@ -1,8 +1,8 @@
-//! CLAP host callbacks behind the product-facing `Host*` traits.
+//! CLAP host callbacks behind the plugin-facing `Host*` traits.
 //!
 //! Each proxy owns one [`HostExtension`] per host extension it calls, and every proxy of an
 //! instance shares its [`HostGate`]. The gate opens at the end of `plugin.init` and closes
-//! at the start of `plugin.destroy`, so product code holding a proxy can never reach the
+//! at the start of `plugin.destroy`, so plugin code holding a proxy can never reach the
 //! host outside the instance's lifetime: a main-thread call checks that the gate is open
 //! (`plugin.destroy` runs on the same thread), and a call from any other thread holds a
 //! [`HostCall`], which `plugin.destroy` waits for.
@@ -21,9 +21,10 @@ use std::ffi::{CStr, c_void};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock, RwLock, RwLockReadGuard, TryLockError};
 use std::thread::ThreadId;
-use std::time::{Duration, Instant};
 
 use clap_sys::host::clap_host;
+
+use crate::yield_wait::YieldWait;
 
 pub(crate) use audio_ports::HostAudioPortsProxy;
 pub(crate) use gui::HostGuiProxy;
@@ -99,9 +100,6 @@ impl Holdback {
     }
 }
 
-/// How long `plugin.destroy` waits for a host call in flight before the log names it.
-const STUCK_CALL_WARNING: Duration = Duration::from_secs(1);
-
 /// The window in which an instance may call its host: from the end of `plugin.init` to the
 /// start of `plugin.destroy`, after which the host may free its `clap_host`.
 pub(crate) struct HostGate {
@@ -139,17 +137,11 @@ impl HostGate {
     /// returns from a request holds `plugin.destroy` here for good, and the log says so.
     pub(crate) fn close(&self) {
         self.open.store(false, Ordering::Release);
-        let started = Instant::now();
-        let mut warned = false;
+        let mut wait = YieldWait::new(
+            "a host request (restart, process, callback or flush) made off the main thread",
+        );
         while let Err(TryLockError::WouldBlock) = self.calls.try_write() {
-            if !warned && started.elapsed() >= STUCK_CALL_WARNING {
-                warned = true;
-                log::warn!(
-                    "plugin.destroy is waiting for a host request (restart, process, callback \
-                     or flush) made off the main thread that hasn't returned"
-                );
-            }
-            std::thread::sleep(Duration::from_micros(50));
+            wait.again();
         }
     }
 
@@ -218,7 +210,7 @@ impl<T: ClapHostExtension> HostExtension<T> {
     pub(crate) fn vtable(&self) -> Option<T> {
         if !self.gate.is_open() {
             log::debug!(
-                "{}: host extension unavailable before plugin.init",
+                "{}: host extension unavailable outside plugin.init..plugin.destroy",
                 name::<T>()
             );
             return None;

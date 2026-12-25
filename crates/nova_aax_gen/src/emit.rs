@@ -62,9 +62,9 @@ fn rust_type(ty: &CType) -> String {
     spelled
 }
 
-/// Field names: the method's name, `~Class` as the destructor slots, `operator=` as
-/// `operator_assign`. Overloads get `_0`, `_1`... in declaration order, whatever slot the
-/// ABI gives them, so code naming a slot means the same overload on every target.
+/// A method's field name: its own, except `operator=`, which is `operator_assign`.
+/// Overloads get `_0`, `_1`... in declaration order, whatever slot the ABI gives them, so
+/// code naming a slot means the same overload on every target.
 fn field_name(name: &str) -> String {
     match name {
         "operator=" => "operator_assign".to_string(),
@@ -137,9 +137,9 @@ fn class_slots(class: &Class, abi: CxxAbi) -> Vec<Slot> {
     if abi == CxxAbi::Itanium {
         return declared.into_iter().map(|(_, slot)| slot).collect();
     }
-    // MSVC places a group of overloaded virtual functions at the position of the first
-    // one declared, in reverse declaration order, in any class: an interface that gains
-    // an overload is laid out as the compiler lays it out.
+    // MSVC places each group of overloaded virtual functions at the position of the first
+    // one declared, in reverse declaration order. That holds in every class, so an
+    // interface that gains an overload still matches the compiler's layout.
     let mut groups: Vec<(&str, Vec<Slot>)> = Vec::new();
     for (name, slot) in declared {
         match groups.iter_mut().find(|(group, _)| *group == name) {

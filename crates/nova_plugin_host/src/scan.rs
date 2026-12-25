@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use nova_files::PrivateTempDir;
 
 use crate::description::{PluginDescription, PluginFormat, PortSummary, modified_time};
-use crate::error::{ScanError, millis};
+use crate::error::{CrashInfo, HostError, ScanError, millis};
 use crate::files::ends_of_text;
 use crate::host::HostInfo;
 use crate::instance::ClapInstance;
@@ -65,9 +65,29 @@ impl Scanner for InProcessScanner {
         }
         let result = scan_file(path, self.instantiate);
         if let Some(pedal) = &self.pedal {
-            let _ = std::fs::remove_file(pedal);
+            lift_dead_mans_pedal(pedal);
         }
         result
+    }
+}
+
+/// Clears the pedal after a scan that returned. Left in place it would name this file as
+/// the culprit at the next start, so where it can't be removed it is emptied: an empty
+/// pedal names no one.
+fn lift_dead_mans_pedal(pedal: &Path) {
+    let Err(error) = std::fs::remove_file(pedal) else {
+        return;
+    };
+    if error.kind() == std::io::ErrorKind::NotFound {
+        return;
+    }
+    if let Err(error) = std::fs::write(pedal, "") {
+        log::warn!(
+            target: "nova_plugin_host::scan",
+            "{}: the dead man's pedal couldn't be cleared, so the next start may blame the \
+             last plugin scanned: {error}",
+            pedal.display()
+        );
     }
 }
 
@@ -104,7 +124,10 @@ fn scan_clap(path: &Path, instantiate: bool) -> Result<Vec<PluginDescription>, S
         .into_iter()
         .map(|descriptor| {
             let ports = instantiate
-                .then(|| ClapInstance::new(&library, &descriptor.id, &host).ok())
+                .then(|| {
+                    let created = ClapInstance::new(&library, &descriptor.id, &host);
+                    created_for_ports(path, &descriptor.name, created)
+                })
                 .flatten()
                 .map(|instance| PortSummary {
                     audio_inputs: instance
@@ -151,6 +174,24 @@ fn scan_clap(path: &Path, instantiate: bool) -> Result<Vec<PluginDescription>, S
             })
         })
         .collect()
+}
+
+/// A plugin a scan created to learn its ports. One that fails is listed without them;
+/// the failure is logged.
+pub(crate) fn created_for_ports<T>(
+    path: &Path,
+    name: &str,
+    created: Result<T, HostError>,
+) -> Option<T> {
+    created
+        .inspect_err(|error| {
+            log::warn!(
+                target: "nova_plugin_host::scan",
+                "{}: {name} listed without ports: {error}",
+                path.display()
+            );
+        })
+        .ok()
 }
 
 /// The argument that makes a program a scanner child.
@@ -260,10 +301,12 @@ impl OutOfProcessScanner {
             }
             std::thread::sleep(Duration::from_millis(10));
         };
-        let crashed = || ScanError::Crashed {
-            signal: signal(&status),
-            code: status.code(),
-            stderr: ends_of_text(&stderr_path, STDERR_EXCERPT),
+        let crashed = || {
+            ScanError::Crashed(CrashInfo {
+                signal: signal(&status),
+                code: status.code(),
+                stderr: ends_of_text(&stderr_path, STDERR_EXCERPT),
+            })
         };
         if !status.success() {
             return Err(crashed());

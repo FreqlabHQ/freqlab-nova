@@ -7,7 +7,6 @@ use nova_build_ops::process::{CommandError, Run};
 use crate::errors::{CliError, CliResult, ErrorCode};
 
 /// Runs a tool to the end. `stdout_to_stderr` keeps stdout for `--json`'s one document.
-/// A tool that isn't installed is `tool_missing`; one that fails is `code`.
 ///
 /// # Errors
 ///

@@ -105,6 +105,17 @@ pub enum PluginKind {
     NoteEffect,
 }
 
+impl PluginKind {
+    /// The plugin.toml spelling: `"effect"`, `"instrument"` or `"note-effect"`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Effect => "effect",
+            Self::Instrument => "instrument",
+            Self::NoteEffect => "note-effect",
+        }
+    }
+}
+
 /// Note and MIDI ports. Unset fields default from the plugin kind.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -134,6 +145,9 @@ pub struct MidiSection {
     #[serde(default)]
     pub learn: bool,
 }
+
+/// The most characters a `[[param]] short_name` may have.
+pub const PARAM_SHORT_NAME_MAX: usize = 31;
 
 /// The most characters a `[[keyswitch]] short_name` may have.
 pub const KEYSWITCH_SHORT_NAME_MAX: usize = 8;
@@ -451,6 +465,18 @@ pub enum ParamKindDecl {
     Choice,
 }
 
+impl ParamKindDecl {
+    /// The plugin.toml spelling: `"float"`, `"int"`, `"bool"` or `"choice"`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Float => "float",
+            Self::Int => "int",
+            Self::Bool => "bool",
+            Self::Choice => "choice",
+        }
+    }
+}
+
 /// plugin.toml `[[param]] taper`: how a float parameter's travel maps onto its range. Other
 /// kinds are always linear.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
@@ -561,7 +587,7 @@ pub struct ParamDecl {
     #[serde(default)]
     pub smoothing: Smoothing,
     /// Controls show the range reversed, maximum at the left or bottom. Nova's editor
-    /// controls follow it; hosts aren't told.
+    /// controls follow it; of the formats only AAX is told.
     #[serde(default)]
     pub inverted: bool,
     /// An output the DSP writes (`Block::set_output`), e.g. gain reduction for host meters.
@@ -592,8 +618,8 @@ pub struct ParamDecl {
     /// Text for exact values, e.g. `labels = { "-60" = "-inf" }`.
     #[serde(default)]
     pub labels: std::collections::BTreeMap<String, String>,
-    /// A shorter name for hosts with little room: VST3's short title (8 characters or
-    /// fewer reach it) and AAX's short names.
+    /// A shorter name for hosts with little room, 1 to [`PARAM_SHORT_NAME_MAX`] characters:
+    /// VST3's short title (8 characters or fewer reach it) and AAX's short names.
     #[serde(default)]
     pub short_name: Option<String>,
     /// What the parameter is to a host that can act on it: `dry-wet`, `gain-reduction`,

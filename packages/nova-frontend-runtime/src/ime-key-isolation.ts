@@ -1,9 +1,9 @@
-// IME keys reach not only the focused text field but also window-level Escape
-// handlers and the Enter handling of host key routing. Stopping propagation in
-// the first window capture listener isolates them from the application, while
-// skipping preventDefault leaves composition itself to the browser. This keeps
-// candidate confirmation and cancellation from turning into GUI or host actions,
-// including in text fields and overlays added later.
+// IME keys reach not only the focused text field but also window-level Escape handlers
+// and the Enter handling of host key routing. Stopping propagation in the first window
+// capture listener isolates them from the application, while skipping preventDefault
+// leaves composition itself to the browser. This keeps candidate confirmation and
+// cancellation from turning into GUI or host actions, including in text fields and
+// overlays added later.
 export function installImeKeyIsolation(): () => void {
   let composing = false;
   const imeKeys = new Set<string>();
@@ -22,9 +22,9 @@ export function installImeKeyIsolation(): () => void {
     imeKeys.add(keyOf(event));
     event.stopImmediatePropagation();
   };
-  // WebKit may deliver compositionend in the middle of the confirming Enter.
-  // The key is remembered until its keypress/keyup so the second half of the
-  // confirmation does not reach the host or a form either.
+  // WebKit may deliver compositionend in the middle of the confirming Enter. The key is
+  // remembered until its keypress/keyup so the second half of the confirmation does not
+  // reach the host or a form either.
   const handleKeyPress = (event: KeyboardEvent) => {
     if (isIme(event) || imeKeys.has(keyOf(event))) {
       event.stopImmediatePropagation();

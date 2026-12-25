@@ -95,13 +95,13 @@ pub fn uninstall_plugin_target(
 fn uninstall_artifact(folder: &Path, path: &Path, dry_run: bool) -> Result<bool> {
     // Not `exists()`: a dangling symlink is still an installed entry to remove.
     if std::fs::symlink_metadata(path).is_err() {
-        println!("  Not found: {}", path.display());
+        print_detail(&format!("Not found: {}", path.display()));
         return Ok(false);
     }
     if dry_run {
-        println!("  Would remove: {}", path.display());
+        print_detail(&format!("Would remove: {}", path.display()));
     } else {
-        println!("  Removing: {}", path.display());
+        print_detail(&format!("Removing: {}", path.display()));
         remove_inside(folder, path)?;
     }
     Ok(true)

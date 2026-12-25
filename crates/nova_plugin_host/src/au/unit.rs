@@ -202,7 +202,7 @@ pub(super) fn status(call: &'static str, status: OSStatus) -> Result<(), HostErr
         Ok(())
     } else {
         let error = HostError::Status { call, status };
-        log::debug!("{error}");
+        log::debug!(target: "nova_plugin_host::au", "{error}");
         Err(error)
     }
 }

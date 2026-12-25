@@ -66,12 +66,7 @@ impl<T: Copy + PartialEq> Declick<T> {
     /// Fade length; `ms <= 0` (or a NaN or infinite time or rate) steps. Takes effect at
     /// the next fade.
     pub fn set_time(&mut self, ms: f32, sample_rate: f64) {
-        self.length =
-            if !(ms > 0.0 && sample_rate > 0.0 && (f64::from(ms) * sample_rate).is_finite()) {
-                0
-            } else {
-                (f64::from(ms) * 0.001 * sample_rate).round().max(1.0) as u32
-            };
+        self.length = super::ramp_length(ms, sample_rate);
     }
 
     /// Fade length in samples (0 steps). Takes effect at the next fade.

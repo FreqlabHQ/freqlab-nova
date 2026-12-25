@@ -122,6 +122,13 @@ impl std::fmt::Debug for App {
     }
 }
 
+/// How often the platform's loop runs [`App::tick`].
+pub(crate) const TICK: Duration = Duration::from_millis(10);
+/// The window's content size when the plugin has no editor, or its editor reports none.
+pub(crate) const EMPTY_SIZE: GuiSize = GuiSize {
+    width: 640,
+    height: 480,
+};
 /// How often MIDI ports are listed again on APIs without hot-plug notifications.
 const MIDI_POLL: Duration = Duration::from_secs(2);
 /// The least time between two log lines about the engine's faults, which can grow every
@@ -325,7 +332,7 @@ impl App {
         self.start_audio();
     }
 
-    /// Main-thread work, every 10 ms: the plugin's callbacks and restarts, device and port
+    /// Main-thread work, every 10 ms tick: the plugin's callbacks and restarts, device and port
     /// changes, transport requests, `--report-param`.
     pub fn tick(&mut self) -> TickOutcome {
         if self.host.take_callback()
@@ -565,10 +572,7 @@ impl App {
                 log::warn!("the editor refused --dpi-scale {scale}: {error}");
             }
         }
-        let size = gui.query().get_size().unwrap_or(GuiSize {
-            width: 640,
-            height: 480,
-        });
+        let size = gui.query().get_size().unwrap_or(EMPTY_SIZE);
         // The window is made to the editor's size, so the editor is not sized to it.
         if attach_editor("standalone", gui.as_ref(), parent, |_| None).is_err() {
             main.destroy();
@@ -595,8 +599,13 @@ impl App {
             return gui.query().get_size().ok();
         }
         let size = gui.query().adjust_size(size).unwrap_or(size);
-        let _ = gui.main_thread().set_size(size);
-        Some(size)
+        match gui.main_thread().set_size(size) {
+            Ok(()) => Some(size),
+            Err(error) => {
+                log::debug!("the editor refused {}x{}: {error}", size.width, size.height);
+                gui.query().get_size().ok()
+            }
+        }
     }
 
     /// Hides and destroys the editor, if open.

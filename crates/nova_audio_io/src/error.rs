@@ -40,8 +40,8 @@ pub enum ErrorKind {
     },
     /// A reading or writing thread couldn't start, or panicked.
     Thread(String),
-    /// Recording stopped on `source`. `completed` says how the file was left: finished
-    /// with that many frames, or the error finishing it met as well.
+    /// Recording stopped because of `source`. `completed` is how the file was left: the
+    /// frames it was finished with, or the error that finishing it hit as well.
     Incomplete {
         /// The error that stopped recording.
         source: Box<AudioIoError>,

@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use nova_build_ops::{BuildConfig, BuildContext, BuildProfile};
+use nova_build_ops::{BuildConfig, BuildContext, BuildProfile, WorkspacePackage};
 use nova_cli::errors::{CliError, CliResult, ErrorCode, classify};
 use nova_cli::project::{nova_home, project_root};
 use nova_cli::tasks;
@@ -11,8 +11,23 @@ use nova_cli::tasks;
 pub(crate) fn task_config(start: &Path) -> CliResult<BuildConfig> {
     let home = nova_home()?;
     let root = project_root(start)?;
-    tasks::config(root, home.join("vendor").join("clap_wrapper_builder"))
-        .map_err(|error| classify(ErrorCode::Internal, error))
+    tasks::config(root, home).map_err(|error| classify(ErrorCode::Internal, error))
+}
+
+/// The package named `name` among the `discovered` plugin packages.
+pub(crate) fn find_package<'a>(
+    discovered: &'a [WorkspacePackage],
+    name: &str,
+) -> CliResult<&'a WorkspacePackage> {
+    discovered
+        .iter()
+        .find(|candidate| candidate.package_name == name)
+        .ok_or_else(|| {
+            CliError::new(
+                ErrorCode::ProjectNotFound,
+                format!("no plugin package {name}"),
+            )
+        })
 }
 
 /// A plugin package and what its plugin.toml says about it.
@@ -33,16 +48,9 @@ impl PluginPackage {
     pub(crate) fn select(config: &BuildConfig, package: Option<&str>) -> CliResult<Self> {
         let name = nova_build_ops::select_single_package(config, package)
             .map_err(|error| classify(ErrorCode::ProjectNotFound, error))?;
-        let found = nova_build_ops::discover_plugin_packages(config)
-            .map_err(|error| classify(ErrorCode::ProjectNotFound, error))?
-            .into_iter()
-            .find(|candidate| candidate.package_name == name)
-            .ok_or_else(|| {
-                CliError::new(
-                    ErrorCode::ProjectNotFound,
-                    format!("no plugin package {name}"),
-                )
-            })?;
+        let discovered = nova_build_ops::discover_plugin_packages(config)
+            .map_err(|error| classify(ErrorCode::ProjectNotFound, error))?;
+        let found = find_package(&discovered, &name)?.clone();
         let manifest_path = found.plugin_root.join("src-plugin").join("plugin.toml");
         // A missing file is an I/O error, not ManifestInvalid.
         std::fs::metadata(&manifest_path)?;

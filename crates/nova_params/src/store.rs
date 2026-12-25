@@ -68,12 +68,6 @@ impl ParamStore {
         self.index_of(id).map(|index| &self.specs[index])
     }
 
-    /// The parameter with plugin.toml key `key` (a linear search: not for the audio
-    /// thread).
-    pub fn spec_by_key(&self, key: &str) -> Option<&'static ParamSpec> {
-        self.specs.iter().find(|spec| spec.key == key)
-    }
-
     /// `[any-thread]` Plain value by index.
     ///
     /// # Panics

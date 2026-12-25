@@ -56,7 +56,7 @@ pub struct Faults {
     pub panic_in_reset: AtomicBool,
     /// The active processor's `flush_params` panics.
     pub panic_in_flush: AtomicBool,
-    /// The inactive processor's flush.
+    /// The inactive processor's flush panics.
     pub panic_in_inactive_flush: AtomicBool,
     /// `activate` panics.
     pub panic_in_activate: AtomicBool,
@@ -454,7 +454,8 @@ impl ActiveProcessor for Processor {
     }
 
     fn process(&mut self, mut context: ProcessContext<'_>) -> PluginResult<ProcessStatus> {
-        // Half the block is written before the panic, as a real fault leaves it.
+        // A block that panics writes only its first port, as a real fault leaves a block
+        // part-written.
         let fail = self.faults.panic_in_process.load(Ordering::Relaxed);
         for mut port in context.audio.port_pairs() {
             match port.channels()? {

@@ -21,12 +21,6 @@ pub(crate) fn packet_queue(capacity: usize, slot_size: usize) -> (Producer, Cons
     (Producer { writer, slot_size }, Consumer { reader })
 }
 
-/// Why a write didn't go into the queue.
-pub(crate) enum WriteError<E> {
-    Full,
-    Fill(E),
-}
-
 pub(crate) struct Producer {
     writer: SlotWriter<Slot>,
     slot_size: usize,
@@ -42,18 +36,13 @@ impl Producer {
     pub(crate) fn write<E>(
         &mut self,
         fill: impl FnOnce(&mut [u8]) -> Result<(OscTimeTag, usize), E>,
-    ) -> Result<(), WriteError<E>> {
-        self.writer
-            .write(|slot| {
-                let (time, len) = fill(&mut slot.bytes)?;
-                slot.time = time;
-                slot.len = len.min(slot.bytes.len());
-                Ok(())
-            })
-            .map_err(|error| match error {
-                SlotError::Full => WriteError::Full,
-                SlotError::Fill(error) => WriteError::Fill(error),
-            })
+    ) -> Result<(), SlotError<E>> {
+        self.writer.write(|slot| {
+            let (time, len) = fill(&mut slot.bytes)?;
+            slot.time = time;
+            slot.len = len.min(slot.bytes.len());
+            Ok(())
+        })
     }
 }
 
@@ -90,14 +79,14 @@ mod tests {
         };
         assert!(write(&mut producer, 1).is_ok());
         assert!(write(&mut producer, 2).is_ok());
-        assert!(matches!(write(&mut producer, 3), Err(WriteError::Full)));
+        assert!(matches!(write(&mut producer, 3), Err(SlotError::Full)));
         assert_eq!(consumer.len(), 2);
         // A failed fill publishes nothing.
         let mut seen = Vec::new();
         assert!(consumer.read(|t, b| seen.push((t.0, b.to_vec()))));
         assert!(matches!(
             producer.write(|_| Err::<(OscTimeTag, usize), _>("no")),
-            Err(WriteError::Fill("no"))
+            Err(SlotError::Fill("no"))
         ));
         assert!(consumer.read(|t, b| seen.push((t.0, b.to_vec()))));
         assert!(!consumer.read(|_, _| unreachable!()));

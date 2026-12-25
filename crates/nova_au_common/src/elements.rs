@@ -25,9 +25,12 @@ pub const DEFAULT_SAMPLE_RATE: f64 = 44100.0;
 const PLACEHOLDER_CHANNELS: u32 = 2;
 /// The probe tries every pair of main-bus widths up to this.
 const MAX_PROBED_CHANNELS: u32 = 8;
-/// Then every wider one up to a bus's 64 channels, as same-width pairs: the named layouts'
+/// The widest bus a unit offers.
+pub const MAX_BUS_CHANNELS: u32 = 64;
+/// Then every wider one up to [`MAX_BUS_CHANNELS`], as same-width pairs: the named layouts'
 /// widths (7.1.2 to 7.1.6, ambisonic orders 2 to 7) and any discrete width between them.
-const WIDE_PROBED_CHANNELS: std::ops::RangeInclusive<u32> = MAX_PROBED_CHANNELS + 1..=64;
+const WIDE_PROBED_CHANNELS: std::ops::RangeInclusive<u32> =
+    MAX_PROBED_CHANNELS + 1..=MAX_BUS_CHANNELS;
 
 /// Canonical non-interleaved Float32 at `rate`, with `channels`.
 pub fn float32_format(rate: f64, channels: u32) -> AudioStreamBasicDescription {
@@ -262,13 +265,6 @@ pub struct Buses {
     channel_info: Vec<AUChannelInfo>,
 }
 
-fn port_count(sources: &PortSources, is_input: bool) -> u32 {
-    sources
-        .ports
-        .as_ref()
-        .map_or(0, |ports| ports.audio_port_count(is_input))
-}
-
 fn read_layout(
     sources: &PortSources,
     is_input: bool,
@@ -364,6 +360,17 @@ fn request(
     request
 }
 
+/// Whether the plugin takes `requests` and moved to it.
+fn applied(
+    configurable: &dyn PluginConfigurableAudioPortsExtension,
+    requests: &[AudioPortConfigRequest],
+) -> bool {
+    configurable.can_apply_audio_port_configuration(requests)
+        && configurable
+            .apply_audio_port_configuration(requests)
+            .is_ok()
+}
+
 impl Buses {
     /// The sample size every element renders (4 or 8 bytes); `None` when the host set
     /// Float32 on some and Float64 on others.
@@ -417,12 +424,12 @@ impl Buses {
         self.list_mut(is_input).resize_with(count, Element::new);
     }
 
-    /// The port caches as the plugin's ports stand, the elements renamed and resized from
-    /// them (ports past the element count get no element).
+    /// Rereads the port caches from the plugin's ports, and renames and resizes the
+    /// elements to match (ports past the element count get no element).
     fn refresh_ports(&mut self, sources: &PortSources) {
         for is_input in [true, false] {
             let mut cache = Vec::new();
-            for index in 0..port_count(sources, is_input) {
+            for index in 0..Self::port_count(sources, is_input) {
                 let Some(info) = sources
                     .ports
                     .as_ref()
@@ -464,7 +471,7 @@ impl Buses {
 
     fn record(&self, sources: &PortSources, input: u32, output: u32) -> ChannelCaps {
         let read = |is_input| {
-            (0..port_count(sources, is_input))
+            (0..Self::port_count(sources, is_input))
                 .filter_map(|index| {
                     let info = sources.ports.as_ref()?.audio_port_info(index, is_input)?;
                     Some(read_layout(
@@ -514,8 +521,8 @@ impl Buses {
     pub fn scan(&mut self, sources: &PortSources) {
         self.caps.clear();
         self.channel_info.clear();
-        self.set_count(true, port_count(sources, true) as usize);
-        self.set_count(false, port_count(sources, false) as usize);
+        self.set_count(true, Self::port_count(sources, true) as usize);
+        self.set_count(false, Self::port_count(sources, false) as usize);
         self.refresh_ports(sources);
         self.probe(sources);
         self.add_placeholders(sources.effect);
@@ -554,11 +561,7 @@ impl Buses {
             // Non-main ports left alone, and moved along: a plugin may accept either.
             for non_main in [0, input] {
                 let requests = buses.main_requests(input, output, non_main);
-                if !configurable.can_apply_audio_port_configuration(&requests)
-                    || configurable
-                        .apply_audio_port_configuration(&requests)
-                        .is_err()
-                {
+                if !applied(configurable.as_ref(), &requests) {
                     continue;
                 }
                 moved = true;
@@ -610,11 +613,7 @@ impl Buses {
                         request.speakers = SpeakerMask::from_positions(&set.positions);
                     }
                 }
-                if !configurable.can_apply_audio_port_configuration(&requests)
-                    || configurable
-                        .apply_audio_port_configuration(&requests)
-                        .is_err()
-                {
+                if !applied(configurable.as_ref(), &requests) {
                     continue;
                 }
                 moved = true;
@@ -757,15 +756,18 @@ impl Buses {
         if initialized {
             return false;
         }
-        self.caps.iter().any(|caps| {
-            let layouts = if is_input {
-                &caps.inputs
+        self.probed_layouts(is_input, element)
+            .any(|layout| layout.channels == channels)
+    }
+
+    /// An element's layout in each probed configuration that has the element.
+    fn probed_layouts(&self, is_input: bool, element: usize) -> impl Iterator<Item = &BusLayout> {
+        self.caps.iter().filter_map(move |caps| {
+            if is_input {
+                caps.inputs.get(element)
             } else {
-                &caps.outputs
-            };
-            layouts
-                .get(element)
-                .is_some_and(|layout| layout.channels == channels)
+                caps.outputs.get(element)
+            }
         })
     }
 
@@ -780,13 +782,7 @@ impl Buses {
         let port = self.ports(is_input).get(element)?;
         let carries = |layout: &&BusLayout| layout.channels == channels && layout.has_tag(tag);
         std::iter::once(&port.layout)
-            .chain(self.caps.iter().filter_map(|caps| {
-                if is_input {
-                    caps.inputs.get(element)
-                } else {
-                    caps.outputs.get(element)
-                }
-            }))
+            .chain(self.probed_layouts(is_input, element))
             .find(carries)
     }
 
@@ -819,15 +815,7 @@ impl Buses {
         {
             return tag;
         }
-        self.caps
-            .iter()
-            .filter_map(|caps| {
-                if is_input {
-                    caps.inputs.get(element)
-                } else {
-                    caps.outputs.get(element)
-                }
-            })
+        self.probed_layouts(is_input, element)
             .find(|layout| layout.channels == channels)
             .and_then(|layout| layout.tags.first().copied())
             .unwrap_or(0)
@@ -839,13 +827,7 @@ impl Buses {
             return Vec::new();
         };
         let mut tags = Vec::new();
-        let layouts = std::iter::once(&port.layout).chain(self.caps.iter().filter_map(|caps| {
-            if is_input {
-                caps.inputs.get(element)
-            } else {
-                caps.outputs.get(element)
-            }
-        }));
+        let layouts = std::iter::once(&port.layout).chain(self.probed_layouts(is_input, element));
         for layout in layouts {
             for &tag in &layout.tags {
                 if !tags.contains(&tag) {
@@ -944,7 +926,7 @@ impl Buses {
     /// scope's port count first, then the main buses, the plugin's first on a tie.
     pub fn bus_set_for(&self, sources: &PortSources, is_input: bool, count: u32) -> Option<u32> {
         let sets = sources.bus_sets.as_ref()?;
-        let other = port_count(sources, !is_input);
+        let other = Self::port_count(sources, !is_input);
         let main = |ports: &[PortCache]| {
             ports
                 .iter()
@@ -985,7 +967,10 @@ impl Buses {
 
     /// How many input or output ports the plugin has now; 0 without audio ports.
     pub fn port_count(sources: &PortSources, is_input: bool) -> u32 {
-        port_count(sources, is_input)
+        sources
+            .ports
+            .as_ref()
+            .map_or(0, |ports| ports.audio_port_count(is_input))
     }
 }
 

@@ -54,7 +54,7 @@ impl Unit {
         let name = self.with_host(|host| {
             host.preset
                 .as_ref()
-                .map_or_else(|| "Untitled".to_owned(), |(_, name)| name.clone())
+                .map_or_else(|| class_info::UNTITLED.to_owned(), |(_, name)| name.clone())
         });
         Some(class_info::write(
             &self.description,
@@ -70,7 +70,7 @@ impl Unit {
         // without one is "Untitled", not whatever preset was showing.
         let name = info
             .name
-            .map_or_else(|| "Untitled".to_owned(), |name| name.to_string());
+            .map_or_else(|| class_info::UNTITLED.to_owned(), |name| name.to_string());
         self.with_host(|host| host.preset = Some((-1, name)));
         match self.engine.restore_state(info.bytes) {
             Restore::Nothing => Ok(()),

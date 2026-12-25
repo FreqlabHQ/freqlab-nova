@@ -27,10 +27,10 @@ pub(super) fn validate_clap(
             exclusion.filter, exclusion.reason
         ));
     }
-    // clap-validator's wrong-namespace test compares every parameter
-    // before and after one block of white noise, read-only outputs included, so a meter
-    // that moves (as it should) fails it. It still runs for plugins without outputs,
-    // which covers the shared namespace check.
+    // clap-validator's wrong-namespace test compares every parameter before and after one
+    // block of white noise, read-only outputs included, so a meter that moves (as it
+    // should) fails it. It still runs for plugins without outputs, which covers the shared
+    // namespace check.
     let mut clap_config = config.clone();
     if ctx
         .metadata
@@ -49,11 +49,10 @@ pub(super) fn validate_clap(
         ));
         clap_config.test_exclusions.push(exclusion);
     }
-    // clap-validator 0.4.1 deadlocks when one get_metadata call reports
-    // several presets in a container (begin_preset holds its result lock while
-    // flush_preset takes it again), which is how factory presets are reported. Only
-    // plugins with factory presets skip those tests; Nova's CLAP host tests cover
-    // their discovery and loading.
+    // clap-validator 0.4.1 deadlocks when one get_metadata call reports several presets in
+    // a container (begin_preset holds its result lock while flush_preset takes it again),
+    // which is how factory presets are reported. Only plugins with factory presets skip
+    // those tests; Nova's CLAP host tests cover their discovery and loading.
     if ctx
         .metadata
         .plugins

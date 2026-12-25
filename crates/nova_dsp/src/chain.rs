@@ -176,7 +176,7 @@ impl Processor for RampedGain {
         self.gain.snap();
     }
 
-    /// The gain now (mid-ramp, the current value).
+    /// Flat, at the current gain (mid-ramp included).
     fn response(&self, _frequency: f32, _sample_rate: f64) -> Option<Complex64> {
         Some(Complex64::new(f64::from(self.gain.value()), 0.0))
     }

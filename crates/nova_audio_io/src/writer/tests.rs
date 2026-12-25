@@ -57,6 +57,41 @@ fn a_wav_on_a_full_disk_keeps_the_blocks_that_fitted() {
 }
 
 #[test]
+fn a_file_that_cannot_be_cut_back_still_gets_a_header_for_its_whole_blocks() {
+    let disk = FullDisk::with_room_for(300_000).that_cannot_truncate();
+    let mut wav = wav_on(&disk, &Metadata::default());
+    let mut accepted = 0;
+    while wav.write(&[BLOCK]).is_ok() {
+        accepted += 1;
+    }
+    let kept = wav.frames();
+    assert!(
+        kept <= accepted * 4096 && kept.is_multiple_of(4096),
+        "{kept}"
+    );
+    assert_eq!(wav.finish().unwrap(), kept);
+    assert_eq!(frames_on(&disk, "wav"), kept);
+
+    let disk = FullDisk::with_room_for(300_000).that_cannot_truncate();
+    let mut caf = PcmWriter::start(
+        Output::new(Box::new(disk)),
+        Path::new("full"),
+        1,
+        48_000,
+        WavFormat::Float32,
+        Container::Caf(Box::default()),
+    )
+    .unwrap();
+    let mut accepted = 0;
+    while caf.write(&[&BLOCK]).is_ok() {
+        accepted += 1;
+    }
+    let kept = caf.pcm.frames;
+    assert!(kept <= accepted * 4096, "{kept}");
+    assert_eq!(caf.finish().unwrap(), kept);
+}
+
+#[test]
 fn a_wav_whose_trailing_chunks_do_not_fit_ends_with_its_audio() {
     // Room for the header and four blocks; the long label after them doesn't fit.
     let disk = FullDisk::with_room_for(4 * 4096 * 4 + 1_000);
@@ -94,7 +129,7 @@ fn aiff_and_caf_on_a_full_disk_keep_the_blocks_that_fitted() {
         while writer.write(&[&BLOCK]).is_ok() {
             accepted += 1;
         }
-        let kept = writer.frames;
+        let kept = writer.pcm.frames;
         assert!(kept > 0 && kept <= accepted * 4096, "{extension}: {kept}");
         assert_eq!(writer.finish().unwrap(), kept, "{extension}");
         assert_eq!(frames_on(&disk, extension), kept, "{extension}");
@@ -140,8 +175,8 @@ fn a_recording_past_4_gib_becomes_rf64() {
     let header = writer.header(0).len() as u64;
     writer.write(&[[0.5_f32; 16]]).unwrap();
     let skipped = (1u64 << 30) + 1_000; // 4 GiB of float frames, and some
-    writer.out.skip(skipped * 4).unwrap();
-    writer.frames += skipped;
+    writer.pcm.out.skip(skipped * 4).unwrap();
+    writer.pcm.frames += skipped;
     let tail: Vec<f32> = (0..16).map(|n| n as f32 / 16.0).collect();
     writer.write(&[&tail]).unwrap();
     let frames = writer.finish().unwrap();

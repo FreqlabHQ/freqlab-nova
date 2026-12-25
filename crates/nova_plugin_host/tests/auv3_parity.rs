@@ -42,9 +42,11 @@ mod macos {
     use nova_plugin_host::au::{AuDescription, registered_components, scan_bundle, v3_components};
 
     use crate::au_scenarios::{
-        assert_same_samples, load_values, open, render, samples, save_edited,
+        ChildTask, assert_same_samples, load_values, open, render, sample_bytes, samples,
+        save_edited,
     };
 
+    /// Where `in_child` puts the task for the child.
     const TASK_ENV: &str = "NOVA_AUV3_PARITY_TASK";
 
     const EXAMPLES: [(&str, &str); 4] = [
@@ -55,7 +57,7 @@ mod macos {
     ];
 
     pub(super) fn run() {
-        if let Ok(task) = std::env::var(TASK_ENV) {
+        if let Some(task) = ChildTask::from_env(TASK_ENV) {
             child(&task);
             return;
         }
@@ -126,62 +128,22 @@ mod macos {
         Some(PathBuf::from(format!("auv3:{id}")))
     }
 
-    /// Runs `task` on `spec` in a child process: `input` is handed over as a file, and what
-    /// the child writes is returned.
+    /// Runs `task` on `spec` in a child process (this program, given the task in
+    /// [`TASK_ENV`]).
     fn in_child(task: &str, spec: &Path, input: &[u8]) -> Vec<u8> {
-        let dir = std::env::temp_dir().join(format!("nova-auv3-parity-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let (input_file, output_file) = (dir.join(format!("{n}.in")), dir.join(format!("{n}.out")));
-        std::fs::write(&input_file, input).unwrap();
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .env(
-                TASK_ENV,
-                format!(
-                    "{task}\n{}\n{}\n{}",
-                    spec.display(),
-                    input_file.display(),
-                    output_file.display()
-                ),
-            )
-            .status()
-            .unwrap();
-        assert!(
-            status.success(),
-            "the {task} child failed for {}",
-            spec.display()
-        );
-        let output = std::fs::read(&output_file).unwrap();
-        let _ = std::fs::remove_file(&input_file);
-        let _ = std::fs::remove_file(&output_file);
-        output
+        crate::au_scenarios::in_child(TASK_ENV, &[], task, spec, input)
     }
 
     /// The child's side: one task on one build, on the main thread.
-    fn child(task: &str) {
-        let mut lines = task.lines();
-        let (kind, spec, input, output) = (
-            lines.next().unwrap(),
-            PathBuf::from(lines.next().unwrap()),
-            PathBuf::from(lines.next().unwrap()),
-            PathBuf::from(lines.next().unwrap()),
-        );
-        let input = std::fs::read(input).unwrap();
-        let result: Vec<u8> = match kind {
-            "presets" => format!("{:?}", open(&spec).factory_presets()).into_bytes(),
-            "save" => save_edited(&spec),
-            "load-values" => load_values(&spec, &input).into_bytes(),
-            "render" => render(&spec, 64)
-                .iter()
-                .flat_map(|channel| {
-                    channel
-                        .iter()
-                        .flat_map(|sample| sample.to_bits().to_le_bytes())
-                })
-                .collect(),
+    fn child(task: &ChildTask) {
+        let spec = &task.spec;
+        let result: Vec<u8> = match task.kind.as_str() {
+            "presets" => format!("{:?}", open(spec).factory_presets()).into_bytes(),
+            "save" => save_edited(spec),
+            "load-values" => load_values(spec, &task.input).into_bytes(),
+            "render" => sample_bytes(&render(spec, 64)),
             other => panic!("unknown task {other}"),
         };
-        std::fs::write(output, result).unwrap();
+        task.answer(&result);
     }
 }

@@ -8,7 +8,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::app::App;
-use crate::settings_view::{AudioRequest, MidiRequest, PortView, SettingsView, TransportRequest};
+use crate::settings_view::{
+    AudioRequest, Microphone, MidiRequest, PortView, SettingsView, TransportRequest,
+};
 
 /// `standalone_set_mute_input`.
 #[derive(Debug, Deserialize)]
@@ -99,8 +101,18 @@ fn state_json(view: &SettingsView, plugin_name: &str) -> Value {
             "denominator": denominator,
             "playing": view.playing,
         },
-        "microphone": view.microphone,
+        "microphone": microphone_name(view.microphone),
     })
+}
+
+/// The page's `MicrophoneStatus`.
+fn microphone_name(microphone: Microphone) -> &'static str {
+    match microphone {
+        Microphone::NotNeeded => "not-needed",
+        Microphone::Granted => "granted",
+        Microphone::Denied => "denied",
+        Microphone::Undetermined => "undetermined",
+    }
 }
 
 impl App {
@@ -219,7 +231,7 @@ mod tests {
             tempo: 120.0,
             time_signature: (3, 4),
             playing: true,
-            microphone: "granted",
+            microphone: Microphone::Granted,
         };
         let state = state_json(&view, "Nova Gain");
         assert_eq!(state["pluginName"], "Nova Gain");

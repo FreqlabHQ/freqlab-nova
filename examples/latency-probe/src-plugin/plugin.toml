@@ -135,8 +135,6 @@ range = [0.0, 6.0]
 readonly = true
 hidden = true
 
-# Test output (with `report_segments` on): how many messages the probe's main-thread side
-# (`Dsp::main_thread`) sent the DSP from its idle callback.
 # Test switch: turning it on calls Block::request_restart.
 [[param]]
 key = "request_restart"
@@ -174,6 +172,8 @@ default = -1.0
 readonly = true
 hidden = true
 
+# Test output (with `report_segments` on): how many messages the probe's main-thread side
+# (`Dsp::main_thread`) sent the DSP from its idle callback.
 [[param]]
 key = "idle_ticks"
 name = "Idle Ticks"

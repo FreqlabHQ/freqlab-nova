@@ -33,8 +33,8 @@ pub(crate) const ID: &str = "com.freqlab.nova-aax-stub";
 /// host's channels each reached.
 pub(crate) const AUX_LEVELS: [f32; 2] = [0.25, 0.5];
 
-/// What the backend gave an instance: its fault record, and the host its editor's Reload
-/// asks.
+/// What the backend gave an instance: its fault record, and the host lifecycle that the
+/// editor's Reload asks for a restart.
 pub(crate) type InstanceHandles = (Arc<ProcessorFault>, Arc<dyn HostLifecycle>);
 
 /// What the tests tell the stub to do, and what it counts.

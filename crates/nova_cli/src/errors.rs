@@ -41,8 +41,6 @@ pub enum ErrorCode {
     /// `Dsp::process` allocated (the debug allocation checker caught it); `error.details`
     /// has the report and backtrace.
     RtAllocation,
-    /// The command exists but this part of it isn't implemented.
-    NotImplemented,
     /// `nova export ableton` without a Live-saved template; the message says how to save one.
     TemplateMissing,
     /// An export template isn't a Live-saved file, or lacks what the exporter substitutes.
@@ -72,7 +70,6 @@ impl ErrorCode {
         Self::TestFailed,
         Self::TypecheckFailed,
         Self::RtAllocation,
-        Self::NotImplemented,
         Self::TemplateMissing,
         Self::TemplateInvalid,
         Self::Io,
@@ -98,7 +95,6 @@ impl ErrorCode {
             Self::TestFailed => "test_failed",
             Self::TypecheckFailed => "typecheck_failed",
             Self::RtAllocation => "rt_allocation",
-            Self::NotImplemented => "not_implemented",
             Self::TemplateMissing => "template_missing",
             Self::TemplateInvalid => "template_invalid",
             Self::Io => "io",
@@ -125,7 +121,6 @@ impl ErrorCode {
             Self::TestFailed => 17,
             Self::TypecheckFailed => 18,
             Self::RtAllocation => 19,
-            Self::NotImplemented => 20,
             Self::TemplateMissing => 21,
             Self::TemplateInvalid => 22,
             Self::Io => 30,
@@ -157,7 +152,6 @@ impl ErrorCode {
             Self::TestFailed => "the plugin's tests failed",
             Self::TypecheckFailed => "the editor doesn't typecheck",
             Self::RtAllocation => "Dsp::process allocated on the audio thread",
-            Self::NotImplemented => "not implemented",
             Self::TemplateMissing => "an exporter needs a template the project doesn't have",
             Self::TemplateInvalid => "an export template isn't usable",
             Self::Io => "a file operation failed",
@@ -360,7 +354,6 @@ mod tests {
         ("test_failed", 17),
         ("typecheck_failed", 18),
         ("rt_allocation", 19),
-        ("not_implemented", 20),
         ("template_missing", 21),
         ("template_invalid", 22),
         ("io", 30),

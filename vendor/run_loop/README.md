@@ -3,8 +3,6 @@
 A platform-independent run loop interface for Rust.
 A fork of [irondash_run_loop](https://github.com/irondash/irondash/tree/main/run_loop) with enhanced safety and error handling for DLL environments.
 
-> 日本語: [README_JA.md](./README_JA.md)
-
 ## Purpose
 
 Designed for async task management in audio application/plugin development.
@@ -124,12 +122,11 @@ For usage details, see the [`run_loop_test_utils` README](../run_loop_test_utils
 
 ## Project Status
 
-The current status is **alpha**.
-NovoNotes uses it in production, but the public API is still stabilizing and may include breaking changes.
+The current status is **alpha**: the public API may still change.
 
 ## Installation
 
-- The Rust crate is not published to crates.io. Use it with a pinned `git` + `rev`.
+- Vendored in Freqlab Nova, which uses it by path. It is not published to crates.io.
 
 ## License
 

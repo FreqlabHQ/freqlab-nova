@@ -354,8 +354,8 @@ impl Instance {
         };
         let Some(mut proc) = self.engine.proc.try_lock() else {
             // Another thread holds the processor (a flush, a restore), and the render's
-            // copy of the host's callbacks with it. Should a setter be inside the shared
-            // one too, this silent block goes without its notifies.
+            // copy of the host's callbacks with it. If a setter also holds the shared
+            // copy, this silent block runs without its notifies.
             let config = self.render_config.try_get();
             let notifies = config.as_ref().map_or(&[][..], RenderConfig::notifies);
             // SAFETY: the host's list (the caller's guarantee).

@@ -97,7 +97,7 @@ export function decodeSinkCall(data: unknown): SinkCall | undefined {
 }
 
 /** Passes a decoded sink call on to `sink`. */
-export function deliverSinkCall(sink: WebEngineSink, call: SinkCall): void {
+function deliverSinkCall(sink: WebEngineSink, call: SinkCall): void {
   switch (call.novaWamSink) {
     case "batch":
       return sink.batch(...call.args);

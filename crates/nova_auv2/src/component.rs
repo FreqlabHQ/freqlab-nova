@@ -4,8 +4,8 @@
 //!
 //! Every unit answers the base unit's selectors; units that take MIDI (instruments, MIDI
 //! effects and MIDI processors) also the MusicDevice notes and MIDI 1.0, SysEx and MIDI
-//! event lists, as `AUMusicDeviceFactory` does for them. The wrapper builds offered those to
-//! plain effects too, and auval warned that an `aufx` implemented `MusicDeviceMIDIEvent`.
+//! event lists, as `AUMusicDeviceFactory` does for them. Plain effects don't: auval warns
+//! when an `aufx` implements `MusicDeviceMIDIEvent`.
 
 use std::ffi::c_void;
 use std::sync::Arc;

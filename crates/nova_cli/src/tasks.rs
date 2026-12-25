@@ -22,9 +22,8 @@ use nova_build_ops::{
     build_native_standalone, build_native_vst3, build_rust_plugin, build_wrapper_target,
     check_install_dir, clean, configure_wrapper, install_plugin_target, launch, package_clap,
     package_task_id, print_build_outputs, resolve_build_targets_from_metadata,
-    resolve_plugin_targets_from_metadata, resolve_validate_targets_from_metadata, select_packages,
-    select_single_package,
-    targets::{Auv3Platform, PluginTarget, Target, ValidateTarget},
+    resolve_plugin_targets_from_metadata, select_packages, select_single_package,
+    targets::{Auv3Platform, PluginTarget, Target},
     uninstall_plugin_target, validate_plugin_target,
 };
 use nova_workflow::{FailurePolicy, TaskGraph, TaskOutcome, execute_plan, failure_policy};
@@ -41,14 +40,14 @@ use plan::build_artifact_plan;
 use validators::external_validator_config;
 type TaskPlan = TaskGraph<TaskKind>;
 
-/// Paths for a run: the plugin workspace and the clap-wrapper build directory. Prints a
+/// Paths for a run: the plugin workspace and the Nova checkout it builds with. Prints a
 /// note to stderr for each `.env` key that is only read from the environment.
 ///
 /// # Errors
 ///
 /// `<root>/.env` exists but can't be read or doesn't parse.
-pub fn config(root: PathBuf, wrapper_dir: PathBuf) -> Result<BuildConfig> {
-    let config = BuildConfig::load(root, wrapper_dir, "nova-plugins")?;
+pub fn config(root: PathBuf, nova_home: PathBuf) -> Result<BuildConfig> {
+    let config = BuildConfig::load(root, nova_home, "nova-plugins")?;
     for key in config.settings.ignored_keys() {
         eprintln!("note: {key} in .env is not used; set it in the environment");
     }
@@ -243,7 +242,7 @@ pub struct ValidateArgs {
     checks: Vec<ValidateCheckArg>,
     /// Formats to validate, comma-separated (default: every format in plugin.toml).
     #[arg(short = 't', long, value_enum, value_delimiter = ',', num_args = 1..)]
-    target: Vec<ValidateTarget>,
+    target: Vec<PluginTarget>,
     /// pluginval strictness levels to run on VST3 and AU, each separately (5 is
     /// pluginval's standard; 10 adds stress and extreme tests).
     #[arg(long, value_delimiter = ',', num_args = 1.., default_values_t = vec![5u8, 10u8])]
@@ -430,7 +429,7 @@ enum TaskKind {
         dry_run: bool,
     },
     ValidateBundle {
-        target: ValidateTarget,
+        target: PluginTarget,
         /// The validators' versions and options for this run.
         validators: Arc<ExternalValidatorConfig>,
     },
@@ -652,7 +651,7 @@ fn execute_install(config: &BuildConfig, args: InstallArgs) -> Result<()> {
             build_artifact_plan(&ctx, &build_targets, false, None, Some((&targets, scope)));
         for target in targets {
             let install = artifact_plan.graph.task(
-                package_task_id(&ctx, &format!("install-{}", target.id())),
+                package_task_id(&ctx, &format!("install-{}", target.format().key())),
                 TaskKind::InstallBundle { target, scope },
             );
             artifact_plan
@@ -677,7 +676,7 @@ fn execute_uninstall(config: &BuildConfig, args: UninstallArgs) -> Result<()> {
         let mut plan = TaskPlan::new();
         for target in targets {
             plan.task(
-                package_task_id(&ctx, &format!("uninstall-{}", target.id())),
+                package_task_id(&ctx, &format!("uninstall-{}", target.format().key())),
                 TaskKind::UninstallBundle {
                     target,
                     scope: args.scope.into(),
@@ -727,7 +726,7 @@ fn execute_validate(
         if !args.plan.dry_run && run_validators {
             reports.push(nova_build_ops::reset_validation_report(&ctx, args.release)?);
         }
-        let validate_targets = resolve_validate_targets_from_metadata(&ctx, &args.target)?;
+        let validate_targets = resolve_plugin_targets_from_metadata(&ctx, &args.target)?;
         let build_targets = validate_targets
             .iter()
             .map(|target| target.target())
@@ -736,13 +735,13 @@ fn execute_validate(
         if run_validators {
             for target in validate_targets {
                 let validate = artifact_plan.graph.task(
-                    package_task_id(&ctx, &format!("validate-{}", target.id())),
+                    package_task_id(&ctx, &format!("validate-{}", target.format().key())),
                     TaskKind::ValidateBundle {
                         target,
                         validators: Arc::clone(&validators),
                     },
                 );
-                if target == ValidateTarget::Au {
+                if target == PluginTarget::Au {
                     // auval only sees an installed component.
                     let install = artifact_plan.graph.task(
                         package_task_id(&ctx, "install-au-for-validation"),
@@ -850,34 +849,9 @@ fn uninstall_summary(target: PluginTarget, found: Uninstalled, dry_run: bool) ->
     )
 }
 
-/// A target's name inside a task ID, lowercase like the rest of the ID.
-trait TargetId {
-    fn id(self) -> String;
-}
-
-impl TargetId for PluginTarget {
-    fn id(self) -> String {
-        self.display().to_ascii_lowercase()
-    }
-}
-
-impl TargetId for ValidateTarget {
-    fn id(self) -> String {
-        self.display().to_ascii_lowercase()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_target_is_lowercase_in_a_task_id() {
-        assert_eq!(PluginTarget::Clap.id(), "clap");
-        assert_eq!(PluginTarget::Vst3.id(), "vst3");
-        assert_eq!(ValidateTarget::Au.id(), "au");
-        assert_eq!(ValidateTarget::Aax.id(), "aax");
-    }
 
     #[test]
     fn the_uninstall_summary_says_whether_anything_was_removed() {

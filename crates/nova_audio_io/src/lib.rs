@@ -1,30 +1,31 @@
 //! Audio files for plugins that load them: samplers, convolution reverbs, wavetables.
 //!
-//! [`load()`] decodes WAV (RIFF, RF64 and BW64), AIFF, FLAC, MP3, Ogg Vorbis, CAF (PCM
-//! and Apple Lossless) and MPEG-4 audio (AAC-LC and Apple Lossless) (with
-//! [symphonia](https://github.com/pdeljanov/Symphonia)) and Ogg Opus (with
-//! [opus-pure](https://crates.io/crates/opus-pure), the `opus` feature) into one
-//! `Vec<f32>` per channel. Lossy files come back as long as their source and lined up with
-//! it: the encoder delay and padding are cut, as recorded by an MP3's LAME tag, an M4A's
-//! edit list or `iTunSMPB` tag, or an Ogg stream's granule positions.
+//! [`load()`] decodes a file into one `Vec<f32>` per channel. It reads WAV (RIFF, RF64
+//! and BW64), AIFF, FLAC, MP3, Ogg Vorbis, CAF (PCM and Apple Lossless) and MPEG-4 audio
+//! (AAC-LC and Apple Lossless) with [symphonia](https://github.com/pdeljanov/Symphonia),
+//! and Ogg Opus with [opus-pure](https://crates.io/crates/opus-pure) (the `opus`
+//! feature). Lossy files come back as long as their source and lined up with it: the
+//! encoder delay and padding are cut, as recorded by an MP3's LAME tag, an M4A's edit
+//! list or `iTunSMPB` tag, or an Ogg stream's granule positions.
 //! [`AudioFile::resampled`] converts the result to the session's rate (with
 //! [rubato](https://github.com/HEnquist/rubato)). Both allocate and take time: call them
 //! from `Dsp::prepare_data` or a background task (`Block::spawn_task` → `Dsp::run_task`),
 //! never from `process`.
 //!
 //! [`write_wav`] writes 8/16/24/32-bit integer (16-bit optionally dithered) or 32/64-bit
-//! float WAVs, as RF64 past 4 GiB; [`write_aiff`], [`write_caf`], [`write_flac`] and
-//! [`write_alac`] (Apple Lossless in CAF; FLAC and ALAC with Nova's own encoders) the other
-//! lossless formats, and `write_ogg_vorbis`, `write_opus` and `write_mp3` the lossy ones
-//! (each behind its feature, all opt-in: `vorbis-encoder`, `opus`, `mp3-encoder`), at a
-//! [`Quality`]. [`read_metadata`] and the writers' `_with` forms carry loops, cues, tags,
-//! Broadcast WAV, iXML and the rest ([`Metadata`]). [`Sampler`] plays files loaded
+//! float WAVs, as RF64 past 4 GiB. [`write_aiff`], [`write_caf`], [`write_flac`] and
+//! [`write_alac`] (Apple Lossless in CAF) write the other lossless formats; FLAC and ALAC
+//! use Nova's own encoders. `write_ogg_vorbis`, `write_opus` and `write_mp3` write the
+//! lossy ones at a [`Quality`], each behind an opt-in feature (`vorbis-encoder`, `opus`,
+//! `mp3-encoder`). [`read_metadata`] and the writers' `_with` forms carry loops, cues,
+//! tags, Broadcast WAV, iXML and the rest ([`Metadata`]). [`Sampler`] plays files loaded
 //! into memory across a keyboard. [`FileFormat`] finds a file's format.
 //!
 //! [`WavWriter`], [`AiffWriter`], [`CafWriter`] and [`FlacWriter`] (and, with their
-//! features, `VorbisWriter`, `OpusWriter` and `Mp3Writer`) write one a block at a time
-//! (with `flush`, dither and copying from a stream or source: [`AudioWriter`]), and
-//! [`ThreadedWriter`] records from the audio thread through a ring to a writing thread.
+//! features, `VorbisWriter`, `OpusWriter` and `Mp3Writer`) write a file a block at a
+//! time, with `flush` and dither; [`AudioWriter`] is their common trait, which also copies
+//! from a stream or source. [`ThreadedWriter`] records from the audio thread through a
+//! ring to a writing thread.
 //! [`AudioStream`] decodes a long file a chunk at a time; [`StreamingReader`] runs one on
 //! its own thread with read-ahead (and looping), for real-time disk streaming;
 //! [`SubsectionReader`] reads part of a file as if it were the whole of it, and
@@ -37,6 +38,7 @@
 
 mod aiff;
 mod alac;
+mod bits;
 mod caf;
 mod comments;
 mod error;

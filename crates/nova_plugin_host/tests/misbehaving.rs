@@ -91,14 +91,39 @@ fn run(
     (outputs, status)
 }
 
-fn counters(binary: &std::path::Path) -> [u32; 6] {
+/// What the fixture has counted, process-wide (its `nova_misbehave_counters` hook).
+struct Counters {
+    nested_exec_refused: u32,
+    tasks_run: u32,
+    main_thread_callbacks: u32,
+    timers_refused_on_audio: u32,
+    missing_cookies: u32,
+    stops_off_audio: u32,
+}
+
+fn counters(binary: &std::path::Path) -> Counters {
     // SAFETY: the fixture's test hook, in the library the host already loaded.
     let library = unsafe { libloading::Library::new(binary) }.unwrap();
     let hook: libloading::Symbol<unsafe extern "C" fn(*mut [u32; 6])> =
         unsafe { library.get(b"nova_misbehave_counters\0") }.unwrap();
     let mut out = [0; 6];
     unsafe { hook(&mut out) };
-    out
+    let [
+        nested_exec_refused,
+        tasks_run,
+        main_thread_callbacks,
+        timers_refused_on_audio,
+        missing_cookies,
+        stops_off_audio,
+    ] = out;
+    Counters {
+        nested_exec_refused,
+        tasks_run,
+        main_thread_callbacks,
+        timers_refused_on_audio,
+        missing_cookies,
+        stops_off_audio,
+    }
 }
 
 #[test]
@@ -258,7 +283,7 @@ fn a_write_past_the_buffer_is_caught_and_the_plugin_is_no_longer_called() {
 #[test]
 fn callbacks_from_the_wrong_thread_are_counted_by_call_and_still_answered() {
     let (bundle, binary) = common::misbehaving(&common::scratch("misbehave-threads"));
-    let before = counters(&binary)[3];
+    let before = counters(&binary).timers_refused_on_audio;
     let mut plugin = load(&bundle, "wrong-thread");
     let mut processor = plugin.activate(48_000.0, 1, 64).unwrap();
     // On another thread, as a real audio thread would be.
@@ -274,7 +299,7 @@ fn callbacks_from_the_wrong_thread_are_counted_by_call_and_still_answered() {
         "still answered"
     );
     assert_eq!(
-        counters(&binary)[3] - before,
+        counters(&binary).timers_refused_on_audio - before,
         2,
         "timers are refused to the audio thread"
     );
@@ -323,7 +348,7 @@ fn a_latency_change_made_inside_process_is_reported_and_the_old_latency_holds_un
 #[test]
 fn reentrant_requests_neither_recurse_nor_loop() {
     let (bundle, binary) = common::misbehaving(&common::scratch("misbehave-reentrant"));
-    let [refused, tasks, ..] = counters(&binary);
+    let before = counters(&binary);
     let mut plugin = load(&bundle, "reentrant");
     // Its flush asks for another flush: one per poll, not an endless loop.
     plugin.set_param(0, 0.5).unwrap();
@@ -333,20 +358,23 @@ fn reentrant_requests_neither_recurse_nor_loop() {
     let mut processor = plugin.activate(48_000.0, 1, 64).unwrap();
     run(&mut processor, 1);
     let after = counters(&binary);
-    assert_eq!(after[1] - tasks, 2, "both tasks ran");
+    assert_eq!(after.tasks_run - before.tasks_run, 2, "both tasks ran");
     assert_eq!(
-        after[0] - refused,
+        after.nested_exec_refused - before.nested_exec_refused,
         2,
         "each task's request for more was refused"
     );
     // The plugin asks for a main-thread callback from inside each (and once from init):
     // one runs per poll, however often it asks.
     drop(processor);
-    let callbacks_before = counters(&binary)[2];
+    let callbacks_before = counters(&binary).main_thread_callbacks;
     for _ in 0..3 {
         plugin.poll();
     }
-    assert_eq!(counters(&binary)[2] - callbacks_before, 3);
+    assert_eq!(
+        counters(&binary).main_thread_callbacks - callbacks_before,
+        3
+    );
 }
 
 #[test]
@@ -471,7 +499,7 @@ fn in_process_crash_child() {
 #[test]
 fn parameter_events_carry_their_cookie_and_stop_processing_comes_as_the_audio_thread() {
     let (bundle, binary) = common::misbehaving(&common::scratch("misbehave-zoo-findings"));
-    let [.., missing, stops] = counters(&binary);
+    let before = counters(&binary);
     let mut plugin = load(&bundle, "good");
     plugin.set_param(0, 0.5).unwrap();
     let mut processor = plugin.activate(48_000.0, 1, 64).unwrap();
@@ -496,13 +524,13 @@ fn parameter_events_carry_their_cookie_and_stop_processing_comes_as_the_audio_th
         None,
     );
     drop(processor);
-    let [.., missing_after, stops_after] = counters(&binary);
+    let after = counters(&binary);
     assert_eq!(
-        missing_after, missing,
+        after.missing_cookies, before.missing_cookies,
         "no parameter event without its cookie"
     );
     assert_eq!(
-        stops_after, stops,
+        after.stops_off_audio, before.stops_off_audio,
         "stop_processing came as the audio thread"
     );
 }

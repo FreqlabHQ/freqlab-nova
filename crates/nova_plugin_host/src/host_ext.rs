@@ -338,7 +338,8 @@ static CONTEXT_MENU: clap_host_context_menu = clap_host_context_menu {
     popup: Some(menu_popup),
 };
 
-fn menu_target(target: *const clap_context_menu_target) -> ContextMenuTarget {
+/// The target a plugin passed, as Nova names it.
+fn target_from_clap(target: *const clap_context_menu_target) -> ContextMenuTarget {
     // SAFETY: a valid target or null (the global menu).
     match unsafe { target.as_ref() } {
         Some(target) if target.kind == CLAP_CONTEXT_MENU_TARGET_KIND_PARAM => {
@@ -482,7 +483,7 @@ unsafe extern "C" fn menu_perform(
     );
     if known {
         shared.request(HostRequest::ContextMenuAction {
-            target: menu_target(target),
+            target: target_from_clap(target),
             action: action_id,
         });
     }
@@ -505,7 +506,7 @@ unsafe extern "C" fn menu_popup(
     request(
         host,
         HostRequest::ContextMenu {
-            target: menu_target(target),
+            target: target_from_clap(target),
             screen,
             x,
             y,

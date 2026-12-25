@@ -101,7 +101,7 @@ impl Side {
                 match open_exclusive(&device, client, &mix, rate, request.period) {
                     Ok(setup) => Some(setup),
                     Err((reason, code)) => {
-                        busy = code == AUDCLNT_E_DEVICE_IN_USE;
+                        busy = code == Some(AUDCLNT_E_DEVICE_IN_USE);
                         log::info!(
                             "{id}: exclusive mode at {rate} Hz refused ({reason}); using shared mode"
                         );
@@ -296,14 +296,15 @@ fn open_exclusive(
     mix: &MixFormat,
     rate: u32,
     period: u32,
-) -> Result<Setup, (String, HRESULT)> {
-    let failed =
-        |context: &str, error: windows_core::Error| (format!("{context}: {error}"), error.code());
+) -> Result<Setup, (String, Option<HRESULT>)> {
+    let failed = |context: &str, error: windows_core::Error| {
+        (format!("{context}: {error}"), Some(error.code()))
+    };
     let Some((format, sample_format)) = endpoint::negotiate_exclusive(&client, rate, mix) else {
-        return Err(("no format Nova converts".into(), HRESULT(0)));
+        return Err(("no format Nova converts".into(), None));
     };
     let (_, minimum) =
-        endpoint::device_periods(&client, rate).map_err(|error| (error.to_string(), HRESULT(0)))?;
+        endpoint::device_periods(&client, rate).map_err(|error| (error.to_string(), None))?;
     let duration = endpoint::duration_of(period.max(minimum), rate);
     let flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
     // SAFETY: COM calls on a fresh client with a complete format; in exclusive event mode
@@ -325,7 +326,7 @@ fn open_exclusive(
                     .GetBufferSize()
                     .map_err(|error| failed("aligning", error))?;
                 let client =
-                    endpoint::activate(device).map_err(|error| (error.to_string(), HRESULT(0)))?;
+                    endpoint::activate(device).map_err(|error| (error.to_string(), None))?;
                 let duration = endpoint::duration_of(aligned, rate);
                 client
                     .Initialize(

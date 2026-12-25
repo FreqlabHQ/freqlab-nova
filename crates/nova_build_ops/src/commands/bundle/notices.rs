@@ -12,6 +12,7 @@ use serde_json::Value;
 use crate::Result;
 use crate::console::print_detail;
 use crate::context::BuildContext;
+use crate::paths::files_in;
 use crate::targets::{MACOS_UNIVERSAL_TARGETS, Platform, PluginFormat};
 
 /// What the notices cover.
@@ -151,19 +152,19 @@ pub(super) fn write_notices(
         }
     }
     // Code Nova itself was forked from or vendors (licenses/ in the Nova checkout).
-    if let Some(nova) = ctx.wrapper_dir.parent().and_then(Path::parent)
-        && let Ok(entries) = fs::read_dir(nova.join("licenses"))
-    {
-        for entry in entries.flatten() {
-            if let Ok(text) = fs::read_to_string(entry.path()) {
-                out.push_str(&format!(
-                    "\n---- {} ----\n\n{}\n",
-                    entry.file_name().to_string_lossy(),
-                    text.trim()
-                ));
-                sdk_count += 1;
-            }
+    let licenses = ctx.nova_home.join("licenses");
+    if licenses.is_dir() {
+        for file in files_in(&licenses)? {
+            let text = fs::read_to_string(&file)?;
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            out.push_str(&format!("\n---- {name} ----\n\n{}\n", text.trim()));
+            sdk_count += 1;
         }
+    } else {
+        missing.push(format!(
+            "Nova's licences ({} not found)",
+            licenses.display()
+        ));
     }
 
     // Rust: the plugin's normal (not dev or build) dependency graph, for the targets the

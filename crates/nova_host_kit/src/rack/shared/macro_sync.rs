@@ -5,7 +5,8 @@ use std::sync::atomic::Ordering;
 use nova_plugin_api::ParamRescanFlags;
 
 use super::macro_cell::CellTarget;
-use super::{Main, Shared, lock};
+use super::{Main, Shared};
+use crate::lock::lock;
 
 impl Main {
     /// Publishes the bank to the processor and the host (names, values).

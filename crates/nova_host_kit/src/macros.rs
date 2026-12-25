@@ -108,7 +108,7 @@ pub struct MacroMapping {
     pub param_id: u32,
     /// The hosted parameter's name.
     pub name: String,
-    /// `[min, max]`; absent in states saved before ranges were kept.
+    /// `[min, max]`; absent in older saved states.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<[f64; 2]>,
     /// The parameter takes whole steps only.
@@ -192,15 +192,18 @@ pub fn is_mappable(info: &ParamInfo) -> bool {
     !info.is_hidden() && !info.is_read_only() && info.max > info.min
 }
 
+/// Where a macro starts, and its host parameter's default: mid-range.
+pub(crate) const MACRO_DEFAULT: f64 = 0.5;
+
 impl MacroBank {
-    /// One macro per host ID, in order, all at 0.5 and unmapped.
+    /// One macro per host ID, in order, all mid-range and unmapped.
     pub fn new(host_ids: &[u32]) -> Self {
         Self {
             slots: host_ids
                 .iter()
                 .map(|&host_id| MacroSlot {
                     host_id,
-                    value: 0.5,
+                    value: MACRO_DEFAULT,
                     target: None,
                 })
                 .collect(),
@@ -572,7 +575,7 @@ impl MappingMemory {
         let mut memory = Self { entries };
         for entry in &mut memory.entries {
             entry.values.truncate(entry.mappings.len());
-            entry.values.resize(entry.mappings.len(), 0.5);
+            entry.values.resize(entry.mappings.len(), MACRO_DEFAULT);
         }
         memory.trim();
         memory
@@ -592,7 +595,7 @@ impl MappingMemory {
         }
         let values = mappings
             .iter()
-            .map(|m| bank.slot(m.index).map_or(0.5, |slot| slot.value))
+            .map(|m| bank.slot(m.index).map_or(MACRO_DEFAULT, |slot| slot.value))
             .collect();
         self.entries.push(RememberedMapping {
             key: key.to_owned(),

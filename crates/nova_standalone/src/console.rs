@@ -36,8 +36,13 @@ pub(crate) fn list_devices(out: &mut impl Write) -> io::Result<()> {
         Ok(midi) => {
             writeln!(out, "midi api {}", midi.api().id())?;
             for (direction, ports) in [("input", midi.inputs()), ("output", midi.outputs())] {
-                for port in ports.unwrap_or_default() {
-                    writeln!(out, "  {direction} \"{}\"\n    id: {}", port.name, port.id)?;
+                match ports {
+                    Ok(ports) => {
+                        for port in ports {
+                            writeln!(out, "  {direction} \"{}\"\n    id: {}", port.name, port.id)?;
+                        }
+                    }
+                    Err(error) => writeln!(out, "  {direction}s: {error}")?,
                 }
             }
         }

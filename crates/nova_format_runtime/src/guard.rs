@@ -22,7 +22,7 @@ pub fn guard<R>(what: &str, fallback: R, call: impl FnOnce() -> R) -> R {
 }
 
 /// The message a panic carried, when it is text (as `panic!` and failed `expect`s are).
-pub fn panic_message(payload: &(dyn Any + Send)) -> Option<&str> {
+fn panic_message(payload: &(dyn Any + Send)) -> Option<&str> {
     payload
         .downcast_ref::<&str>()
         .copied()

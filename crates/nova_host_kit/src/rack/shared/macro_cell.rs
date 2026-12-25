@@ -2,6 +2,9 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
+use crate::macros::MACRO_DEFAULT;
+use crate::rematch::plain_value;
+
 /// An `f64` in an atomic.
 pub(crate) struct AtomicF64(AtomicU64);
 
@@ -53,7 +56,7 @@ pub(crate) struct MacroCell {
 impl MacroCell {
     pub(crate) fn new() -> Self {
         Self {
-            value: AtomicF64::new(0.5),
+            value: AtomicF64::new(MACRO_DEFAULT),
             version: AtomicU32::new(0),
             mapped: AtomicBool::new(false),
             param_id: AtomicU32::new(0),
@@ -112,8 +115,7 @@ impl MacroCell {
     /// The hosted parameter and its plain value for the macro at `normalized`.
     pub(crate) fn plain_at(&self, normalized: f64) -> Option<(u32, f64)> {
         let target = self.target()?;
-        let value = target.min + normalized.clamp(0.0, 1.0) * (target.max - target.min);
-        let value = if target.stepped { value.round() } else { value };
+        let value = plain_value(target.min, target.max, target.stepped, normalized);
         Some((target.param_id, value))
     }
 
@@ -156,6 +158,8 @@ mod tests {
 
         cell.set_target(Some(WAVE));
         assert_eq!(cell.plain_at(0.4), Some((2, 1.0)));
+        // As a hosted parameter's shape reads one.
+        assert_eq!(cell.plain_at(f64::NAN), Some((2, 0.0)));
 
         cell.set_target(None);
         assert_eq!(cell.plain(), None);

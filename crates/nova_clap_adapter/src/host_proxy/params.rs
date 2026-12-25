@@ -55,7 +55,7 @@ impl HostParams for HostParamsProxy {
         };
         if let Some(request_flush) = self.params.callback("request_flush", |p| p.request_flush) {
             // SAFETY: `request_flush` is `[thread-safe, !audio-thread]` in CLAP, the contract
-            // `HostParams::request_flush` passes on to product code; `_call` keeps the host
+            // `HostParams::request_flush` passes on to plugin code; `_call` keeps the host
             // alive across it.
             unsafe { request_flush(self.params.host()) };
         }
@@ -123,7 +123,7 @@ mod tests {
         }
     }
 
-    /// `request_flush` is thread-safe, so a product thread can be inside the host's
+    /// `request_flush` is thread-safe, so a plugin's thread can be inside the host's
     /// callback when `plugin.destroy` starts. Destroy (closing the gate) waits for that
     /// call, and a request after it never reaches the host, which may be freed by then.
     #[test]

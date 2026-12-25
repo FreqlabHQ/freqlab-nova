@@ -90,6 +90,8 @@ mod mac {
     const MIN: Size = Size::new(360, 240);
     const MAX: Size = Size::new(8192, 8192);
     const CHROME: Chrome = Chrome::DEFAULT;
+    /// The strip's colour before its page draws: the host kit UI's `--nhk-bg`.
+    const STRIP_BACKGROUND: (u8, u8, u8) = (0x17, 0x19, 0x1d);
 
     fn pack(size: Size) -> u64 {
         u64::from(size.width) << 32 | u64::from(size.height)
@@ -333,7 +335,7 @@ mod mac {
                             WebViewAcceleratorDelivery::PlatformDefault,
                         ),
                     ),
-                    background: Some((0x17, 0x19, 0x1d)),
+                    background: Some(STRIP_BACKGROUND),
                     initial_data: None,
                 },
                 handler,

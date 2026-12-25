@@ -150,7 +150,8 @@ unsafe extern "C" fn menu_supports(
     kind <= clap_sys::ext::context_menu::CLAP_CONTEXT_MENU_ITEM_TITLE
 }
 
-fn menu_target(
+/// A target as CLAP passes it to the plugin.
+fn target_to_clap(
     target: crate::ContextMenuTarget,
 ) -> clap_sys::ext::context_menu::clap_context_menu_target {
     use clap_sys::ext::context_menu::*;
@@ -196,7 +197,7 @@ impl ClapInstance {
             add_item: Some(menu_add),
             supports: Some(menu_supports),
         };
-        let target = menu_target(target);
+        let target = target_to_clap(target);
         accepted(
             // SAFETY: main thread, a live plugin; the target, the builder and the collector
             // its context points at outlive the call.
@@ -221,11 +222,13 @@ impl ClapInstance {
             .unwrap_or_default())
     }
 
-    /// The host's own context-menu items: a plugin that builds its own menu asks the host
-    /// for them (`context-menu.populate` on the host side) and shows them with its own;
-    /// when the user picks one, the plugin asks the host to perform it and
-    /// [`poll`](Self::poll) returns [`HostRequest::ContextMenuAction`](crate::HostRequest::ContextMenuAction)
-    /// with the item's action. The same items go in every menu; the request names its
+    /// Sets the host's own context-menu items, which a plugin that builds its own menu
+    /// shows with its items.
+    ///
+    /// The plugin asks for them with `context-menu.populate` on the host side. When the
+    /// user picks one, the plugin asks the host to perform it, and [`poll`](Self::poll)
+    /// returns [`HostRequest::ContextMenuAction`](crate::HostRequest::ContextMenuAction)
+    /// with the item's action. Every menu gets the same items; the request names the
     /// target.
     pub fn set_context_menu_items(&mut self, items: Vec<MenuItem>) {
         *self
@@ -236,7 +239,8 @@ impl ClapInstance {
             .unwrap_or_else(|poison| poison.into_inner()) = items;
     }
 
-    /// Runs the action of one of the plugin's menu items (from [`context_menu`](Self::context_menu)).
+    /// Runs the action of one of the plugin's menu items (from
+    /// [`context_menu`](Self::context_menu)).
     ///
     /// # Errors
     ///
@@ -251,7 +255,7 @@ impl ClapInstance {
             .context_menu_ext()
             .and_then(|ext| ext.perform)
             .ok_or(HostError::Unsupported("clap.context-menu"))?;
-        let target = menu_target(target);
+        let target = target_to_clap(target);
         // SAFETY: main thread.
         accepted(
             unsafe { perform(self.plugin(), &target, action) },

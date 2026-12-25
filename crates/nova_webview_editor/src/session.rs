@@ -377,8 +377,11 @@ impl WebViewSession {
             log::error!("failed to build the WebView: {error}");
             PluginError::Message("failed to build the WebView".into())
         })?;
-        if !self.visible {
-            let _ = webview.set_visible(false);
+        if !self.visible
+            && let Err(error) = webview.set_visible(false)
+        {
+            // It still works; it shows before the host asks.
+            log::warn!("the new WebView refused to hide: {error}");
         }
         self.page_load = Some(webview.page_load());
         self.web_view = Some(webview);
@@ -597,9 +600,8 @@ impl WebViewSession {
                 PluginError::Message(format!("failed to scale webview: {error}").into())
             })?;
         }
-        // Hosts may not send set_size again after a scale change: the bounds are applied
-        // now, so neither Linux's physical bounds nor the logical ones elsewhere keep the old
-        // scale.
+        // Hosts may not send set_size after a scale change, so the bounds are reapplied
+        // here at the new scale (physical on Linux, logical elsewhere).
         self.logical_size = self.dpi_converter.gui_size_to_logical(self.host_size);
         self.apply_bounds()
     }
@@ -712,8 +714,9 @@ impl WebViewSession {
             notice.fit_to_parent();
         }
         if let Some(web_view) = &self.web_view {
-            // The dispatch path command handlers and close handling use: direct access could
-            // keep a closing WebView's native owner alive.
+            // `set_bounds` posts through the WebView's dispatch, the path command handlers and
+            // close handling use: direct access could keep a closing WebView's native owner
+            // alive.
             web_view
                 .set_bounds(bounds::webview_bounds(
                     &self.dpi_converter,

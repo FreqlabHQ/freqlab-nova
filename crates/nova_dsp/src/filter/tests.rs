@@ -39,7 +39,7 @@ fn first_order_shapes_and_phase_responses() {
     let octave = crate::level::gain_to_db(low.magnitude(8_000.0, rate))
         - crate::level::gain_to_db(low.magnitude(4_000.0, rate));
     assert!((octave + 6.0).abs() < 0.6, "{octave} dB per octave");
-    // Low- and high-pass sum to the input... in magnitude-squared (power complementary).
+    // Low- and high-pass are power complementary: their squared magnitudes sum to 1.
     for f in [100.0, 1_000.0, 5_000.0] {
         let sum = low.magnitude(f, rate).powi(2) + high.magnitude(f, rate).powi(2);
         assert!((sum - 1.0).abs() < 1e-4, "{f} Hz: {sum}");

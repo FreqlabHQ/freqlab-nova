@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use nova_dsp::{Adsr, Interpolation, Loop, SamplePlayer};
 
+use crate::metadata::DEFAULT_ROOT_KEY;
 use crate::{AudioFile, LoopKind, Metadata};
 
 /// Most output channels [`Sampler::render_adding`] fills.
@@ -62,7 +63,7 @@ impl SamplerSound {
 
     /// [`new`](Self::new) set up from `metadata`, as [`from_file`](Self::from_file) does.
     pub fn with_metadata(audio: AudioFile, metadata: &Metadata) -> Self {
-        let mut sound = Self::new(audio, metadata.root_key.unwrap_or(60));
+        let mut sound = Self::new(audio, metadata.root_key.unwrap_or(DEFAULT_ROOT_KEY));
         // The sample sounds `fine_tune_cents` above its root key (smpl, INST).
         sound.root_key += metadata.fine_tune_cents / 100.0;
         if let Some(instrument) = metadata.instrument {

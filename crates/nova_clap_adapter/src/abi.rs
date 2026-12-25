@@ -21,7 +21,6 @@ use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread::ThreadId;
-use std::time::{Duration, Instant};
 
 use clap_sys::host::clap_host;
 use clap_sys::plugin::clap_plugin;
@@ -82,6 +81,7 @@ use crate::host_proxy::{
     HostNotePortsProxy, HostParamsProxy, HostPtr, HostRunLoopProxy, HostStateProxy,
     HostTailFactory,
 };
+use crate::yield_wait::YieldWait;
 use nova_plugin_api::{
     ActiveProcessor, InactiveProcessor, PluginAudioPortsExtension,
     PluginConfigurableAudioPortsExtension, PluginGuiExtension, PluginInstance,
@@ -202,7 +202,7 @@ struct PluginInstanceState {
     /// `quirks::answers_missing_input_note_port_with_output`, decided at creation:
     /// `note_ports.get` can run on the audio thread, where the host's name isn't read.
     answers_missing_input_note_port_with_output: bool,
-    // Owns the product instance. Empty until `plugin.init`: CLAP forbids host extension
+    // Owns the plugin instance. Empty until `plugin.init`: CLAP forbids host extension
     // access before that callback.
     core: Mutex<Option<Box<dyn PluginInstance>>>,
     // Capability presence is frozen during `plugin.init`, before host callbacks may query
@@ -210,14 +210,14 @@ struct PluginInstanceState {
     runtime: OnceLock<PluginRuntime>,
     host_latency: HostLatencyProxy,
     host_tail: HostTailFactory,
-    // Host extension proxies are passed to product code before the product instance exists.
+    // Host extension proxies are passed to plugin code before the plugin instance exists.
     // The gate keeps them inert until capability freeze completes. CLAP permits
-    // `get_extension` during `plugin.init`; allowing product constructors to trigger host
+    // `get_extension` during `plugin.init`; allowing plugin constructors to trigger host
     // extension callbacks earlier could make a re-entrant host cache half-initialized plugin
     // capabilities.
     host_gate: Arc<HostGate>,
-    /// The host, for extensions called back from main-thread plugin
-    /// callbacks (preset-load notifications).
+    /// The host, for extensions called back from main-thread plugin callbacks (preset-load
+    /// notifications).
     host_raw: *const clap_host,
     host_context: HostContext,
     /// The format the plugin is loaded as, resolved once at `plugin.init` (the first
@@ -230,9 +230,9 @@ struct PluginInstanceState {
     // Re-entry guard for GUI mutation callbacks. Fails immediately on re-entry to avoid
     // deadlock (GUI query callbacks do not go through this guard).
     gui_callback_busy: Mutex<()>,
-    // Owner check for CLAP GUI [main-thread] callbacks. The adapter cannot
-    // identify the OS UI thread portably here, but it can reject lifecycle callbacks
-    // that move between host threads within one GUI session.
+    // Owner check for CLAP GUI [main-thread] callbacks. The adapter cannot identify the OS
+    // UI thread portably, but it can reject lifecycle callbacks that move between host
+    // threads within one GUI session.
     gui_lifecycle_thread: Mutex<Option<ThreadId>>,
     host_params: Arc<HostParamsProxy>,
     host_state: Arc<HostStateProxy>,
@@ -550,7 +550,7 @@ impl PluginInstanceState {
 
     /// The format the plugin is loaded as: what the wrapper said at `plugin.init`, and
     /// until then what the host's name says. Every decision that depends on the format
-    /// reads it here, so the adapter and the product never hold different answers.
+    /// reads it here, so the adapter and the plugin never hold different answers.
     fn loaded_format(&self) -> LoadedFormat {
         self.loaded_format
             .get()
@@ -725,8 +725,7 @@ impl PluginInstanceState {
     }
 
     fn put_processor_blocking(&self, processor: Box<dyn ActiveProcessor>) {
-        // activate is not realtime: rather than tracking processor presence separately,
-        // wait until the slot is free, then store.
+        // `activate` is not realtime, so it waits for the slot to be free.
         self.with_slot_blocking(&self.processor, |slot| {
             let old = slot.replace(processor);
             self.processor_active.store(true, Ordering::Release);
@@ -863,43 +862,6 @@ impl Drop for ProcessorBusyGuard<'_> {
                 instance.rt_flush_depth.depth()
             );
         }
-    }
-}
-
-/// How long a lifecycle call waits for another thread before the log says so.
-const STUCK_WAIT_WARNING: Duration = Duration::from_secs(1);
-
-/// A lifecycle call's wait for another thread to let something go, by yielding: what it
-/// waits for is also taken on the audio thread, which must never find a waiter to wake.
-/// A host that never returns from that thread's call holds the wait for good, so it is
-/// logged once it has outlasted [`STUCK_WAIT_WARNING`]. `[main-thread]`
-struct YieldWait {
-    what: &'static str,
-    /// When the first retry was made: the clock is read only once there is a wait.
-    started: Option<Instant>,
-    warned: bool,
-}
-
-impl YieldWait {
-    fn new(what: &'static str) -> Self {
-        Self {
-            what,
-            started: None,
-            warned: false,
-        }
-    }
-
-    fn again(&mut self) {
-        let started = *self.started.get_or_insert_with(Instant::now);
-        if !self.warned && started.elapsed() >= STUCK_WAIT_WARNING {
-            self.warned = true;
-            log::warn!(
-                "a lifecycle call is still waiting for {} after {:?}",
-                self.what,
-                STUCK_WAIT_WARNING
-            );
-        }
-        std::thread::yield_now();
     }
 }
 

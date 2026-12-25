@@ -44,6 +44,13 @@ fn entry() -> (&'static Vst3Entry, Arc<Faults>) {
 fn running_processor() -> (Processor, Arc<Faults>) {
     let (entry, faults) = entry();
     let processor = Processor::new(entry, 0);
+    start(&processor);
+    (processor, faults)
+}
+
+/// Initialises `processor`, sets it up for 32-bit blocks of [`FRAMES`], and activates it
+/// and starts its processing.
+fn start(processor: &Processor) {
     let mut setup = ProcessSetup {
         processMode: kRealtime as int32,
         symbolicSampleSize: kSample32 as int32,
@@ -58,7 +65,40 @@ fn running_processor() -> (Processor, Arc<Faults>) {
         assert_eq!(processor.setActive(1), kResultOk);
         assert_eq!(processor.setProcessing(1), kResultOk);
     }
-    (processor, faults)
+}
+
+/// One stereo bus each way, over arrays of two channel pointers.
+fn stereo_buses(
+    input_channels: *mut *mut f32,
+    output_channels: *mut *mut f32,
+) -> (AudioBusBuffers, AudioBusBuffers) {
+    // SAFETY: plain data, filled in below.
+    let (mut inputs, mut outputs): (AudioBusBuffers, AudioBusBuffers) =
+        unsafe { (std::mem::zeroed(), std::mem::zeroed()) };
+    inputs.numChannels = 2;
+    inputs.__field0.channelBuffers32 = input_channels;
+    outputs.numChannels = 2;
+    outputs.__field0.channelBuffers32 = output_channels;
+    (inputs, outputs)
+}
+
+/// A realtime 32-bit block of `frames` over one input and one output bus, with no event
+/// lists or context.
+fn process_data(
+    frames: usize,
+    inputs: &mut AudioBusBuffers,
+    outputs: &mut AudioBusBuffers,
+) -> ProcessData {
+    // SAFETY: plain data with null lists and context, which the backend allows.
+    let mut data: ProcessData = unsafe { std::mem::zeroed() };
+    data.processMode = kRealtime as int32;
+    data.symbolicSampleSize = kSample32 as int32;
+    data.numSamples = frames as int32;
+    data.numInputs = 1;
+    data.numOutputs = 1;
+    data.inputs = inputs;
+    data.outputs = outputs;
+    data
 }
 
 /// One stereo block through `process`: its result, and the output as the host finds it.
@@ -67,22 +107,9 @@ fn process(processor: &Processor) -> (tresult, [[f32; FRAMES]; 2]) {
     let mut output = [[STALE; FRAMES]; 2];
     let mut input_channels = input.each_mut().map(|channel| channel.as_mut_ptr());
     let mut output_channels = output.each_mut().map(|channel| channel.as_mut_ptr());
-    // SAFETY: plain data, filled in below.
-    let (mut inputs, mut outputs): (AudioBusBuffers, AudioBusBuffers) =
-        unsafe { (std::mem::zeroed(), std::mem::zeroed()) };
-    inputs.numChannels = 2;
-    inputs.__field0.channelBuffers32 = input_channels.as_mut_ptr();
-    outputs.numChannels = 2;
-    outputs.__field0.channelBuffers32 = output_channels.as_mut_ptr();
-    // SAFETY: plain data with null lists and context, which the backend allows.
-    let mut data: ProcessData = unsafe { std::mem::zeroed() };
-    data.processMode = kRealtime as int32;
-    data.symbolicSampleSize = kSample32 as int32;
-    data.numSamples = FRAMES as int32;
-    data.numInputs = 1;
-    data.numOutputs = 1;
-    data.inputs = &mut inputs;
-    data.outputs = &mut outputs;
+    let (mut inputs, mut outputs) =
+        stereo_buses(input_channels.as_mut_ptr(), output_channels.as_mut_ptr());
+    let mut data = process_data(FRAMES, &mut inputs, &mut outputs);
     // SAFETY: `data` describes live buffers of `FRAMES` frames for the call.
     let result = unsafe { processor.process(&mut data) };
     (result, output)
@@ -698,22 +725,8 @@ fn buffers_that_start_to_overlap_are_refused_whatever_passed_before() {
     let (left, right) = (output_channels[0], output_channels[1]);
     // The channel array is written through this pointer once the host's data holds it.
     let channels = output_channels.as_mut_ptr();
-    // SAFETY: plain data, filled in below.
-    let (mut inputs, mut outputs): (AudioBusBuffers, AudioBusBuffers) =
-        unsafe { (std::mem::zeroed(), std::mem::zeroed()) };
-    inputs.numChannels = 2;
-    inputs.__field0.channelBuffers32 = input_channels.as_mut_ptr();
-    outputs.numChannels = 2;
-    outputs.__field0.channelBuffers32 = channels;
-    // SAFETY: plain data with null lists and context, which the backend allows.
-    let mut data: ProcessData = unsafe { std::mem::zeroed() };
-    data.processMode = kRealtime as int32;
-    data.symbolicSampleSize = kSample32 as int32;
-    data.numSamples = FRAMES as int32;
-    data.numInputs = 1;
-    data.numOutputs = 1;
-    data.inputs = &mut inputs;
-    data.outputs = &mut outputs;
+    let (mut inputs, mut outputs) = stereo_buses(input_channels.as_mut_ptr(), channels);
+    let mut data = process_data(FRAMES, &mut inputs, &mut outputs);
     // The same buffers block after block, as hosts pass them.
     for _ in 0..3 {
         // SAFETY: `data` describes live buffers of `FRAMES` frames for the call.
@@ -772,43 +785,18 @@ fn sysex_from_every_chunk_of_an_oversized_block_is_still_there_after_the_call() 
     let (entry, faults) = entry();
     faults.sysex_out.store(true, Ordering::Relaxed);
     let processor = Processor::new(entry, 0);
-    let mut setup = ProcessSetup {
-        processMode: kRealtime as int32,
-        symbolicSampleSize: kSample32 as int32,
-        maxSamplesPerBlock: FRAMES as int32,
-        sampleRate: 48_000.0,
-    };
-    // SAFETY: the calls a host makes, in its order, with a live setup.
-    unsafe {
-        assert_eq!(processor.initialize(std::ptr::null_mut()), kResultOk);
-        assert_eq!(processor.setupProcessing(&mut setup), kResultOk);
-        assert_eq!(processor.setActive(1), kResultOk);
-        assert_eq!(processor.setProcessing(1), kResultOk);
-    }
+    start(&processor);
 
     let mut input = [[0.25_f32; LONG]; 2];
     let mut output = [[STALE; LONG]; 2];
     let mut input_channels = input.each_mut().map(|channel| channel.as_mut_ptr());
     let mut output_channels = output.each_mut().map(|channel| channel.as_mut_ptr());
-    // SAFETY: plain data, filled in below.
-    let (mut inputs, mut outputs): (AudioBusBuffers, AudioBusBuffers) =
-        unsafe { (std::mem::zeroed(), std::mem::zeroed()) };
-    inputs.numChannels = 2;
-    inputs.__field0.channelBuffers32 = input_channels.as_mut_ptr();
-    outputs.numChannels = 2;
-    outputs.__field0.channelBuffers32 = output_channels.as_mut_ptr();
+    let (mut inputs, mut outputs) =
+        stereo_buses(input_channels.as_mut_ptr(), output_channels.as_mut_ptr());
     let events = ComWrapper::new(RecordingEvents::default());
     let list = events.to_com_ptr::<IEventList>().unwrap();
-    // SAFETY: plain data with a null context, which the backend allows.
-    let mut data: ProcessData = unsafe { std::mem::zeroed() };
-    data.processMode = kRealtime as int32;
-    data.symbolicSampleSize = kSample32 as int32;
     // More than `setupProcessing` allowed: `quirks::prepared_chunks`.
-    data.numSamples = LONG as int32;
-    data.numInputs = 1;
-    data.numOutputs = 1;
-    data.inputs = &mut inputs;
-    data.outputs = &mut outputs;
+    let mut data = process_data(LONG, &mut inputs, &mut outputs);
     data.outputEvents = list.as_ptr();
     // SAFETY: `data` describes live buffers of `LONG` frames and a live list.
     assert_eq!(unsafe { processor.process(&mut data) }, kResultOk);
@@ -938,4 +926,32 @@ fn a_panic_reaches_the_plugins_fault_record_and_the_hosts_restart_clears_it() {
     assert_eq!(result, kResultOk);
     assert!(all(&output, MARK), "the new processor plays");
     instance.ui.lock().handler = None;
+}
+
+#[test]
+fn each_controller_shape_has_a_class_with_exactly_its_optional_interfaces() {
+    use vst3::Steinberg::Vst::{IMidiMapping, IParameterFunctionName, IRemapParamID};
+
+    use crate::instance::ControllerShape;
+
+    let (entry, _) = entry();
+    for bits in 0..8 {
+        let shape = ControllerShape {
+            midi_mapping: bits & 1 != 0,
+            function_names: bits & 2 != 0,
+            remap: bits & 4 != 0,
+        };
+        let controller = crate::controller::create(entry, 0, shape, None)
+            .unwrap_or_else(|| panic!("no class for {shape:?}"));
+        let answers = (
+            controller.cast::<IMidiMapping>().is_some(),
+            controller.cast::<IParameterFunctionName>().is_some(),
+            controller.cast::<IRemapParamID>().is_some(),
+        );
+        assert_eq!(
+            answers,
+            (shape.midi_mapping, shape.function_names, shape.remap),
+            "{shape:?}"
+        );
+    }
 }

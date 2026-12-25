@@ -187,7 +187,7 @@ pub(crate) fn aiff_chunks(metadata: &Metadata) -> Vec<u8> {
         let ranges = metadata.instrument.unwrap_or_default();
         let cents = metadata.fine_tune_cents.clamp(-50.0, 50.0).round() as i8;
         let mut inst = vec![
-            metadata.root_key.unwrap_or(60),
+            metadata.root_key.unwrap_or(super::DEFAULT_ROOT_KEY),
             cents as u8,
             ranges.low_note,
             ranges.high_note,

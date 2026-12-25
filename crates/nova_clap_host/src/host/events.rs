@@ -199,6 +199,13 @@ pub(super) unsafe extern "C" fn events_push(
     {
         return false;
     }
+    if header.type_ == CLAP_EVENT_MIDI_SYSEX {
+        // SAFETY: `event` is a `clap_event_midi_sysex`, by its type.
+        let sysex = unsafe { body::<clap_event_midi_sysex>(event) };
+        if output.sysex.len() == SYSEX_CAPACITY || sysex.size as usize > SYSEX_MAX_BYTES {
+            return false;
+        }
+    }
     if output.order.len() < output.order.capacity() {
         output.order.push(header.type_);
     }
@@ -248,19 +255,15 @@ pub(super) unsafe extern "C" fn events_push(
         }
         CLAP_EVENT_MIDI_SYSEX => {
             // The plugin's buffer is valid only during this call: copy it into the
-            // preallocated scratch.
+            // preallocated scratch, which has room (checked above).
             // SAFETY: `event` is a `clap_event_midi_sysex`, by its type.
             let sysex = unsafe { body::<clap_event_midi_sysex>(event) };
             // SAFETY: a SysEx event's `buffer` holds `size` bytes for the length of the call.
             let data = unsafe { std::slice::from_raw_parts(sysex.buffer, sysex.size as usize) };
-            if output.sysex.len() < output.sysex.capacity() {
-                let mut bytes = std::mem::take(&mut output.sysex_scratch[output.sysex.len()]);
-                bytes.clear();
-                if data.len() <= bytes.capacity() {
-                    bytes.extend_from_slice(data);
-                }
-                output.sysex.push((header.time, bytes));
-            }
+            let mut bytes = std::mem::take(&mut output.sysex_scratch[output.sysex.len()]);
+            bytes.clear();
+            bytes.extend_from_slice(data);
+            output.sysex.push((header.time, bytes));
         }
         _ => {}
     }

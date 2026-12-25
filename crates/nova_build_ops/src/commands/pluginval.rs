@@ -7,7 +7,7 @@ use std::process::Command;
 
 use serde_json::Value;
 
-use super::pinned::PLUGINVAL;
+use super::pinned::{PLUGINVAL, unzip};
 use crate::console::print_detail;
 use crate::context::BuildContext;
 use crate::paths::{ensure_exists, make_dir_whole};
@@ -52,9 +52,8 @@ impl PluginvalRtcheck {
     }
 }
 
-/// Runs pluginval at each configured strictness level and writes its JSON
-/// report beside the validation report, in
-/// `<cargo target>/nova-plugins/<plugin dir>/validation/<package>/`.
+/// Runs pluginval at each configured strictness level and writes its JSON report beside
+/// the validation report, in `<cargo target>/nova-plugins/<plugin dir>/validation/<package>/`.
 ///
 /// `plugin` is the bundle, or (for one AU of a component with several) the AU's
 /// identifier from [`au_identifier`]; `tag` then names its reports
@@ -246,21 +245,7 @@ fn ensure_pluginval(ctx: &BuildContext) -> Result<PathBuf> {
     let zip = PLUGINVAL.fetch(ctx.platform, &home)?;
     // Its folder is there only once it is unpacked whole.
     make_dir_whole(&ctx.target_dir, &dir, |dir| {
-        // `ditto` keeps the macOS app bundle's symlinks and code signature intact.
-        let mut unpack = if ctx.platform == Platform::Macos {
-            let mut command = Command::new("ditto");
-            command.args(["-x", "-k"]).arg(&zip).arg(dir);
-            command
-        } else if ctx.platform == Platform::Linux {
-            let mut command = Command::new("unzip");
-            command.arg("-o").arg(&zip).arg("-d").arg(dir);
-            command
-        } else {
-            let mut command = Command::new("tar");
-            command.arg("-xf").arg(&zip).arg("-C").arg(dir);
-            command
-        };
-        run(unpack.current_dir(&ctx.root))?;
+        run(unzip(ctx.platform, &zip, dir).current_dir(&ctx.root))?;
         ensure_exists(&executable_in(dir), "pluginval")
     })?;
     Ok(executable)
@@ -290,7 +275,7 @@ mod tests {
     }
 
     #[test]
-    fn au_identifiers_match_juces() {
+    fn au_identifiers_are_pluginvals() {
         assert_eq!(
             au_identifier("aufx", "NvBl", "Frql"),
             "AudioUnit:Effects/aufx,NvBl,Frql"

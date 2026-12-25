@@ -127,6 +127,28 @@ fn download_pinned(tool: &str, url: &str, archive: &PinnedArchive, dir: &Path) -
     Ok(path)
 }
 
+/// The command that unpacks the zip archive `archive` into `dir`: `ditto` on macOS, which
+/// keeps an app bundle's symlinks and code signature intact; `unzip` on Linux, since GNU
+/// tar reads no zip archives; and the bsdtar Windows ships as `tar`, which does.
+pub(crate) fn unzip(platform: Platform, archive: &Path, dir: &Path) -> Command {
+    let mut command;
+    match platform {
+        Platform::Macos => {
+            command = Command::new("ditto");
+            command.args(["-x", "-k"]).arg(archive).arg(dir);
+        }
+        Platform::Linux => {
+            command = Command::new("unzip");
+            command.arg("-o").arg(archive).arg("-d").arg(dir);
+        }
+        Platform::Windows => {
+            command = Command::new("tar");
+            command.arg("-xf").arg(archive).arg("-C").arg(dir);
+        }
+    }
+    command
+}
+
 fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     Sha256::digest(bytes)

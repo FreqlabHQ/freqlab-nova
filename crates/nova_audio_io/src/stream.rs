@@ -3,11 +3,9 @@
 use crate::error::{AudioIoError, InFile};
 use std::path::{Path, PathBuf};
 
-use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::{SeekMode, SeekTo};
 use symphonia::core::units::Timestamp;
 
-use crate::MAX_CHANNELS;
 use crate::load::{Opened, audio_frames, caught, first_frame, open_track};
 
 /// Where the frames come from: symphonia, or the Opus decoder.
@@ -304,8 +302,9 @@ impl AudioStream {
         Ok(())
     }
 
-    /// [`decode_next`](Self::decode_next) with a decoder's panic caught; a decoder that
-    /// panicked has unknown state, so the stream ends there and is never used again.
+    /// [`decode_next`](Self::decode_next) with a decoder's panic caught. A decoder that
+    /// panicked has unknown state, so the stream ends there and the next seek opens the
+    /// file afresh.
     fn decode_next_guarded(&mut self) -> Result<bool, AudioIoError> {
         caught(|| self.decode_next()).unwrap_or_else(|| {
             self.finished = true;
@@ -352,40 +351,20 @@ impl AudioStream {
         let Backend::Symphonia(opened) = &mut self.backend else {
             return Ok(false);
         };
+        let rate = opened.sample_rate;
         loop {
-            let packet = match opened.format.next_packet() {
-                Ok(Some(packet)) => packet,
-                Ok(None) | Err(SymphoniaError::ResetRequired) => {
-                    self.finished = true;
-                    return Ok(false);
-                }
-                Err(SymphoniaError::IoError(error))
-                    if error.kind() == std::io::ErrorKind::UnexpectedEof =>
-                {
-                    self.finished = true;
-                    return Ok(false);
-                }
-                Err(error) => return Err(AudioIoError::from(error).in_file(&self.name)),
+            let Some(packet) = opened.next_packet(&self.name)? else {
+                self.finished = true;
+                return Ok(false);
             };
-            if packet.track_id != opened.track_id {
+            let Some(decoded) = opened.decode(&packet, &self.name)? else {
                 continue;
-            }
-            let decoded = match opened.decoder.decode(&packet) {
-                Ok(decoded) => decoded,
-                // A damaged packet: skip it, as players do.
-                Err(SymphoniaError::DecodeError(_)) => continue,
-                Err(error) => return Err(AudioIoError::from(error).in_file(&self.name)),
             };
             let spec = decoded.spec();
             let count = spec.channels().count();
-            if count == 0 || count > MAX_CHANNELS {
-                return Err(
-                    AudioIoError::unsupported(format!("{count} channels")).in_file(&self.name)
-                );
-            }
             if self.channels == 0 {
                 self.channels = count;
-            } else if count != self.channels || spec.rate() != opened.sample_rate {
+            } else if count != self.channels || spec.rate() != rate {
                 self.finished = true;
                 return Ok(false);
             }

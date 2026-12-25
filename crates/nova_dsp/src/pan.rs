@@ -2,6 +2,7 @@
 //! them to a block with a click-free ramp.
 
 use crate::limits::clamp;
+use crate::mixer::{MixCurve, crossfade_equal_power};
 use crate::smooth::LinearRamp;
 use std::f32::consts::{FRAC_PI_2, SQRT_2};
 
@@ -31,7 +32,7 @@ pub enum PanRule {
 /// Left and right gains for `pan` in -1 (left) ..= 1 (right) (NaN pans to the left; out
 /// of range is clamped).
 pub fn pan_gains(rule: PanRule, pan: f32) -> (f32, f32) {
-    let right = 0.5 * (clamp(pan, -1.0, 1.0) + 1.0);
+    let right = right_share(pan);
     let left = 1.0 - right;
     let sine = |x: f32| (FRAC_PI_2 * x).sin();
     let boost_4p5 = 2.0_f32.powf(0.75);
@@ -143,15 +144,19 @@ impl Panner {
 /// 1/√2 in the centre.
 #[inline]
 pub fn pan_constant_power(pan: f32) -> (f32, f32) {
-    let angle = (clamp(pan, -1.0, 1.0) + 1.0) * std::f32::consts::FRAC_PI_4;
-    (angle.cos(), angle.sin())
+    crossfade_equal_power(right_share(pan))
 }
 
 /// Linear pan (−6 dB in the centre).
 #[inline]
 pub fn pan_linear(pan: f32) -> (f32, f32) {
-    let right = (clamp(pan, -1.0, 1.0) + 1.0) * 0.5;
-    (1.0 - right, right)
+    MixCurve::Linear.gains(right_share(pan))
+}
+
+/// Where `pan` (-1 ..= 1, clamped; NaN is the left) sits from the left, 0 ..= 1.
+#[inline]
+fn right_share(pan: f32) -> f32 {
+    0.5 * (clamp(pan, -1.0, 1.0) + 1.0)
 }
 
 #[cfg(test)]

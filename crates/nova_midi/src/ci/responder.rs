@@ -2,8 +2,8 @@
 //! inquiry and endpoint inquiries.
 
 use super::{
-    Address, DEFAULT_MAX_SYSEX, DeviceInfo, Header, Message, Muid, PEERS, Profile, Profiles,
-    Status, VERSION, category, encode, encode_fixed, parse, process, status,
+    Address, DEFAULT_MAX_SYSEX, DeviceInfo, Header, MIN_MAX_SYSEX, Message, Muid, PEERS, Profile,
+    Profiles, Status, VERSION, category, encode, encode_fixed, parse, process, status,
 };
 use crate::state::{MidiState, Protocol, ReportSelection, Reported};
 
@@ -121,9 +121,6 @@ fn is_unanswered_reply(kind: u8) -> bool {
                 | 0x7f
     )
 }
-
-/// The smallest SysEx message size recorded for a device (MIDI-CI's minimum).
-const MIN_MAX_SYSEX: u32 = 128;
 
 /// A profile the plugin offers.
 #[derive(Debug, Clone, Copy)]

@@ -12,8 +12,9 @@
 //! - Nodes implement [`Node`]: built-ins in [`nodes`], hosted CLAP plugins
 //!   (`nova_plugin_host`), Nova plugin DSPs (`nova_plugin::graph::DspNode`),
 //!   `nova_dsp` processors (`nodes::Mono`, feature `dsp`), and graphs themselves.
-//! - Each node can be bypassed at once from the main thread; a bypassed node passes its
-//!   input through, delayed by its latency so the rest of the graph stays aligned.
+//! - Any node can be bypassed from the main thread without a commit; a bypassed node
+//!   passes its input through, delayed by its latency so the rest of the graph stays
+//!   aligned.
 //! - Bypass changes and commits can crossfade ([`GraphConfig::with_bypass_fade`],
 //!   [`GraphConfig::with_commit_fade`]): with a commit fade, connections fade in and out
 //!   and a replaced node crossfades into its replacement.

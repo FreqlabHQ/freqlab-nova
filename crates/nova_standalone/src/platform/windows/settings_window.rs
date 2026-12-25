@@ -21,6 +21,8 @@ use super::super::settings_session::{self, SIZE, TITLE};
 struct SettingsWindow {
     window: HWND,
     session: WebViewSession,
+    /// The size the page was last given.
+    sized: Option<GuiSize>,
 }
 
 thread_local! {
@@ -77,9 +79,7 @@ pub(super) fn poll() {
             width: (client.right - client.left).max(0) as u32,
             height: (client.bottom - client.top).max(0) as u32,
         };
-        if let Err(error) = settings.session.set_size(size) {
-            log::warn!("the settings page didn't resize: {error}");
-        }
+        settings_session::fit(&mut settings.session, &mut settings.sized, size);
         settings.session.poll();
     });
 }
@@ -91,7 +91,9 @@ pub(super) fn close() {
     else {
         return;
     };
-    let SettingsWindow { window, session } = settings;
+    let SettingsWindow {
+        window, session, ..
+    } = settings;
     drop(session);
     // SAFETY: a window of this thread, destroyed once.
     if let Err(error) = unsafe { DestroyWindow(window) } {
@@ -133,7 +135,11 @@ fn create() -> Result<SettingsWindow, String> {
         .ok_or_else(|| "the settings window has no handle".to_string())
         .and_then(|parent| settings_session::create(parent, size, super::app_call));
     match session {
-        Ok(session) => Ok(SettingsWindow { window, session }),
+        Ok(session) => Ok(SettingsWindow {
+            window,
+            session,
+            sized: None,
+        }),
         Err(error) => {
             // SAFETY: the window just made, which nothing else holds.
             let _ = unsafe { DestroyWindow(window) };

@@ -193,6 +193,9 @@ impl Metadata {
     }
 }
 
+/// The root key of a file that gives none: middle C.
+pub(crate) const DEFAULT_ROOT_KEY: u8 = 60;
+
 /// Chunks bigger than this aren't metadata: skipped unread.
 const MAX_CHUNK: usize = 1 << 20;
 /// Most loops, most cues and most tags kept from one file, however many chunks they are
@@ -209,8 +212,8 @@ pub(crate) fn keep<T>(list: &mut Vec<T>, item: T) -> bool {
     room
 }
 
-/// `entries` keyed by id, the first entry for an id winning: a map, so that thousands of
-/// markers looked up against thousands of labels stay linear.
+/// `entries` keyed by id, keeping the first entry for each id. A map keeps matching
+/// thousands of markers to thousands of labels linear.
 pub(crate) fn first_by_id<K: Eq + Hash, T>(
     entries: impl IntoIterator<Item = (K, T)>,
 ) -> HashMap<K, T> {

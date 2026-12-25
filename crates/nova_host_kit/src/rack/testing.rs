@@ -10,6 +10,8 @@ use nova_plugin_api::{
     PluginError, PluginInstanceContext, PluginResult, SystemContext,
 };
 
+use nova_plugin_host::HostInfo;
+
 use super::shared::Shared;
 use nova_plugin_api::layout::{BusDecl, BusDirection, ChannelLayout, IoConfig};
 
@@ -133,6 +135,15 @@ pub(crate) fn rack(spec: &'static RackSpec, test: &str) -> (Arc<Shared>, Arc<Hos
         processor_fault: Arc::default(),
     };
     let data = crate::testing::scratch(test);
-    let shared = Arc::new(Shared::with_data(spec, &context, Some(data.clone())));
+    let host_info = HostInfo {
+        name: spec.name.into(),
+        ..HostInfo::default()
+    };
+    let shared = Arc::new(Shared::with_data(
+        spec,
+        host_info,
+        &context,
+        Some(data.clone()),
+    ));
     (shared, host, data)
 }

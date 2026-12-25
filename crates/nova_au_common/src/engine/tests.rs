@@ -78,7 +78,13 @@ impl UnitHost for TestUnit {
 
 impl TestUnit {
     fn new() -> (Arc<Self>, Arc<Faults>) {
+        Self::with_faults(|_| {})
+    }
+
+    /// A unit of a plugin `prepare` set up before it was created.
+    fn with_faults(prepare: impl FnOnce(&Faults)) -> (Arc<Self>, Arc<Faults>) {
         let (entry, faults, description) = fault_entry();
+        prepare(&faults);
         let proxy = Arc::new(HostProxy::<Self>::new());
         let created = Engine::create(
             "test",
@@ -223,6 +229,17 @@ fn all(samples: &[f32], value: f32) -> bool {
 }
 
 #[test]
+fn each_midi_output_is_named_and_a_plugin_without_a_midi_2_input_hears_midi_1() {
+    let (unit, _faults) =
+        TestUnit::with_faults(|faults| faults.sysex_out.store(true, Ordering::Relaxed));
+    assert_eq!(unit.engine.caps.midi_output_names(), ["MIDI Out"]);
+    assert_eq!(
+        unit.engine.caps.midi_protocol(),
+        MIDIProtocolID::Protocol_1_0
+    );
+}
+
+#[test]
 fn a_block_is_rendered_into_the_hosts_buffers() {
     let (unit, faults) = TestUnit::new();
     assert!(unit.up());
@@ -280,9 +297,9 @@ fn a_panicking_processor_is_silenced_and_not_called_again_until_reactivated() {
     assert!(all(&list.channel(0), MARK));
 }
 
-/// The editor's side of a panic: the instance's fault record says so with the panic's
-/// text, and the plugin's restart request (a flag the front end's idle tick serves) is
-/// the engine's own restart underneath the host, whose new processor clears it.
+/// The editor's side of a panic. The instance's fault record holds the panic's text. The
+/// plugin's restart request is a flag the front end's idle tick serves with the engine's
+/// own restart underneath the host, and the new processor clears the record.
 #[test]
 fn a_panic_reaches_the_plugins_fault_record_and_the_restart_it_asks_for_clears_it() {
     let (unit, faults) = TestUnit::new();

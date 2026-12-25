@@ -6,8 +6,8 @@
 /// Most lines kept: enough for the first few errors, not the whole log.
 const MAX_LINES: usize = 40;
 
-/// The diagnostic lines in a tool's output `lines`, in order, at most 40: each error,
-/// panic or failing test's heading with the lines that locate or explain it.
+/// The diagnostic lines in a tool's output `lines`, in order, at most `MAX_LINES`: each
+/// error, panic or failing test's heading with the lines that locate or explain it.
 pub fn extract(lines: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     let mut index = 0;

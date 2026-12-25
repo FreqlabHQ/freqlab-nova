@@ -22,7 +22,7 @@ use crate::AudioError;
 pub(crate) fn ensure_mta() -> Result<(), AudioError> {
     static MTA: OnceLock<Result<(), i32>> = OnceLock::new();
     let started = *MTA.get_or_init(|| {
-        // SAFETY: no preconditions; the cookie is deliberately kept for the process's life.
+        // SAFETY: no preconditions; the cookie is kept for the process's life.
         unsafe { CoIncrementMTAUsage() }
             .map(|_cookie| ())
             .map_err(|error| error.code().0)

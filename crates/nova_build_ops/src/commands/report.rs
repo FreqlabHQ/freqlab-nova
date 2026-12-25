@@ -10,6 +10,7 @@ use std::time::Instant;
 use serde_json::{Value, json};
 
 use crate::Result;
+use crate::console::print_warning;
 use crate::context::BuildContext;
 
 /// The `schema` value of every report this crate writes; changes when the format does.
@@ -69,7 +70,7 @@ pub(crate) fn record(ctx: &BuildContext, step: Value) {
         .and_then(|()| serde_json::to_vec_pretty(&report).map_err(|error| error.to_string()))
         .and_then(|bytes| fs::write(&path, bytes).map_err(|error| error.to_string()));
     if let Err(error) = written {
-        eprintln!("  warning: failed to write {}: {error}", path.display());
+        print_warning(&format!("failed to write {}: {error}", path.display()));
     }
 }
 

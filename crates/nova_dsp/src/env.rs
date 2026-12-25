@@ -129,11 +129,7 @@ impl Adsr {
     /// Multiplies every channel by the envelope over the next frames (as many as the
     /// shortest channel holds). One envelope value per frame, shared by all channels.
     pub fn apply<C: AsMut<[f32]>>(&mut self, channels: &mut [C]) {
-        let frames = channels
-            .iter_mut()
-            .map(|channel| channel.as_mut().len())
-            .min()
-            .unwrap_or(0);
+        let frames = crate::audio_block::shortest_mut(channels);
         for frame in 0..frames {
             let gain = self.next_sample();
             for channel in channels.iter_mut() {

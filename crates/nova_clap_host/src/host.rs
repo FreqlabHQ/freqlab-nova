@@ -1,12 +1,13 @@
-//! A minimal in-process CLAP host for integration tests and offline renders.
+//! A minimal in-process CLAP host for a plugin's integration tests and benchmarks.
 //!
 //! It drives a plugin through its real `clap_entry`, so tests cover Nova's processor (block
 //! splitting, events, bypass, state loads, tail) and not just the DSP.
 //!
 //! It is single-threaded and opens no window: the GUI extension is only queried, through
-//! [`ClapTestHost::with_gui`]. It offers the tail, latency, note-ports (on request),
-//! timer-support and, on Unix, posix-fd-support host extensions, clap-wrapper's host
-//! information for [`ClapTestHost::wrapped`], and f32 or f64 buffers. Every audio port is
+//! [`ClapTestHost::with_gui`]. It offers the tail, latency, audio-ports, note-ports (on
+//! request), track-info (once set), transport-control, timer-support and, on Unix,
+//! posix-fd-support host extensions, clap-wrapper's host information for
+//! [`ClapTestHost::wrapped`], and f32 or f64 buffers. Every audio port is
 //! connected. Main-thread callbacks run on [`ClapTestHost::run_main_thread`], and timers and
 //! fds too on [`ClapTestHost::run_main_loop_once`].
 //!
@@ -70,8 +71,19 @@ pub use port_configs::PortsConfig;
 pub use queries::ParamInfo;
 pub use test_event::TestEvent;
 
+/// The name this host gives plugins: `clap_host.name`, the host under clap-wrapper and the
+/// preset indexer's.
+const HOST_NAME: &CStr = c"nova-test-host";
+/// What `clap_entry.init` is given as the bundle path when the plugin wasn't loaded from
+/// disk.
+const NO_BUNDLE_PATH: &str = "/nova-test";
+
 /// Output events kept per process call.
 const OUTPUT_CAPACITY: usize = 4096;
+/// Output SysEx messages kept per process call.
+const SYSEX_CAPACITY: usize = 64;
+/// The longest output SysEx message kept; a longer one is refused.
+const SYSEX_MAX_BYTES: usize = 4096;
 
 /// What the plugin sent back from one process call.
 #[derive(Debug, Clone, Default)]
@@ -89,7 +101,8 @@ pub struct TestOutput {
     /// `(time, words)` of each MIDI 2.0 packet (only when the host offers MIDI 2.0, see
     /// [`ClapTestHost::set_note_dialects`]).
     pub midi2: Vec<(u32, [u32; 4])>,
-    /// `(time, bytes)` of each SysEx message.
+    /// `(time, bytes)` of each SysEx message. The host refuses (`try_push` answers false)
+    /// a message longer than 4096 bytes, and any past the 64th of a call.
     pub sysex: Vec<(u32, Vec<u8>)>,
     /// `(time, key, note_id)` of each `NOTE_END`.
     pub note_ends: Vec<(u32, i16, i32)>,
@@ -131,6 +144,8 @@ pub type DiscoveredLocation = (u32, u32, Option<String>);
 struct Discovery {
     locations: Vec<DiscoveredLocation>,
     presets: Vec<DiscoveredPreset>,
+    /// What the provider reported through `on_error` during the running `get_metadata`.
+    error: Option<String>,
 }
 
 /// Transport for one block.
@@ -302,7 +317,7 @@ impl ClapTestHost {
     /// the plugin crate's exported `get_clap_entry()` returns.
     pub unsafe fn new(entry: usize, plugin_id: &str) -> Self {
         // SAFETY: guaranteed by the caller.
-        unsafe { Self::with_path(entry, plugin_id, "/nova-test") }
+        unsafe { Self::with_path(entry, plugin_id, NO_BUNDLE_PATH) }
     }
 
     /// As [`ClapTestHost::new`], passing `bundle_path` to `clap_entry.init` (the plugin's
@@ -335,7 +350,7 @@ impl ClapTestHost {
     /// As [`ClapTestHost::new`].
     pub unsafe fn wrapped(entry: usize, plugin_id: &str, flavor: &str) -> Self {
         // SAFETY: guaranteed by the caller.
-        unsafe { Self::create(entry, plugin_id, "/nova-test", Some(flavor)) }
+        unsafe { Self::create(entry, plugin_id, NO_BUNDLE_PATH, Some(flavor)) }
             .unwrap_or_else(|error| panic!("{error}"))
     }
 
@@ -382,7 +397,7 @@ impl ClapTestHost {
         let host = Shared::new(clap_host {
             clap_version: CLAP_VERSION,
             host_data: host_data.as_ptr() as *mut c_void,
-            name: strings.add("nova-test-host"),
+            name: HOST_NAME.as_ptr(),
             vendor: empty,
             url: empty,
             version: strings.add("1.0"),
@@ -551,6 +566,20 @@ impl ClapTestHost {
     fn reread_ports(&mut self) {
         self.inputs = self.port_channels(true);
         self.outputs = self.port_channels(false);
+    }
+
+    /// Runs `change` on the plugin deactivated, as CLAP requires of a port change, then
+    /// re-reads the ports and reactivates it if it was active, whatever `change` returned.
+    fn with_ports_changing<R>(&mut self, change: impl FnOnce(&Self) -> R) -> R {
+        let was_active = self.active;
+        self.deactivate();
+        let result = change(self);
+        self.reread_ports();
+        if was_active {
+            let (sample_rate, min_block, max_block) = self.activation;
+            self.activate(sample_rate, min_block, max_block);
+        }
+        result
     }
 
     /// CLAP `plugin.reset` (active plugins only): what a host does on a transport jump,

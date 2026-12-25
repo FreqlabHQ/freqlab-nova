@@ -15,7 +15,7 @@ use vst3::Steinberg::Vst::{
     IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, ProcessData,
 };
 
-use super::{BlockState, FIRST_INVENTED_NOTE_ID, Note};
+use super::{BlockState, FIRST_INVENTED_NOTE_ID, Note, is_midi_note};
 use crate::convert::{expression_out, midi2_to_midi1};
 use crate::instance::{Instance, UiEdit};
 use crate::params::ParamTable;
@@ -116,9 +116,7 @@ impl BlockState {
     fn output_note_id(&self, port: i16, channel: i16, key: i16) -> i32 {
         self.output_notes
             .iter()
-            .find(|note| {
-                note.used && note.port == port && note.channel == channel && note.key == key
-            })
+            .find(|note| note.plays(port, channel, key))
             .map_or(-1, |note| note.note_id)
     }
 
@@ -132,19 +130,14 @@ impl BlockState {
                 let Some(bus) = self.bus_for_port(i32::from(note.port_index)) else {
                     return;
                 };
-                if !(0..=15).contains(&note.channel) || !(0..=127).contains(&note.key) {
+                if !is_midi_note(note.channel, note.key) {
                     return;
                 }
                 let mut note_id = note.note_id;
                 let slot = self
                     .output_notes
                     .iter()
-                    .position(|n| {
-                        n.used
-                            && n.port == note.port_index
-                            && n.channel == note.channel
-                            && n.key == note.key
-                    })
+                    .position(|n| n.plays(note.port_index, note.channel, note.key))
                     .or_else(|| self.output_notes.iter().position(|n| !n.used));
                 if let Some(slot) = slot {
                     if note_id < 0 {
@@ -178,15 +171,12 @@ impl BlockState {
                 let Some(bus) = self.bus_for_port(i32::from(note.port_index)) else {
                     return;
                 };
-                if !(0..=15).contains(&note.channel) || !(0..=127).contains(&note.key) {
+                if !is_midi_note(note.channel, note.key) {
                     return;
                 }
                 let mut note_id = note.note_id;
                 if let Some(slot) = self.output_notes.iter_mut().find(|n| {
-                    n.used
-                        && n.port == note.port_index
-                        && n.channel == note.channel
-                        && n.key == note.key
+                    n.plays(note.port_index, note.channel, note.key)
                         && (note_id < 0 || n.note_id == note_id)
                 }) {
                     note_id = slot.note_id;
@@ -204,10 +194,9 @@ impl BlockState {
             }
             OutputEvent::NoteEnd(note) | OutputEvent::NoteChoke(note) => {
                 for slot in self.active_notes.iter_mut().filter(|slot| {
-                    slot.used
+                    slot.has_id(note.note_id)
                         && slot.port == note.port_index
                         && slot.channel == note.channel
-                        && slot.note_id == note.note_id
                 }) {
                     slot.used = false;
                 }
@@ -223,18 +212,18 @@ impl BlockState {
                     if let Some(note) = self
                         .output_notes
                         .iter()
-                        .find(|n| n.used && n.note_id == note_id && n.port == expression.port_index)
+                        .find(|n| n.has_id(note_id) && n.port == expression.port_index)
                     {
                         channel = note.channel;
                         key = note.key;
                     }
-                } else if (0..=15).contains(&channel) && (0..=127).contains(&key) {
+                } else if is_midi_note(channel, key) {
                     note_id = self.output_note_id(expression.port_index, channel, key);
                 }
                 out.busIndex = bus;
                 match expression_out(expression.expression, expression.value) {
                     None => {
-                        if !(0..=15).contains(&channel) || !(0..=127).contains(&key) {
+                        if !is_midi_note(channel, key) {
                             return;
                         }
                         out.r#type = kPolyPressureEvent as u16;

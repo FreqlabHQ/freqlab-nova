@@ -184,6 +184,24 @@ pub(crate) fn replace_inside(
     remove_inside(root, &retired)
 }
 
+/// The file at `path`, or every file under the folder at `path`, sorted.
+pub(crate) fn files_in(path: &Path) -> Result<Vec<PathBuf>> {
+    fn collect(path: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
+        if path.is_dir() {
+            for entry in fs::read_dir(path)? {
+                collect(&entry?.path(), files)?;
+            }
+        } else {
+            files.push(path.to_path_buf());
+        }
+        Ok(())
+    }
+    let mut files = Vec::new();
+    collect(path, &mut files)?;
+    files.sort();
+    Ok(files)
+}
+
 /// Fails, naming `description`, unless there is something at `path`.
 pub(crate) fn ensure_exists(path: &Path, description: &str) -> Result<()> {
     if path.exists() {
@@ -235,6 +253,24 @@ pub(crate) mod tests {
         let outside = std::env::temp_dir().join("nova-whole-dir-elsewhere");
         assert!(make_dir_whole(root.path(), &outside, |_| Ok(())).is_err());
         assert!(!outside.exists());
+    }
+
+    #[test]
+    fn files_in_lists_a_file_or_a_folders_files_in_order() {
+        let root = nova_files::PrivateTempDir::new("nova-files-in").unwrap();
+        let bundle = root.path().join("Gain.vst3");
+        fs::create_dir_all(bundle.join("Contents/x86_64-win")).unwrap();
+        fs::write(bundle.join("Contents/x86_64-win/Gain.vst3"), b"").unwrap();
+        fs::write(bundle.join("Contents/a.json"), b"").unwrap();
+        assert_eq!(
+            files_in(&bundle).unwrap(),
+            [
+                bundle.join("Contents/a.json"),
+                bundle.join("Contents/x86_64-win/Gain.vst3")
+            ]
+        );
+        let file = bundle.join("Contents/a.json");
+        assert_eq!(files_in(&file).unwrap(), vec![file]);
     }
 
     pub(crate) const HOSTILE_NAMES: [&str; 12] = [

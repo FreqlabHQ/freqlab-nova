@@ -63,10 +63,10 @@ fn has_event_bus(dialects: NoteDialects) -> bool {
     dialects.intersects(NoteDialects::MIDI | NoteDialects::NOTE)
 }
 
-/// VST3 event buses state their channels; CLAP note ports don't. The wrapper builds
-/// reported one (Nova's `clap_plugin_as_vst3::getNumMIDIChannels`): sixteen for every plugin
-/// made hundreds of hidden controller proxies and stalled the Windows validator. So one,
-/// unless the port asks for more (plugin.toml `[midi] channels`).
+/// VST3 event buses state their channels; CLAP note ports don't. One, as the wrapper builds
+/// reported (Nova's `clap_plugin_as_vst3::getNumMIDIChannels`), unless the port asks for
+/// more (plugin.toml `[midi] channels`): sixteen for every plugin would add hundreds of
+/// hidden controller proxies and stall the Windows validator.
 pub(crate) fn event_bus_channels(info: &NotePortInfo) -> i32 {
     i32::from(info.midi_channels.clamp(1, 16))
 }

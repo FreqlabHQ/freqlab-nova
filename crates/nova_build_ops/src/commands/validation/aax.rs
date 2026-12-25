@@ -14,7 +14,7 @@ use crate::Result;
 use crate::console::{print_detail, print_section};
 use crate::context::BuildContext;
 use crate::paths::remove_inside;
-use crate::paths::{copy_path, ensure_exists};
+use crate::paths::{copy_path, ensure_exists, files_in};
 use crate::process::{CommandError, Run};
 use crate::profile::BuildProfile;
 
@@ -39,8 +39,8 @@ fn run_aax_validator(ctx: &BuildContext, aax: &Path, config: &AaxValidatorConfig
     let aax = stage_aax_for_validator(&results_dir, aax)?;
 
     print_section("AAX validator");
-    println!("  Target: {}", aax.display());
-    println!("  Selected tests: {}", config.required_tests.len());
+    print_detail(&format!("Target: {}", aax.display()));
+    print_detail(&format!("Selected tests: {}", config.required_tests.len()));
     for skipped in &config.skipped_tests {
         print_detail(&format!("Skipping {}: {}.", skipped.id, skipped.reason));
     }
@@ -105,9 +105,8 @@ fn run_aax_validator_dtt(
 
         let result_path = aax_validator_result_path(results_dir, index, test_id);
         let dtt_result = find_aax_validator_dtt_result(&test_dir, test_id)?;
-        // DTT writes result files with connection-specific suffixes. Copy each one to
-        // a deterministic per-test path so CI artifacts and final pass/fail checks do
-        // not depend on DigiShell connection IDs.
+        // DTT suffixes its result files with the DigiShell connection ID; a fixed per-test
+        // path keeps CI artifacts and the pass/fail check independent of it.
         fs::copy(&dtt_result, &result_path).map_err(|err| {
             format!(
                 "failed to copy AAX validator result {} to {}: {err}",
@@ -269,7 +268,10 @@ fn print_aax_validator_result(path: &Path) -> Result<()> {
 }
 
 fn print_aax_validator_dtt_logs(log_dir: &Path) -> Result<()> {
-    for path in collect_files(log_dir)? {
+    if !log_dir.exists() {
+        return Ok(());
+    }
+    for path in files_in(log_dir)? {
         let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
@@ -302,28 +304,6 @@ fn print_aax_validator_dtt_logs(log_dir: &Path) -> Result<()> {
             );
         } else {
             println!("{content}");
-        }
-    }
-    Ok(())
-}
-
-fn collect_files(root: &Path) -> Result<Vec<PathBuf>> {
-    let mut files = Vec::new();
-    if !root.exists() {
-        return Ok(files);
-    }
-    collect_files_inner(root, &mut files)?;
-    files.sort();
-    Ok(files)
-}
-
-fn collect_files_inner(path: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
-    for entry in fs::read_dir(path)? {
-        let path = entry?.path();
-        if path.is_dir() {
-            collect_files_inner(&path, files)?;
-        } else {
-            files.push(path);
         }
     }
     Ok(())

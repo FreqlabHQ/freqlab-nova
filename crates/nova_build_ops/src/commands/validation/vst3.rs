@@ -4,6 +4,8 @@
 use std::path::Path;
 use std::process::Command;
 
+use nova_manifest::vst3;
+
 use super::tools::{ensure_vst3_moduleinfotool, ensure_vst3_validator};
 use super::{ExternalValidatorConfig, validate_no_webview_without_editor};
 use crate::Result;
@@ -69,13 +71,12 @@ fn validate_vst3_component_ids(
         .iter()
         .flat_map(|plugin| {
             let controller = native.then(|| {
-                nova_manifest::vst3::class_id_string(nova_manifest::vst3::name_uuid(&format!(
-                    "{}{}",
-                    plugin.plugin_id,
-                    nova_manifest::vst3::CONTROLLER_SUFFIX
-                )))
+                vst3::class_id_string(vst3::derived_uuid(
+                    &plugin.plugin_id,
+                    vst3::CONTROLLER_SUFFIX,
+                ))
             });
-            std::iter::once(normalize_vst3_cid(&plugin.vst3_component_id)).chain(controller)
+            std::iter::once(plugin.vst3_class_id.clone()).chain(controller)
         })
         .collect::<Vec<_>>();
 
@@ -91,8 +92,8 @@ fn validate_vst3_component_ids(
     Ok(())
 }
 
-/// The bundle's moduleinfo.json (written by the build) must describe what
-/// its factory really holds: the SDK's moduleinfotool loads the bundle and compares.
+/// The bundle's moduleinfo.json (written by the build) must describe what its factory
+/// really holds: the SDK's moduleinfotool loads the bundle and compares.
 fn validate_vst3_moduleinfo(ctx: &BuildContext, vst3: &Path) -> Result<()> {
     let info = vst3
         .join("Contents")
@@ -118,9 +119,9 @@ fn validate_vst3_moduleinfo(ctx: &BuildContext, vst3: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Factory presets reach VST3 hosts as the root unit's "Presets" program
-/// list (clap-wrapper, from CLAP preset discovery): every plugin with presets must show
-/// them all, by the time the validator first scans.
+/// Factory presets reach VST3 hosts as the root unit's "Presets" program list
+/// (clap-wrapper, from CLAP preset discovery): every plugin with presets must show them
+/// all by the time the validator first scans.
 fn validate_vst3_program_lists(ctx: &BuildContext, stdout: &str, stderr: &str) -> Result<()> {
     let Some(expected) = ctx
         .metadata

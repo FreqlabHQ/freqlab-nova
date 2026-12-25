@@ -167,6 +167,30 @@ impl Inner {
         Ok(())
     }
 
+    /// Activates the plugin in the helper: its audio input and output channels and its
+    /// latency, as the helper answers them (unchecked).
+    fn call_activate(
+        &mut self,
+        sample_rate: f64,
+        max_block: u32,
+    ) -> Result<(u32, u32, u32), HostError> {
+        let (reply, _) = self.call(
+            Request::Activate {
+                sample_rate,
+                max_block,
+            },
+            &[],
+        )?;
+        match reply {
+            Reply::Activated {
+                inputs,
+                outputs,
+                latency,
+            } => Ok((inputs, outputs, latency)),
+            _ => Err(HostError::Remote("unexpected answer to activate".into())),
+        }
+    }
+
     fn call(&mut self, request: Request, payload: &[u8]) -> Result<(Reply, Vec<u8>), HostError> {
         let timeout = self.options.call_timeout;
         self.call_with(request, payload, &[], timeout)
@@ -252,8 +276,8 @@ impl Inner {
                 Ok(latency) => {
                     self.crashed = None;
                     self.reports.push(HostRequest::Restarted);
-                    // The node in the graph still reports the latency it was made with;
-                    // as for a plugin in process, re-activating makes one with the new.
+                    // The graph node keeps the latency it was made with; as with an
+                    // in-process plugin, re-activating makes a node with the new one.
                     if latency != self.activation.map(|activation| activation.latency) {
                         self.reports.push(HostRequest::LatencyChanged);
                     }
@@ -294,21 +318,7 @@ impl Inner {
             max_block,
             ..
         } = activation;
-        let (reply, _) = self.call(
-            Request::Activate {
-                sample_rate,
-                max_block,
-            },
-            &[],
-        )?;
-        let Reply::Activated {
-            inputs,
-            outputs,
-            latency,
-        } = reply
-        else {
-            return Err(HostError::Remote("unexpected answer to activate".into()));
-        };
+        let (inputs, outputs, latency) = self.call_activate(sample_rate, max_block)?;
         if Layout::new(inputs as usize, outputs as usize, max_block as usize) != link.block.layout()
         {
             return Err(HostError::Remote(
@@ -584,6 +594,32 @@ impl RemotePlugin {
     pub fn kill(&mut self) {
         self.inner.get_mut().kill();
     }
+
+    /// Asks the helper something [`HostedPlugin`] has no error for: `None` without an
+    /// answer. A helper that died or hung is logged and reported by `poll` already; any
+    /// other failure is logged here.
+    fn ask<T>(&self, request: Request, answer: impl FnOnce(Reply) -> Option<T>) -> Option<T> {
+        let mut inner = self.inner.borrow_mut();
+        let name = request_name(&request);
+        match inner.call(request, &[]) {
+            Ok((reply, _)) => {
+                let answered = answer(reply);
+                if answered.is_none() {
+                    log::warn!(
+                        target: "nova_plugin_host::remote",
+                        "{}: unexpected answer to {name}",
+                        inner.name
+                    );
+                }
+                answered
+            }
+            Err(HostError::Crashed(_) | HostError::TimedOut { .. }) => None,
+            Err(error) => {
+                log::warn!(target: "nova_plugin_host::remote", "{}: {name}: {error}", inner.name);
+                None
+            }
+        }
+    }
 }
 
 impl std::fmt::Debug for RemotePlugin {
@@ -613,17 +649,19 @@ impl HostedPlugin for RemotePlugin {
     }
 
     fn params(&self) -> Vec<ParamInfo> {
-        match self.inner.borrow_mut().call(Request::Params, &[]) {
-            Ok((Reply::Params(params), _)) => params,
-            _ => Vec::new(),
-        }
+        self.ask(Request::Params, |reply| match reply {
+            Reply::Params(params) => Some(params),
+            _ => None,
+        })
+        .unwrap_or_default()
     }
 
     fn param_value(&self, id: u32) -> Option<f64> {
-        match self.inner.borrow_mut().call(Request::ParamValue(id), &[]) {
-            Ok((Reply::Value(value), _)) => value,
+        self.ask(Request::ParamValue(id), |reply| match reply {
+            Reply::Value(value) => Some(value),
             _ => None,
-        }
+        })
+        .flatten()
     }
 
     fn set_param(&mut self, id: u32, value: f64) -> Result<(), HostError> {
@@ -631,14 +669,11 @@ impl HostedPlugin for RemotePlugin {
     }
 
     fn param_to_text(&self, id: u32, value: f64) -> Option<String> {
-        match self
-            .inner
-            .borrow_mut()
-            .call(Request::ParamToText(id, value), &[])
-        {
-            Ok((Reply::Text(text), _)) => text,
+        self.ask(Request::ParamToText(id, value), |reply| match reply {
+            Reply::Text(text) => Some(text),
             _ => None,
-        }
+        })
+        .flatten()
     }
 
     fn save_state(&self) -> Result<Vec<u8>, HostError> {
@@ -666,10 +701,11 @@ impl HostedPlugin for RemotePlugin {
     }
 
     fn port_shapes(&self) -> PortShapes {
-        match self.inner.borrow_mut().call(Request::PortShapes, &[]) {
-            Ok((Reply::Shapes(shapes), _)) => shapes,
-            _ => PortShapes::default(),
-        }
+        self.ask(Request::PortShapes, |reply| match reply {
+            Reply::Shapes(shapes) => Some(shapes),
+            _ => None,
+        })
+        .unwrap_or_default()
     }
 }
 
@@ -767,21 +803,7 @@ impl Inner {
             return Err(HostError::Active);
         }
         crate::limits::check_format(sample_rate, max_block)?;
-        let (reply, _) = self.call(
-            Request::Activate {
-                sample_rate,
-                max_block,
-            },
-            &[],
-        )?;
-        let Reply::Activated {
-            inputs,
-            outputs,
-            latency,
-        } = reply
-        else {
-            return Err(HostError::Remote("unexpected answer to activate".into()));
-        };
+        let (inputs, outputs, latency) = self.call_activate(sample_rate, max_block)?;
         // The helper's answer sizes the shared block and the graph's delay lines, and the
         // helper may be compromised: it is held to the limits a plugin in process is.
         let checked = crate::limits::check_channels(true, u64::from(inputs))

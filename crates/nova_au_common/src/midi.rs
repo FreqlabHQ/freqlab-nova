@@ -5,8 +5,8 @@
 
 use nova_midi::message::{note_off_unit, note_on_unit};
 use nova_plugin_api::{
-    HostNote, InputEvent, Midi2Event, MidiEvent, MidiSysexEvent, NoteDialects, NoteExpression,
-    NoteExpressionEvent, OutputEvent,
+    HostNote, InputEvent, InputEventBlock, Midi2Event, MidiEvent, MidiSysexEvent, NoteDialects,
+    NoteExpression, NoteExpressionEvent, OutputEvent,
 };
 
 use crate::pending::{HostEvent, Pending, Taken};
@@ -60,6 +60,21 @@ impl Dialect {
 /// wrapper builds did, so the plugin gets the same value.
 fn velocity(value: u8) -> f64 {
     f64::from(f32::from(value & 0x7f) / 127.0)
+}
+
+/// The core's events for every host event in `taken`, at their offsets in a block of
+/// `frames`. `[realtime-safe]`
+pub fn translate_taken<'a>(
+    taken: &'a Taken,
+    frames: u32,
+    dialect: Dialect,
+    events: &mut InputEventBlock<'a>,
+) {
+    for event in &taken.events {
+        translate(event, frames, dialect, taken, |event| {
+            events.push(event);
+        });
+    }
 }
 
 /// The core's events for one host event, at its offset in a block of `frames`.
@@ -427,8 +442,10 @@ impl MidiOutput {
         // an empty list.
         unsafe {
             self.current_packet = MIDIPacketListInit(self.packets.as_mut_ptr().cast());
-            self.current_event =
-                MIDIEventListInit(self.events.as_mut_ptr().cast(), MIDIProtocolID(1));
+            self.current_event = MIDIEventListInit(
+                self.events.as_mut_ptr().cast(),
+                MIDIProtocolID::Protocol_1_0,
+            );
         }
         self.count = 0;
     }

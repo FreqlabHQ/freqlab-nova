@@ -120,10 +120,17 @@ pub const PITCH_BEND: u8 = 129;
 pub const PROGRAM_CHANGE: u8 = 130;
 /// Event input buses whose MIDI the processor maps (more are rare; their MIDI is dropped).
 const MAPPED_BUSES: usize = 4;
+/// MIDI channels of an event bus: a row of the processor's maps each.
+const MIDI_CHANNELS: usize = 16;
 /// CC 0..=127, channel pressure and pitch bend.
 const CONTROLLERS: usize = 130;
 const NO_PARAM: u32 = u32::MAX;
 const OUT_EVENTS: usize = 1024;
+
+/// The row of the processor's maps for a MIDI channel of an event bus.
+fn midi_row(bus: usize, channel: u8) -> usize {
+    bus * MIDI_CHANNELS + usize::from(channel)
+}
 
 /// A hosted VST3 plugin (main-thread half).
 pub struct Vst3Instance {
@@ -296,6 +303,8 @@ impl Vst3Instance {
             )));
         }
         let value = normalized.clamp(0.0, 1.0);
+        // The controller's answer isn't checked: the processor gets the value either way,
+        // as it would from automation.
         // SAFETY: a live plugin, main thread.
         unsafe { nova_vst3_param_set(self.raw(), id, value) };
         self.send_to_processor(id, value)
@@ -473,18 +482,7 @@ impl Vst3Instance {
         if index >= count {
             return Err(HostError::InvalidArgument(format!("no program {index}")));
         }
-        let (mut id, mut steps) = (0, 0);
-        // SAFETY: a live plugin on the main thread; `id` and `steps` are locals the shim writes
-        // during the call.
-        if !unsafe { nova_vst3_program_param(self.raw(), list, &mut id, &mut steps) } {
-            return Err(HostError::Unsupported("a program-change parameter"));
-        }
-        let value = if steps > 0 {
-            index as f64 / steps as f64
-        } else {
-            0.0
-        };
-        self.set_param(id, value)
+        self.set_program_param(list, index)
     }
 
     /// Whether the processor takes 64-bit buffers.
@@ -611,17 +609,19 @@ impl Vst3Instance {
     /// channel, as the processor looks them up (read at activation).
     fn midi_maps(&self) -> (Vec<u32>, Vec<(u32, i32)>) {
         let buses = (self.event_buses_count(true) as usize).clamp(1, MAPPED_BUSES);
-        let mut controllers = vec![NO_PARAM; buses * 16 * CONTROLLERS];
-        let mut programs = vec![(NO_PARAM, 0); buses * 16];
+        let mut controllers = vec![NO_PARAM; buses * MIDI_CHANNELS * CONTROLLERS];
+        let mut programs = vec![(NO_PARAM, 0); buses * MIDI_CHANNELS];
+        let units = self.units();
         for bus in 0..buses {
-            for channel in 0..16_u8 {
-                let row = bus * 16 + channel as usize;
+            for channel in 0..MIDI_CHANNELS as u8 {
+                let row = midi_row(bus, channel);
                 for controller in 0..CONTROLLERS as u8 {
                     if let Some(id) = self.midi_mapping_on(bus as u32, channel, controller) {
                         controllers[row * CONTROLLERS + controller as usize] = id;
                     }
                 }
-                if let Some(program) = self.program_change_param(bus as u32, channel) {
+                if let Some(program) = self.program_change_param_among(&units, bus as u32, channel)
+                {
                     programs[row] = program;
                 }
             }
@@ -678,18 +678,21 @@ impl Vst3Instance {
         // writes during the call.
         while unsafe { nova_vst3_pop_edit(self.raw(), &mut id, &mut value, &mut kind) } {
             match kind {
-                0 => {
+                EDIT_VALUE => {
                     // A full queue drops the edit for the processor; the controller has it.
                     let _ = self.send_to_processor(id, value);
                     requests.push(HostRequest::ParamChanged { id, value });
                 }
-                begin => requests.push(HostRequest::ParamGesture {
+                EDIT_BEGIN | EDIT_END => requests.push(HostRequest::ParamGesture {
                     id,
-                    begin: begin == 1,
+                    begin: kind == EDIT_BEGIN,
                 }),
+                _ => {}
             }
         }
         while let Some((id, value)) = self.params_out.pop() {
+            // The processor already has the value: a controller that refuses it leaves
+            // nothing to undo.
             // SAFETY: main thread.
             unsafe { nova_vst3_param_set(self.raw(), id, value) };
             requests.push(HostRequest::ParamChanged { id, value });

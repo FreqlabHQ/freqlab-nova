@@ -1,6 +1,6 @@
 # Fonts
 
-Latin subsets of three SIL Open Font License 1.1 fonts, as used by the Freqlab brand guide.
+Latin subsets of the three Freqlab typefaces, all under the SIL Open Font License 1.1.
 They are bundled into plugin UIs so editors never fetch fonts from the web.
 
 | File | Font | Copyright |

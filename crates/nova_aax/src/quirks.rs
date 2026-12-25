@@ -29,9 +29,8 @@ pub(crate) fn aux_stems_the_host_accepts(
 /// AudioSuite pass renders the selection's channels only. An AudioSuite instance routes
 /// every aux port to scratch.
 ///
-/// Source: another AAX implementation gives AudioSuite instances its main output bus alone
-/// (<https://github.com/juce-framework/JUCE/blob/d60b7a7/modules/juce_audio_plugin_client/juce_audio_plugin_client_AAX.cpp#L1891>).
-/// Unverified in Pro Tools here. Remove if AudioSuite is found to allocate the aux stems'
+/// Source: another AAX implementation gives AudioSuite instances its main output bus
+/// alone. Unverified in Pro Tools here. Remove if AudioSuite is found to allocate the aux stems'
 /// channels. Test:
 /// `an_audiosuite_instance_writes_the_main_stem_only` (tests/hostile_host/mod.rs).
 pub(crate) fn aux_stems_in_use(audiosuite: bool, accepted: usize) -> usize {
@@ -44,9 +43,7 @@ pub(crate) fn aux_stems_in_use(audiosuite: bool, accepted: usize) -> usize {
 /// their own.
 ///
 /// Source: another AAX implementation caps every parameter's step count at 2048 for these
-/// surfaces
-/// (<https://github.com/juce-framework/JUCE/blob/d60b7a7/modules/juce_audio_plugin_client/juce_audio_plugin_client_AAX.cpp#L1718>).
-/// Unverified in Pro Tools here. Remove once those surfaces are out of use; a continuous
+/// surfaces. Unverified in Pro Tools here. Remove once those surfaces are out of use; a continuous
 /// parameter still needs some count then. Test:
 /// `params::tests::ids_values_and_the_backend_bypass`.
 pub(crate) const CONTINUOUS_STEPS: i32 = 2048;

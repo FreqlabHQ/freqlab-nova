@@ -316,6 +316,8 @@ unsafe extern "C" fn output_push(
                 // Not a value: it would poison whatever follows the parameter.
                 return true;
             }
+            // A full queue (the main thread not polling) drops the main thread's copy;
+            // the event still carries the change.
             sink.params.push(ParamOut::Value {
                 id: e.param_id,
                 value: e.value,
@@ -337,6 +339,7 @@ unsafe extern "C" fn output_push(
         CLAP_EVENT_PARAM_GESTURE_BEGIN | CLAP_EVENT_PARAM_GESTURE_END => {
             let e = event_as!(clap_event_param_gesture);
             let begin = header.type_ == CLAP_EVENT_PARAM_GESTURE_BEGIN;
+            // As for values: a full queue drops only the main thread's copy.
             sink.params.push(ParamOut::Gesture {
                 id: e.param_id,
                 begin,

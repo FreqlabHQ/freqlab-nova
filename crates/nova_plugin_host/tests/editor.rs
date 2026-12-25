@@ -33,37 +33,13 @@ mod common;
 
 #[cfg(target_os = "macos")]
 fn main() {
-    use std::ptr::NonNull;
-
     use nova_plugin_host::{ClapInstance, GuiApi, HostError, HostInfo};
     use objc2::MainThreadMarker;
-    use objc2_app_kit::{NSApplication, NSBackingStoreType, NSWindow, NSWindowStyleMask};
-    use objc2_foundation::{NSDate, NSPoint, NSRect, NSRunLoop, NSSize};
-    use raw_window_handle::{AppKitWindowHandle, RawWindowHandle};
 
     let mtm = MainThreadMarker::new().expect("the test runs on the main thread");
-    let _app = NSApplication::sharedApplication(mtm);
-    // Far off any screen, never ordered front: nothing appears.
-    let frame = NSRect::new(
-        NSPoint::new(-30_000.0, -30_000.0),
-        NSSize::new(900.0, 700.0),
-    );
-    // SAFETY: plain AppKit window creation on the main thread.
-    let window = unsafe {
-        NSWindow::initWithContentRect_styleMask_backing_defer(
-            mtm.alloc(),
-            frame,
-            NSWindowStyleMask::Borderless,
-            NSBackingStoreType::Buffered,
-            false,
-        )
-    };
-    unsafe { window.setReleasedWhenClosed(false) };
+    let window = common::offscreen_window(mtm);
     let view = window.contentView().expect("a content view");
-    let pump = |seconds: f64| {
-        let until = NSDate::dateWithTimeIntervalSinceNow(seconds);
-        NSRunLoop::currentRunLoop().runUntilDate(&until);
-    };
+    let pump = common::run_main_loop;
 
     let dir = common::scratch("editor");
     let path = common::gain(&dir);
@@ -81,7 +57,7 @@ fn main() {
     );
     assert!(gain.gui_size().is_none(), "no editor yet");
     // A parent needs an editor first.
-    let handle = RawWindowHandle::AppKit(AppKitWindowHandle::new(NonNull::from(&*view).cast()));
+    let handle = common::appkit_parent(&view);
     assert!(matches!(
         gain.set_gui_parent(handle),
         Err(HostError::InvalidArgument(_))
@@ -393,8 +369,7 @@ fn main() {
         if example.on_screen {
             let shown = on_screen.get_or_insert_with(|| on_screen_window(mtm));
             let view = shown.contentView().expect("a content view");
-            let handle =
-                RawWindowHandle::AppKit(AppKitWindowHandle::new(NonNull::from(&*view).cast()));
+            let handle = common::appkit_parent(&view);
             native_editor(example, &view, handle, &pump_events);
         } else {
             native_editor(example, &view, handle, &pump);

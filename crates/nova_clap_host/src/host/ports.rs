@@ -116,18 +116,12 @@ impl ClapTestHost {
     /// AmbiX convention): `(order + 1)²` channels.
     pub fn configure_main_ambisonic(&mut self, order: u32) -> bool {
         use clap_sys::ext::ambisonic::{
-            CLAP_AMBISONIC_NORMALIZATION_SN3D, CLAP_AMBISONIC_ORDERING_ACN, CLAP_PORT_AMBISONIC,
-            clap_ambisonic_config,
+            CLAP_AMBISONIC_NORMALIZATION_SN3D, CLAP_AMBISONIC_ORDERING_ACN,
         };
-        let config = clap_ambisonic_config {
-            ordering: CLAP_AMBISONIC_ORDERING_ACN,
-            normalization: CLAP_AMBISONIC_NORMALIZATION_SN3D,
-        };
-        let channels = (order + 1) * (order + 1);
-        self.configure_typed(
-            channels,
-            CLAP_PORT_AMBISONIC.as_ptr(),
-            &config as *const clap_ambisonic_config as *const c_void,
+        self.configure_main_ambisonic_as(
+            order,
+            CLAP_AMBISONIC_ORDERING_ACN,
+            CLAP_AMBISONIC_NORMALIZATION_SN3D,
         )
     }
 
@@ -189,31 +183,25 @@ impl ClapTestHost {
         else {
             return false;
         };
-        let was_active = self.active;
-        self.deactivate();
-        let requests: Vec<clap_audio_port_configuration_request> = [true, false]
-            .into_iter()
-            .filter(|&is_input| !self.port_channels(is_input).is_empty())
-            .map(|is_input| {
-                let (channel_count, port_type, port_details) = request(is_input);
-                clap_audio_port_configuration_request {
-                    is_input,
-                    port_index: 0,
-                    channel_count,
-                    port_type,
-                    port_details,
-                }
-            })
-            .collect();
-        // SAFETY: main thread, plugin valid until `drop`; the pointers passed outlive the call.
-        let accepted = unsafe { apply(self.plugin, requests.as_ptr(), requests.len() as u32) };
-        self.inputs = self.port_channels(true);
-        self.outputs = self.port_channels(false);
-        if was_active {
-            let (sample_rate, min_block, max_block) = self.activation;
-            self.activate(sample_rate, min_block, max_block);
-        }
-        accepted
+        self.with_ports_changing(|host| {
+            let requests: Vec<clap_audio_port_configuration_request> = [true, false]
+                .into_iter()
+                .filter(|&is_input| !host.port_channels(is_input).is_empty())
+                .map(|is_input| {
+                    let (channel_count, port_type, port_details) = request(is_input);
+                    clap_audio_port_configuration_request {
+                        is_input,
+                        port_index: 0,
+                        channel_count,
+                        port_type,
+                        port_details,
+                    }
+                })
+                .collect();
+            // SAFETY: main thread, plugin valid until `drop`; the pointers passed outlive
+            // the call.
+            unsafe { apply(host.plugin, requests.as_ptr(), requests.len() as u32) }
+        })
     }
 
     /// The main output port's CLAP port type and surround channel map

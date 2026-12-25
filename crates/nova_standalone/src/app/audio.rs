@@ -196,7 +196,7 @@ impl App {
         let Some(backend) = self.audio.backend.as_ref() else {
             return;
         };
-        // Here between streams: `stop_audio` puts the queues back, or makes new ones.
+        // Always set between streams: `stop_audio` puts the queues back or makes new ones.
         let Some(midi) = self.audio.idle_midi.take() else {
             return;
         };
@@ -445,8 +445,9 @@ impl App {
         self.start_audio();
     }
 
-    /// Flags are saved as the settings page would save them (except `--no-audio`'s null
-    /// device, which is no one's choice).
+    /// Saves the stream's API, devices, rate and period, so launch flags are saved as the
+    /// settings page would save them. `--no-audio`'s null device is no one's choice and
+    /// isn't saved.
     fn remember_stream(&mut self, api: AudioApi, info: &StreamInfo) {
         if api == AudioApi::Null {
             return;

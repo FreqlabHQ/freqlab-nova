@@ -55,10 +55,9 @@ pub(crate) fn values_to_replay(before: &[(u32, f64)], after: &[(u32, f64)]) -> V
 /// applies the size itself. The check is on the call, not the host's name: a host that did
 /// call `onSize` already set the size.
 ///
-/// Source: another VST3 implementation's `resizeHostWindow`
-/// (<https://github.com/juce-framework/JUCE/blob/d60b7a7/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp#L2423>),
-/// which matches host names instead. Remove once those hosts
-/// follow `resizeView` with `onSize`, as the SDK's `IPlugFrame` documentation describes.
+/// Source: another VST3 implementation's `resizeHostWindow`, which matches host names
+/// instead. Remove once those hosts follow `resizeView` with `onSize`, as the SDK's
+/// `IPlugFrame` documentation describes.
 /// Test: `quirks::tests::a_resize_the_host_did_not_size_is_applied_by_the_view`.
 #[derive(Debug, Default)]
 pub(crate) struct HostSizing {
@@ -136,8 +135,7 @@ pub(crate) fn announce_after_set_active(request: &AtomicBool) {
 /// allowed.** The plugin's buffers are sized for the maximum it was told, so a longer
 /// block is rendered as consecutive chunks of at most that size, each `(start, len)`.
 ///
-/// Source: another VST3 implementation, which renders oversized blocks the same way
-/// (<https://github.com/juce-framework/JUCE/blob/d60b7a7/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp>).
+/// Source: another VST3 implementation, which renders oversized blocks the same way.
 /// Remove once hosts keep to `maxSamplesPerBlock`. Test:
 /// `quirks::tests::an_oversized_block_is_cut_to_prepared_chunks`.
 pub(crate) fn prepared_chunks(
@@ -189,8 +187,7 @@ pub(crate) fn titles_wait_for_the_state_load(flags: int32, restoring: bool) -> (
 /// with `kParamTitlesChanged`.** Latency (and I/O) changes are sent in a call of their own,
 /// before the rest. Returns the calls to make, in order; zero flags mean no call.
 ///
-/// Source: forum thread "setLatencySamples crashes Ableton Live 10 VST3"
-/// (<https://forum.juce.com/t/bug-setlatencysamples-crashes-ableton-live-10-vst3-fixed/40216>).
+/// Source: a developer forum thread, "setLatencySamples crashes Ableton Live 10 VST3".
 /// Unverified here. Stays: one call per kind of change is valid for every host. Test:
 /// `quirks::tests::a_latency_change_is_its_own_restart`.
 pub(crate) fn latency_restarts_alone(flags: int32) -> [int32; 2] {
@@ -239,9 +236,7 @@ impl ReportedLatency {
 /// controller's value first, then calls `performEdit`.
 ///
 /// Source: another VST3 implementation's `paramChanged`, which sets the value first for
-/// Cubase
-/// (<https://github.com/juce-framework/JUCE/blob/d60b7a7/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp#L1470>).
-/// Stays: answering the new value during the call is right for every host. Test:
+/// Cubase. Stays: answering the new value during the call is right for every host. Test:
 /// `quirks::tests::the_host_reads_the_new_value_during_perform_edit`.
 ///
 /// # Safety
@@ -322,11 +317,8 @@ pub(crate) fn list_pages_first<T>(params: &mut [T], page_order: &[u32], id: impl
 /// backend: nothing says how long a stream is, so a corrupt or endless one would otherwise
 /// be read until memory ran out.
 ///
-/// Source: another framework's notes on Bitwig's preset header
-/// (<https://github.com/robbert-vdh/nih-plug/blob/de42101/src/wrapper/vst3/wrapper.rs#L418>)
-/// and another VST3 implementation's `readFromMemoryStream` (Wavelab,
-/// <https://github.com/juce-framework/JUCE/blob/d60b7a7/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp#L2903>).
-/// Stays: the SDK allows each. Tests:
+/// Source: another framework's notes on Bitwig's preset header, and another VST3
+/// implementation's `readFromMemoryStream` (Wavelab). Stays: the SDK allows each. Tests:
 /// `quirks::tests::a_short_last_read_with_kresultfalse_keeps_its_bytes`,
 /// `quirks::tests::a_stream_past_the_state_limit_is_refused`.
 ///

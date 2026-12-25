@@ -276,7 +276,6 @@ pub(super) fn device_periods(client: &IAudioClient, rate: u32) -> AudioResult<(u
 /// IAudioClient3's shared-mode periods, in frames at the mix rate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct SharedPeriods {
-    pub(super) default: u32,
     /// The step between the periods the engine takes.
     pub(super) fundamental: u32,
     pub(super) minimum: u32,
@@ -318,7 +317,6 @@ pub(super) fn shared_engine_periods(
     }
     .ok()?;
     (fundamental > 0 && minimum < default && minimum <= maximum).then_some(SharedPeriods {
-        default,
         fundamental,
         minimum,
         maximum,
@@ -600,9 +598,8 @@ mod tests {
 
     #[test]
     fn small_shared_periods_align_to_the_engine() {
-        // A typical HD Audio driver at 48 kHz: 10 ms default, 2.67 ms steps from 2.67 ms.
+        // A typical HD Audio driver at 48 kHz: 2.67 ms steps from 2.67 ms to 10 ms.
         let periods = SharedPeriods {
-            default: 480,
             fundamental: 128,
             minimum: 128,
             maximum: 480,

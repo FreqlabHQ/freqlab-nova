@@ -738,7 +738,9 @@ impl MainSide {
                     }
                 }
                 HostRequest::GuiResize { width, height } => {
-                    let _ = shared.host_gui.request_resize(GuiSize { width, height });
+                    if let Err(error) = shared.host_gui.request_resize(GuiSize { width, height }) {
+                        log::debug!("nova rack: the host kept the editor's size: {error}");
+                    }
                 }
                 HostRequest::GuiResizeHintsChanged => shared.host_gui.resize_hints_changed(),
                 _ => {}

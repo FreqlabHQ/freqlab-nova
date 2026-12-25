@@ -6,7 +6,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
-use std::time::Duration;
 
 use nova_gui_host::{
     DpiConverter, GuiFactory, GuiResizeHandle, GuiRuntime, GuiRuntimeRequest, GuiWindow,
@@ -19,10 +18,6 @@ use run_loop_timer::Timer;
 
 use super::{Editor, EditorContext, EditorWindow, LogicalSize, WindowHost};
 use crate::shared::Shared;
-
-/// How often an open, visible editor's [`EditorWindow::idle`] runs (the web editor's
-/// parameter push rate).
-const IDLE_INTERVAL: Duration = Duration::from_millis(33);
 
 pub(crate) fn create_controller(
     shared: Arc<Shared>,
@@ -84,7 +79,7 @@ impl GuiFactory for NativeFactory {
                 PluginError::Message(format!("the editor didn't open: {error}").into())
             })?;
         *slot.window.borrow_mut() = Some(window);
-        let idle = Timer::new(IDLE_INTERVAL, {
+        let idle = Timer::new(crate::gui::EDITOR_TICK, {
             let slot = slot.clone();
             let context = context.clone();
             move || {

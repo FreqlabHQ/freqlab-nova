@@ -8,7 +8,7 @@ use std::io::Write;
 use std::path::Path;
 
 use crate::error::{AudioIoError, InFile};
-use crate::metadata::{MAX_MARKERS, array, first_by_id, keep, text, u32be};
+use crate::metadata::{DEFAULT_ROOT_KEY, MAX_MARKERS, array, first_by_id, keep, text, u32be};
 use crate::output::replace_file;
 use crate::{AudioFile, Cue, Instrument, LoopKind, Metadata, SampleLoop, WavFormat};
 
@@ -254,7 +254,8 @@ fn push_markers(header: &mut Vec<u8>, metadata: &Metadata) {
     }
     if metadata.root_key.is_some() || metadata.instrument.is_some() {
         let instrument = metadata.instrument.unwrap_or_default();
-        let base = f32::from(metadata.root_key.unwrap_or(60)) + metadata.fine_tune_cents / 100.0;
+        let base = f32::from(metadata.root_key.unwrap_or(DEFAULT_ROOT_KEY))
+            + metadata.fine_tune_cents / 100.0;
         let mut inst = Vec::with_capacity(28);
         inst.extend_from_slice(&base.to_be_bytes());
         inst.extend_from_slice(&[
@@ -427,7 +428,7 @@ pub(crate) fn read_metadata(bytes: &[u8]) -> Metadata {
         };
         keep(&mut metadata.cues, cue);
     }
-    // Loops: each start with the next end of the same kind.
+    // Loops: the first start and end marker of each kind.
     for (start_kind, end_kind) in [(SUSTAIN_START, SUSTAIN_END), (RELEASE_START, RELEASE_END)] {
         let start = markers.iter().find(|(kind, ..)| *kind == start_kind);
         let end = markers.iter().find(|(kind, ..)| *kind == end_kind);

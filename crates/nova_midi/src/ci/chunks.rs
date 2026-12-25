@@ -19,8 +19,8 @@ pub(super) fn send_chunked<'a>(
     max_sysex: u32,
     out: &mut Vec<u8>,
 ) -> bool {
-    // Each message: F0 7E address 0D type version, two MUIDs (15 bytes), request ID,
-    // header length, the header, chunk count and number, data length (7), F7.
+    // Per message: 15 bytes from F0 through the two MUIDs, the request ID (1), header
+    // length (2), the header, chunk count, chunk number and data length (6), and F7 (1).
     let overhead = 15 + 1 + 2 + json_header.len() + 6 + 1;
     let smallest = overhead + MIN_CHUNK_DATA;
     if smallest > MAX_U14 {

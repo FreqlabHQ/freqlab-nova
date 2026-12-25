@@ -75,13 +75,13 @@ impl HostChanges {
 }
 
 impl Instance {
-    /// Makes the plug-in take every value the host has set, before its state is read,
-    /// and says whether it has. While blocks run, the next one takes them: flushing from
-    /// here instead would hold the processing state and make that block silent. With
-    /// `wait_for_blocks` (the host saving or loading a chunk), this waits for that block;
-    /// without (the compare light, which hosts poll), it returns at once and a value still
-    /// on its way is the next block's. Only a block that starts in the moment this finds
-    /// nothing processing can still meet the flush and be silent.
+    /// Makes the plug-in take every value the host has set before its state is read, and
+    /// returns whether it has. While blocks run, the next block takes them: a flush from
+    /// here would hold the processing state and silence that block. With
+    /// `wait_for_blocks` (the host saving or loading a chunk) this waits for that block;
+    /// without it (the compare light, which hosts poll) it returns at once, and a value
+    /// still on its way goes to the next block. Only a block that starts at the moment this
+    /// finds nothing processing can still meet the flush and be silent.
     fn settle_params(&self, wait_for_blocks: bool) -> bool {
         let sent = self.to_audio.sent();
         // A processor that panicked takes nothing more, and nothing waits for it.

@@ -46,6 +46,7 @@ unsafe impl Send for AuProcessor {}
 impl AuProcessor {
     pub(super) fn new(
         unit: Arc<Unit>,
+        info: &AuComponentInfo,
         inputs: &[u32],
         outputs: &[u32],
         sample_rate: f64,
@@ -85,14 +86,10 @@ impl AuProcessor {
             sample_rate,
             max_block,
             latency: 0,
-            description: AuDescription {
-                kind: 0,
-                subtype: 0,
-                manufacturer: 0,
-            },
+            description: info.description,
             errors: 0,
             mismatched: false,
-            name: String::new(),
+            name: info.vendor_and_name().1,
             midi_block: None,
             midi_callback: false,
         }
@@ -160,7 +157,7 @@ impl AuProcessor {
 
     fn send_events(&self) {
         let unit = self.unit.unit;
-        let midi = self.description.takes_midi() || self.description.kind == 0;
+        let midi = self.description.takes_midi();
         for event in &self.chunk_events {
             let offset = event.time;
             let send = |[status, data1, data2]: [u8; 3]| {

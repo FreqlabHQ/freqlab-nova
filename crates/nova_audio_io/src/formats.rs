@@ -104,12 +104,12 @@ impl FileFormat {
         }
     }
 
-    /// True for the formats this build writes: [`crate::write_wav`] (WAV, and RF64 past
+    /// True for the formats this build writes. [`crate::write_wav`] (WAV, and RF64 past
     /// 4 GiB or with [`crate::WavContainer::Rf64`]), [`crate::write_aiff`],
-    /// [`crate::write_flac`] and [`crate::write_caf`] always; Ogg Vorbis
-    /// (`write_ogg_vorbis`, the `vorbis-encoder` feature, native targets), Opus
-    /// (`write_opus`, the `opus` feature) and MP3 (`write_mp3`, the `mp3-encoder`
-    /// feature) when built in. MPEG-4 audio is never written.
+    /// [`crate::write_flac`] and [`crate::write_caf`] are always there. Ogg Vorbis
+    /// (`write_ogg_vorbis`) needs the `vorbis-encoder` feature and a native target, Opus
+    /// (`write_opus`) the `opus` feature and MP3 (`write_mp3`) the `mp3-encoder` feature.
+    /// MPEG-4 audio is never written.
     pub fn can_write(self) -> bool {
         match self {
             FileFormat::Wav

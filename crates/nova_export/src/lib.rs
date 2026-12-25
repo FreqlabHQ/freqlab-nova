@@ -148,11 +148,7 @@ fn write_file(path: &Path, bytes: &[u8]) -> Result<PathBuf> {
 }
 
 /// A name as a single file name on every OS, so a path joined from it stays in its
-/// folder. Whatever [`check_file_name`] refuses is repaired: path separators, control
-/// characters and characters Windows refuses become `-`, dots and spaces at either end
-/// go (which leaves nothing of `.` and `..`), an empty name becomes `Untitled`, and a
-/// Windows device name (`CON`, `COM1`…, with or without an extension) gets a `_` in
-/// front.
+/// folder. Each problem [`check_file_name`] reports is repaired in turn.
 fn file_name(name: &str) -> String {
     let mut name = name.to_string();
     // Each repair removes the problem it answers and brings none back, so this ends.

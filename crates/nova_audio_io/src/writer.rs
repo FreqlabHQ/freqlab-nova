@@ -101,18 +101,117 @@ pub trait AudioWriter: Send {
         let mut left = frames;
         while left > 0 {
             let len = left.min(COPY_BLOCK as u64) as usize;
-            let mut views: Vec<Vec<f32>> = Vec::new();
-            std::mem::swap(&mut views, &mut block);
-            for channel in &mut views {
+            for channel in &mut block {
                 channel.resize(len, 0.0);
             }
-            source.render(&mut nova_dsp::AudioBlockMut::new(&mut views));
-            let slices: Vec<&[f32]> = views.iter().map(|c| &c[..len]).collect();
+            source.render(&mut nova_dsp::AudioBlockMut::new(&mut block));
+            let slices: Vec<&[f32]> = block.iter().map(Vec::as_slice).collect();
             self.write_block(&slices)?;
-            block = views;
             left -= len as u64;
         }
         Ok(())
+    }
+}
+
+/// Interleaved samples behind a header that is rewritten in place: what [`WavWriter`],
+/// [`AiffWriter`] and [`CafWriter`] share.
+struct PcmOut {
+    out: Output,
+    path: PathBuf,
+    channels: usize,
+    sample_rate: u32,
+    format: WavFormat,
+    big_endian: bool,
+    frames: u64,
+    dither: Tpdf,
+    /// TPDF dither at every integer depth.
+    dither_all: bool,
+}
+
+impl PcmOut {
+    fn new(
+        out: Output,
+        path: &Path,
+        channels: usize,
+        sample_rate: u32,
+        format: WavFormat,
+        big_endian: bool,
+    ) -> Self {
+        Self {
+            out,
+            path: path.to_path_buf(),
+            channels,
+            sample_rate,
+            format,
+            big_endian,
+            frames: 0,
+            dither: Tpdf::default(),
+            dither_all: false,
+        }
+    }
+
+    /// Writes the first header.
+    fn start(&mut self, header: &[u8]) -> Result<(), AudioIoError> {
+        self.out.buffer().extend_from_slice(header);
+        self.out.sync(0).map_err(|e| self.error(e))
+    }
+
+    fn error(&self, error: impl Into<AudioIoError>) -> AudioIoError {
+        error.into().in_file(self.path.display())
+    }
+
+    /// The error for a write that failed, after cutting the file back to the blocks it
+    /// holds whole.
+    fn failed(&mut self, error: std::io::Error) -> AudioIoError {
+        self.frames = self.out.roll_back();
+        self.error(error)
+    }
+
+    /// Appends the frames in `channels`: as many as the shortest holds; missing channels
+    /// are silent, extra ones are ignored.
+    fn write<C: AsRef<[f32]>>(&mut self, channels: &[C]) -> Result<(), AudioIoError> {
+        let frames = channels
+            .iter()
+            .map(|channel| channel.as_ref().len())
+            .min()
+            .unwrap_or(0);
+        let silence = vec![
+            0.0_f32;
+            if channels.len() < self.channels {
+                frames
+            } else {
+                0
+            }
+        ];
+        let sources: Vec<&[f32]> = (0..self.channels)
+            .map(|channel| {
+                channels
+                    .get(channel)
+                    .map_or(&silence[..], |samples| &samples.as_ref()[..frames])
+            })
+            .collect();
+        write_samples(
+            self.out.buffer(),
+            &sources,
+            frames,
+            self.format,
+            self.big_endian,
+            &mut self.dither,
+            self.dither_all,
+        )
+        .map_err(|e| self.error(e))?;
+        self.frames += frames as u64;
+        self.out.commit(self.frames).map_err(|e| self.failed(e))
+    }
+
+    /// Hands the buffered bytes to the file; if they don't fit, it is cut back to the
+    /// blocks it holds whole.
+    fn sync(&mut self) -> Result<(), AudioIoError> {
+        self.out.sync(self.frames).map_err(|e| self.failed(e))
+    }
+
+    fn rewrite_header(&mut self, header: &[u8]) -> Result<(), AudioIoError> {
+        self.out.rewrite_header(header).map_err(|e| self.error(e))
     }
 }
 
@@ -130,15 +229,7 @@ pub trait AudioWriter: Send {
 /// and [`frames`](Self::frames) drops to match, so finishing still leaves a file that
 /// reads correctly up to the failure.
 pub struct WavWriter {
-    out: Output,
-    path: PathBuf,
-    channels: usize,
-    sample_rate: u32,
-    format: WavFormat,
-    frames: u64,
-    dither: Tpdf,
-    /// TPDF dither at every integer depth.
-    dither_all: bool,
+    pcm: PcmOut,
     /// Metadata chunks before and after the audio.
     before: Vec<u8>,
     after: Vec<u8>,
@@ -151,9 +242,9 @@ pub struct WavWriter {
 impl std::fmt::Debug for WavWriter {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("WavWriter")
-            .field("path", &self.path)
-            .field("channels", &self.channels)
-            .field("frames", &self.frames)
+            .field("path", &self.pcm.path)
+            .field("channels", &self.pcm.channels)
+            .field("frames", &self.pcm.frames)
             .finish()
     }
 }
@@ -222,14 +313,7 @@ impl WavWriter {
     ) -> Result<Self, AudioIoError> {
         let (before, after) = crate::metadata::wav_chunks(metadata, sample_rate);
         let mut writer = Self {
-            out,
-            path: path.to_path_buf(),
-            channels,
-            sample_rate,
-            format,
-            frames: 0,
-            dither: Tpdf::default(),
-            dither_all: false,
+            pcm: PcmOut::new(out, path, channels, sample_rate, format, false),
             before,
             after,
             mask: metadata.channel_mask,
@@ -237,22 +321,8 @@ impl WavWriter {
             finished: false,
         };
         let header = writer.header(0);
-        writer.out.buffer().extend_from_slice(&header);
-        writer.out.sync(0).map_err(|e| writer.error(e))?;
+        writer.pcm.start(&header)?;
         Ok(writer)
-    }
-
-    fn error(&self, error: impl Into<AudioIoError>) -> AudioIoError {
-        error.into().in_file(self.path.display())
-    }
-
-    /// The error for a write that failed, after cutting the file back to the blocks it
-    /// holds whole.
-    fn failed(&mut self, error: std::io::Error) -> AudioIoError {
-        if let Ok(frames) = self.out.roll_back() {
-            self.frames = frames;
-        }
-        self.error(error)
     }
 
     fn header(&self, frames: u64) -> Vec<u8> {
@@ -261,9 +331,9 @@ impl WavWriter {
 
     fn header_with(&self, frames: u64, after_len: u64) -> Vec<u8> {
         wav_header(&Header {
-            channels: self.channels,
-            sample_rate: self.sample_rate,
-            format: self.format,
+            channels: self.pcm.channels,
+            sample_rate: self.pcm.sample_rate,
+            format: self.pcm.format,
             frames,
             before: &self.before,
             after_len,
@@ -275,17 +345,17 @@ impl WavWriter {
 
     /// Channels in the file.
     pub fn channel_count(&self) -> usize {
-        self.channels
+        self.pcm.channels
     }
 
     /// Sample rate in Hz.
     pub fn sample_rate(&self) -> u32 {
-        self.sample_rate
+        self.pcm.sample_rate
     }
 
     /// Frames written so far.
     pub fn frames(&self) -> u64 {
-        self.frames
+        self.pcm.frames
     }
 
     /// Appends the frames in `channels` (one slice per channel, as many frames as the
@@ -296,44 +366,13 @@ impl WavWriter {
     /// An I/O failure; the file is cut back to the blocks it holds whole and
     /// [`frames`](Self::frames) drops to match.
     pub fn write<C: AsRef<[f32]>>(&mut self, channels: &[C]) -> Result<(), AudioIoError> {
-        let frames = channels
-            .iter()
-            .map(|channel| channel.as_ref().len())
-            .min()
-            .unwrap_or(0);
-        let silence = vec![
-            0.0_f32;
-            if channels.len() < self.channels {
-                frames
-            } else {
-                0
-            }
-        ];
-        let sources: Vec<&[f32]> = (0..self.channels)
-            .map(|channel| {
-                channels
-                    .get(channel)
-                    .map_or(&silence[..], |samples| &samples.as_ref()[..frames])
-            })
-            .collect();
-        write_samples(
-            self.out.buffer(),
-            &sources,
-            frames,
-            self.format,
-            false,
-            &mut self.dither,
-            self.dither_all,
-        )
-        .map_err(|e| self.error(e))?;
-        self.frames += frames as u64;
-        self.out.commit(self.frames).map_err(|e| self.failed(e))
+        self.pcm.write(channels)
     }
 
     /// TPDF dither (±1 LSB) before rounding, at every integer depth (`Pcm16 { dither:
     /// true }` is the 16-bit form of the same); for final exports to integer formats.
     pub fn set_dither(&mut self, dither: bool) {
-        self.dither_all = dither;
+        self.pcm.dither_all = dither;
     }
 
     /// See [`AudioWriter::flush`]. The metadata chunks that follow the audio are
@@ -350,10 +389,9 @@ impl WavWriter {
     /// the file holds and `after_len` bytes of chunks after them. The header is
     /// rewritten even when the blocks didn't fit.
     fn sync_with_header(&mut self, after_len: u64) -> Result<(), AudioIoError> {
-        let synced = self.out.sync(self.frames).map_err(|e| self.failed(e));
-        let header = self.header_with(self.frames, after_len);
-        let rewritten = self.out.rewrite_header(&header);
-        synced.and(rewritten.map_err(|e| self.error(e)))
+        let synced = self.pcm.sync();
+        let header = self.header_with(self.pcm.frames, after_len);
+        synced.and(self.pcm.rewrite_header(&header))
     }
 
     /// Pads, writes the chunks that follow the audio and the real sizes into the header
@@ -371,22 +409,23 @@ impl WavWriter {
         self.finished = true;
         // The audio first, on its own: if the chunks that follow it don't fit, the file
         // is cut back to here and its header says it ends with the audio.
-        let audio = self.out.sync(self.frames).map_err(|e| self.failed(e));
-        let data = self.frames * (self.channels * self.format.bytes()) as u64;
+        let audio = self.pcm.sync();
+        let data = self.pcm.frames * (self.pcm.channels * self.pcm.format.bytes()) as u64;
         if data % 2 == 1 {
-            self.out.buffer().push(0);
+            self.pcm.out.buffer().push(0);
         }
-        self.out.buffer().extend_from_slice(&self.after);
-        let (tail, after_len) = match self.out.sync(self.frames) {
-            Ok(()) => (Ok(()), self.after.len() as u64),
-            Err(error) => (Err(self.failed(error)), 0),
+        self.pcm.out.buffer().extend_from_slice(&self.after);
+        let tail = self.pcm.sync();
+        let after_len = if tail.is_ok() {
+            self.after.len() as u64
+        } else {
+            0
         };
-        let header = self.header_with(self.frames, after_len);
-        let rewritten = self.out.rewrite_header(&header);
+        let header = self.header_with(self.pcm.frames, after_len);
         audio
             .and(tail)
-            .and(rewritten.map_err(|e| self.error(e)))
-            .map(|()| self.frames)
+            .and(self.pcm.rewrite_header(&header))
+            .map(|()| self.pcm.frames)
     }
 }
 
@@ -401,13 +440,13 @@ impl Drop for WavWriter {
 
 impl AudioWriter for WavWriter {
     fn channel_count(&self) -> usize {
-        self.channels
+        self.pcm.channels
     }
     fn sample_rate(&self) -> u32 {
-        self.sample_rate
+        self.pcm.sample_rate
     }
     fn frames(&self) -> u64 {
-        self.frames
+        self.pcm.frames
     }
     fn write_block(&mut self, channels: &[&[f32]]) -> Result<(), AudioIoError> {
         self.write(channels)
@@ -430,14 +469,7 @@ enum Container {
 /// The part of [`AiffWriter`] and [`CafWriter`] they share: a fixed-length header in
 /// front of big-endian samples, rewritten with the real sizes on `flush` and `finish`.
 struct PcmWriter {
-    out: Output,
-    path: PathBuf,
-    channels: usize,
-    sample_rate: u32,
-    format: WavFormat,
-    frames: u64,
-    dither: Tpdf,
-    dither_all: bool,
+    pcm: PcmOut,
     container: Container,
     /// The header's length, which the sizes in it don't change.
     header_len: usize,
@@ -474,114 +506,64 @@ impl PcmWriter {
         container: Container,
     ) -> Result<Self, AudioIoError> {
         let mut writer = Self {
-            out,
-            path: path.to_path_buf(),
-            channels,
-            sample_rate,
-            format,
-            frames: 0,
-            dither: Tpdf::default(),
-            dither_all: false,
+            pcm: PcmOut::new(out, path, channels, sample_rate, format, true),
             container,
             header_len: 0,
             finished: false,
         };
         let header = writer.header(0)?;
         writer.header_len = header.len();
-        writer.out.buffer().extend_from_slice(&header);
-        writer.out.sync(0).map_err(|e| writer.error(e))?;
+        writer.pcm.start(&header)?;
         Ok(writer)
     }
 
-    fn error(&self, error: impl Into<AudioIoError>) -> AudioIoError {
-        error.into().in_file(self.path.display())
-    }
-
-    /// The error for a write that failed, after cutting the file back to the blocks it
-    /// holds whole.
-    fn failed(&mut self, error: std::io::Error) -> AudioIoError {
-        if let Ok(frames) = self.out.roll_back() {
-            self.frames = frames;
-        }
-        self.error(error)
-    }
-
     fn header(&self, frames: u64) -> Result<Vec<u8>, AudioIoError> {
+        let pcm = &self.pcm;
         match &self.container {
-            Container::Aiff(chunks) => crate::aiff::aiff_header(
-                self.channels,
-                self.sample_rate,
-                self.format,
-                frames,
-                chunks,
-            ),
+            Container::Aiff(chunks) => {
+                crate::aiff::aiff_header(pcm.channels, pcm.sample_rate, pcm.format, frames, chunks)
+            }
             Container::Caf(metadata) => Ok(crate::caf::caf_header(
-                self.channels,
-                self.sample_rate,
-                self.format,
+                pcm.channels,
+                pcm.sample_rate,
+                pcm.format,
                 frames,
                 metadata,
             )),
         }
-        .in_file(self.path.display())
+        .in_file(pcm.path.display())
     }
 
-    fn write(&mut self, channels: &[&[f32]]) -> Result<(), AudioIoError> {
-        let frames = channels.iter().map(|c| c.len()).min().unwrap_or(0);
+    fn write<C: AsRef<[f32]>>(&mut self, channels: &[C]) -> Result<(), AudioIoError> {
         // An AIFF refuses to pass 4 GiB before anything is written.
         if matches!(self.container, Container::Aiff(_)) {
-            let data = (self.frames + frames as u64)
-                .saturating_mul((self.channels * self.format.bytes()) as u64);
-            crate::aiff::form_size(self.header_len, data).in_file(self.path.display())?;
+            let pcm = &self.pcm;
+            let frames = channels.iter().map(|c| c.as_ref().len()).min().unwrap_or(0);
+            let data = (pcm.frames + frames as u64)
+                .saturating_mul((pcm.channels * pcm.format.bytes()) as u64);
+            crate::aiff::form_size(self.header_len, data).in_file(pcm.path.display())?;
         }
-        let silence = vec![
-            0.0_f32;
-            if channels.len() < self.channels {
-                frames
-            } else {
-                0
-            }
-        ];
-        let sources: Vec<&[f32]> = (0..self.channels)
-            .map(|channel| {
-                channels
-                    .get(channel)
-                    .map_or(&silence[..], |samples| &samples[..frames])
-            })
-            .collect();
-        write_samples(
-            self.out.buffer(),
-            &sources,
-            frames,
-            self.format,
-            true,
-            &mut self.dither,
-            self.dither_all,
-        )
-        .map_err(|e| self.error(e))?;
-        self.frames += frames as u64;
-        self.out.commit(self.frames).map_err(|e| self.failed(e))
+        self.pcm.write(channels)
     }
 
     /// Pads, writes the real sizes into the header and hands the file to the operating
     /// system; returns the frames written.
     fn finish(&mut self) -> Result<u64, AudioIoError> {
         self.finished = true;
-        let audio = self.out.sync(self.frames).map_err(|e| self.failed(e));
+        let audio = self.pcm.sync();
         // AIFF chunks are padded to even sizes.
-        if matches!(self.container, Container::Aiff(_)) && self.out.len() % 2 == 1 {
-            self.out.buffer().push(0);
+        if matches!(self.container, Container::Aiff(_)) && self.pcm.out.len() % 2 == 1 {
+            self.pcm.out.buffer().push(0);
         }
-        audio.and(self.flush()).map(|()| self.frames)
+        audio.and(self.flush()).map(|()| self.pcm.frames)
     }
 
     /// Hands the buffered blocks to the file, then rewrites the header for the frames
     /// the file holds. The header is rewritten even when the blocks didn't fit.
     fn flush(&mut self) -> Result<(), AudioIoError> {
-        let synced = self.out.sync(self.frames).map_err(|e| self.failed(e));
-        let header = self.header(self.frames)?;
-        let rewritten = self.out.rewrite_header(&header);
-        synced.and(rewritten.map_err(|e| self.error(e)))
+        let synced = self.pcm.sync();
+        let header = self.header(self.pcm.frames)?;
+        synced.and(self.pcm.rewrite_header(&header))
     }
 }
 
@@ -602,9 +584,9 @@ macro_rules! pcm_writer {
         impl std::fmt::Debug for $name {
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 f.debug_struct(stringify!($name))
-                    .field("path", &self.0.path)
-                    .field("channels", &self.0.channels)
-                    .field("frames", &self.0.frames)
+                    .field("path", &self.0.pcm.path)
+                    .field("channels", &self.0.pcm.channels)
+                    .field("frames", &self.0.pcm.frames)
                     .finish()
             }
         }
@@ -618,13 +600,12 @@ macro_rules! pcm_writer {
             /// An I/O failure (the file is cut back to the blocks it holds whole), or for
             /// an AIFF a write that would pass 4 GiB (refused before anything is written).
             pub fn write<C: AsRef<[f32]>>(&mut self, channels: &[C]) -> Result<(), AudioIoError> {
-                let slices: Vec<&[f32]> = channels.iter().map(AsRef::as_ref).collect();
-                self.0.write(&slices)
+                self.0.write(channels)
             }
 
             /// TPDF dither (±1 LSB) before rounding, at every integer depth.
             pub fn set_dither(&mut self, dither: bool) {
-                self.0.dither_all = dither;
+                self.0.pcm.dither_all = dither;
             }
 
             /// See [`AudioWriter::flush`].
@@ -649,13 +630,13 @@ macro_rules! pcm_writer {
 
         impl AudioWriter for $name {
             fn channel_count(&self) -> usize {
-                self.0.channels
+                self.0.pcm.channels
             }
             fn sample_rate(&self) -> u32 {
-                self.0.sample_rate
+                self.0.pcm.sample_rate
             }
             fn frames(&self) -> u64 {
-                self.0.frames
+                self.0.pcm.frames
             }
             fn write_block(&mut self, channels: &[&[f32]]) -> Result<(), AudioIoError> {
                 self.0.write(channels)

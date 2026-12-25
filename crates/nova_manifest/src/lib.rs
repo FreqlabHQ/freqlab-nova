@@ -494,6 +494,13 @@ pub fn fourcc(value: &str) -> Result<u32> {
     four_ascii_bytes(value).map(u32::from_be_bytes)
 }
 
+/// Checks that `value`, plugin.toml's `key`, is a four-character code.
+pub(crate) fn check_four_ascii(key: impl std::fmt::Display, value: &str) -> Result<()> {
+    four_ascii_bytes(value)
+        .map(drop)
+        .map_err(|_| invalid(key, format_args!("{FOUR_CHARACTER_RULE} (got {value:?})")))
+}
+
 #[derive(Debug, Deserialize)]
 struct CargoManifest {
     package: CargoPackage,

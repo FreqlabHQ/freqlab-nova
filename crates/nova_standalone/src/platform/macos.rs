@@ -22,7 +22,7 @@ use objc2_foundation::{
 
 use nova_plugin_api::{GuiSize, HostWindow};
 
-use crate::app::App;
+use crate::app::{App, EMPTY_SIZE, TICK};
 use crate::settings::WindowFrame;
 #[cfg(not(feature = "webview-settings"))]
 use crate::settings_menu::SettingsMenu;
@@ -587,7 +587,10 @@ pub(crate) fn run(mut app: App) -> ExitCode {
 
     let style =
         NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Miniaturizable;
-    let initial = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(640.0, 480.0));
+    let initial = NSRect::new(
+        NSPoint::new(0.0, 0.0),
+        NSSize::new(f64::from(EMPTY_SIZE.width), f64::from(EMPTY_SIZE.height)),
+    );
     // SAFETY: a fresh window with a valid frame and style; it isn't released on close, as
     // the thread-local holds it.
     let window = unsafe {
@@ -630,7 +633,7 @@ pub(crate) fn run(mut app: App) -> ExitCode {
     // SAFETY: the delegate answers `tick:`; the run loop keeps the timer.
     unsafe {
         let timer = NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(
-            0.01,
+            TICK.as_secs_f64(),
             &delegate,
             sel!(tick:),
             None,
@@ -657,6 +660,8 @@ mod microphone {
     use objc2::runtime::{AnyClass, Bool};
     use objc2_foundation::NSString;
 
+    use crate::settings_view::Microphone;
+
     #[link(name = "AVFoundation", kind = "framework")]
     unsafe extern "C" {
         static AVMediaTypeAudio: &'static NSString;
@@ -666,18 +671,18 @@ mod microphone {
         AnyClass::get(c"AVCaptureDevice")
     }
 
-    /// `AVAuthorizationStatus` as the settings page names it.
-    pub(crate) fn status() -> &'static str {
+    /// `AVAuthorizationStatus`.
+    pub(crate) fn status() -> Microphone {
         let Some(class) = capture_device() else {
-            return "granted";
+            return Microphone::Granted;
         };
         // SAFETY: a class method taking a media type constant, returning an NSInteger.
         let status: isize =
             unsafe { msg_send![class, authorizationStatusForMediaType: AVMediaTypeAudio] };
         match status {
-            0 => "undetermined",
-            3 => "granted",
-            _ => "denied",
+            0 => Microphone::Undetermined,
+            3 => Microphone::Granted,
+            _ => Microphone::Denied,
         }
     }
 

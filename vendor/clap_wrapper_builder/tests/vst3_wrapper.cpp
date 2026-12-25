@@ -32,7 +32,9 @@
 //   view attached before the host asked its size opens at the plugin's size, not its minimum;
 // - a plugin with more than one audio bus in a direction: a host that hands process()
 //   fewer busses than declared (only the main one, or none) doesn't crash it, and the main
-//   output stays finite (examples/ducker's side-chain, examples/synth's Dry Out).
+//   output stays finite (examples/ducker's side-chain, examples/synth's Dry Out); a bus the
+//   host switched off, handed over with null channels, leaves the plugin rendering, and so
+//   does an input bus on another bus's output memory (a host rendering in one buffer).
 //
 // Checks a plugin has nothing for print SKIP. Any failure exits non-zero.
 #include "public.sdk/source/vst/hosting/module.h"
@@ -200,6 +202,8 @@ struct Instance
   ParameterChanges inputChanges{64};
   ProcessContext context{};
   bool active = false;
+  // What process() fills the main input with each block.
+  float inputLevel = 0.0f;
 
   Instance(VST3::Hosting::PluginFactory &factory, const VST3::UID &cid, FUnknown *host)
   {
@@ -251,11 +255,13 @@ struct Instance
     return component->getBusCount(type, dir);
   }
 
-  void activate()
+  // Every bus on, or with `extraAudioBusses` false only the main audio busses.
+  void activate(bool extraAudioBusses = true)
   {
     for (auto type : {kAudio, kEvent})
       for (auto dir : {kInput, kOutput})
-        for (int32 i = 0; i < busCount(type, dir); ++i) component->activateBus(type, dir, i, true);
+        for (int32 i = 0; i < busCount(type, dir); ++i)
+          component->activateBus(type, dir, i, type == kEvent || i == 0 || extraAudioBusses);
     ProcessSetup setup{kRealtime, kSample32, kBlock, kRate};
     require(processor->setupProcessing(setup) == kResultOk, "setupProcessing failed");
     require(data.prepare(*component, kBlock, kSample32), "process buffers could not be prepared");
@@ -281,7 +287,8 @@ struct Instance
     data.processContext = &context;
     for (int32 b = 0; b < data.numInputs; ++b)
       for (int32 c = 0; c < data.inputs[b].numChannels; ++c)
-        std::memset(data.inputs[b].channelBuffers32[c], 0, kBlock * sizeof(float));
+        if (float *channel = data.inputs[b].channelBuffers32[c])
+          std::fill_n(channel, kBlock, b == 0 ? inputLevel : 0.0f);
     outputEvents.clear();
     require(processor->process(data) == kResultOk, "process failed");
     inputEvents.clear();
@@ -1111,6 +1118,135 @@ static void checkFewerBusses(VST3::Hosting::PluginFactory &factory, const VST3::
               outputs);
 }
 
+// [Freqlab Nova] A bus the host switched off arrives in process() with its channel count, a
+// null pointer for every channel and every silence flag set, as hosts built on a common C++
+// plugin framework pass it (pluginval among them). CLAP has no null channels; the plugin
+// must still render, a switched-off input reading as silence.
+static void checkSwitchedOffBusses(VST3::Hosting::PluginFactory &factory, const VST3::UID &cid,
+                                   FUnknown *host)
+{
+  Instance plugin(factory, cid, host);
+  if (plugin.busCount(kAudio, kInput) < 2 && plugin.busCount(kAudio, kOutput) < 2)
+  {
+    std::printf("SKIP: one audio bus per direction; switched-off busses not tested\n");
+    return;
+  }
+  const bool instrument = isInstrument(plugin);
+  plugin.activate(false);
+  require(plugin.data.numOutputs > 0 && plugin.data.outputs[0].numChannels > 0, "no audio output");
+  if (!instrument && (plugin.data.numInputs == 0 || plugin.data.inputs[0].numChannels == 0))
+  {
+    std::printf("SKIP: neither an instrument nor a main input; switched-off busses not tested\n");
+    return;
+  }
+
+  // Every bus past the main one gets null channels. HostProcessData frees the channels of
+  // the arrays it made, so they go back before it does, also when a check fails.
+  struct Nulled
+  {
+    AudioBusBuffers *bus;
+    Sample32 **channels;
+  };
+  std::vector<Nulled> nulled;
+  struct Restore
+  {
+    std::vector<Nulled> &nulled;
+    ~Restore()
+    {
+      for (auto &n : nulled) n.bus->channelBuffers32 = n.channels;
+    }
+  } restore{nulled};
+  int32 widest = 0;
+  for (int32 b = 1; b < plugin.data.numInputs; ++b)
+    widest = std::max(widest, plugin.data.inputs[b].numChannels);
+  for (int32 b = 1; b < plugin.data.numOutputs; ++b)
+    widest = std::max(widest, plugin.data.outputs[b].numChannels);
+  std::vector<Sample32 *> nulls(static_cast<size_t>(widest), nullptr);
+  int32 switchedOff = 0;
+  for (auto [busses, count] : {std::pair{plugin.data.inputs, plugin.data.numInputs},
+                               std::pair{plugin.data.outputs, plugin.data.numOutputs}})
+    for (int32 b = 1; b < count; ++b)
+    {
+      nulled.push_back({&busses[b], busses[b].channelBuffers32});
+      busses[b].channelBuffers32 = nulls.data();
+      busses[b].silenceFlags = ~uint64(0);
+      ++switchedOff;
+    }
+
+  if (instrument)
+    plugin.noteOn(60, 1);
+  else
+    plugin.inputLevel = 0.25f;
+  bool sounded = false;
+  for (int block = 0; block < 8; ++block)
+  {
+    plugin.process();
+    for (int32 c = 0; c < plugin.data.outputs[0].numChannels; ++c)
+      for (int32 i = 0; i < kBlock; ++i)
+      {
+        const float sample = plugin.data.outputs[0].channelBuffers32[c][i];
+        require(std::isfinite(sample), "non-finite main output with a bus switched off");
+        sounded |= sample != 0.0f;
+      }
+  }
+  require(sounded, "the main output stays silent while a bus is switched off (the plugin refused the "
+                   "block's null channels)");
+  std::printf("PASS: a switched-off bus (null channels) leaves the plugin rendering (%d busses off)\n",
+              switchedOff);
+}
+
+// [Freqlab Nova] A host that renders in one buffer puts a bus's input channels on whatever
+// output memory the same channel index has, another bus's when it skipped a switched-off bus
+// before it. VST3 allows that; CLAP pairs an input only with its in-place partner. The plugin
+// must still render, reading the input as it was when the block began.
+static void checkInputOnAnotherBussesOutput(VST3::Hosting::PluginFactory &factory,
+                                            const VST3::UID &cid, FUnknown *host)
+{
+  Instance plugin(factory, cid, host);
+  if (plugin.busCount(kAudio, kInput) < 2)
+  {
+    std::printf("SKIP: one audio input bus; an input on another bus's output not tested\n");
+    return;
+  }
+  plugin.activate();
+  require(plugin.data.numOutputs > 0 && plugin.data.outputs[0].numChannels > 0, "no audio output");
+  require(plugin.data.inputs[0].numChannels > 0, "no main input");
+
+  // The second input bus's channels on the main output's, given back before HostProcessData
+  // frees the arrays it made, also when a check fails.
+  AudioBusBuffers &second = plugin.data.inputs[1];
+  struct Restore
+  {
+    AudioBusBuffers &bus;
+    Sample32 **channels;
+    ~Restore()
+    {
+      bus.channelBuffers32 = channels;
+    }
+  } restore{second, second.channelBuffers32};
+  std::vector<Sample32 *> shared(static_cast<size_t>(second.numChannels));
+  for (int32 c = 0; c < second.numChannels; ++c)
+    shared[c] = plugin.data.outputs[0].channelBuffers32[c % plugin.data.outputs[0].numChannels];
+  second.channelBuffers32 = shared.data();
+
+  plugin.inputLevel = 0.25f;
+  bool sounded = false;
+  for (int block = 0; block < 8; ++block)
+  {
+    plugin.process();
+    for (int32 c = 0; c < plugin.data.outputs[0].numChannels; ++c)
+      for (int32 i = 0; i < kBlock; ++i)
+      {
+        const float sample = plugin.data.outputs[0].channelBuffers32[c][i];
+        require(std::isfinite(sample), "non-finite main output with an input on the output's memory");
+        sounded |= sample != 0.0f;
+      }
+  }
+  require(sounded, "the main output stays silent with an input bus on another bus's output memory "
+                   "(the plugin refused the block)");
+  std::printf("PASS: an input bus on another bus's output memory leaves the plugin rendering\n");
+}
+
 static void checkPluginBusChange(VST3::Hosting::PluginFactory &factory, const VST3::UID &cid,
                                  FUnknown *host)
 {
@@ -1635,6 +1771,8 @@ int main(int argc, char **argv)
     checkBusDefaults(factory, cid, host, name);
     checkBusSets(factory, cid, host, name);
     checkFewerBusses(factory, cid, host);
+    checkSwitchedOffBusses(factory, cid, host);
+    checkInputOnAnotherBussesOutput(factory, cid, host);
     checkPluginBusChange(factory, cid, host);
     checkParamRemap(factory, cid, host);
     checkPitchNames(factory, cid, host, name);

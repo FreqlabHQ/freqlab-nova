@@ -13,9 +13,12 @@ use super::event::decode;
 use super::ffi::*;
 use super::os_error;
 use crate::{
-    Midi1Parser, MidiApi, MidiDeviceEvent, MidiError, MidiEventSink, MidiInputEvent,
-    MidiInputHandler, MidiPortInfo, MidiResult,
+    Midi1Parser, MidiApi, MidiError, MidiInputEvent, MidiInputHandler, MidiPortInfo, MidiResult,
+    Watchers,
 };
+
+/// How long a send waits before trying again when the sequencer has no room for it.
+const OUTPUT_RETRY: Duration = Duration::from_millis(2);
 
 /// `text` for the sequencer, without any NUL (which no client or port name has).
 fn c_string(text: &str) -> CString {
@@ -110,7 +113,7 @@ pub(super) struct Client {
     announce_port: c_int,
     pub(super) inputs: Mutex<Vec<InputEntry>>,
     pub(super) outputs: Mutex<Vec<Opened>>,
-    pub(super) watchers: Mutex<Vec<(u64, MidiEventSink)>>,
+    pub(super) watchers: Watchers,
 }
 
 impl Client {
@@ -139,7 +142,7 @@ impl Client {
             announce_port: -1,
             inputs: Mutex::new(Vec::new()),
             outputs: Mutex::new(Vec::new()),
-            watchers: Mutex::new(Vec::new()),
+            watchers: Watchers::default(),
         };
         client.announce_port = client.create_port("Announcements", true)?;
         if let Err(error) = client.subscribe(
@@ -337,7 +340,7 @@ impl Client {
             if !(result == -libc::EAGAIN || result == -libc::ENOMEM) || Instant::now() >= deadline {
                 return false;
             }
-            std::thread::sleep(Duration::from_millis(2));
+            std::thread::sleep(OUTPUT_RETRY);
         }
     }
 }
@@ -468,21 +471,14 @@ pub(super) fn read(client: &Client, wake: OwnedFd) {
             );
         }
         if ports_changed {
-            let watchers: Vec<MidiEventSink> = client
-                .watchers
-                .lock()
-                .iter()
-                .map(|(_, sink)| sink.clone())
-                .collect();
-            for sink in watchers {
-                sink(MidiDeviceEvent::PortsChanged);
-            }
+            client.watchers.ports_changed();
         }
     }
 }
 
-/// Drops the parsers of subscriptions no open input has any more, (source, our port) as
-/// `open` lists them: an input closed, or a device that moved to another address.
+/// Drops the parsers of subscriptions no open input has any more: an input closed, or its
+/// device moved to another address. `open` lists the open subscriptions as (source, our
+/// port).
 fn keep_open_subscriptions<P>(
     parsers: &mut HashMap<(Addr, Addr), P>,
     open: impl Iterator<Item = (Addr, c_int)>,

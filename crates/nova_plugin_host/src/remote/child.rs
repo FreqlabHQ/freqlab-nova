@@ -299,9 +299,11 @@ impl Child {
         if let Some(window) = &self.editor {
             for request in &requests {
                 if let crate::HostRequest::GuiResize { width, height } = request {
-                    // Follows an editor that asked for another size.
                     if let Err(error) = loaded.set_editor_size(*width, *height) {
-                        log::debug!("the editor refused the size it asked for: {error}");
+                        log::debug!(
+                            target: "nova_plugin_host::remote",
+                            "the editor refused the size it asked for: {error}"
+                        );
                     }
                     window.resize(*width, *height);
                 }
@@ -427,8 +429,8 @@ mod realtime {
             (time.as_nanos() as u64 * u64::from(timebase.denom) / u64::from(timebase.numer))
                 .min(u64::from(u32::MAX)) as u32
         };
-        // As CoreAudio's own IO threads: the period, up to half of it computing, all of it
-        // as the constraint.
+        // Set up like CoreAudio's own IO threads: computation up to half the period, and
+        // the whole period as the constraint.
         let period = period.clamp(Duration::from_micros(500), Duration::from_millis(100));
         let mut policy = libc::thread_time_constraint_policy {
             period: ticks(period),
@@ -446,7 +448,10 @@ mod realtime {
             )
         };
         if result != 0 {
-            log::debug!("couldn't make the remote audio thread real-time ({result})");
+            log::debug!(
+                target: "nova_plugin_host::remote",
+                "couldn't make the remote audio thread real-time ({result})"
+            );
         }
     }
 
@@ -458,7 +463,10 @@ mod realtime {
         let result =
             unsafe { libc::pthread_setschedparam(libc::pthread_self(), libc::SCHED_FIFO, &param) };
         if result != 0 {
-            log::debug!("couldn't make the remote audio thread real-time ({result})");
+            log::debug!(
+                target: "nova_plugin_host::remote",
+                "couldn't make the remote audio thread real-time ({result})"
+            );
         }
     }
 }

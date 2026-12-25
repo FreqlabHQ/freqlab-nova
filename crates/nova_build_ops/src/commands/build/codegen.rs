@@ -5,11 +5,12 @@ use std::path::Path;
 use nova_workflow::TaskOutcome;
 
 use crate::Result;
+use crate::console::{print_detail, print_warning};
 use crate::context::BuildContext;
 
-/// Regenerates `params.lock` and `src-gui/src/nova.generated.ts` from
-/// plugin.toml. Runs before the GUI build so the UI compiles against current bindings.
-/// Skipped when `src-plugin` has no plugin.toml.
+/// Regenerates `params.lock` and `src-gui/src/nova.generated.ts` from plugin.toml. Runs
+/// before the GUI build so the UI compiles against current bindings. Skipped when
+/// `src-plugin` has no plugin.toml.
 ///
 /// # Errors
 ///
@@ -21,10 +22,10 @@ pub fn run_codegen(ctx: &BuildContext) -> Result<TaskOutcome> {
     }
     let report = sync_codegen(&crate_dir, nova_codegen::Mode::Write)?;
     for path in &report.changed {
-        eprintln!("  updated {}", path.display());
+        print_detail(&format!("updated {}", path.display()));
     }
     for key in &report.retired {
-        eprintln!("  warning: {}", retired_key_warning(key));
+        print_warning(&retired_key_warning(key));
     }
     Ok(TaskOutcome::Completed)
 }

@@ -574,43 +574,18 @@ fn the_recursion_guard_refuses_typed_and_through_racks() {
 
 #[cfg(target_os = "macos")]
 fn the_childs_editor_embeds_through_the_racks() {
-    use std::ptr::NonNull;
-
     use nova_plugin_host::GuiApi;
     use objc2::MainThreadMarker;
-    use objc2_app_kit::{NSApplication, NSBackingStoreType, NSWindow, NSWindowStyleMask};
-    use objc2_foundation::{NSDate, NSPoint, NSRect, NSRunLoop, NSSize};
-    use raw_window_handle::{AppKitWindowHandle, RawWindowHandle};
 
     /// The rack's editor size with no child editor in it, and its minimum (examples/rack,
     /// `EMPTY_EDITOR`).
     const EMPTY_EDITOR: (u32, u32) = (400, 120);
 
     let mtm = MainThreadMarker::new().expect("the test runs on the main thread");
-    let _app = NSApplication::sharedApplication(mtm);
-    // Far off any screen, never ordered front: nothing appears.
-    let frame = NSRect::new(
-        NSPoint::new(-30_000.0, -30_000.0),
-        NSSize::new(900.0, 700.0),
-    );
-    // SAFETY: plain AppKit window creation on the main thread.
-    let window = unsafe {
-        NSWindow::initWithContentRect_styleMask_backing_defer(
-            mtm.alloc(),
-            frame,
-            NSWindowStyleMask::Borderless,
-            NSBackingStoreType::Buffered,
-            false,
-        )
-    };
-    // SAFETY: the window is owned by this `Retained`, which outlives every use of it.
-    unsafe { window.setReleasedWhenClosed(false) };
+    let window = common::offscreen_window(mtm);
     let view = window.contentView().expect("a content view");
-    let pump = |seconds: f64| {
-        let until = NSDate::dateWithTimeIntervalSinceNow(seconds);
-        NSRunLoop::currentRunLoop().runUntilDate(&until);
-    };
-    let handle = RawWindowHandle::AppKit(AppKitWindowHandle::new(NonNull::from(&*view).cast()));
+    let pump = common::run_main_loop;
+    let handle = common::appkit_parent(&view);
 
     // Nova Gain's own editor size, to compare with what the racks report.
     let mut gain = ClapInstance::load(&plugins().gain, GAIN, &HostInfo::default()).unwrap();

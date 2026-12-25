@@ -366,7 +366,6 @@ impl ParamTable {
 
     /// The plugin's automatable parameters' normalised values, as `(id, value)`.
     pub(crate) fn plugin_values(&self) -> Vec<(u32, f64)> {
-        use vst3::Steinberg::Vst::ParameterInfo_::ParameterFlags_::kCanAutomate;
         self.params
             .iter()
             .filter(|param| param.is_plugin_owned() && param.flags & kCanAutomate as i32 != 0)

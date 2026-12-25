@@ -259,8 +259,8 @@ impl Convolution {
         if let Some(old) = self.retiring.take() {
             self.retiring = self.shared.handoff.retire(old).err();
         }
-        // A new IR only starts once the previous old one has been handed back, so there
-        // is never a second engine to free here.
+        // A new IR only starts once the old engine has been handed back, so there is never
+        // a second engine to free here.
         if self.next.is_none()
             && self.retiring.is_none()
             && let Some(engine) = self.shared.handoff.take()
@@ -283,11 +283,7 @@ impl Convolution {
     /// alone), crossfading to a newly loaded IR if one has arrived.
     pub fn process_channels<C: AsMut<[f32]>>(&mut self, channels: &mut [C]) {
         self.exchange();
-        let frames = channels
-            .iter_mut()
-            .map(|channel| channel.as_mut().len())
-            .min()
-            .unwrap_or(0);
+        let frames = crate::audio_block::shortest_mut(channels);
         let count = channels.len().min(self.current.convolvers.len());
         let step = self.scratch[0].len();
         let mut start = 0;

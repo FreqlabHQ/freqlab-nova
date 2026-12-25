@@ -15,6 +15,8 @@
 #include "public.sdk/source/main/moduleinit.h"
 #endif
 #include "osutil.h"
+#include <algorithm>
+#include <mutex>
 #include <vector>
 #include <iostream>
 #include <chrono>
@@ -36,8 +38,17 @@ class MacOSHelper
  private:
   static void timerCallback(CFRunLoopTimerRef t, void *info);
   void executeDefered();
+  void stopTimer();
   CFRunLoopTimerRef _timer = nullptr;
   std::vector<IPlugObject *> _plugs;
+  // [Freqlab Nova] Guards _plugs, held across an idle pass as on Linux: hosts create and destroy
+  // instances on threads other than the one the idle runs on, and detach() is followed by the
+  // instance's destruction, so it waits out an idle already in flight. Recursive because an
+  // instance's idle can reach attach() or detach() on the same thread; a detach() during a pass
+  // clears the slot, and the pass compacts the list once the outermost one ends. Lock order is
+  // helper-then-plug-object: onIdle() only try_locks the instance's own lock.
+  std::recursive_mutex _plugsLock;
+  int _idlePasses = 0;
 } gMacOSHelper;
 
 // standard specific extensions
@@ -58,10 +69,28 @@ void MacOSHelper::terminate()
 
 void MacOSHelper::executeDefered()
 {
-  for (auto p : _plugs)
+  // [Freqlab Nova] \see _plugsLock
+  std::lock_guard<std::recursive_mutex> guard(_plugsLock);
+  ++_idlePasses;
+  for (size_t i = 0; i < _plugs.size(); ++i)
   {
-    if (p) p->onIdle();
+    if (auto *p = _plugs[i]) p->onIdle();
   }
+  if (--_idlePasses == 0)
+  {
+    _plugs.erase(std::remove(_plugs.begin(), _plugs.end(), nullptr), _plugs.end());
+    if (_plugs.empty()) stopTimer();
+  }
+}
+
+void MacOSHelper::stopTimer()
+{
+  if (_timer)
+  {
+    CFRunLoopTimerInvalidate(_timer);
+    CFRelease(_timer);
+  }
+  _timer = nullptr;
 }
 
 void MacOSHelper::timerCallback(CFRunLoopTimerRef /*t*/, void *info)
@@ -74,6 +103,8 @@ static float kIntervall = 10.f;
 
 void MacOSHelper::attach(IPlugObject *plugobject)
 {
+  // [Freqlab Nova] \see _plugsLock
+  std::lock_guard<std::recursive_mutex> guard(_plugsLock);
   if (_plugs.empty())
   {
     CFRunLoopTimerContext context = {};
@@ -88,16 +119,16 @@ void MacOSHelper::attach(IPlugObject *plugobject)
 
 void MacOSHelper::detach(IPlugObject *plugobject)
 {
-  _plugs.erase(std::remove(_plugs.begin(), _plugs.end(), plugobject), _plugs.end());
-  if (_plugs.empty())
+  // [Freqlab Nova] \see _plugsLock
+  std::lock_guard<std::recursive_mutex> guard(_plugsLock);
+  if (_idlePasses > 0)
   {
-    if (_timer)
-    {
-      CFRunLoopTimerInvalidate(_timer);
-      CFRelease(_timer);
-    }
-    _timer = nullptr;
+    // The pass in flight compacts the list, and stops the timer if it is left empty.
+    std::replace(_plugs.begin(), _plugs.end(), plugobject, static_cast<IPlugObject *>(nullptr));
+    return;
   }
+  _plugs.erase(std::remove(_plugs.begin(), _plugs.end(), plugobject), _plugs.end());
+  if (_plugs.empty()) stopTimer();
 }
 
 }  // namespace os

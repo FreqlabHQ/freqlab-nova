@@ -78,7 +78,7 @@ impl RtLogInner {
         Self {
             next_sequence: AtomicU64::new(0),
             drain_sequence: AtomicU64::new(0),
-            // Keep fixed-size slots on the heap to avoid large plugin-instance stack frames.
+            // A `Vec`, so the slots are built on the heap instead of passing through the stack.
             slots: (0..RT_LOG_CAPACITY).map(|_| RtLogSlot::new()).collect(),
         }
     }

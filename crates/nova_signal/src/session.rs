@@ -13,7 +13,7 @@ use std::time::Duration;
 use parking_lot::Mutex;
 use serde::Serialize;
 
-use crate::analysis::{AnalyzerInput, make_analyzer};
+use crate::analysis::make_analyzer;
 use crate::frame::{BATCH_HEADER_BYTES, SignalFrame, encode_batch};
 use crate::{SignalSource, SignalSources, SignalSpec};
 
@@ -333,20 +333,7 @@ fn run_worker(shared: &Shared) {
                 continue;
             }
             let started = std::time::Instant::now();
-            let (input, sample_rate) = match spec.source {
-                SignalSource::Tap(tap) => {
-                    let tap = &shared.sources.taps[tap].1;
-                    (AnalyzerInput::Tap(tap), tap.sample_rate())
-                }
-                SignalSource::Notes => (
-                    AnalyzerInput::Notes(&shared.sources.notes),
-                    shared
-                        .sources
-                        .taps
-                        .first()
-                        .map_or(0.0, |(_, tap)| tap.sample_rate()),
-                ),
-            };
+            let (input, sample_rate) = shared.sources.input(spec.source);
             let Some(position) = analyzers[index].analyze(input, &mut scratch) else {
                 continue;
             };

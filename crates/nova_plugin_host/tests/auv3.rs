@@ -17,6 +17,13 @@
     reason = "a test program with its own `main`: a step that fails panics, and each that \
               passes prints its name; what it uses depends on the target"
 )]
+#![allow(
+    clippy::mod_module_files,
+    reason = "a module test binaries share has to be a `mod.rs`; clippy exempts tests/ only outside a workspace"
+)]
+
+#[cfg(target_os = "macos")]
+mod common;
 
 #[cfg(target_os = "macos")]
 fn main() {
@@ -35,16 +42,11 @@ mod macos {
         AuComponentInfo, AuDescription, AuInstance, AuInstantiateOptions, v3_components,
     };
     use objc2::MainThreadMarker;
-    use objc2_app_kit::{NSApplication, NSBackingStoreType, NSView, NSWindow, NSWindowStyleMask};
-    use objc2_foundation::{NSDate, NSPoint, NSRect, NSRunLoop, NSSize};
-    use raw_window_handle::{AppKitWindowHandle, RawWindowHandle};
+    use objc2_app_kit::NSView;
+
+    use crate::common::run_main_loop as pump;
 
     const BLOCK: usize = 256;
-
-    fn pump(seconds: f64) {
-        let until = NSDate::dateWithTimeIntervalSinceNow(seconds);
-        NSRunLoop::currentRunLoop().runUntilDate(&until);
-    }
 
     /// Whether `check` holds within two seconds, running the main run loop meanwhile.
     fn eventually(mut check: impl FnMut() -> bool) -> bool {
@@ -66,24 +68,7 @@ mod macos {
 
     pub(super) fn run() {
         let mtm = MainThreadMarker::new().expect("the test runs on the main thread");
-        let _app = NSApplication::sharedApplication(mtm);
-        // Far off any screen, never ordered front: nothing appears.
-        let frame = NSRect::new(
-            NSPoint::new(-30_000.0, -30_000.0),
-            NSSize::new(900.0, 700.0),
-        );
-        // SAFETY: plain AppKit window creation on the main thread.
-        let window = unsafe {
-            NSWindow::initWithContentRect_styleMask_backing_defer(
-                mtm.alloc(),
-                frame,
-                NSWindowStyleMask::Borderless,
-                NSBackingStoreType::Buffered,
-                false,
-            )
-        };
-        // SAFETY: the window is owned by this `Retained`, which outlives every use of it.
-        unsafe { window.setReleasedWhenClosed(false) };
+        let window = crate::common::offscreen_window(mtm);
         let view = window.contentView().expect("a content view");
 
         an_apple_effect_runs_through_asynchronous_instantiation();
@@ -290,7 +275,7 @@ mod macos {
 
     fn user_presets_round_trip(instance: &mut AuInstance, id: u32, address: u64) {
         let name = format!("nova-auv3-test-{}", std::process::id());
-        instance.set_v3_param(address, 0.25).ok();
+        instance.set_v3_param(address, 0.25).unwrap();
         let saved = instance.save_user_preset(&name).unwrap();
         assert!(saved < 0, "user presets are numbered below zero");
         // An out-of-process unit's list reaches the host through its XPC connection, a
@@ -303,7 +288,7 @@ mod macos {
             "the saved preset is listed"
         );
         let kept = instance.param_value(id);
-        instance.set_v3_param(address, 0.75).ok();
+        instance.set_v3_param(address, 0.75).unwrap();
         instance.load_user_preset(saved).unwrap();
         assert_eq!(instance.param_value(id), kept);
         instance.delete_user_preset(saved).unwrap();
@@ -370,9 +355,7 @@ mod macos {
         println!("{id}: {} factory presets", presets.len());
 
         if instance.has_gui() {
-            let handle = RawWindowHandle::AppKit(AppKitWindowHandle::new(
-                std::ptr::NonNull::from(parent).cast(),
-            ));
+            let handle = crate::common::appkit_parent(parent);
             let before = parent.subviews().count();
             match instance.create_gui(handle) {
                 Ok(editor) => {

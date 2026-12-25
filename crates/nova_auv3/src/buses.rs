@@ -6,7 +6,7 @@
 
 use std::sync::atomic::Ordering;
 
-use nova_au_common::elements::float32_format;
+use nova_au_common::elements::{MAX_BUS_CHANNELS, float32_format};
 use nova_au_common::layouts::Layout;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool};
@@ -72,7 +72,7 @@ fn bus_array(
                 bus.setName(Some(&NSString::from_str(&name)));
             }
             // The widths `shouldChangeToFormat:forBus:` decides on.
-            bus.setMaximumChannelCount(64);
+            bus.setMaximumChannelCount(MAX_BUS_CHANNELS);
         }
         buses.push(bus);
     }

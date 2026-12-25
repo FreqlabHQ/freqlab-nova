@@ -1,11 +1,10 @@
 # Vendored: `@novonotes/webview-bridge`
 
 - Source: <https://github.com/novonotes/wxp>, directory `packages/webview-bridge`
-- Commit: `099806003be863e2a26c7c5b25f0a54b73130b8f` (the wxp commit WRAC `e415a72` pins)
+- Commit: `099806003be863e2a26c7c5b25f0a54b73130b8f`
 - License: MIT, Copyright (c) 2026 NovoNotes. See `../../licenses/wxp-LICENSE-MIT.txt`.
 
-WRAC installs this package as a tarball from `files.novonotes.download`. Freqlab Nova
-builds it from this copy instead, so no build needs NovoNotes' server.
+Freqlab Nova builds the package from this copy, so no build downloads it.
 
 ## Changes from upstream (Freqlab Nova)
 
@@ -17,5 +16,3 @@ builds it from this copy instead, so no build needs NovoNotes' server.
   dev-dependencies are removed: nothing reads `dist/`, and `src/` uses no Node APIs.
 - Removed upstream `package-lock.json`; this repository uses one pnpm lockfile.
 - `src/` is unchanged.
-
-The rest of wxp stays a pinned Cargo git dependency until milestone 3.

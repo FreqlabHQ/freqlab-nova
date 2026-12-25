@@ -1,12 +1,12 @@
 //! Writing Apple Lossless (ALAC) in a CAF file, at 16, 20, 24 or 32 bits and 1 to 8
 //! channels. Not real-time safe.
 //!
-//! The bitstream follows Apple's open-source ALAC (Apache-2.0): frames of 4096 samples,
-//! each channel predicted by Apple's adaptive filter (`pc_block`, mode 0, 4 or 8
-//! coefficients carried from frame to frame) and the residuals coded with its adaptive
-//! Golomb code (`dyn_comp`); stereo pairs try left/right and Apple's mid/side mix
-//! (mixBits 2, mixRes 2); 24- and 32-bit audio send their low byte(s) uncompressed, as
-//! Apple's encoder does. A prediction that would lean on an edge where decoders
+//! The bitstream follows Apple's open-source ALAC (Apache-2.0). Frames are 4096 samples.
+//! Each channel is predicted by Apple's adaptive filter (`pc_block`, mode 0, 4 or 8
+//! coefficients carried from frame to frame), and the residuals are coded with its
+//! adaptive Golomb code (`dyn_comp`). Stereo pairs try left/right and Apple's mid/side
+//! mix (mixBits 2, mixRes 2). 24- and 32-bit audio send their low byte(s) uncompressed,
+//! as Apple's encoder does. A prediction that would lean on an edge where decoders
 //! disagree (an intermediate sum outside 32 bits, a coefficient outside 16 bits) isn't
 //! used; no prediction (order 0) is always possible. An element that wouldn't come out
 //! smaller than its PCM, or that would hit the mean clamp right after a run of zeros
@@ -17,12 +17,15 @@
 use crate::error::{AudioIoError, InFile};
 use std::path::Path;
 
+use crate::bits::BitWriter;
 use crate::caf::{push, push_metadata_chunks};
 use crate::wav::{Tpdf, quantize};
 use crate::{AudioFile, Metadata};
 
 /// Samples per ALAC frame (Apple's default; one CAF packet each).
 const FRAME: usize = 4096;
+/// The most channels ALAC holds.
+const MAX_CHANNELS: usize = 8;
 /// Adaptive Golomb parameters Apple's encoder writes in the magic cookie.
 const PB0: u32 = 40;
 const MB0: u32 = 10;
@@ -159,7 +162,7 @@ pub(crate) fn encode_caf(
     metadata: &Metadata,
 ) -> Result<Vec<u8>, AudioIoError> {
     let channels = file.channels.len();
-    if channels == 0 || channels > 8 {
+    if channels == 0 || channels > MAX_CHANNELS {
         return Err(AudioIoError::unsupported(format!(
             "ALAC can't hold {channels} channels"
         )));
@@ -288,47 +291,7 @@ fn push_varint(out: &mut Vec<u8>, value: u64) {
     }
 }
 
-/// Big-endian bit writer.
-#[derive(Default)]
-struct Bits {
-    bytes: Vec<u8>,
-    acc: u64,
-    count: u32,
-}
-
-impl Bits {
-    /// Writes the low `n` (≤ 32) bits of `value`, most significant first.
-    fn put(&mut self, value: u32, n: u32) {
-        if n == 0 {
-            return;
-        }
-        let value = u64::from(value) & ((1u64 << n) - 1);
-        self.acc = (self.acc << n) | value;
-        self.count += n;
-        while self.count >= 8 {
-            self.count -= 8;
-            self.bytes.push((self.acc >> self.count) as u8);
-        }
-        self.acc &= (1u64 << self.count) - 1;
-    }
-
-    fn len(&self) -> usize {
-        self.bytes.len() * 8 + self.count as usize
-    }
-
-    fn append(&mut self, other: &Bits) {
-        for &byte in &other.bytes {
-            self.put(u32::from(byte), 8);
-        }
-        self.put(other.acc as u32, other.count);
-    }
-
-    fn finish(mut self) -> Vec<u8> {
-        let pad = (8 - self.count % 8) % 8;
-        self.put(0, pad);
-        self.bytes
-    }
-}
+type Bits = BitWriter<Vec<u8>>;
 
 /// One channel's best compressed form.
 struct Coded {
@@ -370,8 +333,8 @@ impl Encoder {
         let mut channel = 0;
         let mut instance = [0u32; 2];
         for &element in self.elements {
-            out.put(element, 3);
-            out.put(instance[element as usize], 4);
+            out.put(u64::from(element), 3);
+            out.put(u64::from(instance[element as usize]), 4);
             instance[element as usize] += 1;
             if element == ID_CPE {
                 self.pair(&mut out, channel, input[channel], input[channel + 1]);
@@ -381,7 +344,7 @@ impl Encoder {
                 channel += 1;
             }
         }
-        out.put(ID_END, 3);
+        out.put(u64::from(ID_END), 3);
         out.finish()
     }
 
@@ -389,11 +352,11 @@ impl Encoder {
         let partial = frames != FRAME;
         out.put(0, 12);
         out.put(
-            (u32::from(partial) << 3) | (shifted << 1) | u32::from(escape),
+            u64::from((u32::from(partial) << 3) | (shifted << 1) | u32::from(escape)),
             4,
         );
         if partial {
-            out.put(frames as u32, 32);
+            out.put(frames as u64, 32);
         }
     }
 
@@ -413,7 +376,7 @@ impl Encoder {
                 out.put(0, 16); // mixBits, mixRes
                 write_channel_header(out, &c);
                 for &s in x {
-                    out.put(s as u32, shift);
+                    out.put_signed(s, shift);
                 }
                 out.append(&c.residual_bits);
                 self.keep(channel, &c);
@@ -421,7 +384,7 @@ impl Encoder {
             _ => {
                 self.header(out, x.len(), 0, true);
                 for &s in x {
-                    out.put(s as u32, self.depth.bits());
+                    out.put_signed(s, self.depth.bits());
                 }
             }
         }
@@ -470,14 +433,14 @@ impl Encoder {
                 if mix_res == 0 {
                     out.put(0, 16);
                 } else {
-                    out.put(MIX_BITS, 8);
-                    out.put(mix_res, 8);
+                    out.put(u64::from(MIX_BITS), 8);
+                    out.put(u64::from(mix_res), 8);
                 }
                 write_channel_header(out, &cu);
                 write_channel_header(out, &cv);
                 for (&a, &b) in l.iter().zip(r) {
-                    out.put(a as u32, shift);
-                    out.put(b as u32, shift);
+                    out.put_signed(a, shift);
+                    out.put_signed(b, shift);
                 }
                 out.append(&cu.residual_bits);
                 out.append(&cv.residual_bits);
@@ -487,8 +450,8 @@ impl Encoder {
             _ => {
                 self.header(out, l.len(), 0, true);
                 for (&a, &b) in l.iter().zip(r) {
-                    out.put(a as u32, self.depth.bits());
-                    out.put(b as u32, self.depth.bits());
+                    out.put_signed(a, self.depth.bits());
+                    out.put_signed(b, self.depth.bits());
                 }
             }
         }
@@ -547,10 +510,10 @@ fn order_index(order: usize) -> usize {
 }
 
 fn write_channel_header(out: &mut Bits, coded: &Coded) {
-    out.put(DEN_SHIFT, 8); // mode 0 in the high nibble
-    out.put((PB_FACTOR << 5) | coded.order as u32, 8);
+    out.put(u64::from(DEN_SHIFT), 8); // mode 0 in the high nibble
+    out.put(u64::from((PB_FACTOR << 5) | coded.order as u32), 8);
     for &c in &coded.start[..coded.order] {
-        out.put(c as u16 as u32, 16);
+        out.put(u64::from(c as u16), 16);
     }
 }
 
@@ -652,11 +615,11 @@ fn put_scalar(out: &mut Bits, value: u32, k: u32, escape_bits: u32) {
         if remainder == 0 {
             out.put(0, k); // the prefix's 0, then k - 1 zero bits
         } else {
-            out.put(remainder + 1, k + 1); // the prefix's 0, then k bits
+            out.put(u64::from(remainder + 1), k + 1); // the prefix's 0, then k bits
         }
     } else {
         out.put(0x1ff, 9);
-        out.put(value, escape_bits);
+        out.put(u64::from(value), escape_bits);
     }
 }
 
@@ -720,22 +683,6 @@ mod tests {
             [
                 0, 0x7f, 0x81, 0x00, 0xa0, 0x00, 0xff, 0x7f, 0x81, 0x80, 0x00
             ]
-        );
-    }
-
-    #[test]
-    fn the_bit_writer_packs_most_significant_bits_first() {
-        let mut bits = Bits::default();
-        bits.put(0b101, 3);
-        bits.put(0xffff_ffff, 32);
-        bits.put(0, 5);
-        assert_eq!(bits.len(), 40);
-        let mut other = Bits::default();
-        other.put(1, 1);
-        bits.append(&other);
-        assert_eq!(
-            bits.finish(),
-            [0b1011_1111, 0xff, 0xff, 0xff, 0b1110_0000, 0x80]
         );
     }
 

@@ -24,7 +24,6 @@
 
 use std::path::{Path, PathBuf};
 
-use nova_manifest::nova_schema::{ParamKindDecl, PluginKind};
 use serde_json::{Value, json};
 
 use crate::{ExportError, PluginExport, Result, write_file};
@@ -83,12 +82,7 @@ pub fn document(plugin: &PluginExport) -> Value {
                         "label": control.label,
                         "name": param.name,
                         "unit": param.unit,
-                        "kind": match param.kind {
-                            ParamKindDecl::Float => "float",
-                            ParamKindDecl::Int => "int",
-                            ParamKindDecl::Bool => "bool",
-                            ParamKindDecl::Choice => "choice",
-                        },
+                        "kind": param.kind.as_str(),
                         "min": param.min,
                         "max": param.max,
                         "default": param.default,
@@ -138,11 +132,7 @@ pub fn document(plugin: &PluginExport) -> Value {
             "id": plugin.id,
             "name": plugin.name,
             "vendor": plugin.vendor,
-            "kind": match plugin.kind {
-                PluginKind::Effect => "effect",
-                PluginKind::Instrument => "instrument",
-                PluginKind::NoteEffect => "note-effect",
-            },
+            "kind": plugin.kind.as_str(),
             "vst3_class_id": plugin.vst3_class_id,
             "au": {
                 "type": code(plugin.au.kind),

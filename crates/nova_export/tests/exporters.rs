@@ -467,6 +467,25 @@ fn device_presets_substitute_only_the_state() {
     assert_eq!(strip(&xml), strip(&template(TemplateKind::Device)));
 }
 
+#[cfg(unix)]
+#[test]
+fn an_unreadable_ableton_template_folder_is_an_io_error_not_a_missing_template() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut plugin = plugin();
+    plugin.templates = scratch("ableton-unreadable");
+    let folder = plugin.templates.join("ableton");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let error = nova_export::export(
+        &plugin,
+        ExportKind::Ableton,
+        &scratch("ableton-unreadable-out"),
+    );
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let error = error.unwrap_err();
+    assert!(matches!(error, ExportError::Io { .. }), "{error}");
+}
+
 #[test]
 fn ableton_export_refuses_without_a_live_saved_template() {
     let mut plugin = plugin();

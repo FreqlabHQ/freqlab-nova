@@ -420,12 +420,7 @@ impl ClapLibrary {
                             .collect(),
                     };
                     for target in targets {
-                        let path = match &target {
-                            PresetLocation::File(path) => {
-                                CString::new(path.to_string_lossy().as_bytes()).ok()
-                            }
-                            PresetLocation::Plugin => None,
-                        };
+                        let path = location_text(&target);
                         if matches!(target, PresetLocation::File(_)) && path.is_none() {
                             continue;
                         }
@@ -443,9 +438,10 @@ impl ClapLibrary {
                             add_feature: Some(add_feature),
                             add_extra_info: Some(add_extra_info),
                         };
-                        let location = path.as_ref().map_or(ptr::null(), |p| p.as_ptr());
                         // SAFETY: an initialised provider; the receiver and path outlive it.
-                        unsafe { get_metadata(provider, target.kind(), location, &receiver) };
+                        unsafe {
+                            get_metadata(provider, target.kind(), optional_ptr(&path), &receiver)
+                        };
                         collector.current = None;
                     }
                 }
@@ -459,6 +455,8 @@ impl ClapLibrary {
     }
 }
 
+/// A file location's path as C text; `None` for the plugin itself, or for a path with a
+/// NUL.
 pub(crate) fn location_text(location: &PresetLocation) -> Option<CString> {
     match location {
         PresetLocation::Plugin => None,

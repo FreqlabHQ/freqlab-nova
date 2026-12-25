@@ -24,7 +24,7 @@ pub mod speaker {
     pub const FRONT_CENTER: u8 = 2;
     /// The LFE channel (the ".1").
     pub const LOW_FREQUENCY: u8 = 3;
-    /// The surround pair of 5.1 (Ls/Rs).
+    /// Left surround of 5.1 (Ls).
     pub const BACK_LEFT: u8 = 4;
     /// Right surround of 5.1 (Rs); with [`BACK_LEFT`] the rear pair of 7.1.
     pub const BACK_RIGHT: u8 = 5;
@@ -34,9 +34,9 @@ pub mod speaker {
     pub const FRONT_RIGHT_OF_CENTER: u8 = 7;
     /// Rear centre (Cs), as in 6.1.
     pub const BACK_CENTER: u8 = 8;
-    /// The side pair of 7.1.
+    /// Left side, at the listener's ear; with `SIDE_RIGHT` the side pair of 7.1.
     pub const SIDE_LEFT: u8 = 9;
-    /// Right side, at the listener's ear.
+    /// Right side.
     pub const SIDE_RIGHT: u8 = 10;
     /// Directly overhead.
     pub const TOP_CENTER: u8 = 11;

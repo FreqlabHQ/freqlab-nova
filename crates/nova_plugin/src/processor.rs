@@ -36,6 +36,7 @@ use drops::{Capacities, DropReport};
 use host_events::transport_from;
 #[cfg(test)]
 use host_events::ump_output;
+use midi_map::MappedController;
 
 /// Note queue size for a plugin that takes no notes (a host may still send a few).
 const NO_NOTES_CAPACITY: usize = 16;
@@ -487,9 +488,7 @@ impl<D: Dsp> NovaProcessor<D> {
             }
             _ => {
                 if let Some(mapped) = self.midi_controller(event) {
-                    // A mapped controller sets its parameter (a learn it completed sets
-                    // nothing); either way it isn't MIDI for the DSP.
-                    if let Some((index, value)) = mapped {
+                    if let MappedController::Set { index, value } = mapped {
                         self.split_before(time);
                         self.engine.params.set_base(index, value as f32);
                         // Sent with the DSP's events at the block's end, in time order.

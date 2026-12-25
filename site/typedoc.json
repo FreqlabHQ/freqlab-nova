@@ -2,7 +2,7 @@
   "$schema": "https://typedoc.org/schema.json",
   "name": "Freqlab Nova TypeScript packages",
   "entryPointStrategy": "packages",
-  "entryPoints": ["../packages/nova-core", "../packages/nova-react", "../packages/nova-r3f", "../packages/nova-theme", "../packages/nova-host-kit"],
+  "entryPoints": ["../packages/nova-core", "../packages/nova-react", "../packages/nova-r3f", "../packages/nova-theme", "../packages/nova-host-kit", "../packages/nova-frontend-runtime"],
   "packageOptions": {
     "entryPoints": ["src/index.ts"],
     "excludePrivate": true,

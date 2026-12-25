@@ -165,6 +165,16 @@ fn port(note: &NoteTarget) -> u16 {
     note.port.max(0) as u16
 }
 
+/// The controllers expressions travel as in MIDI 1.0, both ways. Tuning and pressure have
+/// messages of their own (pitch bend, aftertouch). Pan is -1..1 as an expression.
+const EXPRESSION_CONTROLLERS: [(Expression, u8); 5] = [
+    (Expression::Brightness, 74),
+    (Expression::Volume, 7),
+    (Expression::Pan, 10),
+    (Expression::Expression, 11),
+    (Expression::Vibrato, 1),
+];
+
 /// A CLAP note event as MIDI 1.0 messages (at most two: none for a note end, which is
 /// the plugin's to send, or for a note without a key). Tuning becomes pitch bend over
 /// ±`bend_semitones`.
@@ -193,7 +203,6 @@ fn note_to_midi(kind: &EventKind, bend_semitones: f64) -> [Option<(u16, [u8; 3])
             value,
         } => {
             let (port, channel) = (port(&note), channel(&note));
-            let cc = |number: u8, unit: f64| control_change(channel, number, unit_to_7bit(unit));
             out[0] = match expression {
                 Expression::Tuning => {
                     let bend = 8192.0 + value / bend_semitones * 8192.0;
@@ -203,11 +212,21 @@ fn note_to_midi(kind: &EventKind, bend_semitones: f64) -> [Option<(u16, [u8; 3])
                     Some(key) => poly_pressure(channel, key, unit_to_7bit(value)),
                     None => channel_pressure(channel, unit_to_7bit(value)),
                 }),
-                Expression::Brightness => Some(cc(74, value)),
-                Expression::Volume => Some(cc(7, value)),
-                Expression::Pan => Some(cc(10, (value + 1.0) / 2.0)),
-                Expression::Expression => Some(cc(11, value)),
-                Expression::Vibrato => Some(cc(1, value)),
+                Expression::Brightness
+                | Expression::Volume
+                | Expression::Pan
+                | Expression::Expression
+                | Expression::Vibrato => EXPRESSION_CONTROLLERS
+                    .iter()
+                    .find(|&&(controlled, _)| controlled == expression)
+                    .map(|&(_, number)| {
+                        let unit = if expression == Expression::Pan {
+                            (value + 1.0) / 2.0
+                        } else {
+                            value
+                        };
+                        control_change(channel, number, unit_to_7bit(unit))
+                    }),
             }
             .map(|bytes| (port, bytes));
         }
@@ -250,14 +269,10 @@ fn midi_to_note(port: u16, [status, data1, data2]: [u8; 3]) -> Option<EventKind>
             expression(Expression::Tuning, -1, semitones)
         }
         0xb => {
-            let expression_for = match data1 {
-                74 => Expression::Brightness,
-                7 => Expression::Volume,
-                10 => Expression::Pan,
-                11 => Expression::Expression,
-                1 => Expression::Vibrato,
-                _ => return None,
-            };
+            let (expression_for, _) = EXPRESSION_CONTROLLERS
+                .iter()
+                .copied()
+                .find(|&(_, number)| number == data1)?;
             let value = if expression_for == Expression::Pan {
                 unit_from_7bit(data2) * 2.0 - 1.0
             } else {
@@ -373,6 +388,37 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn controller_expressions_go_out_and_come_back_as_themselves() {
+        for (expression, number, value, byte) in [
+            (Expression::Brightness, 74, 1.0, 127),
+            (Expression::Volume, 7, 0.0, 0),
+            (Expression::Pan, 10, -1.0, 0),
+            (Expression::Pan, 10, 1.0, 127),
+            (Expression::Expression, 11, 1.0, 127),
+            (Expression::Vibrato, 1, 0.0, 0),
+        ] {
+            let note = EventKind::NoteExpression {
+                expression,
+                note: NoteTarget::key(60),
+                value,
+            };
+            let [Some((0, midi)), None] = note_to_midi(&note, BEND_SEMITONES) else {
+                panic!("{expression:?}: not one message");
+            };
+            assert_eq!(midi, [0xb0, number, byte], "{expression:?}");
+            let Some(EventKind::NoteExpression {
+                expression: back,
+                value: back_value,
+                ..
+            }) = midi_to_note(0, midi)
+            else {
+                panic!("{expression:?}: not an expression");
+            };
+            assert_eq!((back, back_value), (expression, value));
+        }
     }
 
     #[test]

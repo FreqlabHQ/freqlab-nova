@@ -9,6 +9,8 @@ use windows_sys::Win32::System::Registry::{
 };
 use windows_sys::core::GUID;
 
+use crate::win::wide;
+
 /// One registered driver.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Registered {
@@ -155,10 +157,6 @@ impl Drop for Key {
         // SAFETY: a key this value opened, closed once.
         unsafe { RegCloseKey(self.0) };
     }
-}
-
-fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 #[cfg(test)]

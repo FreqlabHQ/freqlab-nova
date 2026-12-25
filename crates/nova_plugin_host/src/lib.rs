@@ -99,8 +99,7 @@ pub use nesting::{HostingChain, NestingLimits, RecursionError, load_nested};
 pub use nova_speakers::{AmbisonicConfig, AmbisonicNormalization, AmbisonicOrdering};
 pub use params::ParamInfo;
 pub use paths::{
-    all_search_paths, clap_path, default_search_paths, find_plugins, is_clap_path,
-    vst3_search_paths,
+    all_search_paths, clap_path, default_search_paths, find_plugins, vst3_search_paths,
 };
 pub use presets::{DeclaredLocation, Preset, PresetDiscovery, PresetLocation};
 pub use processor::{ClapProcessor, ProcessStatus};

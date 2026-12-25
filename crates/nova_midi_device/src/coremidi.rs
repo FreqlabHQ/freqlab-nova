@@ -40,8 +40,8 @@ use objc2_core_midi::{
 use parking_lot::Mutex;
 
 use crate::{
-    MidiApi, MidiBackend, MidiDeviceEvent, MidiError, MidiEventSink, MidiInputEvent,
-    MidiInputHandler, MidiInputPort, MidiOutputMessage, MidiOutputPort, MidiPortInfo, MidiResult,
+    MidiApi, MidiBackend, MidiError, MidiEventSink, MidiInputEvent, MidiInputHandler,
+    MidiInputPort, MidiOutputMessage, MidiOutputPort, MidiPortInfo, MidiResult, Watchers,
     check_midi1,
 };
 
@@ -85,7 +85,7 @@ pub enum InputProtocol {
 
 struct Client {
     raw: MIDIClientRef,
-    watchers: Mutex<Vec<(u64, MidiEventSink)>>,
+    watchers: Watchers,
 }
 
 impl Drop for Client {
@@ -104,16 +104,7 @@ impl Client {
         if !changed {
             return;
         }
-        // Called with the list unlocked: a sink may drop its watch from here.
-        let sinks: Vec<MidiEventSink> = self
-            .watchers
-            .lock()
-            .iter()
-            .map(|(_, sink)| sink.clone())
-            .collect();
-        for sink in sinks {
-            sink(MidiDeviceEvent::PortsChanged);
-        }
+        self.watchers.ports_changed();
     }
 }
 
@@ -185,7 +176,7 @@ impl CoreMidiBackend {
         }
         let client = Arc::new(Client {
             raw,
-            watchers: Mutex::new(Vec::new()),
+            watchers: Watchers::default(),
         });
         *slot.lock() = Some(Arc::downgrade(&client));
         Ok(Self {
@@ -373,12 +364,8 @@ impl MidiBackend for CoreMidiBackend {
     }
 
     fn watch(&self, events: MidiEventSink) -> MidiResult<Option<Box<dyn std::any::Any + Send>>> {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let key = NEXT.fetch_add(1, Ordering::Relaxed);
-        self.client.watchers.lock().push((key, events));
         Ok(Some(Box::new(Watching {
-            key,
+            key: self.client.watchers.add(events),
             client: self.client.clone(),
         })))
     }
@@ -391,10 +378,7 @@ struct Watching {
 
 impl Drop for Watching {
     fn drop(&mut self) {
-        self.client
-            .watchers
-            .lock()
-            .retain(|(key, _)| *key != self.key);
+        self.client.watchers.remove(self.key);
     }
 }
 

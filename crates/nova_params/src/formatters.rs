@@ -56,15 +56,11 @@ pub fn hz_with_note(hz: f64) -> String {
     if !(hz > 0.0 && hz.is_finite()) {
         return frequency;
     }
-    let note = (69.0 + 12.0 * (hz / 440.0).log2()).round() as i64;
-    if !(0..=127).contains(&note) {
+    let note = (69.0 + 12.0 * (hz / 440.0).log2()).round();
+    if !(0.0..=127.0).contains(&note) {
         return frequency;
     }
-    format!(
-        "{frequency}, {}{}",
-        crate::NOTE_NAMES[note.rem_euclid(12) as usize],
-        note.div_euclid(12) - 1
-    )
+    format!("{frequency}, {}", crate::format::note_name(note))
 }
 
 /// A bypass switch's text: "Bypassed" or "Active".

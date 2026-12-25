@@ -1,8 +1,8 @@
 //! The rack's ports as hosts see them: its buses at the layouts the host chose, the
 //! requests that choose them, their speakers, and the switch that turns a bus off.
 
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, PoisonError};
 
 use nova_plugin_api::layout::{AmbisonicConfig, LayoutKind, SpeakerMask};
 use nova_plugin_api::{
@@ -19,10 +19,6 @@ use super::shared::Shared;
 pub(crate) struct Ports(pub(crate) Arc<Shared>);
 
 impl Ports {
-    fn layout(&self) -> std::sync::MutexGuard<'_, RackLayout> {
-        self.0.layout.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
     fn port_layout(
         &self,
         is_input: bool,
@@ -30,6 +26,7 @@ impl Ports {
     ) -> Option<&'static nova_plugin_api::layout::ChannelLayout> {
         let spec = self.0.spec;
         let (layout, _) = self
+            .0
             .layout()
             .port(spec.kind, &spec.audio, is_input, index)?;
         Some(layout)
@@ -50,7 +47,7 @@ impl Ports {
 
 impl PluginAudioPortsExtension for Ports {
     fn audio_port_count(&self, is_input: bool) -> u32 {
-        let layout = self.layout();
+        let layout = self.0.layout();
         let side = if is_input {
             &layout.inputs
         } else {
@@ -62,6 +59,7 @@ impl PluginAudioPortsExtension for Ports {
     fn audio_port_info(&self, index: u32, is_input: bool) -> Option<AudioPortInfo> {
         let spec = self.0.spec;
         let (layout, bus) = self
+            .0
             .layout()
             .port(spec.kind, &spec.audio, is_input, index)?;
         let main = index == 0 && has_main(spec.kind, &spec.audio, is_input);
@@ -86,7 +84,8 @@ impl PluginAudioPortsExtension for Ports {
 impl PluginConfigurableAudioPortsExtension for Ports {
     fn can_apply_audio_port_configuration(&self, requests: &[AudioPortConfigRequest]) -> bool {
         let spec = self.0.spec;
-        self.layout()
+        self.0
+            .layout()
             .requested(spec.kind, &spec.audio, requests)
             .is_some()
     }
@@ -96,7 +95,7 @@ impl PluginConfigurableAudioPortsExtension for Ports {
         requests: &[AudioPortConfigRequest],
     ) -> PluginResult<()> {
         let spec = self.0.spec;
-        let mut layout = self.layout();
+        let mut layout = self.0.layout();
         // The slot takes the new layout when the rack next activates (`Main::activate`).
         *layout = layout
             .requested(spec.kind, &spec.audio, requests)

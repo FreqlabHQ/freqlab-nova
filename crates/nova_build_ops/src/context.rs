@@ -25,6 +25,8 @@ pub struct BuildContext {
     /// The platform this run builds on and for.
     pub platform: Platform,
     pub(crate) target_dir: PathBuf,
+    /// The Nova checkout ([`BuildConfig::nova_home`]).
+    pub(crate) nova_home: PathBuf,
     pub(crate) wrapper_dir: PathBuf,
     pub(crate) settings: Settings,
     pub(crate) metadata: PluginMetadata,
@@ -105,6 +107,7 @@ impl BuildContext {
             manifest_path: package.manifest_path,
             platform,
             target_dir,
+            nova_home: config.nova_home.clone(),
             wrapper_dir,
             settings: config.settings.clone(),
             metadata,
@@ -391,6 +394,7 @@ impl BuildContext {
             manifest_path: root.join("Cargo.toml"),
             platform,
             target_dir: root.join("target"),
+            nova_home: root.to_path_buf(),
             wrapper_dir: root.join("wrapper"),
             settings: Settings::default(),
             metadata,
@@ -604,8 +608,8 @@ fn plugin_layout_from_manifest(
             )
         })?
         .to_path_buf();
-    // The directory name is the workspace-level plugin marker. Manifest presence
-    // cannot be the marker because missing and misplaced manifests must fail loudly.
+    // A `src-plugin` folder marks a plugin package, not plugin.toml: a missing or
+    // misplaced plugin.toml must be an error, not a package skipped.
     if package_dir.file_name().and_then(|name| name.to_str()) != Some("src-plugin") {
         return Ok(None);
     }

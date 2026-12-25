@@ -72,7 +72,7 @@ impl Main {
             && let Some(identity) = &identity
             && self.trust.is_approved_bundle(&identity.path)
         {
-            let helper = self.slot.options_mut().helper.as_deref();
+            let helper = self.slot.options().helper.as_deref();
             self.dev = Some(WatchedBundleSource::new(identity.path.clone(), helper));
         }
         match identity {

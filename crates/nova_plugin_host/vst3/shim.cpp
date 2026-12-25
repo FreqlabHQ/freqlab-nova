@@ -93,11 +93,36 @@ public:
   }
 };
 
+// NovaVst3Event::kind, numbered as in vst3::ffi.
+constexpr int32_t kEventNoteOn = 0;
+constexpr int32_t kEventNoteOff = 1;
+constexpr int32_t kEventPolyPressure = 2;
+constexpr int32_t kEventSysEx = 3;
+constexpr int32_t kEventNoteExpression = 4;
+// Out only: a legacy MIDI CC event as MIDI 1.0 bytes packed into note_id (status |
+// data1 << 8 | data2 << 16).
+constexpr int32_t kEventLegacyMidi = 5;
+
+// NovaVst3Transport::valid bits, as in vst3::ffi.
+constexpr uint32_t kTransportTempo = 1;
+constexpr uint32_t kTransportBeats = 2;
+constexpr uint32_t kTransportTimeSignature = 4;
+constexpr uint32_t kTransportBar = 8;
+constexpr uint32_t kTransportLoop = 16;
+
+// Edit::kind, as nova_vst3_pop_edit hands it to vst3::ffi.
+constexpr int32_t kEditValue = 0;
+constexpr int32_t kEditBegin = 1;
+constexpr int32_t kEditEnd = 2;
+
+// Edits held for the host's next poll; past this a plugin's edits are dropped.
+constexpr size_t kMaxPendingEdits = 4096;
+
 struct Edit
 {
   ParamID id;
   double value;
-  int32_t kind; // 0 value, 1 begin, 2 end
+  int32_t kind;
 };
 
 struct MenuAction
@@ -131,21 +156,21 @@ public:
   void push(Edit edit)
   {
     std::lock_guard<std::mutex> lock(mutex);
-    if (edits.size() < 4096) edits.push_back(edit);
+    if (edits.size() < kMaxPendingEdits) edits.push_back(edit);
   }
   tresult PLUGIN_API beginEdit(ParamID id) override
   {
-    push({id, 0.0, 1});
+    push({id, 0.0, kEditBegin});
     return kResultOk;
   }
   tresult PLUGIN_API performEdit(ParamID id, ParamValue value) override
   {
-    push({id, value, 0});
+    push({id, value, kEditValue});
     return kResultOk;
   }
   tresult PLUGIN_API endEdit(ParamID id) override
   {
-    push({id, 0.0, 2});
+    push({id, 0.0, kEditEnd});
     return kResultOk;
   }
   tresult PLUGIN_API restartComponent(int32 flags) override
@@ -208,9 +233,9 @@ public:
   {
     if (index < 0 || index >= static_cast<int32>(entries.size())) return kInvalidArgument;
     item = entries[static_cast<size_t>(index)].item;
-    // The target goes out without a reference added. The interface doesn't say which,
-    // and plugins don't release it: the VST3 host most of them are tested in adds none
-    // either.
+    // The target goes out without a reference added: the interface doesn't say whether
+    // to add one, plugins don't release it, and the VST3 host most of them are tested in
+    // adds none either.
     if (target) *target = entries[static_cast<size_t>(index)].target;
     return kResultOk;
   }
@@ -537,10 +562,7 @@ struct NovaVst3Buffer
 
 struct NovaVst3Event
 {
-  // 0 note on, 1 note off, 2 poly pressure, 3 sysex, 4 note expression, 5 (out only) a
-  // legacy MIDI CC event as MIDI 1.0 bytes packed into note_id (status | data1 << 8 |
-  // data2 << 16)
-  int32_t kind;
+  int32_t kind; // kEvent*
   int32_t offset;
   int16_t channel;
   int16_t pitch;
@@ -572,7 +594,7 @@ struct NovaVst3Transport
   double loop_end;
   int32_t numerator;
   int32_t denominator;
-  uint32_t valid; // bit 0 tempo, 1 beats, 2 time signature, 3 bar, 4 loop
+  uint32_t valid; // kTransport* bits
 };
 
 struct NovaVst3Process
@@ -1094,34 +1116,34 @@ int32_t nova_vst3_process(NovaVst3Plugin *plugin, NovaVst3Process *p) noexcept
     e.sampleOffset = in.offset;
     switch (in.kind)
     {
-    case 0:
+    case kEventNoteOn:
       e.type = Event::kNoteOnEvent;
       e.noteOn.channel = in.channel;
       e.noteOn.pitch = in.pitch;
       e.noteOn.velocity = in.velocity;
       e.noteOn.noteId = in.note_id;
       break;
-    case 1:
+    case kEventNoteOff:
       e.type = Event::kNoteOffEvent;
       e.noteOff.channel = in.channel;
       e.noteOff.pitch = in.pitch;
       e.noteOff.velocity = in.velocity;
       e.noteOff.noteId = in.note_id;
       break;
-    case 2:
+    case kEventPolyPressure:
       e.type = Event::kPolyPressureEvent;
       e.polyPressure.channel = in.channel;
       e.polyPressure.pitch = in.pitch;
       e.polyPressure.pressure = in.velocity;
       e.polyPressure.noteId = in.note_id;
       break;
-    case 3:
+    case kEventSysEx:
       e.type = Event::kDataEvent;
       e.data.type = DataEvent::kMidiSysEx;
       e.data.bytes = in.bytes;
       e.data.size = in.size;
       break;
-    case 4:
+    case kEventNoteExpression:
       e.type = Event::kNoteExpressionValueEvent;
       e.noteExpressionValue.typeId = in.expression;
       e.noteExpressionValue.noteId = in.note_id;
@@ -1155,28 +1177,28 @@ int32_t nova_vst3_process(NovaVst3Plugin *plugin, NovaVst3Process *p) noexcept
     if (t->playing) context.state |= ProcessContext::kPlaying;
     if (t->recording) context.state |= ProcessContext::kRecording;
     if (t->looping) context.state |= ProcessContext::kCycleActive;
-    if (t->valid & 1)
+    if (t->valid & kTransportTempo)
     {
       context.tempo = t->tempo;
       context.state |= ProcessContext::kTempoValid;
     }
-    if (t->valid & 2)
+    if (t->valid & kTransportBeats)
     {
       context.projectTimeMusic = t->beats;
       context.state |= ProcessContext::kProjectTimeMusicValid;
     }
-    if (t->valid & 4)
+    if (t->valid & kTransportTimeSignature)
     {
       context.timeSigNumerator = t->numerator;
       context.timeSigDenominator = t->denominator;
       context.state |= ProcessContext::kTimeSigValid;
     }
-    if (t->valid & 8)
+    if (t->valid & kTransportBar)
     {
       context.barPositionMusic = t->bar_start;
       context.state |= ProcessContext::kBarPositionValid;
     }
-    if (t->valid & 16)
+    if (t->valid & kTransportLoop)
     {
       context.cycleStartMusic = t->loop_start;
       context.cycleEndMusic = t->loop_end;
@@ -1201,33 +1223,33 @@ int32_t nova_vst3_process(NovaVst3Plugin *plugin, NovaVst3Process *p) noexcept
     switch (e.type)
     {
     case Event::kNoteOnEvent:
-      out.kind = 0;
+      out.kind = kEventNoteOn;
       out.channel = e.noteOn.channel;
       out.pitch = e.noteOn.pitch;
       out.velocity = e.noteOn.velocity;
       out.note_id = e.noteOn.noteId;
       break;
     case Event::kNoteOffEvent:
-      out.kind = 1;
+      out.kind = kEventNoteOff;
       out.channel = e.noteOff.channel;
       out.pitch = e.noteOff.pitch;
       out.velocity = e.noteOff.velocity;
       out.note_id = e.noteOff.noteId;
       break;
     case Event::kPolyPressureEvent:
-      out.kind = 2;
+      out.kind = kEventPolyPressure;
       out.channel = e.polyPressure.channel;
       out.pitch = e.polyPressure.pitch;
       out.velocity = e.polyPressure.pressure;
       out.note_id = e.polyPressure.noteId;
       break;
     case Event::kDataEvent:
-      out.kind = 3;
+      out.kind = kEventSysEx;
       out.bytes = e.data.bytes;
       out.size = e.data.size;
       break;
     case Event::kNoteExpressionValueEvent:
-      out.kind = 4;
+      out.kind = kEventNoteExpression;
       out.expression = e.noteExpressionValue.typeId;
       out.note_id = e.noteExpressionValue.noteId;
       out.value = e.noteExpressionValue.value;
@@ -1260,7 +1282,7 @@ int32_t nova_vst3_process(NovaVst3Plugin *plugin, NovaVst3Process *p) noexcept
         if (cc.controlNumber >= 128) continue;
         bytes = (0xB0 | channel) | (static_cast<uint32_t>(cc.controlNumber) << 8) | (value << 16);
       }
-      out.kind = 5;
+      out.kind = kEventLegacyMidi;
       out.channel = static_cast<int16_t>(channel);
       out.note_id = static_cast<int32_t>(bytes);
       break;
@@ -1306,9 +1328,9 @@ bool nova_vst3_pop_edit(NovaVst3Plugin *plugin, uint32_t *id, double *value, int
   return true;
 }
 
-// The parameter a MIDI controller drives (IMidiMapping): `controller` is a CC number,
-// 128 for channel pressure or 129 for pitch bend (kAfterTouch and kPitchBend in the SDK's
-// ControllerNumbers).
+// The parameter a MIDI controller drives (IMidiMapping): `controller` is a CC number or
+// one of the SDK's ControllerNumbers past 127 (kAfterTouch, kPitchBend,
+// kCtrlProgramChange).
 bool nova_vst3_midi_mapping(NovaVst3Plugin *plugin, int32_t bus, int16_t channel, int16_t controller,
                             uint32_t *id) noexcept
 {
@@ -1599,7 +1621,7 @@ int32_t nova_vst3_set_channel_context(NovaVst3Plugin *plugin, const uint16_t *na
 // that opens one by itself (feature `vst3-test-support`): asks the component handler for
 // a menu as a plugin's editor does (VST3's IContextMenuExample), reports how many host
 // items it came with, adds one item of its own (tag 42) and pops it up. The item's target
-// counts its executions.
+// records the tag it last ran with.
 static std::atomic<int32_t> emulatedMenuExecuted{-1};
 
 class EmulatedPluginTarget : public U::Implements<U::Directly<IContextMenuTarget>>

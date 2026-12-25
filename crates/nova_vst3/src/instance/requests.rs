@@ -9,7 +9,7 @@ use vst3::ComPtr;
 use vst3::Steinberg::Vst::{IComponentHandler3, IComponentHandler3Trait, IContextMenuTrait};
 use vst3::Steinberg::kResultOk;
 
-use super::{Fd, Instance, MIN_TIMER_MS, Timer};
+use super::{Fd, Instance, Timer};
 
 impl Instance {
     pub(crate) fn request_resize(&self, size: GuiSize) -> PluginResult<()> {
@@ -59,7 +59,7 @@ impl Instance {
     }
 
     pub(crate) fn register_timer(&self, period_ms: u32) -> u32 {
-        let period_ms = period_ms.max(MIN_TIMER_MS);
+        let period_ms = period_ms.max(crate::idle::TICK_MS);
         let id = {
             let mut ui = self.ui.lock();
             let id = nova_format_runtime::free_timer_id(ui.timers.iter().map(|timer| timer.id));

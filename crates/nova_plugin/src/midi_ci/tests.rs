@@ -174,6 +174,27 @@ fn a_profile_change_the_queue_has_no_room_for_reaches_the_dsp_later() {
 }
 
 #[test]
+fn a_new_dsp_hears_of_every_profile_on_even_when_the_queue_is_full() {
+    let shared = CiShared::new(CONFIG, Protocol::Midi1, HOOKS);
+    let on = sysex(
+        shared.muid(),
+        &Message::ProfileOn {
+            profile: PROFILE,
+            channels: 0,
+        },
+    );
+    assert!(shared.incoming.push(&on));
+    shared.respond(&State::default());
+    // The last DSP stopped before it read its queue.
+    while shared.profiles.push((PROFILE, false)) {}
+    shared.announce_profiles();
+    while shared.profiles.pop().is_some() {}
+    assert!(shared.respond(&State::default()));
+    assert_eq!(shared.profiles.pop(), Some((PROFILE, true)));
+    assert_eq!(shared.profiles.pop(), None);
+}
+
+#[test]
 fn a_report_too_big_for_one_block_finishes_in_the_next_ones_in_order() {
     let shared = CiShared::new(CONFIG, Protocol::Midi1, HOOKS);
     let mut processor = CiProcessor::new(&shared);

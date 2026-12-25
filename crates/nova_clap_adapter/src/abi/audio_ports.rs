@@ -6,10 +6,12 @@ use clap_sys::ext::audio_ports::{
     CLAP_AUDIO_PORT_REQUIRES_COMMON_SAMPLE_SIZE, CLAP_AUDIO_PORT_SUPPORTS_64BITS, CLAP_PORT_MONO,
     CLAP_PORT_STEREO, clap_audio_port_info, clap_plugin_audio_ports,
 };
+use clap_sys::id::CLAP_INVALID_ID;
 use clap_sys::plugin::clap_plugin;
 
 use super::ffi::{ffi_bool, ffi_u32, fill_c_char_array};
 use super::{PluginInstanceState, Via};
+use crate::convert::flag_bits;
 use nova_plugin_api::{AudioPortFlags, AudioPortInfo, AudioPortType};
 
 pub(super) static AUDIO_PORTS: clap_plugin_audio_ports = clap_plugin_audio_ports {
@@ -66,25 +68,20 @@ pub(super) fn write_audio_port_info(port: &AudioPortInfo, info: &mut clap_audio_
     info.flags = audio_port_flags(port.flags);
     info.channel_count = port.channel_count;
     info.port_type = audio_port_type(port.port_type);
-    info.in_place_pair = port.in_place_pair.unwrap_or(u32::MAX);
+    info.in_place_pair = port.in_place_pair.unwrap_or(CLAP_INVALID_ID);
     fill_c_char_array(&mut info.name, &port.name);
 }
 
 fn audio_port_flags(flags: AudioPortFlags) -> u32 {
-    let mut raw = 0;
-    if flags.is_main {
-        raw |= CLAP_AUDIO_PORT_IS_MAIN;
-    }
-    if flags.supports_64bits {
-        raw |= CLAP_AUDIO_PORT_SUPPORTS_64BITS;
-    }
-    if flags.prefers_64bits {
-        raw |= CLAP_AUDIO_PORT_PREFERS_64BITS;
-    }
-    if flags.requires_common_sample_size {
-        raw |= CLAP_AUDIO_PORT_REQUIRES_COMMON_SAMPLE_SIZE;
-    }
-    raw
+    flag_bits(&[
+        (flags.is_main, CLAP_AUDIO_PORT_IS_MAIN),
+        (flags.supports_64bits, CLAP_AUDIO_PORT_SUPPORTS_64BITS),
+        (flags.prefers_64bits, CLAP_AUDIO_PORT_PREFERS_64BITS),
+        (
+            flags.requires_common_sample_size,
+            CLAP_AUDIO_PORT_REQUIRES_COMMON_SAMPLE_SIZE,
+        ),
+    ])
 }
 
 pub(super) fn audio_port_type(port_type: AudioPortType) -> *const c_char {

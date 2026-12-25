@@ -135,8 +135,8 @@ fn webview_dpi_directory() -> PluginResult<&'static str> {
 
 /// The plugin's local (non-roaming) data folder, derived from its reverse-DNS ID
 /// (`com.vendor.my-plugin`): `~/Library/Application Support/com.vendor.my-plugin` on macOS,
-/// `%LOCALAPPDATA%\vendor\my-plugin\data` on Windows. These are the folders the `directories`
-/// crate's `ProjectDirs::data_local_dir` gave, kept so existing WebView storage stays put.
+/// `%LOCALAPPDATA%\vendor\my-plugin\data` on Windows. They match the `directories` crate's
+/// `ProjectDirs::data_local_dir`, so WebView storage already kept there stays put.
 pub(super) fn plugin_local_data_dir(plugin_id: &str) -> Option<PathBuf> {
     let (qualifier, organization, application) = plugin_id_parts(plugin_id)?;
     let local = dirs::data_local_dir()?;

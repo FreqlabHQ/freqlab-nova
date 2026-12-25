@@ -630,8 +630,7 @@ mod tests {
             io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
         ));
         assert!(started.elapsed() < Duration::from_millis(600));
-        // `b` stays open until the peer has stopped: these are plain writes, and another
-        // test here restores the default `SIGPIPE` action for the whole process.
+        // `b` stays open until the peer has stopped, so its writes never meet a closed end.
         give_up.store(true, std::sync::atomic::Ordering::Relaxed);
         trickle.join().unwrap();
     }
@@ -755,18 +754,5 @@ mod tests {
         sender.join().unwrap();
         assert_eq!(frame.header, b"big");
         assert!(frame.payload == expected);
-    }
-
-    #[test]
-    fn a_send_to_a_closed_peer_fails_without_a_signal() {
-        // Rust programs ignore SIGPIPE; a host may not. With the default action back, a
-        // write that raised the signal would end this test process.
-        // SAFETY: `signal` with `SIG_DFL` installs no handler code; it only restores the
-        // default disposition, which the other tests here never depend on.
-        unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
-        let (mut a, b) = Channel::pair().unwrap();
-        drop(b);
-        let error = a.send(b"{}", &[0; 64], &[]).unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
     }
 }

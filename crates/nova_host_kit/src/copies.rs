@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::SystemTime;
 
-use crate::lock::{lock_options, try_lock};
+use crate::lock::{lock, lock_options, try_lock};
 
 /// A copy of a bundle in a folder of its own. Dropping it deletes the folder.
 #[derive(Debug)]
@@ -125,7 +125,7 @@ impl ProcessFolder {
     /// locked or renamed into place.
     pub fn open(root: &Path) -> std::io::Result<Arc<Self>> {
         static OPEN: Mutex<Vec<(PathBuf, Weak<ProcessFolder>)>> = Mutex::new(Vec::new());
-        let mut open = OPEN.lock().unwrap_or_else(|poison| poison.into_inner());
+        let mut open = lock(&OPEN);
         open.retain(|(_, folder)| folder.strong_count() > 0);
         if let Some(folder) = open
             .iter()

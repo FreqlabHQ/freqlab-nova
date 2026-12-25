@@ -14,11 +14,9 @@ use nova_plugin_api::{
 use parking_lot::Mutex;
 
 mod creation;
-mod defaults;
 mod resize;
 
 use self::creation::{Creation, Placement};
-use self::defaults::default_gui_configuration;
 pub use self::resize::GuiResizeHandle;
 use self::resize::HostGuiLayout;
 
@@ -83,6 +81,19 @@ struct GuiRuntimeState {
     /// The editor of a closed session, kept running hidden for the next one
     /// ([`GuiRuntime::park`](crate::GuiRuntime::park)). Destroyed with the controller.
     parked: Option<GuiRuntimeHandle>,
+}
+
+impl GuiRuntimeState {
+    /// Starts the factory's quiet period before the next editor ([`quirks::reopen_delay`]).
+    fn note_runtime_destroyed(&mut self) {
+        self.last_runtime_destroyed_at = Some(Instant::now());
+    }
+}
+
+/// Destroys `handle` and notes when ([`GuiRuntimeState::note_runtime_destroyed`]).
+fn destroy_runtime(runtime: &Mutex<GuiRuntimeState>, handle: GuiRuntimeHandle) {
+    handle.destroy();
+    runtime.lock().note_runtime_destroyed();
 }
 
 /// What the host opened with `create()`. An embedded editor's native view can't be made
@@ -203,12 +214,11 @@ impl GuiController {
             );
             let replaced = self.runtime.lock().parked.replace(handle);
             if let Some(replaced) = replaced {
-                replaced.destroy();
-                self.note_runtime_destroyed();
+                destroy_runtime(&self.runtime, replaced);
             }
         }
         if drop_session(Some(session)) {
-            self.note_runtime_destroyed();
+            self.runtime.lock().note_runtime_destroyed();
         }
     }
 
@@ -227,10 +237,6 @@ impl GuiController {
             );
         }
         corrected
-    }
-
-    fn note_runtime_destroyed(&self) {
-        self.runtime.lock().last_runtime_destroyed_at = Some(Instant::now());
     }
 
     fn schedule_runtime_creation(&self, generation: u64) -> PluginResult<()> {
@@ -258,7 +264,11 @@ impl PluginGuiApiSupportExtension for GuiController {
 
 impl PluginGuiQueryExtension for GuiController {
     fn preferred_api(&self) -> Option<GuiConfig> {
-        Some(default_gui_configuration())
+        // Embedded in the host's window, in the platform's toolkit.
+        Some(GuiConfig {
+            api: PLATFORM_GUI_API,
+            is_floating: false,
+        })
     }
 
     fn get_size(&self) -> PluginResult<GuiSize> {
@@ -409,8 +419,7 @@ impl PluginGuiMainThreadExtension for GuiController {
         };
         if let Some(handle) = old_handle {
             log::debug!("gui controller: session {generation} reparented; recreating its editor");
-            handle.destroy();
-            self.note_runtime_destroyed();
+            destroy_runtime(&self.runtime, handle);
         }
 
         let mut state = self.runtime.lock();

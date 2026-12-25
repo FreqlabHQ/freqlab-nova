@@ -356,11 +356,13 @@ impl Default for Tpdf {
 }
 
 impl Tpdf {
+    /// 0 ..< 1.
     fn uniform(&mut self) -> f64 {
+        const STATES: f64 = (1u64 << 32) as f64;
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 17;
         self.0 ^= self.0 << 5;
-        self.0 as f64 / 4_294_967_296.0
+        f64::from(self.0) / STATES
     }
 
     fn next(&mut self) -> f64 {

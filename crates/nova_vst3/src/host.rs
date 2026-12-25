@@ -125,6 +125,8 @@ impl HostLifecycle for HostProxy {
         self.requests.restart.store(true, Ordering::Release);
     }
 
+    /// VST3 hosts call `process` for every block while the plugin is active, so there is
+    /// no sleeping processor to wake.
     fn request_process(&self) {}
 
     fn request_callback(&self) {

@@ -4,6 +4,8 @@ import type { FrontendRuntime } from "./runtime";
 // GUI can extend it.
 
 export type HostFocusRestorer = (target?: EventTarget | null) => void;
+
+/** Whether keyboard input stays in the page while `target` has focus. */
 export type EditableElementPredicate = (target: EventTarget | null) => boolean;
 
 // Input types that are operated like buttons or sliders rather than typed into.
@@ -71,6 +73,7 @@ export function createHostFocusRestorer(
       if (isEditableElement(document.activeElement)) {
         return;
       }
+      // Focus the host refuses stays with the page; the next gesture tries again.
       void runtime.focusHostWindow().catch(() => undefined);
     }, 0);
   };

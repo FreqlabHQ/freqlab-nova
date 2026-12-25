@@ -53,23 +53,28 @@ fn out_dir(root: &Path, package: &str, out: Option<&Path>) -> CliResult<PathBuf>
     Ok(std::path::absolute(out)?)
 }
 
-const PREVIEW_URL: &str = "http://127.0.0.1:4173/";
+/// The port Vite's preview server serves the web build on.
+const PREVIEW_PORT: u16 = 4173;
 
 /// Serves the built folder with Vite's preview server until interrupted. In JSON mode
 /// the build result (with `url` and `running`) is announced as one JSON line when the
-/// server starts, like `dev`; a server that fails (port 4173 taken) is an error.
+/// server starts, like `dev`; a server that fails (its port taken) is an error.
 fn serve(gui: &Path, json_mode: bool, mut build: WebBuild) -> CliResult<WebBuild> {
-    build.url = Some(PREVIEW_URL);
+    let url = format!("http://127.0.0.1:{PREVIEW_PORT}/");
+    if !json_mode {
+        eprintln!("Web build: {url}  (Ctrl-C to stop)");
+    }
+    build.url = Some(url);
     if json_mode {
         build.running = Some(true);
         announce("web", &build);
-    } else {
-        eprintln!("Web build: {PREVIEW_URL}  (Ctrl-C to stop)");
     }
     run_tool(
         nova_build_ops::tool_command("pnpm")
             .args(["exec", "vite", "preview", "--host", "127.0.0.1"])
-            .args(["--port", "4173", "--strictPort", "--outDir"])
+            .arg("--port")
+            .arg(PREVIEW_PORT.to_string())
+            .args(["--strictPort", "--outDir"])
             .arg(&build.out)
             .current_dir(gui),
         "the preview server",
@@ -78,7 +83,9 @@ fn serve(gui: &Path, json_mode: bool, mut build: WebBuild) -> CliResult<WebBuild
     )
     .map_err(|mut error| {
         if error.code == ErrorCode::BuildFailed {
-            error.message.push_str("; is port 4173 already in use?");
+            error
+                .message
+                .push_str(&format!("; is port {PREVIEW_PORT} already in use?"));
         }
         error
     })?;

@@ -7,7 +7,7 @@ use crate::Result;
 use crate::console::print_detail;
 use crate::context::BuildContext;
 use crate::profile::BuildProfile;
-use crate::targets::{Platform, ValidateTarget};
+use crate::targets::{Platform, PluginTarget};
 
 mod aax;
 mod au;
@@ -23,8 +23,7 @@ pub struct ExternalValidatorConfig {
     pub clap: ClapValidatorConfig,
     /// The AAX Validator's settings.
     pub aax: AaxValidatorConfig,
-    /// pluginval runs on VST3 and AU after their own validators. `None`
-    /// skips it.
+    /// pluginval runs on VST3 and AU after their own validators. `None` skips it.
     pub pluginval: Option<super::pluginval::PluginvalConfig>,
 }
 
@@ -81,21 +80,21 @@ pub struct SkippedValidatorTest {
 pub fn validate_plugin_target(
     ctx: &BuildContext,
     profile: BuildProfile,
-    target: ValidateTarget,
+    target: PluginTarget,
     config: &ExternalValidatorConfig,
 ) -> Result<()> {
     match target {
-        ValidateTarget::Clap => clap::validate_clap(ctx, profile, &config.clap),
-        ValidateTarget::Vst3 => vst3::validate_vst3(ctx, profile, config),
-        ValidateTarget::Au => au::validate_au(ctx, profile, config),
-        ValidateTarget::Aax => aax::validate_aax(ctx, profile, &config.aax),
+        PluginTarget::Clap => clap::validate_clap(ctx, profile, &config.clap),
+        PluginTarget::Vst3 => vst3::validate_vst3(ctx, profile, config),
+        PluginTarget::Au => au::validate_au(ctx, profile, config),
+        PluginTarget::Aax => aax::validate_aax(ctx, profile, &config.aax),
     }
 }
 
-/// A plugin library without the WebView editor (nova_plugin's `editor`
-/// feature off; the CLAP, cargo's own dylib, links neither AppKit nor WebKit) gets
-/// wrappers that don't load WebKit either (`CLAP_WRAPPER_BUILDER_LINK_WEBVIEW=OFF`).
-/// macOS only: `otool`.
+/// Fails when a wrapper loads WebKit though the plugin library has no WebView editor. A
+/// library built without nova_plugin's `editor` feature links neither AppKit nor WebKit
+/// (judged from the CLAP, cargo's own dylib), and its wrappers are built with
+/// `CLAP_WRAPPER_BUILDER_LINK_WEBVIEW=OFF`. macOS only, through `otool`.
 pub(super) fn validate_no_webview_without_editor(
     ctx: &BuildContext,
     profile: BuildProfile,

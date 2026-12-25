@@ -172,11 +172,10 @@ impl ClapLibrary {
     }
 
     pub(crate) fn factory(&self) -> Result<&clap_plugin_factory, ScanError> {
-        let get_factory = self.inner.entry.get_factory.ok_or(ScanError::NoFactory)?;
-        // SAFETY: an initialised entry; the factory ID is NUL-terminated.
-        let factory =
-            unsafe { get_factory(CLAP_PLUGIN_FACTORY_ID.as_ptr()) } as *const clap_plugin_factory;
-        // SAFETY: the factory is static for the life of the (never unloaded) library.
+        let factory = self
+            .raw_factory(CLAP_PLUGIN_FACTORY_ID)
+            .ok_or(ScanError::NoFactory)? as *const clap_plugin_factory;
+        // SAFETY: the plugin factory, static for the life of the (never unloaded) library.
         unsafe { factory.as_ref() }.ok_or(ScanError::NoFactory)
     }
 

@@ -70,7 +70,7 @@ windows = { workspace = true, features = [
 
 [dev-dependencies]
 libc = { workspace = true }
-# The plugin that panics on request, for the fault test.
+# The plugin that panics on request and its fake editor, for the fault and editor tests.
 nova_format_runtime = { workspace = true, features = ["testing"] }
 
 [lints]

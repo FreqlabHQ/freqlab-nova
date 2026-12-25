@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::description::{Category, PluginDescription, modified_time};
-use crate::error::ScanError;
+use crate::error::{CrashInfo, ScanError};
 use crate::scan::{OutOfProcessScanner, Scanner};
 
 /// The cache format version [`KnownPluginList::save`] writes.
@@ -351,8 +351,7 @@ impl KnownPluginList {
             }
         }
         let next = AtomicUsize::new(0);
-        let mut results: Vec<Option<Result<Vec<PluginDescription>, ScanError>>> =
-            (0..todo.len()).map(|_| None).collect();
+        let mut results = Vec::with_capacity(todo.len());
         std::thread::scope(|scope| {
             let (sender, receiver) = std::sync::mpsc::channel();
             for _ in 0..jobs.clamp(1, todo.len().max(1)) {
@@ -370,12 +369,13 @@ impl KnownPluginList {
             drop(sender);
             for (done, (index, result)) in receiver.iter().enumerate() {
                 progress(&todo[index], done + 1, todo.len());
-                results[index] = Some(result);
+                results.push((index, result));
             }
         });
-        for (file, result) in todo.iter().zip(results) {
+        results.sort_unstable_by_key(|&(index, _)| index);
+        for (index, result) in results {
+            let file = &todo[index];
             report.scanned.push(file.clone());
-            let Some(result) = result else { continue };
             match self.record(file, result) {
                 Ok(_) => report
                     .found
@@ -401,11 +401,11 @@ impl KnownPluginList {
         self.failures.insert(
             path.clone(),
             ScanFailure {
-                error: ScanError::Crashed {
+                error: ScanError::Crashed(CrashInfo {
                     signal: None,
                     code: None,
                     stderr: "the host stopped while scanning this file".into(),
-                },
+                }),
                 modified: modified_time(&path),
             },
         );
@@ -468,11 +468,11 @@ mod tests {
     fn answer(path: &Path) -> Result<Vec<PluginDescription>, ScanError> {
         let name = path.file_stem().unwrap().to_string_lossy().into_owned();
         match name.as_str() {
-            "crash" => Err(ScanError::Crashed {
+            "crash" => Err(ScanError::Crashed(CrashInfo {
                 signal: Some(11),
                 code: None,
                 stderr: String::new(),
-            }),
+            })),
             "broken" => Err(ScanError::NoEntry),
             _ => Ok(vec![description(
                 path,

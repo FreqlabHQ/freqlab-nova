@@ -14,6 +14,8 @@
 #include "osutil.h"
 #include <tchar.h>
 #include <filesystem>
+#include <algorithm>
+#include <mutex>
 #include <vector>
 #include "fs.h"
 
@@ -49,6 +51,14 @@ class WindowsHelper
   HWND _msgWin = 0;
   UINT_PTR _timer = 0;
   std::vector<IPlugObject *> _plugs;
+  // [Freqlab Nova] Guards _plugs, held across an idle pass as on Linux: hosts create and destroy
+  // instances on threads other than the one the idle runs on, and detach() is followed by the
+  // instance's destruction, so it waits out an idle already in flight. Recursive because an
+  // instance's idle can reach attach() or detach() on the same thread; a detach() during a pass
+  // clears the slot, and the pass compacts the list once the outermost one ends. Lock order is
+  // helper-then-plug-object: onIdle() only try_locks the instance's own lock.
+  std::recursive_mutex _plugsLock;
+  int _idlePasses = 0;
 } gWindowsHelper;
 
 void init()
@@ -148,20 +158,29 @@ void WindowsHelper::terminate()
 
 void WindowsHelper::executeDefered()
 {
-  for (auto &&p : _plugs)
+  // [Freqlab Nova] \see _plugsLock
+  std::lock_guard<std::recursive_mutex> guard(_plugsLock);
+  ++_idlePasses;
+  for (size_t i = 0; i < _plugs.size(); ++i)
   {
-    if (p) p->onIdle();
+    if (auto *p = _plugs[i]) p->onIdle();
   }
+  if (--_idlePasses == 0) _plugs.erase(std::remove(_plugs.begin(), _plugs.end(), nullptr), _plugs.end());
 }
 
 void WindowsHelper::attach(IPlugObject *plugobject)
 {
+  std::lock_guard<std::recursive_mutex> guard(_plugsLock);
   _plugs.push_back(plugobject);
 }
 
 void WindowsHelper::detach(IPlugObject *plugobject)
 {
-  _plugs.erase(std::remove(_plugs.begin(), _plugs.end(), plugobject), _plugs.end());
+  std::lock_guard<std::recursive_mutex> guard(_plugsLock);
+  if (_idlePasses > 0)
+    std::replace(_plugs.begin(), _plugs.end(), plugobject, static_cast<IPlugObject *>(nullptr));
+  else
+    _plugs.erase(std::remove(_plugs.begin(), _plugs.end(), plugobject), _plugs.end());
 }
 
 // [UI Thread]

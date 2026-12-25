@@ -51,7 +51,7 @@ impl Instance {
         };
         // The saved name is the present preset from here, so the next save writes it again;
         // set before the load, so a preset the plugin reports loading from it wins.
-        let name = info.name.unwrap_or_else(|| cf_string("Untitled"));
+        let name = info.name.unwrap_or_else(|| cf_string(class_info::UNTITLED));
         let preset_changed = self.with_host(|host| {
             let changed = crate::quirks::restore_changes_preset(
                 host.preset_number,
@@ -79,8 +79,9 @@ impl Instance {
             Restore::Reentered | Restore::Failed => return kAudioUnitErr_InvalidPropertyValue,
             Restore::Loaded => {}
         }
-        // The host that set `ClassInfo` reads the values back itself: none is announced (see
-        // `quirks::quiet_host_restore`). Unless the plugin already reported them.
+        // The cached values are read again unless the plugin already reported them. None is
+        // announced: the host that set `ClassInfo` reads them back itself
+        // (`quirks::quiet_host_restore`).
         if !self.values_synced.swap(false, Ordering::AcqRel) {
             self.engine.sync_values(self);
         }

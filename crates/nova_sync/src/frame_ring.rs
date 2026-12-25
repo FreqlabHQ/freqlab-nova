@@ -44,7 +44,7 @@ pub struct FrameRing<H> {
     /// Always initialised; the producer writes `[written, read + len)`, the consumer
     /// reads `[read, written)`, both positions counted in bytes since the start and
     /// reduced modulo the length for indexing. They are `u64` so that they never wrap: a
-    /// wrapped count is only seamless modulo a length that divides the counter's range.
+    /// count that wraps indexes correctly only when the length divides the counter's range.
     bytes: Box<[UnsafeCell<u8>]>,
     /// Bytes copied in so far. The producer's alone (Relaxed; `pushing` orders pushes).
     written: CachePadded<AtomicU64>,

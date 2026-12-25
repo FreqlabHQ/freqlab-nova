@@ -49,7 +49,7 @@ pub(super) use params::{NoParams, TwoParams};
 #[derive(Default)]
 pub(super) struct RecordingHost {
     /// `get_extension` calls, not counting the adapter's own query for clap-wrapper's
-    /// host information at init (the counts are about the proxies the product holds).
+    /// host information at init (the counts are about the proxies the plugin holds).
     pub(super) get_extension: AtomicU32,
     pub(super) request_restart: AtomicU32,
     pub(super) request_process: AtomicU32,
@@ -532,7 +532,7 @@ pub(super) struct PluginLog {
     pub(super) on_main_thread: AtomicU32,
     pub(super) destroyed: AtomicU32,
     pub(super) stop_processing: AtomicU32,
-    /// The format each product was constructed with: `PluginInstanceContext::format`, then
+    /// The format each plugin was constructed with: `PluginInstanceContext::format`, then
     /// its host context's.
     pub(super) formats: Mutex<Vec<(LoadedFormat, LoadedFormat)>>,
     /// Calls with arguments, one line each.

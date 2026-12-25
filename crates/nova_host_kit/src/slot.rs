@@ -351,6 +351,11 @@ impl Slot {
 
     /// How the next loads load (isolation, helper, host info); a plugin already hosted
     /// keeps how it was loaded.
+    pub fn options(&self) -> &LoadOptions {
+        &self.options
+    }
+
+    /// Changes how the next loads load ([`options`](Self::options)).
     pub fn options_mut(&mut self) -> &mut LoadOptions {
         &mut self.options
     }
@@ -780,8 +785,8 @@ impl Slot {
             })?;
         let old = active.chain.take();
         match self.build_chain(active, current, node) {
-            // Only now: a chain that couldn't be built leaves the graph as it was, dry
-            // signal included.
+            // The pass-through stops only once the new chain is built: one that couldn't be
+            // built leaves the graph as it was, dry signal included.
             Ok(chain) => {
                 active.stop_passing_through();
                 active.chain = Some(chain);

@@ -1,7 +1,7 @@
-//! MIDI-CI answered by Nova for the Arp (`Dsp::MIDI_CI`), through its real CLAP entry:
-//! discovery gets a reply (and, being a broadcast, still passes through), and process
-//! inquiry reports the notes the Arp is receiving, in order: reply, MIDI, end; property
-//! exchange gets and sets the pattern in the plugin data.
+//! Nova's MIDI-CI responder for the Arp (`Dsp::MIDI_CI`), through its real CLAP entry.
+//! Discovery gets a reply and, being a broadcast, still passes through. Process inquiry
+//! reports the notes the Arp is receiving, in order: reply, MIDI, end. Property exchange
+//! gets and sets the pattern in the plugin data.
 
 #![expect(
     clippy::unwrap_used,

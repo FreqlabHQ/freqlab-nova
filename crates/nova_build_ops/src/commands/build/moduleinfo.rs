@@ -5,8 +5,12 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+use serde::Serialize;
+
 use crate::Result;
+use crate::console::print_warning;
 use crate::context::BuildContext;
+use crate::metadata::PluginMetadata;
 use crate::targets::Platform;
 
 /// Writes `Contents/Resources/moduleinfo.json` into a VST3 bundle with the SDK's
@@ -32,22 +36,18 @@ pub(super) fn write_vst3_moduleinfo(ctx: &BuildContext, bundle: &Path) -> bool {
             .arg(bundle)
             .arg("-output")
             .arg(&output);
-        let compat = vst3_compatibility(ctx.metadata.plugins.iter().map(|plugin| {
-            (
-                plugin.vst3_component_id.as_str(),
-                plugin.vst3_replaces.as_slice(),
-            )
-        }));
+        let compat = compatibility(&ctx.metadata);
         let compat_file = ctx.target_dir.join("nova-vst3-compat.json");
-        if let Some(compat) = &compat {
-            fs::write(&compat_file, compat)?;
+        if !compat.is_empty() {
+            fs::write(&compat_file, serde_json::to_string(&compat)?)?;
             command.arg("-compat").arg(&compat_file);
         }
         let status = command
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status()?;
-        if compat.is_some() {
+        if !compat.is_empty() {
+            // A leftover file in the build directory is harmless.
             let _ = fs::remove_file(&compat_file);
         }
         let written = fs::metadata(&output).map(|meta| meta.len()).unwrap_or(0);
@@ -61,56 +61,49 @@ pub(super) fn write_vst3_moduleinfo(ctx: &BuildContext, bundle: &Path) -> bool {
     match result {
         Ok(()) => true,
         Err(error) => {
-            eprintln!(
-                "  warning: no moduleinfo.json in {} ({error})",
+            print_warning(&format!(
+                "no moduleinfo.json in {} ({error})",
                 bundle.display()
-            );
+            ));
             false
         }
     }
 }
 
-/// The VST3 Compatibility list for moduleinfo.json (the same entries the factory serves
-/// through IPluginCompatibility), or `None` when no plugin replaces another.
-fn vst3_compatibility<'a>(
-    plugins: impl Iterator<Item = (&'a str, &'a [String])>,
-) -> Option<String> {
-    let entries: Vec<String> = plugins
-        .filter(|(_, replaces)| !replaces.is_empty())
-        .map(|(component_id, replaces)| {
-            let new = component_id.replace('-', "").to_ascii_uppercase();
-            let old: Vec<String> = replaces
-                .iter()
-                .map(|id| format!("\"{}\"", id.replace('-', "").to_ascii_uppercase()))
-                .collect();
-            format!("{{ \"New\": \"{new}\", \"Old\": [ {} ] }}", old.join(", "))
+/// One entry of moduleinfo.json's Compatibility list: a plugin's class and the classes it
+/// replaces.
+#[derive(Debug, Serialize)]
+pub(super) struct Compatibility<'a> {
+    #[serde(rename = "New")]
+    new: &'a str,
+    #[serde(rename = "Old")]
+    old: &'a [String],
+}
+
+/// The Compatibility list (the same entries the factory serves through
+/// IPluginCompatibility); empty when no plugin replaces another.
+pub(super) fn compatibility(metadata: &PluginMetadata) -> Vec<Compatibility<'_>> {
+    metadata
+        .plugins
+        .iter()
+        .filter(|plugin| !plugin.vst3_replaces.is_empty())
+        .map(|plugin| Compatibility {
+            new: &plugin.vst3_class_id,
+            old: &plugin.vst3_replaces,
         })
-        .collect();
-    (!entries.is_empty()).then(|| format!("[ {} ]", entries.join(", ")))
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
     fn the_compatibility_list_names_new_and_old_class_ids() {
-        let replaces = vec!["00000000-1111-2222-3333-444444444444".to_string()];
-        let none: Vec<String> = Vec::new();
+        let mut metadata = crate::metadata::tests::metadata();
+        assert!(super::compatibility(&metadata).is_empty());
+        metadata.plugins[0].vst3_replaces = vec!["00000000111122223333444444444444".into()];
         assert_eq!(
-            super::vst3_compatibility(
-                [
-                    ("a0297b03-8a5d-4e8f-b5fa-75b21148386f", replaces.as_slice()),
-                    ("5c65bb45-6f84-527b-915a-a51a30ea5854", none.as_slice()),
-                ]
-                .into_iter()
-            ),
-            Some(
-                r#"[ { "New": "A0297B038A5D4E8FB5FA75B21148386F", "Old": [ "00000000111122223333444444444444" ] } ]"#
-                    .to_string()
-            )
-        );
-        assert_eq!(
-            super::vst3_compatibility([("x", none.as_slice())].into_iter()),
-            None
+            serde_json::to_string(&super::compatibility(&metadata)).unwrap(),
+            r#"[{"New":"5C65BB456F84527B915AA51A30EA5854","Old":["00000000111122223333444444444444"]}]"#
         );
     }
 }

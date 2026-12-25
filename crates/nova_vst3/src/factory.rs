@@ -17,7 +17,9 @@ use vst3::Steinberg::{
 };
 use vst3::{Class, ComPtr, ComRef, ComWrapper};
 
-use crate::class_id::{class_id_string, class_tuid};
+use nova_format_runtime::{support_email, vst3_compatibility_json};
+
+use crate::class_id::class_tuid;
 use crate::entry::Vst3Entry;
 use crate::guard;
 use crate::instance::Instance;
@@ -71,11 +73,7 @@ impl Classes {
             let Some(vst3) = descriptor.vst3 else {
                 continue;
             };
-            let vendor = if descriptor.vendor.is_empty() {
-                "Unspecified Vendor"
-            } else {
-                descriptor.vendor
-            };
+            let vendor = vendor_or_unspecified(descriptor.vendor);
             classes.push(ClassEntry {
                 kind: ClassKind::Processor,
                 plugin_index: index,
@@ -98,12 +96,10 @@ impl Classes {
             });
         }
         let first = descriptors.first();
-        let vendor = first
-            .map(|descriptor| descriptor.vendor)
-            .filter(|vendor| !vendor.is_empty())
-            .unwrap_or("Unspecified Vendor")
-            .to_string();
-        let compatibility_json = compatibility_json(&descriptors);
+        let vendor =
+            vendor_or_unspecified(first.map_or("", |descriptor| descriptor.vendor)).to_string();
+        let compatibility_json =
+            vst3_compatibility_json(descriptors.iter().filter_map(|descriptor| descriptor.vst3));
         if compatibility_json.is_some()
             && let Some(vst3) = first.and_then(|descriptor| descriptor.vst3)
         {
@@ -122,9 +118,7 @@ impl Classes {
             classes,
             url: first.map_or("", |descriptor| descriptor.url).to_string(),
             email: first
-                .map_or("", |descriptor| {
-                    email_from_support_url(descriptor.support_url)
-                })
+                .map_or("", |descriptor| support_email(descriptor.support_url))
                 .to_string(),
             vendor,
             compatibility_json,
@@ -136,34 +130,13 @@ impl Classes {
     }
 }
 
-/// The support address when the plugin's support URL is a `mailto:` one.
-fn email_from_support_url(support_url: &str) -> &str {
-    support_url
-        .strip_prefix("mailto:")
-        .map(|address| address.split('?').next().unwrap_or(""))
-        .filter(|address| address.contains('@'))
-        .unwrap_or("")
-}
-
-/// `[ { "New": "<class>", "Old": [ "<class>", ... ] } ]` for the plugins that replace
-/// others, as the wrapper builds served it; `None` when none do.
-pub(crate) fn compatibility_json(
-    descriptors: &[nova_plugin_api::PluginDescriptor],
-) -> Option<String> {
-    let entries: Vec<String> = descriptors
-        .iter()
-        .filter_map(|descriptor| descriptor.vst3)
-        .filter(|vst3| !vst3.replaces.is_empty())
-        .map(|vst3| {
-            let old: Vec<String> = vst3.replaces.iter().map(|id| format!("\"{id}\"")).collect();
-            format!(
-                "{{ \"New\": \"{}\", \"Old\": [ {} ] }}",
-                class_id_string(vst3.component_id),
-                old.join(", ")
-            )
-        })
-        .collect();
-    (!entries.is_empty()).then(|| format!("[ {} ]", entries.join(", ")))
+/// The vendor a class reports, which clap-wrapper's builds gave a plugin without one.
+fn vendor_or_unspecified(vendor: &str) -> &str {
+    if vendor.is_empty() {
+        "Unspecified Vendor"
+    } else {
+        vendor
+    }
 }
 
 pub(crate) struct Factory {
@@ -375,47 +348,10 @@ impl IPluginCompatibilityTrait for Compatibility {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nova_plugin_api::{PluginDescriptor, Vst3Descriptor};
-
-    fn descriptor(replaces: &'static [&'static str]) -> PluginDescriptor {
-        PluginDescriptor {
-            id: "com.example.p",
-            name: "P",
-            vendor: "Example",
-            url: "",
-            manual_url: "",
-            support_url: "mailto:help@example.com?subject=P",
-            version: "1.0.0",
-            description: "",
-            features: &[],
-            auv2: None,
-            vst3: Some(Vst3Descriptor {
-                subcategories: "Fx",
-                component_id: [
-                    0x36, 0xbf, 0x05, 0xc9, 0x4a, 0x23, 0xd0, 0x54, 0x94, 0xf6, 0x70, 0xd7, 0x3f,
-                    0x16, 0xa0, 0x8e,
-                ],
-                controller_id: [0; 16],
-                compatibility_id: [0; 16],
-                replaces,
-            }),
-            aax: None,
-        }
-    }
 
     #[test]
-    fn the_compatibility_json_names_classes_as_the_wrapper_builds_did() {
-        assert_eq!(compatibility_json(&[descriptor(&[])]), None);
-        assert_eq!(
-            compatibility_json(&[descriptor(&["00000000111122223333444444444444"])]).as_deref(),
-            Some(
-                r#"[ { "New": "C905BF36234A54D094F670D73F16A08E", "Old": [ "00000000111122223333444444444444" ] } ]"#
-            )
-        );
-        assert_eq!(
-            email_from_support_url("mailto:help@example.com?subject=P"),
-            "help@example.com"
-        );
-        assert_eq!(email_from_support_url("https://example.com"), "");
+    fn a_plugin_without_a_vendor_reports_the_one_the_wrapper_builds_did() {
+        assert_eq!(vendor_or_unspecified(""), "Unspecified Vendor");
+        assert_eq!(vendor_or_unspecified("Freqlab"), "Freqlab");
     }
 }

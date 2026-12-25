@@ -5,10 +5,14 @@
 
 use std::fs;
 
+use nova_manifest::vst3;
+use serde::Serialize;
+
 use crate::Result;
 use crate::commands::build::binaries::ensure_exported;
 use crate::commands::build::host_helper::embed_host_helper;
 use crate::commands::build::macos_bundle::{MacBundle, set_loader_relative_id};
+use crate::commands::build::moduleinfo::{Compatibility, compatibility};
 use crate::commands::build::rust_library::{RustPluginBuild, plugin_cargo_command};
 use crate::commands::build::{copy_windows_pdb_to, finish_release_binaries};
 use crate::commands::codesign::{Signer, sign_bundle};
@@ -71,7 +75,7 @@ pub(crate) fn build_native_vst3(ctx: &BuildContext, profile: BuildProfile) -> Re
     let snapshots = copy_snapshots(ctx, &resources)?;
     fs::write(
         resources.join("moduleinfo.json"),
-        module_info(&ctx.metadata, &snapshots),
+        module_info(&ctx.metadata, &snapshots)?,
     )?;
     finish_release_binaries(ctx, profile, &bundle)?;
     embed_host_helper(ctx, profile, &bundle)?;
@@ -84,10 +88,15 @@ pub(crate) fn build_native_vst3(ctx: &BuildContext, profile: BuildProfile) -> Re
     ensure_exists(&bundle, "VST3 bundle")
 }
 
-/// A snapshot copied into the bundle: the plugin's index, the scale and the file name.
+/// A snapshot copied into the bundle: the plugin's index, the scale and the file name, as
+/// moduleinfo.json lists it.
+#[derive(Serialize)]
 pub(crate) struct Snapshot {
+    #[serde(skip)]
     plugin: usize,
+    #[serde(rename = "Scale Factor")]
     scale: f64,
+    #[serde(rename = "Path")]
     file: String,
 }
 
@@ -106,7 +115,7 @@ fn copy_snapshots(ctx: &BuildContext, resources: &std::path::Path) -> Result<Vec
         let source = dir.join(file);
         ensure_exists(&source, "vst3_snapshot")?;
         let twice = dir.join(file.replace(".png", "@2x.png"));
-        let cid = class_id(&plugin.vst3_component_id);
+        let cid = &plugin.vst3_class_id;
         let snapshots = resources.join("Snapshots");
         fs::create_dir_all(&snapshots)?;
         for (scale, from, name) in [
@@ -158,34 +167,99 @@ pub(super) fn info_plist(metadata: &PluginMetadata) -> Dict {
         .bool("CSResourcesFileMapped", true)
 }
 
-/// A JSON string literal.
-fn json(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 2);
-    out.push('"');
-    for character in text.chars() {
-        match character {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
+/// The SDK version the native factory reports (`nova_vst3`'s `SDK_VERSION`).
+const SDK_VERSION: &str = "VST 3.8.0";
+/// `PClassInfo::kManyInstances`.
+const MANY_INSTANCES: i32 = 0x7FFF_FFFF;
+
+/// `Contents/Resources/moduleinfo.json`.
+#[derive(Serialize)]
+struct ModuleInfo<'a> {
+    #[serde(rename = "Name")]
+    name: &'a str,
+    #[serde(rename = "Version")]
+    version: &'a str,
+    #[serde(rename = "Factory Info")]
+    factory_info: FactoryInfo<'a>,
+    #[serde(rename = "Compatibility", skip_serializing_if = "Vec::is_empty")]
+    compatibility: Vec<Compatibility<'a>>,
+    #[serde(rename = "Classes")]
+    classes: Vec<ClassInfo<'a>>,
 }
 
-/// The class ID string of a UUID from plugin.toml (`vst3_component`).
-fn class_id(uuid: &str) -> String {
-    uuid.replace('-', "").to_ascii_uppercase()
+#[derive(Serialize)]
+struct FactoryInfo<'a> {
+    #[serde(rename = "Vendor")]
+    vendor: &'a str,
+    #[serde(rename = "URL")]
+    url: &'a str,
+    #[serde(rename = "E-Mail")]
+    email: &'a str,
+    #[serde(rename = "Flags")]
+    flags: FactoryFlags,
+}
+
+#[derive(Serialize)]
+struct FactoryFlags {
+    #[serde(rename = "Unicode")]
+    unicode: bool,
+    #[serde(rename = "Classes Discardable")]
+    classes_discardable: bool,
+    #[serde(rename = "Component Non Discardable")]
+    component_non_discardable: bool,
+}
+
+#[derive(Serialize)]
+struct ClassInfo<'a> {
+    #[serde(rename = "CID")]
+    cid: String,
+    #[serde(rename = "Category")]
+    category: &'static str,
+    #[serde(rename = "Name")]
+    name: &'a str,
+    #[serde(rename = "Vendor")]
+    vendor: &'a str,
+    #[serde(rename = "Version")]
+    version: &'a str,
+    #[serde(rename = "SDKVersion")]
+    sdk_version: &'static str,
+    #[serde(rename = "Sub Categories")]
+    sub_categories: Vec<&'a str>,
+    #[serde(rename = "Class Flags")]
+    class_flags: u32,
+    #[serde(rename = "Cardinality")]
+    cardinality: i32,
+    #[serde(rename = "Snapshots")]
+    snapshots: Vec<&'a Snapshot>,
+}
+
+impl<'a> ClassInfo<'a> {
+    fn new(
+        cid: String,
+        category: &'static str,
+        name: &'a str,
+        metadata: &'a PluginMetadata,
+    ) -> Self {
+        Self {
+            cid,
+            category,
+            name,
+            vendor: &metadata.company_name,
+            version: &metadata.version,
+            sdk_version: SDK_VERSION,
+            sub_categories: Vec::new(),
+            class_flags: 0,
+            cardinality: MANY_INSTANCES,
+            snapshots: Vec::new(),
+        }
+    }
 }
 
 /// `Contents/Resources/moduleinfo.json`: the classes the factory registers, so hosts list
 /// the plugin without loading it. The same content the SDK's `moduleinfotool` writes from
 /// a loaded factory (processor, controller, and the compatibility class when a plugin
 /// replaces others), from the same plugin.toml values the build gives the factory.
-pub(crate) fn module_info(metadata: &PluginMetadata, snapshots: &[Snapshot]) -> String {
-    let vendor = &metadata.company_name;
+pub(crate) fn module_info(metadata: &PluginMetadata, snapshots: &[Snapshot]) -> Result<String> {
     let email = metadata
         .support_url
         .strip_prefix("mailto:")
@@ -194,123 +268,67 @@ pub(crate) fn module_info(metadata: &PluginMetadata, snapshots: &[Snapshot]) -> 
         .unwrap_or("");
     let mut classes = Vec::new();
     for (index, plugin) in metadata.plugins.iter().enumerate() {
-        let snapshots: Vec<String> = snapshots
-            .iter()
-            .filter(|snapshot| snapshot.plugin == index)
-            .map(|snapshot| {
-                format!(
-                    "{{ \"Scale Factor\": {:.1}, \"Path\": {} }}",
-                    snapshot.scale,
-                    json(&snapshot.file)
-                )
-            })
-            .collect();
-        let sub_categories: Vec<String> = plugin
-            .vst3_subcategories
-            .split('|')
-            .filter(|category| !category.is_empty())
-            .map(json)
-            .collect();
-        classes.push(class_entry(
-            &class_id(&plugin.vst3_component_id),
-            "Audio Module Class",
-            &plugin.plugin_name,
-            vendor,
-            &metadata.version,
-            &sub_categories,
-            &snapshots,
-        ));
-        let controller =
-            nova_manifest::vst3::class_id_string(nova_manifest::vst3::name_uuid(&format!(
-                "{}{}",
-                plugin.plugin_id,
-                nova_manifest::vst3::CONTROLLER_SUFFIX
-            )));
-        classes.push(class_entry(
-            &controller,
+        classes.push(ClassInfo {
+            sub_categories: plugin
+                .vst3_subcategories
+                .split('|')
+                .filter(|category| !category.is_empty())
+                .collect(),
+            snapshots: snapshots
+                .iter()
+                .filter(|snapshot| snapshot.plugin == index)
+                .collect(),
+            ..ClassInfo::new(
+                plugin.vst3_class_id.clone(),
+                "Audio Module Class",
+                &plugin.plugin_name,
+                metadata,
+            )
+        });
+        classes.push(ClassInfo::new(
+            vst3::class_id_string(vst3::derived_uuid(
+                &plugin.plugin_id,
+                vst3::CONTROLLER_SUFFIX,
+            )),
             "Component Controller Class",
             &plugin.plugin_name,
-            vendor,
-            &metadata.version,
-            &[],
-            &[],
+            metadata,
         ));
     }
-    let compatibility: Vec<String> = metadata
-        .plugins
-        .iter()
-        .filter(|plugin| !plugin.vst3_replaces.is_empty())
-        .map(|plugin| {
-            let old: Vec<String> = plugin
-                .vst3_replaces
-                .iter()
-                .map(|id| json(&class_id(id)))
-                .collect();
-            format!(
-                "    {{\n      \"New\": {},\n      \"Old\": [{}]\n    }}",
-                json(&class_id(&plugin.vst3_component_id)),
-                old.join(", ")
-            )
-        })
-        .collect();
+    let compatibility = compatibility(metadata);
     if !compatibility.is_empty()
         && let Some(first) = metadata.plugins.first()
     {
-        let id = nova_manifest::vst3::class_id_string(nova_manifest::vst3::name_uuid(&format!(
-            "{}{}",
-            first.plugin_id,
-            nova_manifest::vst3::COMPATIBILITY_SUFFIX
-        )));
-        classes.push(class_entry(
-            &id,
-            "Plugin Compatibility Class",
-            "Compatibility",
-            vendor,
-            "",
-            &[],
-            &[],
-        ));
+        classes.push(ClassInfo {
+            version: "",
+            ..ClassInfo::new(
+                vst3::class_id_string(vst3::derived_uuid(
+                    &first.plugin_id,
+                    vst3::COMPATIBILITY_SUFFIX,
+                )),
+                "Plugin Compatibility Class",
+                "Compatibility",
+                metadata,
+            )
+        });
     }
-    let mut out = format!(
-        "{{\n  \"Name\": {},\n  \"Version\": {},\n  \"Factory Info\": {{\n    \"Vendor\": {},\n    \"URL\": {},\n    \"E-Mail\": {},\n    \"Flags\": {{\n      \"Unicode\": true,\n      \"Classes Discardable\": false,\n      \"Component Non Discardable\": false\n    }}\n  }},\n",
-        json(&metadata.bundle_name),
-        json(&metadata.version),
-        json(vendor),
-        json(&metadata.homepage_url),
-        json(email),
-    );
-    if !compatibility.is_empty() {
-        out.push_str(&format!(
-            "  \"Compatibility\": [\n{}\n  ],\n",
-            compatibility.join(",\n")
-        ));
-    }
-    out.push_str(&format!(
-        "  \"Classes\": [\n{}\n  ]\n}}\n",
-        classes.join(",\n")
-    ));
-    out
-}
-
-fn class_entry(
-    cid: &str,
-    category: &str,
-    name: &str,
-    vendor: &str,
-    version: &str,
-    sub_categories: &[String],
-    snapshots: &[String],
-) -> String {
-    format!(
-        "    {{\n      \"CID\": {},\n      \"Category\": {},\n      \"Name\": {},\n      \"Vendor\": {},\n      \"Version\": {},\n      \"SDKVersion\": \"VST 3.8.0\",\n      \"Sub Categories\": [{}],\n      \"Class Flags\": 0,\n      \"Cardinality\": 2147483647,\n      \"Snapshots\": [{}]\n    }}",
-        json(cid),
-        json(category),
-        json(name),
-        json(vendor),
-        json(version),
-        sub_categories.join(", "),
-        snapshots.join(", "),
-    )
+    let info = ModuleInfo {
+        name: &metadata.bundle_name,
+        version: &metadata.version,
+        factory_info: FactoryInfo {
+            vendor: &metadata.company_name,
+            url: &metadata.homepage_url,
+            email,
+            flags: FactoryFlags {
+                unicode: true,
+                classes_discardable: false,
+                component_non_discardable: false,
+            },
+        },
+        compatibility,
+        classes,
+    };
+    Ok(serde_json::to_string_pretty(&info)? + "\n")
 }
 
 #[cfg(test)]
@@ -320,7 +338,7 @@ mod tests {
     #[test]
     fn the_module_info_lists_processor_controller_and_compatibility_classes() {
         let mut metadata = crate::metadata::tests::metadata();
-        metadata.plugins[0].vst3_replaces = vec!["00000000-1111-2222-3333-444444444444".into()];
+        metadata.plugins[0].vst3_replaces = vec!["00000000111122223333444444444444".into()];
         let snapshots = [
             Snapshot {
                 plugin: 0,
@@ -333,7 +351,7 @@ mod tests {
                 file: "5C65BB456F84527B915AA51A30EA5854_snapshot_2.0x.png".into(),
             },
         ];
-        let info = module_info(&metadata, &snapshots);
+        let info = module_info(&metadata, &snapshots).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&info).expect("valid JSON");
         let classes = parsed["Classes"].as_array().unwrap();
         assert_eq!(classes.len(), 3);

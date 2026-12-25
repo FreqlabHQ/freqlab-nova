@@ -94,18 +94,18 @@ pub(crate) fn init_main_thread() {
     windows::init_main_thread();
 }
 
-/// The microphone permission, as the settings page shows it: `not-needed` when the app
-/// opens no input; `granted`, `denied` or `undetermined` on macOS; `granted` elsewhere,
-/// where the system asks no permission of desktop apps' audio devices.
+/// The microphone permission: not needed when the app opens no input; the user's answer
+/// on macOS; granted elsewhere, where the system asks no permission of desktop apps' audio
+/// devices.
 #[cfg(not(target_os = "linux"))]
-pub(crate) fn microphone_status(takes_input: bool) -> &'static str {
+pub(crate) fn microphone_status(takes_input: bool) -> crate::settings_view::Microphone {
     if !takes_input {
-        return "not-needed";
+        return crate::settings_view::Microphone::NotNeeded;
     }
     #[cfg(target_os = "macos")]
     return macos::microphone_status();
     #[cfg(not(target_os = "macos"))]
-    "granted"
+    crate::settings_view::Microphone::Granted
 }
 
 /// Asks the system for microphone access (macOS); nothing elsewhere.

@@ -243,7 +243,7 @@ pub(crate) struct Requests {
     pub(crate) callback: AtomicBool,
     pub(crate) restart: AtomicBool,
     pub(crate) latency_changed: AtomicBool,
-    /// The busses changed during `setActive(false)`: `kIoChanged`
+    /// The buses changed during `setActive(false)`: `kIoChanged`
     /// (`quirks::announce_after_set_active`).
     pub(crate) io_changed: AtomicBool,
     /// The plugin's MIDI mapping changed (a learn): `kMidiCCAssignmentChanged`.
@@ -424,8 +424,6 @@ fn table_sources<'a>(
 
 /// Most edits the plugin can queue for the host between two idle ticks.
 const EDIT_QUEUE: usize = 4096;
-/// The idle tick's period: timers run no faster.
-const MIN_TIMER_MS: u32 = 30;
 static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
 
 impl Instance {
@@ -437,7 +435,7 @@ impl Instance {
     ) -> Option<Arc<Self>> {
         let descriptor = entry.descriptor(plugin_index)?;
         let host_name = host_application.as_ref().and_then(|host| {
-            let mut name: String128 = [0; 128];
+            let mut name: String128 = [0; _];
             // SAFETY: `name` is a writable String128.
             (unsafe { host.getName(&mut name) } == kResultOk)
                 // SAFETY: the host wrote a NUL-terminated name into the field.
@@ -771,7 +769,7 @@ impl Instance {
     }
 
     /// Applies a port rescan the plugin asked for while it was being deactivated. The
-    /// busses change before `setActive(false)` returns, so a host that reads them or
+    /// buses change before `setActive(false)` returns, so a host that reads them or
     /// reactivates straight away gets the new set; the host hears `kIoChanged` from the
     /// next idle tick (`quirks::announce_after_set_active`). `[main-thread]`
     pub(crate) fn apply_rescan_from_deactivation(&self) {

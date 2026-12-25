@@ -48,8 +48,8 @@ pub struct RemoteProcessor {
 }
 
 /// Polls of the answer word before the audio thread sleeps in the kernel. Each poll also
-/// reads the clock, so the spin lasts some tens of microseconds, by machine: longer than
-/// a wake costs, far shorter than a block.
+/// reads the clock, so the spin lasts some tens of microseconds, depending on the machine:
+/// longer than a wake costs, far shorter than a block.
 const SPINS: u32 = 4_000;
 
 /// Why a block got no answer from the helper.

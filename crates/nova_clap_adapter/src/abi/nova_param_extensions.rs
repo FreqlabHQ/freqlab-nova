@@ -9,6 +9,7 @@ use clap_sys::plugin::clap_plugin;
 
 use super::ffi::{ffi_bool, write_c_str_buffer};
 use super::{PluginInstanceState, Via};
+use crate::convert::flag_bits;
 use crate::nova_h::{
     NovaPluginParamAtPoint, NovaPluginParamInfo, NovaPluginParamRoles, NovaPluginParamShortNames,
     NovaPluginResponseCurve, NovaPluginVst3ParamRemap, PARAM_INFO_HIDE_IN_GENERIC_UI,
@@ -83,15 +84,12 @@ pub(super) static PARAM_INFO_EXTENSION: NovaPluginParamInfo = NovaPluginParamInf
 
 /// The `PARAM_INFO_*` flags of a parameter: what CLAP's param info has no field for.
 fn nova_param_info_flags(flags: ParamFlags) -> u32 {
-    [
+    flag_bits(&[
         (flags.is_meta, PARAM_INFO_META),
         (flags.is_inverted, PARAM_INFO_INVERTED),
         (flags.hide_in_generic_ui, PARAM_INFO_HIDE_IN_GENERIC_UI),
         (flags.is_reversed, PARAM_INFO_REVERSED),
-    ]
-    .into_iter()
-    .filter(|&(set, _)| set)
-    .fold(0, |bits, (_, bit)| bits | bit)
+    ])
 }
 
 unsafe extern "C" fn param_info_get_flags(

@@ -15,7 +15,9 @@ use crate::{
 };
 
 use super::super::host_helper::{embed_helper, host_helper_binary, host_helper_cargo_command};
-use super::super::rust_library::{native_libraries_file, print_native_libraries};
+use super::super::rust_library::{
+    SHIPPED_CRATE_TYPES, native_libraries_file, plugin_cargo_command_in, print_native_libraries,
+};
 use super::{
     WrapperBuild, WrapperBuildOptions, WrapperTarget, build_wrapper_target_in_dir,
     configure_wrapper_with_options,
@@ -84,37 +86,12 @@ pub fn build_macos_universal_wrappers(ctx: &BuildContext, targets: &[WrapperTarg
 
     let profile = BuildProfile::Release;
     let cargo_root = universal_cargo_root(ctx);
-    let deployment_target = macos_deployment_target();
     let library_name = ctx.platform.static_library_name(&ctx.metadata.package_name);
     let mut architecture_libraries = Vec::new();
 
     for (rust_target, _) in MACOS_UNIVERSAL_TARGETS {
-        let mut command = Command::new("cargo");
-        command
-            .args(["rustc", "--lib"])
-            .args(super::super::rust_library::shipped_crate_types(
-                ctx.platform,
-            ))
-            .arg("--target-dir")
-            .arg(&cargo_root)
-            .arg("--manifest-path")
-            .arg(ctx.plugin_manifest())
-            .arg("--release")
-            .arg("--target")
-            .arg(rust_target);
-        // The native build passes features; without this the universal
-        // wrappers would silently be built without them.
-        if !ctx.cargo_features.is_empty() {
-            command.arg("--features").arg(ctx.cargo_features.join(","));
-        }
-        command
-            .env(
-                crate::metadata::WRY_OBJC_SUFFIX_ENV,
-                ctx.metadata.objc_class_suffix(),
-            )
-            .env("MACOSX_DEPLOYMENT_TARGET", &deployment_target)
-            .current_dir(&ctx.root);
-        super::super::rust_library::symbols_env(&mut command, ctx, profile);
+        let mut command = plugin_cargo_command_in(ctx, profile, &cargo_root, &SHIPPED_CRATE_TYPES);
+        command.arg("--target").arg(rust_target);
         let library = cargo_root
             .join(rust_target)
             .join(profile.cargo_dir())
@@ -243,8 +220,7 @@ fn build_and_verify_wrappers(
 }
 
 fn verify_universal_binary(binary: &Path) -> Result<()> {
-    // Some Apple lipo versions require one architecture per -verify_arch invocation.
-    // Verify each slice separately so the same check works across toolchain versions.
+    // One architecture per call: some lipo versions take only one per `-verify_arch`.
     for (_, architecture) in MACOS_UNIVERSAL_TARGETS {
         run(Command::new("lipo")
             .arg(binary)

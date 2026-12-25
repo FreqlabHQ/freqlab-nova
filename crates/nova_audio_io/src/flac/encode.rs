@@ -19,6 +19,8 @@
 use symphonia::core::checksum::{Crc8Ccitt, Crc16Ansi};
 use symphonia::core::io::Monitor;
 
+use crate::bits::BitWriter;
+
 use super::lpc::{
     MAX_LPC_ORDER, MAX_PRECISION, MIN_PRECISION, autocorrelation, best_fixed_order,
     default_precision, expected_bits, fixed_residuals, levinson_durbin, lpc_residuals,
@@ -142,14 +144,14 @@ impl FrameEncoder {
         let mut writer = BitWriter::new(out);
         self.frame_header(&mut writer, number, len, channels.len(), assignment);
         let mut crc8 = Crc8Ccitt::new(0);
-        crc8.process_buf_bytes(&writer.bytes[start..]);
+        crc8.process_buf_bytes(&writer.bytes()[start..]);
         writer.put(u64::from(crc8.crc()), 8);
         for subframe in &subframes {
             write_subframe(&mut writer, subframe);
         }
         writer.align();
         let mut crc16 = Crc16Ansi::new(0);
-        crc16.process_buf_bytes(&writer.bytes[start..]);
+        crc16.process_buf_bytes(&writer.bytes()[start..]);
         writer.put(u64::from(crc16.crc()), 16);
     }
 
@@ -216,7 +218,7 @@ impl FrameEncoder {
 
     fn frame_header(
         &self,
-        out: &mut BitWriter,
+        out: &mut BitWriter<&mut Vec<u8>>,
         number: u32,
         len: usize,
         channels: usize,
@@ -615,7 +617,7 @@ fn sample_size_code(bits: u32) -> u64 {
 }
 
 /// The frame number in FLAC's UTF-8-like coding (below 2^31: one to six bytes).
-fn put_utf8(out: &mut BitWriter, value: u32) {
+fn put_utf8(out: &mut BitWriter<&mut Vec<u8>>, value: u32) {
     let value = u64::from(value);
     if value < 0x80 {
         out.put(value, 8);
@@ -635,7 +637,7 @@ fn put_utf8(out: &mut BitWriter, value: u32) {
     }
 }
 
-fn write_subframe(out: &mut BitWriter, subframe: &Subframe) {
+fn write_subframe(out: &mut BitWriter<&mut Vec<u8>>, subframe: &Subframe) {
     let depth = subframe.depth;
     let kind = match subframe.kind {
         Kind::Constant => 0,
@@ -674,7 +676,7 @@ fn write_subframe(out: &mut BitWriter, subframe: &Subframe) {
     write_residuals(out, subframe);
 }
 
-fn write_residuals(out: &mut BitWriter, subframe: &Subframe) {
+fn write_residuals(out: &mut BitWriter<&mut Vec<u8>>, subframe: &Subframe) {
     let rice = &subframe.rice;
     let (param_bits, escape) = if rice.wide { (5, 31) } else { (4, 15) };
     out.put(u64::from(rice.wide), 2);
@@ -711,53 +713,6 @@ fn write_residuals(out: &mut BitWriter, subframe: &Subframe) {
     }
 }
 
-/// Big-endian bit writer appending to a byte vector.
-struct BitWriter<'a> {
-    bytes: &'a mut Vec<u8>,
-    acc: u64,
-    count: u32,
-}
-
-impl<'a> BitWriter<'a> {
-    fn new(bytes: &'a mut Vec<u8>) -> Self {
-        Self {
-            bytes,
-            acc: 0,
-            count: 0,
-        }
-    }
-
-    /// Writes the low `n` (at most 32) bits of `value`, most significant first.
-    fn put(&mut self, value: u64, n: u32) {
-        if n == 0 {
-            return;
-        }
-        self.acc = (self.acc << n) | (value & ((1u64 << n) - 1));
-        self.count += n;
-        while self.count >= 8 {
-            self.count -= 8;
-            self.bytes.push((self.acc >> self.count) as u8);
-        }
-        self.acc &= (1u64 << self.count) - 1;
-    }
-
-    fn put_signed(&mut self, value: i32, n: u32) {
-        self.put(i64::from(value) as u64, n);
-    }
-
-    fn zeros(&mut self, mut n: u64) {
-        while n >= 32 {
-            self.put(0, 32);
-            n -= 32;
-        }
-        self.put(0, n as u32);
-    }
-
-    /// Pads with zeros to a whole byte.
-    fn align(&mut self) {
-        self.put(0, (8 - self.count % 8) % 8);
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;

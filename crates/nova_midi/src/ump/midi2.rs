@@ -33,7 +33,7 @@ impl Attribute {
         }
     }
 
-    fn join(kind: u8, data: u16) -> Self {
+    pub(crate) fn join(kind: u8, data: u16) -> Self {
         match kind {
             0 => Self::None,
             1 => Self::Manufacturer(data),
@@ -58,7 +58,9 @@ impl Attribute {
     }
 }
 
-const fn word0(group: u8, status: u8, channel: u8, byte3: u8, byte4: u8) -> u32 {
+/// A channel-voice packet's first word: `status` is the 4-bit opcode, `byte3` and `byte4`
+/// its last two bytes as given.
+pub(crate) const fn word0(group: u8, status: u8, channel: u8, byte3: u8, byte4: u8) -> u32 {
     (0x4 << 28)
         | ((group as u32 & 15) << 24)
         | ((status as u32 & 15) << 20)

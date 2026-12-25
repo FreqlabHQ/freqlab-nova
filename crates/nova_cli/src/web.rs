@@ -55,7 +55,7 @@ pub struct WebBuild {
     pub summary: String,
     /// Where the preview server answers, with `--serve`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub url: Option<&'static str>,
+    pub url: Option<String>,
     /// Whether the preview server is running, with `--serve`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub running: Option<bool>,

@@ -75,10 +75,9 @@
 //! `src/wrapasvst3.cpp`. Stays: lock-free queries cost nothing in hosts that follow the
 //! annotations. Test: `abi::tests::parameter_queries_answer_while_the_core_is_locked`.
 
+use clap_sys::id::CLAP_INVALID_ID;
 use nova_host_context::LoadedFormat;
 use nova_plugin_api::{NotePortInfo, PARAM_ID_MASK, TransportEvent};
-
-const CLAP_INVALID_PARAM_ID: u32 = u32::MAX;
 
 /// **clap-validator asks for output note ports as inputs** (clap-validator 0.3.2): it
 /// calls `note_ports.get(index, is_input = true)` for the plugin's output ports and fails
@@ -106,8 +105,8 @@ pub(crate) fn answers_missing_input_note_port_with_output(
 /// **The VST3 wrapper masks a parameter ID's top bit** (VST3 reserves IDs from
 /// `0x8000_0000` for the host), so two CLAP parameters that differ only there become one
 /// VST3 parameter and their automation lanes cross. A parameter with such an ID is refused
-/// at discovery when the plugin runs as VST3, and `u32::MAX`, CLAP's invalid ID, is refused
-/// in every format.
+/// at discovery when the plugin runs as VST3, and CLAP's invalid ID is refused in every
+/// format.
 ///
 /// Source: VST3's parameter documentation, which keeps IDs above 2147483647 for the host
 /// (<https://steinbergmedia.github.io/vst3_dev_portal/pages/Technical+Documentation/Parameters+Automation/Index.html>),
@@ -115,7 +114,7 @@ pub(crate) fn answers_missing_input_note_port_with_output(
 /// range is the format's. Test:
 /// `abi::tests::a_parameter_id_vst3_reserves_is_withheld_from_the_vst3_wrapper_alone`.
 pub(crate) fn param_id_is_exposable(param_id: u32, plugin_format: LoadedFormat) -> bool {
-    param_id != CLAP_INVALID_PARAM_ID
+    param_id != CLAP_INVALID_ID
         && (plugin_format != LoadedFormat::Vst3 || param_id <= PARAM_ID_MASK)
 }
 
@@ -248,7 +247,7 @@ mod tests {
         assert!(!param_id_is_exposable(0x8000_0000, LoadedFormat::Vst3));
         assert!(param_id_is_exposable(PARAM_ID_MASK, LoadedFormat::Vst3));
         for format in [LoadedFormat::Clap, LoadedFormat::Vst3, LoadedFormat::Auv2] {
-            assert!(!param_id_is_exposable(CLAP_INVALID_PARAM_ID, format));
+            assert!(!param_id_is_exposable(CLAP_INVALID_ID, format));
         }
     }
 

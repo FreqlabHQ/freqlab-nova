@@ -267,7 +267,7 @@ impl Instance {
                 begun_initializing: false,
                 listeners: Vec::with_capacity(32),
                 preset_number: -1,
-                preset_name: cf_string("Untitled"),
+                preset_name: cf_string(nova_au_common::class_info::UNTITLED),
                 context_name: None,
                 nick_name: None,
                 offline: false,
@@ -454,7 +454,7 @@ impl Instance {
     }
 
     /// `AudioUnitUninitialize`. The editor stays open: it lives with its view, not with
-    /// initialization (`quirks::editor_survives_uninitialize`).
+    /// initialization (see the `quirks` module).
     pub(crate) fn uninitialize(self: &Arc<Self>) -> OSStatus {
         let mut host = self.enter();
         if self.with_host(|host| host.initialized) {

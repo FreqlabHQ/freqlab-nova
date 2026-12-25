@@ -181,12 +181,12 @@ unsafe extern "C-unwind" fn create_audio_unit(
         }) {
             *unit.view.lock() = Some(Arc::downgrade(&link));
             *link.unit.lock() = Some((crate::unit::KeepAlive::new(object.clone()), unit));
-            // The system asks for units on its XPC queue; views are the main thread's. The
-            // host asks for the view, and reads its size, once the unit is back: so the
-            // editor is in place first (other AUv3 plugins make their editor in a
-            // synchronous main-thread call here too).
-            // The wait is bounded: a host whose main thread waits for this unit gets
-            // it without the editor, which then opens when the main thread runs again.
+            // The system asks for units on its XPC queue, and views belong to the main
+            // thread. The host asks for the view, and reads its size, once the unit is
+            // back, so the editor is put in place first (other AUv3 plugins also make
+            // their editor in a synchronous main-thread call here). The wait is bounded: a
+            // host whose main thread waits for this unit gets it without the editor, which
+            // opens once the main thread runs again.
             let on_main = link.clone();
             let attached =
                 run_on_main_within(MAIN_THREAD_WAIT, move || attach_when_ready(&on_main));

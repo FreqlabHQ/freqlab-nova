@@ -48,8 +48,8 @@ impl Observer {
         (&*self.0 as *const block2::Block<dyn Fn(*const c_void)>).cast()
     }
 
-    /// The block with a reference for the caller, which `AudioUnitGetProperty` hands out
-    /// with every object: a host that releases what it got leaves the instance's own.
+    /// The block with a +1 reference for the caller, as `AudioUnitGetProperty` hands out
+    /// every object. A host that releases it leaves the instance's own reference alone.
     pub fn retained_ptr(&self) -> *const c_void {
         RcBlock::into_raw(self.0.clone()).cast_const().cast()
     }

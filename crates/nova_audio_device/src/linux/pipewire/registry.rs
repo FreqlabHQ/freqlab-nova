@@ -73,7 +73,6 @@ pub(super) struct Port {
 pub(super) struct Clock {
     pub(super) rate: u32,
     allowed_rates: Vec<u32>,
-    quantum: u32,
     pub(super) min_quantum: u32,
     pub(super) max_quantum: u32,
 }
@@ -82,8 +81,8 @@ pub(super) struct Clock {
 struct Metadata {
     pw: &'static PipeWire,
     proxy: NonNull<Proxy>,
-    /// Boxed: the proxy's listener points at both until the proxy is destroyed.
-    _hook: Box<Hook>,
+    /// On the heap: the proxy's listener points at both until the proxy is destroyed.
+    _hook: OwnedHook,
     _listener: Box<MetadataListener>,
 }
 
@@ -149,7 +148,6 @@ impl State {
         Clock {
             rate: or(value("clock.rate"), 48_000),
             allowed_rates: allowed,
-            quantum: or(value("clock.quantum"), 1024),
             min_quantum: or(value("clock.min-quantum"), 32),
             max_quantum: or(value("clock.max-quantum"), 2048),
         }
@@ -217,8 +215,9 @@ impl State {
             .collect()
     }
 
-    /// Tells the watchers when the device list or the defaults read differently now: our
-    /// own filter's ports, for one, are no news.
+    /// Tells the watchers when the device list or the defaults differ from the last ones
+    /// seen. Graph changes that leave both alone, such as our own filter's ports, aren't
+    /// reported.
     fn devices_may_have_changed(&mut self) {
         let devices = self.devices();
         let signature = format!("{devices:?}");
@@ -363,7 +362,6 @@ unsafe fn on_core_info(data: *mut c_void, info: *const CoreInfo) {
     for key in [
         "default.clock.rate",
         "default.clock.allowed-rates",
-        "default.clock.quantum",
         "default.clock.min-quantum",
         "default.clock.max-quantum",
     ] {
@@ -493,18 +491,19 @@ unsafe fn on_global_added(
         let Some(proxy) = NonNull::new(proxy) else {
             return;
         };
-        let hook = Hook::new();
+        let hook = OwnedHook::new();
         let listener = Box::new(MetadataListener {
             shared,
             defaults: name == "default",
         });
-        // SAFETY: the new proxy, with a boxed hook and listener kept with it in `Metadata`.
+        // SAFETY: the new proxy, with a hook and listener on the heap kept with it in
+        // `Metadata`.
         unsafe {
             let (metadata_methods, object) =
                 methods::<MetadataMethods>(proxy.as_ptr() as *mut c_void);
             (metadata_methods.add_listener)(
                 object,
-                hook_ptr(&hook),
+                hook.as_ptr(),
                 &METADATA_EVENTS,
                 listener.as_ref() as *const MetadataListener as *mut c_void,
             );
@@ -600,7 +599,7 @@ pub(super) struct Connection {
     thread_loop: NonNull<ThreadLoop>,
     context: NonNull<Context>,
     pub(super) core: NonNull<Core>,
-    hooks: [Box<Hook>; 2],
+    hooks: [OwnedHook; 2],
     shared: Box<Shared>,
 }
 
@@ -698,7 +697,7 @@ impl Connection {
             thread_loop,
             context,
             core,
-            hooks: [Hook::new(), Hook::new()],
+            hooks: [OwnedHook::new(), OwnedHook::new()],
             shared: Box::new(Shared {
                 pw,
                 registry: AtomicPtr::new(std::ptr::null_mut()),
@@ -709,11 +708,11 @@ impl Connection {
         {
             let data = connection.shared.as_ref() as *const Shared as *mut c_void;
             let hooks = &connection.hooks;
-            // SAFETY: the live core, a boxed hook that lives as long as the core, and the
+            // SAFETY: the live core, a hook on the heap that lives as long as the core, and the
             // `Shared`, which does too.
             unsafe {
                 let (core_methods, object) = methods::<CoreMethods>(core.as_ptr() as *mut c_void);
-                (core_methods.add_listener)(object, hook_ptr(&hooks[0]), &CORE_EVENTS, data);
+                (core_methods.add_listener)(object, hooks[0].as_ptr(), &CORE_EVENTS, data);
                 let registry = (core_methods.get_registry)(object, VERSION_REGISTRY, 0);
                 if !registry.is_null() {
                     connection
@@ -724,7 +723,7 @@ impl Connection {
                         methods::<RegistryMethods>(registry as *mut c_void);
                     (registry_methods.add_listener)(
                         object,
-                        hook_ptr(&hooks[1]),
+                        hooks[1].as_ptr(),
                         &REGISTRY_EVENTS,
                         data,
                     );

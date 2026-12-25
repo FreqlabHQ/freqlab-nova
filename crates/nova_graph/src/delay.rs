@@ -22,15 +22,8 @@ impl DelayLine {
 
     /// Adds `input`, delayed, onto `output`.
     pub(crate) fn add_into(&mut self, input: &[f32], output: &mut [f32]) {
-        let len = self.ring.len();
         for (x, y) in input.iter().zip(output.iter_mut()) {
-            *y += self.ring[self.position];
-            self.ring[self.position] = *x;
-            self.position = if self.position + 1 == len {
-                0
-            } else {
-                self.position + 1
-            };
+            *y += self.tick(*x);
         }
     }
 
@@ -54,14 +47,8 @@ impl DelayLine {
 
     /// Feeds `input` without reading (keeps the line current while its output is unused).
     pub(crate) fn feed(&mut self, input: &[f32]) {
-        let len = self.ring.len();
         for x in input {
-            self.ring[self.position] = *x;
-            self.position = if self.position + 1 == len {
-                0
-            } else {
-                self.position + 1
-            };
+            self.tick(*x);
         }
     }
 

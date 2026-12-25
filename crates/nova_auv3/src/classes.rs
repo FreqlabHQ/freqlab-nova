@@ -591,24 +591,11 @@ unsafe extern "C-unwind" fn supports_mpe(this: *mut AnyObject, _sel: Sel) -> Boo
 }
 
 unsafe extern "C-unwind" fn midi_protocol(this: *mut AnyObject, _sel: Sel) -> i32 {
-    // MIDI 2.0 for a plugin whose note input prefers it, as the AU v2 build answers
-    // `AudioUnitMIDIProtocol`: hosts then send it without converting down, and every other
-    // plugin hears MIDI 1.0 as it would through the AU v2 build.
     unit_method!(
         "AudioUnitMIDIProtocol",
         this,
-        MIDI_PROTOCOL_1_0,
-        |unit, _object| {
-            let prefers_midi2 =
-                unit.engine.caps.note_port(true).is_some_and(|port| {
-                    port.preferred_dialect == nova_plugin_api::NoteDialects::MIDI2
-                });
-            if prefers_midi2 {
-                MIDI_PROTOCOL_2_0
-            } else {
-                MIDI_PROTOCOL_1_0
-            }
-        }
+        MIDIProtocolID::Protocol_1_0.0,
+        |unit, _object| unit.engine.caps.midi_protocol().0
     )
 }
 
@@ -618,17 +605,12 @@ unsafe extern "C-unwind" fn midi_output_names(this: *mut AnyObject, _sel: Sel) -
         this,
         std::ptr::null_mut(),
         |unit, _object| {
-            let names: Vec<Retained<NSString>> = (0..unit.engine.caps.midi_outputs())
-                .map(|index| {
-                    let name = unit
-                        .engine
-                        .caps
-                        .note_ports
-                        .as_ref()
-                        .and_then(|ports| ports.note_port_info(index, false))
-                        .map_or_else(|| format!("MIDI Out {}", index + 1), |port| port.name);
-                    NSString::from_str(&name)
-                })
+            let names: Vec<Retained<NSString>> = unit
+                .engine
+                .caps
+                .midi_output_names()
+                .iter()
+                .map(|name| NSString::from_str(name))
                 .collect();
             Retained::autorelease_return(Retained::into_super(Retained::into_super(
                 NSArray::from_retained_slice(&names),

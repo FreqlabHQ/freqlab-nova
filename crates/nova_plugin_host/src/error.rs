@@ -49,14 +49,7 @@ pub enum ScanError {
         message: String,
     },
     /// The plugin crashed the scanner process. The file is blocked from further scans.
-    Crashed {
-        /// The signal that ended the process (Unix).
-        signal: Option<i32>,
-        /// The process's exit code, or the exception code on Windows.
-        code: Option<i32>,
-        /// The end of what the process wrote to stderr.
-        stderr: String,
-    },
+    Crashed(CrashInfo),
     /// The scanner process didn't finish in time and was killed. The file is blocked.
     TimedOut {
         /// The time limit it overran, in milliseconds.
@@ -112,22 +105,9 @@ impl fmt::Display for ScanError {
             Self::BadDescriptor { index, message } => {
                 write!(f, "plugin descriptor {index} is invalid: {message}")
             }
-            Self::Crashed {
-                signal,
-                code,
-                stderr,
-            } => {
+            Self::Crashed(crash) => {
                 f.write_str("the plugin crashed the scanner")?;
-                if let Some(signal) = signal {
-                    write!(f, " (signal {signal})")?;
-                }
-                if let Some(code) = code {
-                    write!(f, " (exit code {code})")?;
-                }
-                if !stderr.is_empty() {
-                    write!(f, ": {}", stderr.trim())?;
-                }
-                Ok(())
+                crash.write_details(f)
             }
             Self::TimedOut { millis } => {
                 write!(f, "scanning took longer than {millis} ms and was stopped")
@@ -288,6 +268,13 @@ pub struct CrashInfo {
 impl fmt::Display for CrashInfo {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("the plugin's process died")?;
+        self.write_details(f)
+    }
+}
+
+impl CrashInfo {
+    /// The signal, exit code and stderr, after a sentence saying what died.
+    fn write_details(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if let Some(signal) = self.signal {
             write!(f, " (signal {signal})")?;
         }
@@ -430,7 +417,26 @@ pub fn os_status_text(status: i32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{HostError, ScanError, os_status_text};
+    use super::{CrashInfo, HostError, ScanError, os_status_text};
+
+    #[test]
+    fn a_scan_crash_reads_and_saves_as_its_fields_beside_the_kind() {
+        let crash = ScanError::Crashed(CrashInfo {
+            signal: Some(6),
+            code: None,
+            stderr: "abort\n".into(),
+        });
+        let saved = serde_json::to_value(&crash).unwrap();
+        assert_eq!(
+            saved,
+            serde_json::json!({"kind": "crashed", "signal": 6, "code": null, "stderr": "abort\n"})
+        );
+        assert_eq!(serde_json::from_value::<ScanError>(saved).unwrap(), crash);
+        assert_eq!(
+            crash.to_string(),
+            "the plugin crashed the scanner (signal 6): abort"
+        );
+    }
 
     #[test]
     fn a_file_that_is_no_plugin_is_named_after_the_format_its_name_claims() {

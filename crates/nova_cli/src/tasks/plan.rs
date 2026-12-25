@@ -7,7 +7,7 @@ use nova_build_ops::targets::{PluginTarget, Target};
 use nova_build_ops::{BuildContext, InstallScope, package_task_id};
 use nova_workflow::TaskNode;
 
-use super::{TargetId, TaskKind, TaskPlan};
+use super::{TaskKind, TaskPlan};
 
 pub(super) struct ArtifactPlan {
     pub(super) graph: TaskPlan,
@@ -35,7 +35,10 @@ pub(super) fn build_artifact_plan(
                 .iter()
                 .map(|target| {
                     let check = graph.task(
-                        package_task_id(ctx, &format!("check-install-scope-{}", target.id())),
+                        package_task_id(
+                            ctx,
+                            &format!("check-install-scope-{}", target.format().key()),
+                        ),
                         TaskKind::CheckInstallScope {
                             target: *target,
                             scope,
@@ -128,8 +131,8 @@ pub(super) fn build_artifact_plan(
         let configure = graph.task(
             package_task_id(ctx, "configure-wrapper-plugins"),
             TaskKind::ConfigureWrapperPlugins {
-                vst3: needs_vst3 || (!native_vst3 && ctx.platform.supports_vst3()),
-                au: needs_au || (!native_au && ctx.platform.supports_au()),
+                vst3: !native_vst3,
+                au: !native_au && ctx.platform.supports_au(),
             },
         );
         graph.depends_on(
@@ -189,104 +192,59 @@ pub(super) fn build_artifact_plan(
         graph.depends_on(standalone, configure);
         build_by_target.insert(Target::Standalone, standalone);
     }
-    if native_standalone {
-        let standalone = graph.task(
-            package_task_id(ctx, "build-standalone-native"),
+    // The native builds and the AUv3 each run cargo over the plugin crate on their own and
+    // replace what the CLAP packaging and the wrapper builds read in cargo's output
+    // directory (the library, or the program the standalone build writes): one at a
+    // time, after every other build.
+    let native_builds = [
+        (
+            native_standalone,
+            Target::Standalone,
+            "build-standalone-native",
             TaskKind::BuildStandaloneNative {
                 plugin_id: standalone_plugin_id,
             },
-        );
-        if let Some(build_gui) = build_gui {
-            graph.depends_on(standalone, build_gui);
-        }
-        // One cargo build at a time over the plugin crate: after the others.
-        for (_, task) in build_by_target.iter() {
-            graph.depends_on(standalone, *task);
-        }
-        if let Some(rust) = rust_default {
-            graph.depends_on(standalone, rust);
-        }
-        build_by_target.insert(Target::Standalone, standalone);
-    }
-    if native_vst3 {
-        let vst3 = graph.task(
-            package_task_id(ctx, "build-vst3-native"),
+        ),
+        (
+            native_vst3,
+            Target::Vst3,
+            "build-vst3-native",
             TaskKind::BuildVst3Native,
-        );
-        if let Some(build_gui) = build_gui {
-            graph.depends_on(vst3, build_gui);
-        }
-        if let Some(check) = checks.get(&Target::Vst3) {
-            graph.depends_on(vst3, *check);
-        }
-        // The VST3 build replaces the library in cargo's output directory, which the CLAP
-        // packaging and the wrapper builds read: it goes after them.
-        for (_, task) in build_by_target.iter() {
-            graph.depends_on(vst3, *task);
-        }
-        if let Some(rust) = rust_default {
-            graph.depends_on(vst3, rust);
-        }
-        build_by_target.insert(Target::Vst3, vst3);
-    }
-    if native_au {
-        let au = graph.task(
-            package_task_id(ctx, "build-au-native"),
+        ),
+        (
+            native_au,
+            Target::Au,
+            "build-au-native",
             TaskKind::BuildAuNative,
-        );
-        if let Some(build_gui) = build_gui {
-            graph.depends_on(au, build_gui);
-        }
-        if let Some(check) = checks.get(&Target::Au) {
-            graph.depends_on(au, *check);
-        }
-        // Like the native VST3's, the AU build replaces the library in cargo's output
-        // directory: it goes after every other build that reads it.
-        for (_, task) in build_by_target.iter() {
-            graph.depends_on(au, *task);
-        }
-        if let Some(rust) = rust_default {
-            graph.depends_on(au, rust);
-        }
-        build_by_target.insert(Target::Au, au);
-    }
-    if native_aax {
-        let aax = graph.task(
-            package_task_id(ctx, "build-aax-native"),
+        ),
+        (
+            native_aax,
+            Target::Aax,
+            "build-aax-native",
             TaskKind::BuildAaxNative,
-        );
-        if let Some(build_gui) = build_gui {
-            graph.depends_on(aax, build_gui);
-        }
-        if let Some(check) = checks.get(&Target::Aax) {
-            graph.depends_on(aax, *check);
-        }
-        // Its build replaces the library in cargo's output directory too: after the others.
-        for (_, task) in build_by_target.iter() {
-            graph.depends_on(aax, *task);
-        }
-        if let Some(rust) = rust_default {
-            graph.depends_on(aax, rust);
-        }
-        build_by_target.insert(Target::Aax, aax);
-    }
-    if targets.contains(&Target::Auv3) {
-        let auv3 = graph.task(
-            package_task_id(ctx, "build-auv3-native"),
+        ),
+        (
+            targets.contains(&Target::Auv3),
+            Target::Auv3,
+            "build-auv3-native",
             TaskKind::BuildAuv3Native,
-        );
-        if let Some(build_gui) = build_gui {
-            graph.depends_on(auv3, build_gui);
+        ),
+    ];
+    for (wanted, target, name, kind) in native_builds {
+        if !wanted {
+            continue;
         }
-        // Its two cargo builds (the container's and the extension's) write the program
-        // path the standalone build writes: after every other build.
-        for (_, task) in build_by_target.iter() {
-            graph.depends_on(auv3, *task);
+        let task = graph.task(package_task_id(ctx, name), kind);
+        let earlier: Vec<TaskNode> = build_gui
+            .into_iter()
+            .chain(checks.get(&target).copied())
+            .chain(build_by_target.values().copied())
+            .chain(rust_default)
+            .collect();
+        for dependency in earlier {
+            graph.depends_on(task, dependency);
         }
-        if let Some(rust) = rust_default {
-            graph.depends_on(auv3, rust);
-        }
-        build_by_target.insert(Target::Auv3, auv3);
+        build_by_target.insert(target, task);
     }
     // A plugin that hosts plugins carries the helper that scans and runs them in each
     // bundle, put there before the bundle is signed.

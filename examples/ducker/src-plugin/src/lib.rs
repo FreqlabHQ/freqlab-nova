@@ -36,7 +36,7 @@ impl Dsp for Ducker {
         x: &[f32],
         y: &mut [f32],
     ) -> bool {
-        let (threshold, ratio) = (params[p::THRESHOLD], params[p::RATIO].max(1.0));
+        let (threshold, ratio) = (params[p::THRESHOLD], params[p::RATIO]);
         let reduction = |input: f32| (input - threshold).max(0.0) * (1.0 - 1.0 / ratio);
         for (input, out) in x.iter().zip(y.iter_mut()) {
             *out = match kind {
@@ -92,9 +92,9 @@ impl Dsp for Ducker {
                 }
             }
         }
-        // The host's meter (a read-only parameter). Dropped when the queue is full; the
-        // next block sends another.
-        block.set_output(p::REDUCTION, self.compressor.reduction_db().max(-60.0));
+        // The host's meter (a read-only parameter, clamped to its range). Dropped when the
+        // queue is full; the next block sends another.
+        block.set_output(p::REDUCTION, self.compressor.reduction_db());
     }
 
     fn reset(&mut self) {

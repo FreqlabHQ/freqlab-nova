@@ -87,13 +87,25 @@ impl TemplateKind {
 ///   accepted by `templates`, or lacks an element a preset needs (see [`render`]).
 pub fn export(plugin: &PluginExport, out: &Path, templates: Templates) -> Result<Vec<PathBuf>> {
     let root = plugin.templates.join("ableton");
+    let io = |error| ExportError::Io {
+        path: root.clone(),
+        error,
+    };
     let mut found = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(&root) {
-        let mut versions: Vec<PathBuf> = entries
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| path.is_dir())
-            .collect();
+    let entries = match std::fs::read_dir(&root) {
+        Ok(entries) => Some(entries),
+        // No folder is no template: `MissingTemplate` below says how to save one.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(io(error)),
+    };
+    if let Some(entries) = entries {
+        let mut versions = Vec::new();
+        for entry in entries {
+            let path = entry.map_err(io)?.path();
+            if path.is_dir() {
+                versions.push(path);
+            }
+        }
         versions.sort();
         for version in versions {
             for kind in [TemplateKind::Rack, TemplateKind::Device] {

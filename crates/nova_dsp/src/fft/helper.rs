@@ -241,11 +241,7 @@ impl StftHelper {
         channels: &[C],
         mut frame: impl FnMut(usize, &[Complex32]),
     ) {
-        let frames = channels
-            .iter()
-            .map(|channel| channel.as_ref().len())
-            .min()
-            .unwrap_or(0);
+        let frames = crate::audio_block::shortest(channels);
         let count = channels.len().min(self.inputs.len());
         let mut done = 0;
         while done < frames {
@@ -283,11 +279,7 @@ impl StftHelper {
         sidechain: &[S],
         mut frame: impl FnMut(usize, &mut [Complex32], SidechainSpectra<'_>),
     ) {
-        let frames = channels
-            .iter_mut()
-            .map(|channel| channel.as_mut().len())
-            .min()
-            .unwrap_or(0);
+        let frames = crate::audio_block::shortest_mut(channels);
         let count = channels.len().min(self.inputs.len());
         let fft_size = self.fft_size();
         let mut done = 0;

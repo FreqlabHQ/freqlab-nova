@@ -69,7 +69,7 @@ impl Fft {
         self.size
     }
 
-    /// `size / 2 + 1`.
+    /// Bins per spectrum: `size / 2 + 1`.
     pub fn bins(&self) -> usize {
         self.size / 2 + 1
     }

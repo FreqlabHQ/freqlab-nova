@@ -289,11 +289,7 @@ impl<R> Engine<R> {
         } = &mut proc.idle;
         self.pending.lock().take_params(taken);
         let mut events = queue.begin();
-        for event in &taken.events {
-            crate::midi::translate(event, 1, self.dialect, taken, |event| {
-                events.push(event);
-            });
-        }
+        crate::midi::translate_taken(taken, 1, self.dialect, &mut events);
         output.clear();
         let lists = EventLists {
             input: InputEvents::from_slice(events.events()),

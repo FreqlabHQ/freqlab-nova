@@ -124,14 +124,17 @@ unsafe extern "C" fn configurable_audio_ports_apply_configuration(
     })
 }
 
-/// Whether each surround request's channel map is one the plugin has, speaker for speaker
-/// in order, when a CLAP host asks. CLAP has the plugin report back the map it took
-/// (`surround.get_channel_map`), which a layout without speakers (discrete) can't do, so
-/// such a map is refused; Nova's surround layouts list their speakers in CLAP's ascending
-/// order (nova_manifest's `positions_ascend_and_match_channel_counts`). A format wrapper's
-/// map stands for the host's arrangement, which may mean only a count: it keeps the core's
-/// rule (`ChannelLayout::accepts`), and the wrapper asks again by count alone when a map is
-/// refused.
+/// Whether each surround request's channel map from a CLAP host is one the plugin has,
+/// speaker for speaker in order.
+///
+/// CLAP has the plugin report back the map it took (`surround.get_channel_map`), which a
+/// layout without speakers (discrete) can't do, so such a map is refused. Nova's surround
+/// layouts list their speakers in CLAP's ascending order (nova_manifest's
+/// `positions_ascend_and_match_channel_counts`).
+///
+/// Under a format wrapper the map stands for the host's arrangement, which may mean only a
+/// count, so the core's rule applies (`ChannelLayout::accepts`); the wrapper asks again by
+/// count alone when a map is refused.
 ///
 /// # Safety
 ///
@@ -227,7 +230,6 @@ unsafe fn convert_request(
     // SAFETY: as the caller's.
     let speakers = unsafe { channel_map(request) }
         .map_or_else(SpeakerMask::empty, SpeakerMask::from_positions);
-    // An ambisonic request's details are a clap_ambisonic_config, valid for this call.
     let ambisonic = if port_type == AudioPortType::Ambisonic && !request.port_details.is_null() {
         // SAFETY: an ambisonic request's details are a `clap_ambisonic_config` (caller).
         let config = unsafe {
@@ -265,7 +267,7 @@ unsafe fn convert_port_type(port_type: *const std::ffi::c_char) -> AudioPortType
     } else if port_type == clap_sys::ext::ambisonic::CLAP_PORT_AMBISONIC {
         AudioPortType::Ambisonic
     } else {
-        // The port_type string lives only for the callback, so it can't go to product code
+        // The port_type string lives only for the callback, so it can't go to plugin code
         // as `Other`: an unknown type is Unspecified, judged by channel_count alone.
         AudioPortType::Unspecified
     }

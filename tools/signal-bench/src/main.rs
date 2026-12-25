@@ -269,23 +269,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     return;
                 }
                 if !calibrated {
+                    // A script that doesn't run ends the run with its error rather than
+                    // waiting out the timeout for a page that never calibrates.
                     if calibration.iter().all(|c| c.0 >= PINGS) {
                         for ((_, webview), entry) in windows.iter().zip(&calibration) {
-                            let _ = webview
-                                .evaluate_script(&format!("window.__novaClockOffset({})", entry.2));
+                            if let Err(error) = webview
+                                .evaluate_script(&format!("window.__novaClockOffset({})", entry.2))
+                            {
+                                errors.push(error.to_string());
+                            }
                         }
                         calibrated = true;
                     } else {
                         for (_, webview) in &windows {
-                            let _ = webview
-                                .evaluate_script(&format!("window.__novaPing({})", now_micros()));
+                            if let Err(error) = webview
+                                .evaluate_script(&format!("window.__novaPing({})", now_micros()))
+                            {
+                                errors.push(error.to_string());
+                            }
                         }
                     }
                     return;
                 }
                 sequence += 1;
-                // `windows` is moved in only to keep the windows and WebViews alive.
-                let _ = &windows;
                 for transport in &transports {
                     let sent_at = now_micros();
                     for frame in &mut frames {

@@ -135,7 +135,7 @@ fn layers_velocity_ranges_and_voice_stealing() {
     let loud = SamplerSound::new(sine(48_000, 1.0), 69).with_velocities(64, 127);
     let octave = SamplerSound::new(sine(48_000, 0.5), 57).with_keys(69, 69);
     let mut sampler = Sampler::new(vec![soft, loud, octave], 2, f64::from(RATE));
-    // Velocity 30: the soft layer, plus the octave layer on its key.
+    // Velocity 31: the soft layer, plus the octave layer on its key.
     sampler.note_on(69, 127 / 4);
     assert_eq!(sampler.active_voices(), 2);
     sampler.all_notes_off();

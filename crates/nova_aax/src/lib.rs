@@ -96,9 +96,6 @@ pub mod sys {
 #[cfg(nova_aax_sdk)]
 pub use entry::{AaxEntry, CreateProc};
 
-/// Whether this build of the crate has the AAX backend (an SDK was configured).
-pub const HAS_SDK: bool = cfg!(nova_aax_sdk);
-
 #[cfg(nova_aax_sdk)]
 #[doc(hidden)]
 pub mod __private {

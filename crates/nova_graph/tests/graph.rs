@@ -876,6 +876,32 @@ fn a_removed_node_is_leaving_until_the_audio_thread_hands_it_back() {
     }
 }
 
+/// Edits that send the audio thread nothing still free what it handed back, so
+/// `is_leaving` is as current as the last edit.
+#[test]
+fn edits_that_send_nothing_bring_is_leaving_up_to_date() {
+    let edits: [fn(&mut Graph, NodeId); 2] = [
+        |graph, other| assert!(graph.disconnect_node(other)),
+        |graph, other| graph.set_latency(other, 5).unwrap(),
+    ];
+    for (n, edit) in edits.into_iter().enumerate() {
+        let (mut graph, mut processor) =
+            Graph::new(GraphConfig::new(48_000.0, BLOCK).with_channels(1, 1));
+        let node = graph.add_node(Gain::new(1, 0.5));
+        let other = graph.add_node(Gain::new(1, 1.0));
+        graph.connect_audio(NodeId::INPUT, other).unwrap();
+        graph.commit();
+        let ones = vec![vec![1.0_f32; 64]];
+        render(&mut processor, &ones, 1, 64, BLOCK, &[]);
+        graph.remove_node(node).unwrap();
+        graph.commit();
+        render(&mut processor, &ones, 1, 64, BLOCK, &[]);
+        assert!(graph.is_leaving(node), "edit {n}: nothing has looked yet");
+        edit(&mut graph, other);
+        assert!(!graph.is_leaving(node), "edit {n}");
+    }
+}
+
 #[test]
 fn a_commit_fade_fades_connections_in_and_out_and_a_removed_node_out() {
     let (mut graph, mut processor) = Graph::new(
@@ -910,14 +936,19 @@ fn a_commit_fade_fades_connections_in_and_out_and_a_removed_node_out() {
     // A removed connection running against an added one (a -> b out, b -> a in) can't
     // fade without a loop: it switches.
     let a = graph.add_node(Gain::new(1, 1.0));
-    let b = graph.add_node(Gain::new(1, 1.0));
+    let b = graph.add_node(Gain::new(1, 0.5));
+    graph.connect_audio(NodeId::INPUT, a).unwrap();
     graph.connect(Connection::audio(a, 0, b, 0)).unwrap();
+    graph.connect_audio(b, NodeId::OUTPUT).unwrap();
     graph.commit();
     render(&mut processor, &ones, 1, 64, BLOCK, &[]);
+    let (out, _) = render(&mut processor, &ones, 1, 64, BLOCK, &[]);
+    assert!(out[0].iter().all(|x| *x == 0.5), "{:?}", out[0]);
     graph.disconnect(&Connection::audio(a, 0, b, 0));
     graph.connect(Connection::audio(b, 0, a, 0)).unwrap();
     graph.commit();
-    render(&mut processor, &ones, 1, 64, BLOCK, &[]);
+    let (out, _) = render(&mut processor, &ones, 1, 64, BLOCK, &[]);
+    assert!(out[0].iter().all(|x| *x == 0.0), "{:?}", out[0]);
 }
 
 #[test]

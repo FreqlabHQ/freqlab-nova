@@ -113,7 +113,7 @@ fn write_plugin_products(
         "pub(crate) const COMPANY_NAME: &str = {:?};\n",
         metadata.company_name
     ));
-    // The bundles' name: a bundle of several plugins names its log by it.
+    // A bundle of several plugins names its log after the bundle.
     rust.push_str(&format!(
         "pub(crate) const BUNDLE_NAME: &str = {:?};\n",
         metadata.bundle_name
@@ -141,7 +141,6 @@ fn write_plugin_products(
             plugin_feature_array_literal(&plugin.clap_features)?
         ));
         if uses_aax {
-            plugin_aax_metadata(plugin)?;
             write_aax_stem_config_statics(&mut rust, index, plugin)?;
             write_aax_meter_statics(&mut rust, index, plugin)?;
             write_aax_aux_output_statics(&mut rust, index, plugin)?;
@@ -213,10 +212,10 @@ fn write_plugin_products(
                 .map_err(to_invalid_data)?
         ));
         let derived_id = |suffix: &str| {
-            nova_manifest::vst3::tuid_order(nova_manifest::vst3::name_uuid(&format!(
-                "{}{suffix}",
-                plugin.plugin_id
-            )))
+            nova_manifest::vst3::tuid_order(nova_manifest::vst3::derived_uuid(
+                &plugin.plugin_id,
+                suffix,
+            ))
         };
         rust.push_str(&format!(
             "            controller_id: {:?},\n",
@@ -591,9 +590,9 @@ fn add_directory_contents(
 }
 
 /// Copies the editor helper named by [`EDITOR_HELPER_ENV`] into `OUT_DIR` for a Linux
-/// build, where the WebView runs in it; writes an empty file otherwise, or
-/// when the variable isn't set (a plain `cargo build` then finds the helper at run time:
-/// `NOVA_WEBVIEW_HELPER`, or beside the plugin's binary).
+/// build, where the WebView runs in it. Otherwise, or when the variable isn't set, writes an
+/// empty file; a plain `cargo build` then finds the helper at run time through
+/// `NOVA_WEBVIEW_HELPER` or beside the plugin's binary.
 fn embed_editor_helper() -> io::Result<()> {
     println!("cargo::rerun-if-env-changed={EDITOR_HELPER_ENV}");
     let output = out_dir()?.join(EDITOR_HELPER_FILE);

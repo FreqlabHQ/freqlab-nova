@@ -51,14 +51,15 @@ impl SignalFrame {
     }
 }
 
-/// Encodes frames into one batch, appending to `out` (which is cleared first).
+/// Encodes frames into one batch, appending to `out` (which is cleared first). A batch
+/// counts its frames in 16 bits: past the first 65 535, frames are left out.
 pub fn encode_batch<'a>(frames: impl IntoIterator<Item = &'a SignalFrame>, out: &mut Vec<u8>) {
     out.clear();
     out.extend_from_slice(&BATCH_MAGIC);
     out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes());
     let mut count: u16 = 0;
-    for frame in frames {
+    for frame in frames.into_iter().take(usize::from(u16::MAX)) {
         out.extend_from_slice(&frame.signal_id.to_le_bytes());
         out.push(frame.kind as u8);
         out.extend_from_slice(&[0; 3]);
@@ -70,7 +71,7 @@ pub fn encode_batch<'a>(frames: impl IntoIterator<Item = &'a SignalFrame>, out: 
         for value in &frame.data {
             out.extend_from_slice(&value.to_le_bytes());
         }
-        count = count.saturating_add(1);
+        count += 1;
     }
     out[6..8].copy_from_slice(&count.to_le_bytes());
 }
@@ -202,6 +203,18 @@ mod tests {
             BATCH_HEADER_BYTES + frames.iter().map(SignalFrame::encoded_len).sum::<usize>()
         );
         assert_eq!(decode_batch(&bytes).unwrap(), frames);
+    }
+
+    #[test]
+    fn a_batch_holds_as_many_frames_as_its_count_says() {
+        let frames = vec![frame("a", SignalKind::Peak, vec![]); usize::from(u16::MAX) + 1];
+        let mut bytes = Vec::new();
+        encode_batch(&frames, &mut bytes);
+        assert_eq!(
+            bytes.len(),
+            BATCH_HEADER_BYTES + usize::from(u16::MAX) * FRAME_HEADER_BYTES
+        );
+        assert_eq!(decode_batch(&bytes).unwrap().len(), usize::from(u16::MAX));
     }
 
     #[test]

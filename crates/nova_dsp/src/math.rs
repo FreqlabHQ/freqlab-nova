@@ -26,8 +26,8 @@ impl Matrix {
         }
     }
 
-    /// From row-major values (`values.len()` must be `rows × columns`; missing values are
-    /// zero, extra ones dropped).
+    /// From `rows × columns` row-major values; missing values are zero, extra ones
+    /// dropped.
     pub fn from_rows(rows: usize, columns: usize, values: &[f64]) -> Self {
         let mut matrix = Self::new(rows, columns);
         let count = matrix.data.len().min(values.len());

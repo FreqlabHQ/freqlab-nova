@@ -1,4 +1,4 @@
-//! How hard the lossy writers compress, as a value rather than an index into a list.
+//! How hard the lossy writers compress.
 
 use crate::FileFormat;
 

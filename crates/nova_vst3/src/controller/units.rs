@@ -18,10 +18,10 @@ use crate::guard;
 use crate::text::copy_utf16;
 
 impl<S> ControllerObject<S> {
-    /// The names of keys program list `list` shows (plugin.toml `note_name`), best first:
-    /// a list of a MIDI channel's program changes names its channel's keys, any other
-    /// list (or none) keys named for every channel, then those of the first channel
-    /// naming them. Port 0, the event bus the program lists belong to.
+    /// The key names program list `list` shows (plugin.toml `note_name`), best first, from
+    /// port 0, the event bus the program lists belong to. A MIDI channel's program-change
+    /// list shows the names for that channel or for every channel; any other list (or
+    /// none) shows every name, those for every channel first.
     fn pitch_names(&self, list: ProgramListID) -> Vec<&'static NoteName> {
         let Some(names) = self
             .instance()

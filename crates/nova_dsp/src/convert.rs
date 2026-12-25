@@ -58,7 +58,7 @@ fn quantize(x: f32, scale: f64, low: f64, high: f64) -> i64 {
     }
 }
 
-/// A float to an `bits`-bit signed integer (saturating, NaN → 0).
+/// A float to a `bits`-bit signed integer (saturating, NaN → 0).
 #[inline]
 fn to_int(x: f32, bits: u32) -> i64 {
     let full = (1_i64 << (bits - 1)) as f64;

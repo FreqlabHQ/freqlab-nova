@@ -62,8 +62,8 @@ enum Rate {
 }
 
 impl Side {
-    /// Opens `name` at `rate` and about `period` frames, with at least `channels` (or
-    /// the device's fewest). Returns the rate it runs at.
+    /// Opens `name` at `rate` and about `period` frames, with `channels` held to the
+    /// device's range. Returns the rate it runs at.
     fn open(
         alsa: &'static Asound,
         name: &str,
@@ -98,8 +98,16 @@ impl Side {
             )?;
 
             let (mut min, mut max) = (0, 0);
-            (alsa.snd_pcm_hw_params_get_channels_min)(hw, &mut min);
-            (alsa.snd_pcm_hw_params_get_channels_max)(hw, &mut max);
+            check(
+                alsa,
+                "reading the channel range",
+                (alsa.snd_pcm_hw_params_get_channels_min)(hw, &mut min),
+            )?;
+            check(
+                alsa,
+                "reading the channel range",
+                (alsa.snd_pcm_hw_params_get_channels_max)(hw, &mut max),
+            )?;
             let device_channels = channels.clamp(min.max(1), max.max(1));
             check(
                 alsa,
@@ -137,14 +145,30 @@ impl Side {
                 (alsa.snd_pcm_hw_params)(p, hw),
             )?;
             let mut buffer: c_ulong = 0;
-            (alsa.snd_pcm_hw_params_get_period_size)(hw, &mut frames, &mut dir);
-            (alsa.snd_pcm_hw_params_get_buffer_size)(hw, &mut buffer);
+            check(
+                alsa,
+                "reading the period",
+                (alsa.snd_pcm_hw_params_get_period_size)(hw, &mut frames, &mut dir),
+            )?;
+            check(
+                alsa,
+                "reading the buffer size",
+                (alsa.snd_pcm_hw_params_get_buffer_size)(hw, &mut buffer),
+            )?;
 
             // Started by hand, never by a write or read reaching a threshold; woken a
             // period at a time.
             let sw = Params::software(&pcm)?;
-            (alsa.snd_pcm_sw_params_set_start_threshold)(p, sw.ptr(), buffer.saturating_mul(2));
-            (alsa.snd_pcm_sw_params_set_avail_min)(p, sw.ptr(), frames);
+            check(
+                alsa,
+                "setting the start threshold",
+                (alsa.snd_pcm_sw_params_set_start_threshold)(p, sw.ptr(), buffer.saturating_mul(2)),
+            )?;
+            check(
+                alsa,
+                "setting the wake-up threshold",
+                (alsa.snd_pcm_sw_params_set_avail_min)(p, sw.ptr(), frames),
+            )?;
             check(
                 alsa,
                 "setting the software parameters",
@@ -326,9 +350,7 @@ impl Io {
         }
         Ok(())
     }
-}
 
-impl Io {
     fn side(&self, direction: Direction) -> Option<&Side> {
         match direction {
             Direction::Capture => self.capture.as_ref(),

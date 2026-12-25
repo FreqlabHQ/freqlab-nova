@@ -247,7 +247,6 @@ lists them.
 | 17 | `test_failed` |
 | 18 | `typecheck_failed` |
 | 19 | `rt_allocation` |
-| 20 | `not_implemented` |
 | 21 | `template_missing` |
 | 22 | `template_invalid` |
 | 30 | `io` |

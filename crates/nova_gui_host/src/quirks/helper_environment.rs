@@ -57,8 +57,7 @@ pub(crate) const HOST_TOOLKIT_MODULES: &[&str] = &[
 /// needs: X11 when embedded; X11 or Wayland when floating, as the host asked.
 ///
 /// Source: the same report ("GDK_BACKEND=wayland gives cannot open display"); another
-/// plugin framework's Linux port also embeds through XWayland only
-/// (<https://github.com/iPlug2/iPlug2/pull/1466>). Remove: when hosts embed editors on
+/// plugin framework's Linux port also embeds through XWayland only. Remove: when hosts embed editors on
 /// Wayland (no protocol for it exists). Test: `tests::the_window_system_is_the_editors`.
 pub(crate) const WINDOW_SYSTEM: &str = "GDK_BACKEND";
 
@@ -121,9 +120,11 @@ pub(crate) fn clean(variables: &mut Variables, window_system: HelperWindowSystem
     }
 }
 
-fn set(variables: &mut Variables, key: &str, value: &str) {
-    variables.retain(|(existing, _)| existing != OsStr::new(key));
-    variables.push((key.into(), value.into()));
+/// Sets (or replaces) one variable.
+pub(crate) fn set(variables: &mut Variables, key: impl Into<OsString>, value: impl Into<OsString>) {
+    let key = key.into();
+    variables.retain(|(existing, _)| *existing != key);
+    variables.push((key, value.into()));
 }
 
 #[cfg(test)]

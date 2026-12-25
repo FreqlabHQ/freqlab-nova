@@ -121,8 +121,8 @@ pub(super) fn resolve(
 pub(super) struct GraphWatch {
     jack: &'static Jack,
     client: Option<Client>,
-    /// The devices and their ports, to tell a change by: our own clients' ports come and
-    /// go too, and are no device.
+    /// The devices and their ports, compared to tell a real change: our own clients' ports
+    /// come and go too, and aren't devices.
     signature: String,
     next_probe: Instant,
 }

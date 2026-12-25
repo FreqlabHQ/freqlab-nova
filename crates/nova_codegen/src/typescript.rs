@@ -2,9 +2,7 @@
 
 use std::fmt::Write as _;
 
-use nova_manifest::nova_schema::{
-    NovaManifest, ParamKindDecl, PluginKind, ResolvedParam, TaperDecl, fnv1a_32,
-};
+use nova_manifest::nova_schema::{NovaManifest, ResolvedParam, TaperDecl, fnv1a_32};
 
 fn ts_number(value: f64) -> String {
     if value.is_finite() {
@@ -31,11 +29,7 @@ pub fn generate_typescript(manifest: &NovaManifest, params: &[ResolvedParam]) ->
         id = ts_str(&manifest.plugin.id),
         name = ts_str(&manifest.plugin.name),
         vendor = ts_str(&manifest.plugin.vendor),
-        kind = ts_str(match manifest.plugin.kind {
-            PluginKind::Effect => "effect",
-            PluginKind::Instrument => "instrument",
-            PluginKind::NoteEffect => "note-effect",
-        }),
+        kind = ts_str(manifest.plugin.kind.as_str()),
         state = manifest.state.version,
         option = ts_str(ui.option.as_str()),
         layout = ts_str(ui.layout.as_str()),
@@ -55,12 +49,7 @@ pub fn generate_typescript(manifest: &NovaManifest, params: &[ResolvedParam]) ->
     );
     out.push_str("export const params = {\n");
     for param in params {
-        let kind = match param.kind {
-            ParamKindDecl::Float => "float",
-            ParamKindDecl::Int => "int",
-            ParamKindDecl::Bool => "bool",
-            ParamKindDecl::Choice => "choice",
-        };
+        let kind = param.kind.as_str();
         let taper = match param.taper {
             TaperDecl::Linear => "linear",
             TaperDecl::Log => "log",

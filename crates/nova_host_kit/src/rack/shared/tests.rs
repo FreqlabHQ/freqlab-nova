@@ -130,7 +130,7 @@ fn a_bundle_or_isolation_that_fails_to_load_changes_nothing() {
             let refused = main.set_isolation(shared, Isolation::OutOfProcess);
             assert!(refused.unwrap_err().contains("not today"));
             assert_eq!(main.settings.isolation, Isolation::InProcess);
-            assert_eq!(main.slot.options_mut().isolation, Isolation::InProcess);
+            assert_eq!(main.slot.options().isolation, Isolation::InProcess);
         })
         .unwrap();
 }

@@ -131,7 +131,7 @@ pub(super) fn dev_server_waiting_html(
     product: &str,
     background: Option<(u8, u8, u8)>,
 ) -> String {
-    let (red, green, blue) = background.unwrap_or((0x15, 0x16, 0x1c));
+    let (red, green, blue) = background.unwrap_or(nova_webview::DEFAULT_BACKGROUND);
     // Rec. 709 luma decides between light and dark text.
     let luma = 0.2126 * f64::from(red) + 0.7152 * f64::from(green) + 0.0722 * f64::from(blue);
     let (text, muted, panel) = if luma > 140.0 {

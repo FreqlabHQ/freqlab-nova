@@ -4,8 +4,8 @@
 //!
 //! Both classes are registered at run time under names unique to the plugin and its
 //! version: two Nova AUs load into one process, and the Objective-C runtime keeps the first
-//! class of a name. Their behaviour is clap-wrapper's (`wrappedview.asinclude.mm`) with
-//! Nova's patches:
+//! class of a name. Their behaviour is clap-wrapper's (`wrappedview.asinclude.mm`), with
+//! these differences:
 //! - the editor lives as long as its view: a view detached from its window keeps it, and
 //!   `Uninitialize` doesn't close it (`quirks`' module notes);
 //! - a replacement view reuses the open editor, and a stale view's teardown is ignored;

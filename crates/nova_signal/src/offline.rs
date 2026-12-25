@@ -3,9 +3,9 @@
 
 use std::sync::Arc;
 
-use crate::analysis::{Analyzer, AnalyzerInput, make_analyzer};
+use crate::analysis::{Analyzer, make_analyzer};
 use crate::frame::SignalFrame;
-use crate::{SignalSource, SignalSources, SignalSpec};
+use crate::{SignalSources, SignalSpec};
 
 /// A signal session without the worker thread: [`tick`](Self::tick) analyses on the
 /// caller's thread.
@@ -54,19 +54,7 @@ impl OfflineAnalysis {
     pub fn tick(&mut self) -> Vec<SignalFrame> {
         let mut frames = Vec::new();
         for (index, spec) in self.specs.iter().enumerate() {
-            let (input, sample_rate) = match spec.source {
-                SignalSource::Tap(tap) => {
-                    let tap = &self.sources.taps[tap].1;
-                    (AnalyzerInput::Tap(tap), tap.sample_rate())
-                }
-                SignalSource::Notes => (
-                    AnalyzerInput::Notes(&self.sources.notes),
-                    self.sources
-                        .taps
-                        .first()
-                        .map_or(0.0, |(_, tap)| tap.sample_rate()),
-                ),
-            };
+            let (input, sample_rate) = self.sources.input(spec.source);
             let Some(position) = self.analyzers[index].analyze(input, &mut self.scratch) else {
                 continue;
             };

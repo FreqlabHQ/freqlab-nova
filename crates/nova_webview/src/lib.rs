@@ -406,6 +406,20 @@ impl RestartBudget {
 /// past the Safari 15 language level editor bundles are built for.
 pub const MIN_WEBVIEW2_RUNTIME: &str = "97.0.0.0";
 
+/// The editor's colour where the plugin sets none (`ui.background`): the fallback and
+/// dev-server pages', and the Linux notice's.
+pub const DEFAULT_BACKGROUND: (u8, u8, u8) = (0x15, 0x16, 0x1c);
+
+/// The last sentence of every text shown in an editor's place.
+pub const AUDIO_UNAFFECTED: &str = "Audio, automation and the saved session are unaffected.";
+
+/// Where the WebView2 Runtime's installers are, for a notice.
+pub const WEBVIEW2_DOWNLOAD: &str = "developer.microsoft.com/microsoft-edge/webview2";
+
+/// The WebKitGTK 4.1 package on common Linux distributions, for a notice.
+pub const WEBKITGTK_PACKAGES: &str =
+    "libwebkit2gtk-4.1-0 on Debian and Ubuntu, webkit2gtk4.1 on Fedora, webkit2gtk-4.1 on Arch";
+
 /// A WebView runtime the editor can't use.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -447,31 +461,31 @@ impl RuntimeProblem {
     /// The text shown in the editor's place, for people who may be offline: what's wrong,
     /// how to fix it without a network installer, and that the audio isn't affected.
     pub fn message(&self, product: &str) -> String {
-        const UNAFFECTED: &str = "Audio, automation and the saved session are unaffected.";
-        const WEBVIEW2_FIX: &str = "Install or update it from Microsoft (developer.microsoft.com/microsoft-edge/webview2). \
+        let webview2_fix = format!(
+            "Install or update it from Microsoft ({WEBVIEW2_DOWNLOAD}). \
 On a computer without internet access, use the Evergreen Standalone Installer, \
-which needs no download while it installs. Then close and reopen this editor.";
+which needs no download while it installs. Then close and reopen this editor."
+        );
         match self {
             Self::Missing => format!(
-                "{product} needs the Microsoft Edge WebView2 Runtime to show its editor, and it isn't installed.\n\n{WEBVIEW2_FIX}\n\n{UNAFFECTED}"
+                "{product} needs the Microsoft Edge WebView2 Runtime to show its editor, and it isn't installed.\n\n{webview2_fix}\n\n{AUDIO_UNAFFECTED}"
             ),
             Self::TooOld { found, minimum } => format!(
-                "{product} needs the Microsoft Edge WebView2 Runtime {minimum} or newer to show its editor; this computer has {found}.\n\n{WEBVIEW2_FIX}\n\n{UNAFFECTED}"
+                "{product} needs the Microsoft Edge WebView2 Runtime {minimum} or newer to show its editor; this computer has {found}.\n\n{webview2_fix}\n\n{AUDIO_UNAFFECTED}"
             ),
             Self::WebKitGtkMissing => format!(
                 "{product} needs WebKitGTK 4.1 and GTK 3 to show its editor, and they couldn't be loaded.\n\n\
-Install them with your distribution's package manager: libwebkit2gtk-4.1-0 on Debian and Ubuntu, \
-webkit2gtk4.1 on Fedora, webkit2gtk-4.1 on Arch. A host installed as a Flatpak (Bitwig Studio from \
+Install them with your distribution's package manager: {WEBKITGTK_PACKAGES}. A host installed as a Flatpak (Bitwig Studio from \
 Flathub, for one) runs plug-ins without them; use the host's .deb or .tar.gz build instead. Then \
-close and reopen this editor.\n\n{UNAFFECTED}"
+close and reopen this editor.\n\n{AUDIO_UNAFFECTED}"
             ),
             Self::NoDisplay => format!(
                 "{product} can show its editor only on an X11 display, and this host has none (DISPLAY isn't set). \
-On a Wayland desktop, run the host under XWayland.\n\n{UNAFFECTED}"
+On a Wayland desktop, run the host under XWayland.\n\n{AUDIO_UNAFFECTED}"
             ),
             Self::HelperMissing { detail } => format!(
                 "{product}'s editor couldn't start ({detail}).\n\n\
-The plug-in may be damaged: reinstall it. Then close and reopen this editor.\n\n{UNAFFECTED}"
+The plug-in may be damaged: reinstall it. Then close and reopen this editor.\n\n{AUDIO_UNAFFECTED}"
             ),
         }
     }
@@ -551,14 +565,17 @@ pub fn escape_html(value: &str) -> String {
 pub fn fallback_page(product: &str, detail: &str) -> String {
     format!(
         "<!doctype html><meta charset=utf-8><title>{product}</title>\
-<body style=\"margin:0;display:grid;place-items:center;height:100vh;background:#15161c;\
+<body style=\"margin:0;display:grid;place-items:center;height:100vh;background:#{red:02x}{green:02x}{blue:02x};\
 color:#d8d9e3;font:13px -apple-system,system-ui,sans-serif\"><div style=\"max-width:80%\">\
 <p style=\"font-weight:600\">{product}: the editor couldn't load.</p>\
-<p style=\"color:#8a8ea6\">Audio, automation and the saved session are unaffected. \
+<p style=\"color:#8a8ea6\">{AUDIO_UNAFFECTED} \
 Close and reopen the editor to try again.</p>\
 <pre style=\"white-space:pre-wrap;color:#8a8ea6;font-size:11px\">{detail}</pre></div>",
         product = escape_html(product),
         detail = escape_html(detail),
+        red = DEFAULT_BACKGROUND.0,
+        green = DEFAULT_BACKGROUND.1,
+        blue = DEFAULT_BACKGROUND.2,
     )
 }
 

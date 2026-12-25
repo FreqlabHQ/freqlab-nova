@@ -202,14 +202,14 @@ def run_checker(checker, scanner, out, timeout, home, folders, presets=None):
 
 
 # Element's binary XML wrapper: "VC2!", a little-endian length, the text and a NUL.
-def juce_xml_read(data):
+def element_xml_read(data):
     if data[:4] != b"VC2!":
-        raise ValueError("not a JUCE XML state")
+        raise ValueError("not an Element XML state")
     length = int.from_bytes(data[4:8], "little")
     return ET.fromstring(data[8:8 + length].rstrip(b"\0"))
 
 
-def juce_xml_write(root):
+def element_xml_write(root):
     text = ET.tostring(root, encoding="utf-8", xml_declaration=True) + b"\0"
     return b"VC2!" + len(text).to_bytes(4, "little") + text
 
@@ -219,7 +219,7 @@ def element_session(template, child_format, child_path, learned=None):
     Without `learned` the child is unconnected: Element then reports the child's ports in
     the state it saves back (`learned`), which the second pass wires from Audio In through
     the child to Audio Out."""
-    root = juce_xml_read(template)
+    root = element_xml_read(template)
     graph = root.find("graphs/Node")
     nodes, arcs = graph.find("nodes"), graph.find("arcs")
     by_identifier = {n.get("identifier"): n for n in nodes.findall("Node")}
@@ -230,8 +230,8 @@ def element_session(template, child_format, child_path, learned=None):
             "type": "plugin", "format": child_format, "identifier": str(child_path),
             "name": Path(child_path).stem, "enabled": "1", "bypass": "0",
         })
-        return juce_xml_write(root)
-    learned_nodes = juce_xml_read(learned).find("graphs/Node/nodes")
+        return element_xml_write(root)
+    learned_nodes = element_xml_read(learned).find("graphs/Node/nodes")
     child = next((n for n in learned_nodes.findall("Node")
                   if n.get("identifier") == str(child_path)), None)
     if child is None:
@@ -250,7 +250,7 @@ def element_session(template, child_format, child_path, learned=None):
                 "sourceNode": source.get("id"), "sourcePort": out_port.get("index"),
                 "destNode": dest.get("id"), "destPort": in_port.get("index"),
             })
-    return juce_xml_write(root)
+    return element_xml_write(root)
 
 
 def nesting(manifest, zoo, checker, scanner, timeout, home):
@@ -287,7 +287,7 @@ def nesting(manifest, zoo, checker, scanner, timeout, home):
     run_checker(checker, scanner, out_b, timeout, home, [host_bundle], presets)
     saved = out_b / "logs" / f"{nest['host_slug']}.preset-saved.state"
     if saved.exists():
-        root = juce_xml_read(saved.read_bytes())
+        root = element_xml_read(saved.read_bytes())
         node = next((n for n in root.findall("graphs/Node/nodes/Node")
                      if n.get("identifier") == str(child)), None)
         arcs = root.findall("graphs/Node/arcs/Arc")

@@ -349,8 +349,7 @@ pub(crate) fn midi1_bytes(word: u32) -> [u8; 3] {
 pub fn midi1_to_midi2(group: u8, bytes: [u8; 3]) -> Option<[u32; 2]> {
     let [status, data1, data2] = bytes;
     let (data1, data2) = (u32::from(data1 & 0x7f), u32::from(data2 & 0x7f));
-    let channel = u32::from(status & 0x0f);
-    let mut kind = u32::from(status >> 4);
+    let mut kind = status >> 4;
     let word1 = match kind {
         0x9 if data2 == 0 => {
             kind = 0x8;
@@ -364,13 +363,10 @@ pub fn midi1_to_midi2(group: u8, bytes: [u8; 3]) -> Option<[u32; 2]> {
         _ => return None,
     };
     let index = match kind {
-        0x8..=0xb => data1 << 8,
+        0x8..=0xb => data1 as u8,
         _ => 0,
     };
-    Some([
-        (0x4 << 28) | (u32::from(group & 15) << 24) | (kind << 20) | (channel << 16) | index,
-        word1,
-    ])
+    Some([midi2::word0(group, kind, status & 0x0f, index, 0), word1])
 }
 
 /// A MIDI 2.0 channel-voice packet as the MIDI 1.0 message closest to it (values scaled
@@ -692,7 +688,7 @@ mod tests {
             0xb000_0000,
             0,
             0,
-            0x2090, // cut short: a lone 0x0 word is utility, so add a truncated type 4
+            0x2090, // a utility word, then a MIDI 2.0 packet cut short (left out)
             0x4000_0000,
         ];
         let sizes: Vec<usize> = packets(&words).map(<[u32]>::len).collect();

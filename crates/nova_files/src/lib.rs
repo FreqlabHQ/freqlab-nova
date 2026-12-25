@@ -12,7 +12,8 @@
 //!
 //! Only the bytes change: a target that exists keeps its permissions, and a target that
 //! is a link is written through, to the file the link names. On Unix the temporary file
-//! is never open to anyone the target isn't, from before its first byte.
+//! is created with the target's permissions, so no one who can't open the target can open
+//! it, even before its first byte.
 //!
 //! Two limits. The file's bytes are synced but the folder is not, so after a power cut
 //! the path may still hold the old file. And a process killed while writing leaves its
@@ -233,41 +234,20 @@ impl Seek for AtomicFile {
 mod tests {
     use super::*;
 
-    /// A new, empty folder in the temp folder, removed when dropped.
-    struct Folder(PathBuf);
-
-    impl Folder {
-        fn new(name: &str) -> Self {
-            static NEXT: AtomicU32 = AtomicU32::new(0);
-            let path = std::env::temp_dir().join(format!(
-                "nova-files-{name}-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-            std::fs::create_dir(&path).unwrap();
-            Self(path)
-        }
-
-        fn names(&self) -> Vec<String> {
-            let mut names: Vec<_> = std::fs::read_dir(&self.0)
-                .unwrap()
-                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-                .collect();
-            names.sort();
-            names
-        }
-    }
-
-    impl Drop for Folder {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
+    /// The names in `folder`, sorted.
+    fn names(folder: &PrivateTempDir) -> Vec<String> {
+        let mut names: Vec<_> = std::fs::read_dir(folder.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
     }
 
     #[test]
     fn writers_racing_on_one_path_each_leave_a_whole_file() {
-        let folder = Folder::new("race");
-        let path = folder.0.join("list.json");
+        let folder = PrivateTempDir::new("nova-files-race").unwrap();
+        let path = folder.path().join("list.json");
         let writers: Vec<_> = (0..8_u8)
             .map(|writer| {
                 let path = path.clone();
@@ -288,7 +268,7 @@ mod tests {
         for writer in writers {
             writer.join().unwrap();
         }
-        assert_eq!(folder.names(), ["list.json"], "no temporary file stays");
+        assert_eq!(names(&folder), ["list.json"], "no temporary file stays");
     }
 
     #[test]
@@ -323,13 +303,13 @@ mod tests {
 
     #[test]
     fn a_failed_commit_leaves_the_target_and_no_temporary_file() {
-        let folder = Folder::new("failed");
-        let path = folder.0.join("taken");
+        let folder = PrivateTempDir::new("nova-files-failed").unwrap();
+        let path = folder.path().join("taken");
         std::fs::create_dir(&path).unwrap();
         std::fs::write(path.join("kept"), b"x").unwrap();
         // A file can't be renamed over a folder that isn't empty.
         assert!(write_atomically(&path, b"new").is_err());
-        assert_eq!(folder.names(), ["taken"]);
+        assert_eq!(names(&folder), ["taken"]);
         assert_eq!(std::fs::read(path.join("kept")).unwrap(), b"x");
     }
 
@@ -337,8 +317,8 @@ mod tests {
     #[test]
     fn a_replaced_file_keeps_its_permissions() {
         use std::os::unix::fs::PermissionsExt;
-        let folder = Folder::new("mode");
-        let path = folder.0.join("settings.json");
+        let folder = PrivateTempDir::new("nova-files-mode").unwrap();
+        let path = folder.path().join("settings.json");
         std::fs::write(&path, b"old").unwrap();
         std::fs::set_permissions(&path, Permissions::from_mode(0o600)).unwrap();
         let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
@@ -361,35 +341,39 @@ mod tests {
     #[test]
     fn a_link_is_written_through_to_its_file() {
         use std::os::unix::fs::symlink;
-        let folder = Folder::new("link");
-        std::fs::create_dir(folder.0.join("real")).unwrap();
-        let file = folder.0.join("real/list.json");
+        let folder = PrivateTempDir::new("nova-files-link").unwrap();
+        std::fs::create_dir(folder.path().join("real")).unwrap();
+        let file = folder.path().join("real/list.json");
         std::fs::write(&file, b"old").unwrap();
         // A relative link, and a link to that link.
-        symlink("real/list.json", folder.0.join("list.json")).unwrap();
-        symlink(folder.0.join("list.json"), folder.0.join("alias.json")).unwrap();
+        symlink("real/list.json", folder.path().join("list.json")).unwrap();
+        symlink(
+            folder.path().join("list.json"),
+            folder.path().join("alias.json"),
+        )
+        .unwrap();
 
-        write_atomically(&folder.0.join("alias.json"), b"new").unwrap();
+        write_atomically(&folder.path().join("alias.json"), b"new").unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), b"new");
         for link in ["list.json", "alias.json"] {
-            let link = folder.0.join(link);
+            let link = folder.path().join(link);
             assert!(
                 link.symlink_metadata().unwrap().is_symlink(),
                 "still a link"
             );
         }
-        assert_eq!(folder.names(), ["alias.json", "list.json", "real"]);
+        assert_eq!(names(&folder), ["alias.json", "list.json", "real"]);
 
         // A link to a file that doesn't exist yet makes that file.
-        symlink("real/later.json", folder.0.join("later.json")).unwrap();
-        write_atomically(&folder.0.join("later.json"), b"made").unwrap();
+        symlink("real/later.json", folder.path().join("later.json")).unwrap();
+        write_atomically(&folder.path().join("later.json"), b"made").unwrap();
         assert_eq!(
-            std::fs::read(folder.0.join("real/later.json")).unwrap(),
+            std::fs::read(folder.path().join("real/later.json")).unwrap(),
             b"made"
         );
 
-        symlink("loop.json", folder.0.join("loop.json")).unwrap();
-        let error = write_atomically(&folder.0.join("loop.json"), b"x").unwrap_err();
+        symlink("loop.json", folder.path().join("loop.json")).unwrap();
+        let error = write_atomically(&folder.path().join("loop.json"), b"x").unwrap_err();
         assert!(
             error.to_string().ends_with("more than 40 links deep"),
             "{error}"
@@ -398,8 +382,8 @@ mod tests {
 
     #[test]
     fn the_target_keeps_its_old_bytes_until_the_commit() {
-        let folder = Folder::new("commit");
-        let path = folder.0.join("take.wav");
+        let folder = PrivateTempDir::new("nova-files-commit").unwrap();
+        let path = folder.path().join("take.wav");
         std::fs::write(&path, b"old").unwrap();
 
         let mut abandoned = AtomicFile::create(&path).unwrap();
@@ -408,7 +392,7 @@ mod tests {
         drop(abandoned);
         assert_eq!(std::fs::read(&path).unwrap(), b"old");
         assert_eq!(
-            folder.names(),
+            names(&folder),
             ["take.wav"],
             "the abandoned file is removed"
         );
@@ -420,6 +404,6 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"old");
         file.commit().unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"headbody");
-        assert_eq!(folder.names(), ["take.wav"]);
+        assert_eq!(names(&folder), ["take.wav"]);
     }
 }

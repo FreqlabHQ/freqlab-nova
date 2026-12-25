@@ -29,6 +29,14 @@ use nova_plugin_api::{
     PosixFdFlags,
 };
 
+/// The flag word with the bit of each set flag, for a core flag set of plain `bool`s.
+pub(crate) fn flag_bits(flags: &[(bool, u32)]) -> u32 {
+    flags
+        .iter()
+        .filter(|(set, _)| *set)
+        .fold(0, |bits, (_, bit)| bits | bit)
+}
+
 /// Translates between a CLAP flag word and a core flag set, bit by bit.
 pub(crate) struct FlagMap(pub(crate) &'static [(u32, u32)]);
 

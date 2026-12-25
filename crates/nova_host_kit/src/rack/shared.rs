@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use nova_graph::GraphProcessor;
@@ -20,6 +20,7 @@ use crate::catalog::{Catalog, CatalogConfig};
 use crate::changes::ChangeSummary;
 use crate::copies::ProcessFolder;
 use crate::hooks::{LoadGate, OutputPolicy};
+use crate::lock::lock;
 use crate::macros::{MacroBank, MacroMapping, MappingMemory, is_mappable};
 use crate::main_cell::MainCell;
 use crate::plugin::{Isolation, LoadOptions};
@@ -137,22 +138,23 @@ struct Restores {
     pending: Option<Vec<u8>>,
 }
 
-pub(crate) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poison| poison.into_inner())
-}
-
 impl Shared {
     /// On the main thread (CLAP's `plugin.init`).
-    pub(crate) fn new(spec: &'static RackSpec, context: &PluginInstanceContext) -> Self {
+    pub(crate) fn new(
+        spec: &'static RackSpec,
+        host: HostInfo,
+        context: &PluginInstanceContext,
+    ) -> Self {
         let data = std::env::var_os(DATA_ENV)
             .map(PathBuf::from)
             .or_else(|| crate::helper::data_dir(spec.product));
-        Self::with_data(spec, context, data)
+        Self::with_data(spec, host, context, data)
     }
 
     /// As [`new`](Self::new), keeping the rack's files in `data`.
     pub(crate) fn with_data(
         spec: &'static RackSpec,
+        host: HostInfo,
         context: &PluginInstanceContext,
         data: Option<PathBuf>,
     ) -> Self {
@@ -164,7 +166,7 @@ impl Shared {
             .collect();
         Self {
             spec,
-            main: MainCell::new(RefCell::new(Main::new(spec, data))),
+            main: MainCell::new(RefCell::new(Main::new(spec, host, data))),
             host_lifecycle: context.host_lifecycle.clone(),
             host_state: context.host_state.clone(),
             host_params: context.host_params.clone(),
@@ -192,7 +194,7 @@ impl Shared {
 
     /// The layout the host chose for each bus.
     pub(crate) fn layout(&self) -> MutexGuard<'_, RackLayout> {
-        self.layout.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.layout)
     }
 
     /// How many buses a side has. `[realtime-safe]`
@@ -423,7 +425,7 @@ impl<'a> Wanted<'a> {
 }
 
 impl Main {
-    fn new(spec: &'static RackSpec, data: Option<PathBuf>) -> Self {
+    fn new(spec: &'static RackSpec, host: HostInfo, data: Option<PathBuf>) -> Self {
         // With nowhere to keep them (no home folder), the plugin list and favourites last
         // as long as the instance, in a folder no other user can have prepared.
         let temporary = match &data {
@@ -452,12 +454,7 @@ impl Main {
         });
         let options = LoadOptions {
             isolation: spec.isolation,
-            host: HostInfo {
-                name: spec.name.into(),
-                vendor: "Freqlab".into(),
-                url: String::new(),
-                version: env!("CARGO_PKG_VERSION").into(),
-            },
+            host,
             chain: Some(
                 nova_plugin_host::HostingChain::inherited_or_env().unwrap_or_else(|| {
                     nova_plugin_host::HostingChain::default()
@@ -784,7 +781,7 @@ impl Main {
         shared: &Shared,
         isolation: Isolation,
     ) -> Result<(), String> {
-        let previous = (self.settings.isolation, self.slot.options_mut().isolation);
+        let previous = (self.settings.isolation, self.slot.options().isolation);
         self.settings.isolation = isolation;
         self.slot.options_mut().isolation = isolation;
         if self.slot.plugin().is_some()

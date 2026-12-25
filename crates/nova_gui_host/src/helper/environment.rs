@@ -23,17 +23,7 @@ impl HelperEnvironment {
 
     /// Sets (or replaces) one variable.
     pub fn set(&mut self, key: impl Into<OsString>, value: impl Into<OsString>) {
-        let key = key.into();
-        self.variables.retain(|(existing, _)| *existing != key);
-        self.variables.push((key, value.into()));
-    }
-
-    /// The value of variable `key`, if set.
-    pub fn get(&self, key: &str) -> Option<&OsStr> {
-        self.variables
-            .iter()
-            .find(|(existing, _)| existing == OsStr::new(key))
-            .map(|(_, value)| value.as_os_str())
+        helper_environment::set(&mut self.variables, key, value);
     }
 
     pub(super) fn variables(&self) -> impl Iterator<Item = (&OsStr, &OsStr)> {

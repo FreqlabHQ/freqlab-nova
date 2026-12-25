@@ -202,9 +202,9 @@ impl EditorSession {
         )
     }
 
-    /// `[ui-thread]` What `nova.hello` answers: the plugin, every parameter with its text,
-    /// the signals, editor state, data and the rest the page shows. It changes nothing
-    /// but the track it asks the host for, so it is also the page's initial data.
+    /// `[main-thread]` What `nova.hello` answers: the plugin, every parameter with its
+    /// text, the signals, editor state, data and the rest the page shows. It changes
+    /// nothing but the track it asks the host for, so it is also the page's initial data.
     pub(crate) fn hello(&self, host_context: &HostContext) -> Value {
         // The host may not notify track changes before the editor opens.
         self.shared.host.refresh_track();
@@ -259,7 +259,7 @@ impl EditorSession {
         json!({ "id": spec.id, "key": spec.key, "value": value, "text": text })
     }
 
-    /// `[ui-thread]` The parameters to push, `[id, value, text]` each: every one changed
+    /// `[main-thread]` The parameters to push, `[id, value, text]` each: every one changed
     /// since the last push, at its latest value. None while the page holds them, unless a
     /// whole state (editor state or plugin data, a preset or a session load) goes out now:
     /// its values go with it, ahead of the state.
@@ -280,7 +280,7 @@ impl EditorSession {
         values
     }
 
-    /// `[ui-thread]` Holds parameter changes for a hidden page, or sends what was held at
+    /// `[main-thread]` Holds parameter changes for a hidden page, or sends what was held at
     /// once when it shows.
     fn hold_params(&self, hold: bool) {
         self.params_held.set(hold);
@@ -289,7 +289,7 @@ impl EditorSession {
         }
     }
 
-    /// `[ui-thread]` Pushes changed parameters (unless the page holds them), and reloaded
+    /// `[main-thread]` Pushes changed parameters (unless the page holds them), and reloaded
     /// editor state after a restore, messages and the rest.
     pub(crate) fn push_changes(&self) {
         let channel = self.params_channel.borrow();
@@ -383,8 +383,8 @@ impl EditorSession {
         }
     }
 
-    /// `[ui-thread]` The processor's fault when it changed since the page last heard of it
-    /// (the processor stopped, or a restart brought a new one).
+    /// `[main-thread]` The processor's fault when it changed since the page last heard of
+    /// it (the processor stopped, or a restart brought a new one).
     fn fault_to_push(&self) -> Option<Value> {
         let generation = self.shared.host.fault.generation();
         (generation != self.fault_generation.replace(generation)).then(|| fault_json(&self.shared))

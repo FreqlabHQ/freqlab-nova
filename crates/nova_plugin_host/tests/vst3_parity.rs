@@ -103,8 +103,8 @@ fn both_builds_show_the_committed_parameter_ids() {
 }
 
 /// The plugin's own parameters: not the MIDI proxies or the preset selector, whose
-/// values aren't state.
-/// By ID: the native build lists remote-control pages first, so the builds' orders differ.
+/// values aren't state. Sorted by ID: the native build lists remote-control pages first,
+/// so the builds' orders differ.
 fn state_params(instance: &Vst3Instance) -> Vec<(u32, String)> {
     let mut params: Vec<(u32, String)> = instance
         .params()

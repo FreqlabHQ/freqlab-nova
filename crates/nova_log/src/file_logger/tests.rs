@@ -448,6 +448,27 @@ fn records_use_env_loggers_default_layout() {
     assert_eq!(rest, " WARN  nova_gain::dsp] first\n    second\n");
 }
 
+#[test]
+fn real_time_records_start_like_regular_ones() {
+    let _drain = lock(&crate::rt::TEST_DRAIN_LOCK);
+    crate::rt::start_rt_log_drain();
+    crate::rt::write_rt_log(Level::Warn, "nova_gain::dsp", format_args!("late block"));
+    crate::rt::stop_rt_log_drain();
+    let mut lines = Vec::new();
+    crate::rt::drain_rt_logs_to(|record| lines.push(rt_drain::rt_line(record)));
+    let text = String::from_utf8(lines.concat()).unwrap();
+    // [YYYY-MM-DDTHH:MM:SSZ WARN  nova_gain::dsp] [rt] seq=<n> late block
+    let (timestamp, rest) = text.strip_prefix('[').unwrap().split_at(20);
+    assert_eq!(&timestamp[4..5], "-");
+    assert_eq!(&timestamp[10..11], "T");
+    assert!(timestamp.ends_with('Z'));
+    assert!(
+        rest.starts_with(" WARN  nova_gain::dsp] [rt] seq="),
+        "{text}"
+    );
+    assert!(rest.ends_with(" late block\n"), "{text}");
+}
+
 /// A thread that panicked while it held the destination must not take the writer thread,
 /// and with it the host, down when the next real-time record is drained.
 #[test]

@@ -26,6 +26,22 @@ pub(crate) const SIZE: GuiSize = GuiSize {
     height: 640,
 };
 
+/// Sizes the page to `size`, its window's content now, when that differs from `sized`, the
+/// size it was last given. A refusal is logged once, not again until the window resizes.
+pub(crate) fn fit(session: &mut WebViewSession, sized: &mut Option<GuiSize>, size: GuiSize) {
+    if *sized == Some(size) {
+        return;
+    }
+    *sized = Some(size);
+    if let Err(error) = session.set_size(size) {
+        log::warn!(
+            "the settings page didn't resize to {}x{}: {error}",
+            size.width,
+            size.height
+        );
+    }
+}
+
 /// The page's session in `parent`, `initial_size` in the platform's units, answering its
 /// commands through `app`. Keys go to the page; accelerators to the window, whose menus
 /// own them.

@@ -80,9 +80,12 @@ impl PluginRegistrationStorage {
                     get_vst3_compatibility: Some(crate::abi::vst3_get_compatibility),
                 },
                 registration,
-                compatibility: vst3_compatibility_json(
-                    descriptors.iter().map(ClapDescriptorStorage::descriptor),
-                ),
+                compatibility: nova_format_runtime::vst3_compatibility_json(
+                    descriptors
+                        .iter()
+                        .filter_map(|descriptor| descriptor.descriptor().vst3),
+                )
+                .and_then(|json| std::ffi::CString::new(json).ok()),
             },
             aax_factory: AaxFactoryState {
                 factory: ClapPluginFactoryAsAax {
@@ -171,39 +174,6 @@ pub(crate) struct AaxExtensionsFactoryState {
     pub registration: &'static EntryRegistration,
 }
 
-/// A class ID as the VST3 validator and hosts print it, from the component ID in the
-/// byte order clap-wrapper hands the SDK (the UUID's first three fields byte-swapped).
-pub(crate) fn vst3_class_id_string(component_id: [u8; 16]) -> String {
-    let mut bytes = component_id;
-    bytes.swap(0, 3);
-    bytes.swap(1, 2);
-    bytes.swap(4, 5);
-    bytes.swap(6, 7);
-    bytes.iter().map(|byte| format!("{byte:02X}")).collect()
-}
-
-/// `[ { "New": "<class>", "Old": [ "<class>", ... ] } ]` for the plugins that replace
-/// others; `None` when none do.
-pub(crate) fn vst3_compatibility_json(
-    descriptors: impl Iterator<Item = nova_plugin_api::PluginDescriptor>,
-) -> Option<std::ffi::CString> {
-    let entries: Vec<String> = descriptors
-        .filter_map(|descriptor| descriptor.vst3)
-        .filter(|vst3| !vst3.replaces.is_empty())
-        .map(|vst3| {
-            let old: Vec<String> = vst3.replaces.iter().map(|id| format!("\"{id}\"")).collect();
-            format!(
-                "{{ \"New\": \"{}\", \"Old\": [ {} ] }}",
-                vst3_class_id_string(vst3.component_id),
-                old.join(", ")
-            )
-        })
-        .collect();
-    (!entries.is_empty())
-        .then(|| std::ffi::CString::new(format!("[ {} ]", entries.join(", "))).ok())
-        .flatten()
-}
-
 /// A `#[repr(C)]` state whose first field is the C struct handed to the host, so the
 /// host's pointer to that struct is also a pointer to the state.
 ///
@@ -252,69 +222,4 @@ unsafe impl VtableState for AaxFactoryState {
 // SAFETY: as above.
 unsafe impl VtableState for AaxExtensionsFactoryState {
     type Vtable = ClapPluginFactoryAaxExtensions;
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    use nova_plugin_api::{PluginDescriptor, Vst3Descriptor};
-
-    #[test]
-    fn vst3_compatibility_names_classes_as_the_validator_prints_them() {
-        // 3c43a9db-00d3-4e31-843f-9cfb1a96ea89 in the byte order clap-wrapper is given.
-        let component_id = [
-            0xdb, 0xa9, 0x43, 0x3c, 0xd3, 0x00, 0x31, 0x4e, 0x84, 0x3f, 0x9c, 0xfb, 0x1a, 0x96,
-            0xea, 0x89,
-        ];
-        assert_eq!(
-            vst3_class_id_string(component_id),
-            "3C43A9DB00D34E31843F9CFB1A96EA89"
-        );
-        let descriptor = |replaces: &'static [&'static str]| PluginDescriptor {
-            id: "com.test",
-            name: "Test",
-            vendor: "Test",
-            url: "",
-            manual_url: "",
-            support_url: "",
-            version: "1.0.0",
-            description: "",
-            features: &[],
-            auv2: None,
-            vst3: Some(Vst3Descriptor {
-                subcategories: "Fx",
-                component_id,
-                controller_id: [0; 16],
-                compatibility_id: [0; 16],
-                replaces,
-            }),
-            aax: None,
-        };
-        assert!(vst3_compatibility_json([descriptor(&[])].into_iter()).is_none());
-        let json = vst3_compatibility_json(
-            [descriptor(&["0123456789ABCDEF0123456789ABCDEF"])].into_iter(),
-        )
-        .unwrap();
-        assert_eq!(
-            json.to_str().unwrap(),
-            r#"[ { "New": "3C43A9DB00D34E31843F9CFB1A96EA89", "Old": [ "0123456789ABCDEF0123456789ABCDEF" ] } ]"#
-        );
-    }
-
-    #[test]
-    fn the_vst3_contact_is_the_support_address_or_nothing() {
-        use crate::descriptor::email_from_support_url;
-        assert_eq!(
-            email_from_support_url("mailto:help@freqlab.co"),
-            "help@freqlab.co"
-        );
-        assert_eq!(
-            email_from_support_url("mailto:help@freqlab.co?subject=Nova"),
-            "help@freqlab.co"
-        );
-        assert_eq!(email_from_support_url("https://freqlab.co/support"), "");
-        assert_eq!(email_from_support_url("mailto:"), "");
-        assert_eq!(email_from_support_url(""), "");
-    }
 }

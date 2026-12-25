@@ -9,7 +9,9 @@
 use nova_audio_device::AudioApi;
 
 use crate::app::App;
-use crate::settings_view::{AudioRequest, MidiRequest, PortView, SettingsView, TransportRequest};
+use crate::settings_view::{
+    AudioRequest, Microphone, MidiRequest, PortView, SettingsView, TransportRequest,
+};
 
 /// The settings submenus, in the order of the Audio menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -242,7 +244,7 @@ fn device_entries(view: &SettingsView) -> Vec<Entry> {
         ));
     }
     match view.microphone {
-        "undetermined" => {
+        Microphone::Undetermined => {
             entries.push(Entry::Separator);
             entries.push(item(
                 "Allow Microphone Access…",
@@ -250,13 +252,13 @@ fn device_entries(view: &SettingsView) -> Vec<Entry> {
                 SettingsAction::RequestMicrophone,
             ));
         }
-        "denied" => {
+        Microphone::Denied => {
             entries.push(Entry::Separator);
             entries.push(label(
                 "Microphone access is denied: allow it in the system's privacy settings",
             ));
         }
-        _ => {}
+        Microphone::NotNeeded | Microphone::Granted => {}
     }
     entries
 }
@@ -400,7 +402,7 @@ mod tests {
             tempo: 98.5,
             time_signature: (4, 4),
             playing: false,
-            microphone: "granted",
+            microphone: Microphone::Granted,
         }
     }
 
@@ -452,7 +454,7 @@ mod tests {
             takes_input: false,
             input_device: None,
             supports_share_mode: true,
-            microphone: "undetermined",
+            microphone: Microphone::Undetermined,
             ..view()
         };
         let entries = entries(SettingsMenu::Device, &view);

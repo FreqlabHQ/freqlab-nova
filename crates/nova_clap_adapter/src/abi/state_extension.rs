@@ -13,8 +13,8 @@ pub(super) static STATE: clap_plugin_state = clap_plugin_state {
 };
 
 // State callbacks may arrive while the plugin is active, depending on the host format.
-// Waiting for or giving up on the `PluginInstance` write lock could drop a project save, so
-// only the thread-safe state capability frozen at plugin init is called.
+// Waiting for or giving up on the core lock could drop a project save, so only the
+// thread-safe state capability frozen at plugin init is called.
 //
 // Both are refused from inside `process` or `params.flush`: saving and restoring allocate,
 // and a host that calls them there re-entered the plugin from its own audio callback.

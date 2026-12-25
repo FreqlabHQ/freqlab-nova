@@ -57,11 +57,6 @@ impl NovaManifest {
             return Err(invalid(&label, "smoothing_ms must be a finite number >= 0"));
         }
         let mut skew = param.skew.unwrap_or(1.0);
-        if matches!(taper, TaperDecl::Power | TaperDecl::Symmetric)
-            && !(skew > 0.0 && skew.is_finite())
-        {
-            return Err(invalid(&label, "skew must be > 0"));
-        }
         if let Some(center) = param.center {
             if param.kind != ParamKindDecl::Float {
                 return Err(invalid(&label, "center applies to float params only"));

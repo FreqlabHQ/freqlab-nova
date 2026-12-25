@@ -394,6 +394,7 @@ fn edits_at_random_block_boundaries_follow_the_reference_and_settle_to_a_fresh_r
         // scratch once its latency has passed, whatever came before.
         let latency = shadow.commit() as usize;
         sim.commit(&shadow.staged);
+        assert_eq!(sim.latency as usize, latency, "the reference's latency");
         let mut settled = 0;
         while settled < latency + config.max_block {
             let frames = 1 + rng.below(longest);

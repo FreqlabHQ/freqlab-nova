@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 
 use crate::Result;
 use crate::commands::install::macos_system_dir;
-use crate::commands::pinned::CLAP_VALIDATOR;
+use crate::commands::pinned::{CLAP_VALIDATOR, unzip};
 use crate::commands::sdk::ensure_vst3_sdk_input;
 use crate::context::BuildContext;
 use crate::paths::{ensure_exists, make_dir_whole, remove_inside};
@@ -166,24 +166,7 @@ pub(super) fn ensure_clap_validator(ctx: &BuildContext) -> Result<PathBuf> {
     fs::create_dir_all(&home)?;
     let archive = CLAP_VALIDATOR.fetch(ctx.platform, &home)?;
     make_dir_whole(&ctx.target_dir, &validator_dir, |dir| {
-        if ctx.platform == Platform::Linux {
-            // GNU tar does not extract zip archives, while unzip is available on the
-            // supported Ubuntu development and CI environments.
-            run(Command::new("unzip")
-                .arg("-o")
-                .arg(&archive)
-                .arg("-d")
-                .arg(dir)
-                .current_dir(&ctx.root))?;
-        } else {
-            // macOS and Windows provide bsdtar as `tar`, including zip support.
-            run(Command::new("tar")
-                .arg("-xf")
-                .arg(&archive)
-                .arg("-C")
-                .arg(dir)
-                .current_dir(&ctx.root))?;
-        }
+        run(unzip(ctx.platform, &archive, dir).current_dir(&ctx.root))?;
         if let Some(nested) = clap_validator_nested_archive(ctx.platform) {
             let nested = dir.join(nested);
             ensure_exists(&nested, "nested CLAP validator archive")?;
@@ -242,8 +225,8 @@ pub(super) fn ensure_vst3_validator(ctx: &BuildContext) -> Result<PathBuf> {
     ensure_vst3_sdk_tool(ctx, "validator")
 }
 
-/// The VST3 SDK's moduleinfotool, which writes and checks a bundle's
-/// moduleinfo.json (built next to the validator, from the same SDK build).
+/// The VST3 SDK's moduleinfotool, which writes and checks a bundle's moduleinfo.json
+/// (built next to the validator, from the same SDK build).
 pub(crate) fn ensure_vst3_moduleinfotool(ctx: &BuildContext) -> Result<PathBuf> {
     ensure_vst3_sdk_tool(ctx, "moduleinfotool")
 }
@@ -349,7 +332,7 @@ mod tests {
     fn the_sdk_tools_are_rebuilt_when_the_sdk_revision_changes() {
         let dir = std::env::temp_dir().join(format!("nova-vst3-tools-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        // Built before revisions were stamped: rebuilt.
+        // No stamp: rebuilt.
         assert!(!built_from(&dir, Some("aaaa")));
         fs::write(dir.join(SDK_REVISION_STAMP), "aaaa").unwrap();
         assert!(built_from(&dir, Some("aaaa")));

@@ -16,9 +16,9 @@ const RELOAD_SHOWN: Duration = Duration::from_millis(600);
 impl Main {
     /// Where copies of builds are kept for a rollback: in this process's folder, beside
     /// the copies in-process loads are made from.
-    pub(super) fn builds_dir(&mut self) -> Option<PathBuf> {
+    pub(super) fn builds_dir(&self) -> Option<PathBuf> {
         self.slot
-            .options_mut()
+            .options()
             .shadow_dir
             .as_ref()
             .map(|dir| dir.join("builds"))

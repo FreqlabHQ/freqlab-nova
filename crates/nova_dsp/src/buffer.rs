@@ -90,12 +90,7 @@ pub fn is_finite(samples: &[f32]) -> bool {
 /// The average of `channels` into `out` (an equal mix: a mono sum that doesn't get louder
 /// with more channels). Uses the shortest length among them.
 pub fn sum_to_mono<C: AsRef<[f32]>>(channels: &[C], out: &mut [f32]) {
-    let len = channels
-        .iter()
-        .map(|channel| channel.as_ref().len())
-        .min()
-        .unwrap_or(0)
-        .min(out.len());
+    let len = crate::audio_block::shortest(channels).min(out.len());
     out[..len].fill(0.0);
     if channels.is_empty() {
         return;

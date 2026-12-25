@@ -243,7 +243,7 @@ impl CrateManifest {
         matches!(self, Self::Bundle { .. })
     }
 
-    /// Sets the Cargo package info (name, version) on every plugin.
+    /// Sets the Cargo package info on every plugin.
     pub fn set_package(&mut self, package: &crate::ManifestPackageInfo) {
         match self {
             Self::Single(manifest) => manifest.package = package.clone(),
@@ -262,8 +262,8 @@ impl CrateManifest {
     ///
     /// [`Error::Invalid`] when a plugin's metadata can't be built
     /// ([`NovaManifest::to_plugin_manifest`]; the error names the member's file), when a
-    /// bundle's plugins differ in vendor, formats, `development_only`, `[build] backends`, AU
-    /// manufacturer or AAX manufacturer, when the bundle has no plugins, or when the combined
+    /// bundle's plugins differ in vendor, formats, `development_only`, `[build] backends` or
+    /// `windows_runtime`, AU manufacturer or AAX manufacturer, when the bundle has no plugins, or when the combined
     /// metadata fails [`PluginManifest::validate`] (two plugins sharing an ID, name, AU subtype
     /// or VST3 component ID).
     pub fn to_plugin_manifest(&self) -> Result<PluginManifest> {

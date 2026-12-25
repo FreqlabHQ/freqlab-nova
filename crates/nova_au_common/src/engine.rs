@@ -57,7 +57,9 @@ use crate::midi::Dialect;
 use crate::params::{Clumps, ParamTable};
 use crate::pending::{Pending, Taken};
 use crate::spin::SpinLock;
-use crate::sys::{AudioComponentDescription, kAudioUnitType_Effect, kAudioUnitType_MusicEffect};
+use crate::sys::{
+    AudioComponentDescription, MIDIProtocolID, kAudioUnitType_Effect, kAudioUnitType_MusicEffect,
+};
 
 pub use host::{HostProxy, TailFlag, UnitHost};
 pub use idle::TICK_MS;
@@ -187,6 +189,33 @@ impl Caps {
         self.note_ports
             .as_ref()
             .map_or(0, |notes| notes.note_port_count(false))
+    }
+
+    /// The MIDI protocol the unit asks its host to send (`AudioUnitMIDIProtocol`): MIDI 2.0
+    /// when its note input prefers it, so the host sends it without converting down;
+    /// MIDI 1.0 otherwise.
+    pub fn midi_protocol(&self) -> MIDIProtocolID {
+        let prefers_midi2 = self
+            .note_port(true)
+            .is_some_and(|port| port.preferred_dialect == NoteDialects::MIDI2);
+        if prefers_midi2 {
+            MIDIProtocolID::Protocol_2_0
+        } else {
+            MIDIProtocolID::Protocol_1_0
+        }
+    }
+
+    /// The name of each MIDI output, by index; an output the plugin doesn't describe is
+    /// named by its number.
+    pub fn midi_output_names(&self) -> Vec<String> {
+        (0..self.midi_outputs())
+            .map(|index| {
+                self.note_ports
+                    .as_ref()
+                    .and_then(|ports| ports.note_port_info(index, false))
+                    .map_or_else(|| format!("MIDI Out {}", index + 1), |port| port.name)
+            })
+            .collect()
     }
 
     /// Whether the plugin has a note input port.
