@@ -221,15 +221,7 @@ tresult PLUGIN_API ClapAsVst3::setActive(TBool state)
   std::lock_guard<std::recursive_mutex> mainThreadGuard(_mainThreadLock);
 
   // [Freqlab Nova] \see requestHostRestart()
-  struct SetActiveScope
-  {
-    std::atomic_bool &inSetActive;
-    ~SetActiveScope()
-    {
-      inSetActive = false;
-    }
-  } setActiveScope{_inSetActive};
-  _inSetActive = true;
+  DeferRestarts deferRestarts{_restartsDeferred};
 
   if (state)
   {
@@ -2181,7 +2173,7 @@ void ClapAsVst3::restartPlugin()
 
 void ClapAsVst3::requestHostRestart(int32 flags)
 {
-  if (_inSetActive)
+  if (_restartsDeferred > 0)
   {
     _deferredRestartFlags.fetch_or(flags);
     return;
@@ -2286,20 +2278,30 @@ const char *ClapAsVst3::host_get_name()
 void ClapAsVst3::onIdle()
 {
   if (!_plugin || !_plugin->_plugin) return;
+  if (!idleMainThreadWork()) return;
 
+  // [Freqlab Nova] \see requestHostRestart(), idleMainThreadWork()
+  if (const auto flags = _deferredRestartFlags.exchange(0); flags && componentHandler)
+    componentHandler->restartComponent(flags);
+}
+
+bool ClapAsVst3::idleMainThreadWork()
+{
   // On the run loop path this is the host's own main thread and the lock is
   // uncontended. On the Linux helper thread it is not, so take it with
   // try_lock: the helper holds a module-wide lock while it idles, and blocking
   // here would stall every other instance behind whichever one the host is
   // currently inside. Anything skipped is picked up on the next tick.
   std::unique_lock<std::recursive_mutex> mainThreadGuard(_mainThreadLock, std::try_to_lock);
-  if (!mainThreadGuard.owns_lock()) return;
+  if (!mainThreadGuard.owns_lock()) return false;
 
   // Makes clap_host_thread_check::is_main_thread() answer true for the
   // duration. The lock above is what earns that answer rather than merely
   // asserting it: while it is held, the thread the host calls the main thread
   // cannot be in here as well.
   auto mainThreadOverride = _plugin->AlwaysMainThread();
+  // [Freqlab Nova] \see requestHostRestart()
+  DeferRestarts deferRestarts{_restartsDeferred};
 
   // A preset the host asked for on the audio thread, and a preset list that
   // filled in on the crawl thread. Both have to happen here: from_location()
@@ -2437,10 +2439,6 @@ void ClapAsVst3::onIdle()
     _plugin->_plugin->on_main_thread(_plugin->_plugin);
   }
 
-  // [Freqlab Nova] \see requestHostRestart()
-  if (const auto flags = _deferredRestartFlags.exchange(0); flags && componentHandler)
-    componentHandler->restartComponent(flags);
-
   if (_wrappedview)
   {
     if (auto const size = _gui_resize_request.exchange(_gui_invalid_size); size != _gui_invalid_size)
@@ -2469,6 +2467,7 @@ void ClapAsVst3::onIdle()
       }
     }
   }
+  return true;
 }
 
 #if LIN

@@ -406,12 +406,22 @@ class ClapAsVst3 : public Steinberg::Vst::SingleComponentEffect,
 
   void restartPlugin() override;
 
-  // [Freqlab Nova] componentHandler->restartComponent(flags), or on the next idle tick when
-  // asked from inside setActive(). Hosts can hold the lock their restart handling takes
-  // while they call setActive(): pluginval's prepareToPlay holds its process lock while it
-  // deactivates and reactivates the component, and its kIoChanged answer takes that lock
-  // again, so a restart from inside setActive() hung it.
+  // [Freqlab Nova] componentHandler->restartComponent(flags), or from the next idle tick when
+  // asked from inside setActive() or the idle tick's own work. A host may answer a restart
+  // there and then by taking a lock it holds while it calls into the plug-in:
+  // - pluginval's prepareToPlay holds its process lock while it deactivates and reactivates
+  //   the component, and its kIoChanged answer takes that lock again, so a restart from
+  //   inside setActive() hung it;
+  // - on macOS the idle tick is the host's main thread, and pluginval's bus listing holds its
+  //   process lock while it calls activateBus() on another thread, which waits for the
+  //   main-thread lock the idle tick holds: a restart sent from the idle tick's work (or with
+  //   that lock held) hung it.
+  // onIdle() sends what was deferred after idleMainThreadWork(), with the lock released.
   void requestHostRestart(int32 flags);
+
+  // [Freqlab Nova] onIdle()'s work for the plug-in, under the main-thread lock; false when
+  // another thread holds it. \see requestHostRestart()
+  bool idleMainThreadWork();
 
   void request_process() override;
 
@@ -555,10 +565,22 @@ class ClapAsVst3 : public Steinberg::Vst::SingleComponentEffect,
 
   std::atomic_bool _requestUICallback = false;
   // [Freqlab Nova] Restart flags the next idle tick sends: the plugin's restart request
-  // (kIoChanged | kLatencyChanged), and restarts asked for during setActive().
-  // \see requestHostRestart()
+  // (kIoChanged | kLatencyChanged), and restarts asked for while a DeferRestarts is alive
+  // (setActive(), the idle tick's work). \see requestHostRestart()
   std::atomic<int32> _deferredRestartFlags{0};
-  std::atomic_bool _inSetActive = false;
+  std::atomic<int32> _restartsDeferred{0};
+  struct DeferRestarts
+  {
+    std::atomic<int32> &depth;
+    explicit DeferRestarts(std::atomic<int32> &depth) : depth(depth)
+    {
+      ++depth;
+    }
+    ~DeferRestarts()
+    {
+      --depth;
+    }
+  };
 
   // Held by whichever thread is currently acting as this plug-in's main thread:
   // the host's, or the Linux helper standing in for it while no editor is open.
