@@ -859,6 +859,13 @@ static FACTORY: clap_plugin_factory = clap_plugin_factory {
 };
 
 unsafe extern "C" fn entry_init(_path: *const c_char) -> bool {
+    // The crashes are on purpose: no core dump for them. Where cores go to a handler
+    // (systemd-coredump), the process isn't gone until its core is written, which can
+    // take seconds and outlast the host's call timeout, so a crash reads as a hang.
+    #[cfg(target_os = "linux")]
+    unsafe {
+        libc::prctl(libc::PR_SET_DUMPABLE, 0);
+    }
     true
 }
 
