@@ -20,8 +20,9 @@
 //   values and poly pressure events (the Arp passes them through);
 // - bus sets (CLAP audio-ports-config): every bus of the largest set is a VST3 bus, and
 //   activateBus switches an extra output on and off in the plugin (examples/synth); a bus
-//   set the plugin picks itself reaches the host as kIoChanged with the new busses
-//   (Latency Probe's "Main Only" switch, MainContext::request_bus_config);
+//   set the plugin picks itself reaches the host as kIoChanged with the new busses, from
+//   the next idle tick and not from inside setActive (Latency Probe's "Main Only" switch,
+//   MainContext::request_bus_config);
 // - a preset list (CLAP preset-load as a VST3 program list): a program change loads
 //   the preset, and the plugin's rescan, mark_dirty and preset_loaded reach the host;
 // - track info: IInfoListener hands the track name and colour to the plugin;
@@ -138,6 +139,9 @@ static void pumpMainThread(double seconds)
 struct Handler : U::Implements<U::Directly<IComponentHandler, IComponentHandler2, IComponentHandler3>>
 {
   int32 restartFlags = 0;
+  // Set by a check around its setActive call: a restart from inside it is recorded.
+  bool inSetActive = false;
+  bool restartedInSetActive = false;
   int dirtyCalls = 0;
   std::vector<std::pair<ParamID, ParamValue>> edits;
   tresult PLUGIN_API beginEdit(ParamID) override
@@ -156,6 +160,7 @@ struct Handler : U::Implements<U::Directly<IComponentHandler, IComponentHandler2
   tresult PLUGIN_API restartComponent(int32 flags) override
   {
     restartFlags |= flags;
+    if (inSetActive) restartedInSetActive = true;
     return kResultOk;
   }
   tresult PLUGIN_API setDirty(TBool state) override
@@ -1135,14 +1140,17 @@ static void checkPluginBusChange(VST3::Hosting::PluginFactory &factory, const VS
   require(plugin.handler->restartFlags & kIoChanged, "the plugin's restart request did not reach the host");
   require(plugin.busCount(kAudio, kOutput) == 2, "the busses changed while active");
   // The host restarts it. The set changes as it deactivates, so the host reads the new
-  // busses as soon as setActive(false) returns, and it hears kIoChanged. The wrapper sends
-  // that at the end of setActive(false); Nova's native VST3 never calls restartComponent
-  // from inside setActive (docs/internal/native-formats-design.md, "VST3: What maps where";
-  // clap-wrapper #418) and sends it from its next idle tick, which the main-thread pump
-  // below runs.
+  // busses as soon as setActive(false) returns, and it hears kIoChanged from the next idle
+  // tick, which the main-thread pump below runs. Never from inside setActive: a host may
+  // hold the lock its restart handling takes while it calls setActive (pluginval's
+  // prepareToPlay does), and a restart from there hung it.
   plugin.handler->restartFlags = 0;
   plugin.processor->setProcessing(false);
+  plugin.handler->inSetActive = true;
   require(plugin.component->setActive(false) == kResultOk, "deactivation failed");
+  plugin.handler->inSetActive = false;
+  require(!plugin.handler->restartedInSetActive,
+          "the bus change restarted the component from inside setActive");
   plugin.active = false;
   require(plugin.busCount(kAudio, kOutput) == 1, "the host still sees two outputs");
   for (int i = 0; i < 200 && !(plugin.handler->restartFlags & kIoChanged); ++i) pumpMainThread(0.01);
