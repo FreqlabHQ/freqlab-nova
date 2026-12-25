@@ -21,7 +21,7 @@ pub struct PluginvalConfig {
     /// Each level runs separately, e.g. `[5, 10]`: 5 is pluginval's standard, 10 adds the
     /// extreme and stress tests and real-time checks outside `process`.
     pub strictness: Vec<u8>,
-    /// Real-time checking as asked; off on Windows, and lowered for a VST3 with MIDI, where
+    /// Real-time checking as asked; off on Windows and Linux, and lowered for a VST3 with MIDI, where
     /// pluginval's own host allocates inside the checked region.
     pub rtcheck: PluginvalRtcheck,
     /// Fixed seed so a failure can be replayed.
@@ -31,7 +31,7 @@ pub struct PluginvalConfig {
 }
 
 /// pluginval's `--rtcheck` (RealtimeSanitizer interception of malloc, locks, syscalls…
-/// inside `process`; macOS and Linux only).
+/// inside `process`; macOS only, as Linux builds of the pinned release lack it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PluginvalRtcheck {
     /// No real-time checks.
@@ -78,6 +78,13 @@ pub(super) fn run_pluginval(
     if ctx.platform == Platform::Windows {
         // RealtimeSanitizer isn't available on Windows.
         rtcheck = PluginvalRtcheck::Disabled;
+    } else if ctx.platform == Platform::Linux && rtcheck != PluginvalRtcheck::Disabled {
+        // The pinned release's Linux build doesn't carry RealtimeSanitizer: it accepts
+        // `--rtcheck` and checks nothing, so the report says so instead.
+        rtcheck = PluginvalRtcheck::Disabled;
+        print_detail(
+            "pluginval: real-time checks off on Linux (this pluginval build has no RealtimeSanitizer)",
+        );
     } else if rtcheck != PluginvalRtcheck::Disabled && midi_output && format == "vst3" {
         // pluginval's VST3 host grows its output event list (realloc) inside the
         // checked region whenever a block carries more MIDI out than before. Nova's own
