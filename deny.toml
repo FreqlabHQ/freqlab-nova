@@ -75,6 +75,9 @@ exceptions = [
   { crate = "epaint_default_fonts", allow = ["OFL-1.1", "Ubuntu-font-1.0"] },
   { crate = "clipboard-win", allow = ["BSL-1.0"] },
   { crate = "error-code", allow = ["BSL-1.0"] },
+  # fuzz/ only (its own workspace, checked with this file): LLVM's libFuzzer, which
+  # links into the fuzz binaries and never into a plugin.
+  { crate = "libfuzzer-sys", allow = ["NCSA"] },
 ]
 
 [bans]
