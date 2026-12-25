@@ -15,9 +15,56 @@ namespace Clap
 {
 using namespace Steinberg;
 
+// [Freqlab Nova] Each port's channel pointers, and a scratch channel of `numSamples` per
+// channel in the sample size the host set up. \see PortChannels
+std::vector<ProcessAdapter::PortChannels> ProcessAdapter::makePortChannels(
+    const clap_audio_buffer_t *ports, uint32_t count, uint32_t numSamples, int32 symbolicSampleSize)
+{
+  std::vector<PortChannels> channels(count);
+  for (uint32_t i = 0; i < count; ++i)
+  {
+    const auto n = ports[i].channel_count;
+    auto &port = channels[i];
+    port.pointers32.assign(n, nullptr);
+    port.pointers64.assign(n, nullptr);
+    if (symbolicSampleSize == Vst::kSample64)
+      port.scratch64.assign(n, std::vector<double>(numSamples));
+    else
+      port.scratch32.assign(n, std::vector<float>(numSamples));
+  }
+  return channels;
+}
+
+// [Freqlab Nova] Points a port's channels at the host's, and at the port's scratch for each
+// channel the host passes as null, zeroed and flagged constant for an input. Answers false
+// when a channel needs scratch the block doesn't fit in. [audio-thread]
+template <typename T>
+static bool bindChannels(std::vector<T *> &pointers, std::vector<std::vector<T>> &scratch,
+                         T **host, uint32_t frames, bool isInput, uint64_t &constantMask)
+{
+  constantMask = 0;
+  for (size_t ch = 0; ch < pointers.size(); ++ch)
+  {
+    T *data = host ? host[ch] : nullptr;
+    if (!data)
+    {
+      if (ch >= scratch.size() || frames > scratch[ch].size()) return false;
+      data = scratch[ch].data();
+      if (isInput)
+      {
+        std::fill_n(data, frames, T{});
+        if (ch < 64) constantMask |= uint64_t(1) << ch;
+      }
+    }
+    pointers[ch] = data;
+  }
+  return true;
+}
+
 void ProcessAdapter::setupProcessing(const clap_plugin_t *plugin, const clap_plugin_params_t *ext_params,
                                      Vst::BusList &audioinputs, Vst::BusList &audiooutputs,
-                                     uint32_t numSamples, size_t /*numEventInputs*/,
+                                     uint32_t numSamples, Steinberg::int32 symbolicSampleSize,
+                                     size_t /*numEventInputs*/,
                                      const std::vector<int32_t> &outputEventBusByPort,
                                      Steinberg::Vst::ParameterContainer &params,
                                      Steinberg::Vst::IComponentHandler *componenthandler,
@@ -34,12 +81,6 @@ void ProcessAdapter::setupProcessing(const clap_plugin_t *plugin, const clap_plu
   _componentHandler = componenthandler;
   _automation = automation;
   _gesturedParameters = &gesturedParameters;
-
-  if (numSamples > 0)
-  {
-    _silent_input = std::make_unique<float[]>(numSamples);
-    _silent_output = std::make_unique<float[]>(numSamples);
-  }
 
   auto numInputs = (uint32_t)_audioinputs->size();
   auto numOutputs = (uint32_t)_audiooutputs->size();
@@ -63,6 +104,7 @@ void ProcessAdapter::setupProcessing(const clap_plugin_t *plugin, const clap_plu
       }
     }
     _processData.audio_inputs = _input_ports.get();
+    _inputChannels = makePortChannels(_input_ports.get(), numInputs, numSamples, symbolicSampleSize);
   }
   else
   {
@@ -89,6 +131,7 @@ void ProcessAdapter::setupProcessing(const clap_plugin_t *plugin, const clap_plu
       }
     }
     _processData.audio_outputs = _output_ports.get();
+    _outputChannels = makePortChannels(_output_ports.get(), numOutputs, numSamples, symbolicSampleSize);
   }
   else
   {
@@ -426,15 +469,25 @@ void ProcessAdapter::process(Steinberg::Vst::ProcessData &data)
       {
         // CLAP requires exactly one sample pointer representation per port. Mapping the
         // host-selected representation directly preserves 64-bit samples end to end.
+        // [Freqlab Nova] through the port's own channel array. \see PortChannels
+        auto &port = _input_ports[i];
+        auto &channels = _inputChannels[i];
+        const auto frames = static_cast<uint32_t>(_vstdata->numSamples);
         if (_vstdata->symbolicSampleSize == Steinberg::Vst::kSample64)
         {
-          _input_ports[i].data32 = nullptr;
-          _input_ports[i].data64 = _vstdata->inputs[i].channelBuffers64;
+          port.data32 = nullptr;
+          port.data64 = channels.pointers64.data();
+          doProcess &= bindChannels(channels.pointers64, channels.scratch64,
+                                    _vstdata->inputs[i].channelBuffers64, frames, true,
+                                    port.constant_mask);
         }
         else
         {
-          _input_ports[i].data64 = nullptr;
-          _input_ports[i].data32 = _vstdata->inputs[i].channelBuffers32;
+          port.data64 = nullptr;
+          port.data32 = channels.pointers32.data();
+          doProcess &= bindChannels(channels.pointers32, channels.scratch32,
+                                    _vstdata->inputs[i].channelBuffers32, frames, true,
+                                    port.constant_mask);
         }
       }
       else
@@ -449,15 +502,24 @@ void ProcessAdapter::process(Steinberg::Vst::ProcessData &data)
       if (_vstdata->outputs && i < (uint32_t)_vstdata->numOutputs &&
           _vstdata->outputs[i].numChannels == (Steinberg::int32)_output_ports[i].channel_count)
       {
+        // [Freqlab Nova] \see PortChannels
+        auto &port = _output_ports[i];
+        auto &channels = _outputChannels[i];
+        const auto frames = static_cast<uint32_t>(_vstdata->numSamples);
+        uint64_t unused = 0;
         if (_vstdata->symbolicSampleSize == Steinberg::Vst::kSample64)
         {
-          _output_ports[i].data32 = nullptr;
-          _output_ports[i].data64 = _vstdata->outputs[i].channelBuffers64;
+          port.data32 = nullptr;
+          port.data64 = channels.pointers64.data();
+          doProcess &= bindChannels(channels.pointers64, channels.scratch64,
+                                    _vstdata->outputs[i].channelBuffers64, frames, false, unused);
         }
         else
         {
-          _output_ports[i].data64 = nullptr;
-          _output_ports[i].data32 = _vstdata->outputs[i].channelBuffers32;
+          port.data64 = nullptr;
+          port.data32 = channels.pointers32.data();
+          doProcess &= bindChannels(channels.pointers32, channels.scratch32,
+                                    _vstdata->outputs[i].channelBuffers32, frames, false, unused);
         }
       }
       else

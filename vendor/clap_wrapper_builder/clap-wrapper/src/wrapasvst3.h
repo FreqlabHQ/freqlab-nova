@@ -654,6 +654,9 @@ class ClapAsVst3 : public Steinberg::Vst::SingleComponentEffect,
   bool _IMidiMappingEasy = true;
   uint8_t _numMidiChannels = 16;
   uint32_t _largestBlocksize = 0;
+  // [Freqlab Nova] the sample size of the last setupProcessing(), for the process adapter's
+  // scratch channels
+  int32 _symbolicSampleSize = Vst::kSample32;
 
   // for timer
   struct TimerObject
