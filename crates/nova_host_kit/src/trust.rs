@@ -26,7 +26,7 @@ struct Approvals {
 /// The approvals in `file`: none when there is no file, an error when it can't be read or
 /// isn't an approvals file.
 fn read(file: &Path) -> std::io::Result<Approvals> {
-    match std::fs::read(file) {
+    match nova_files::read(file) {
         Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Approvals::default()),
         Err(error) => Err(error),

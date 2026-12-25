@@ -1,6 +1,7 @@
 use super::resize::GuiResizePolicy;
 use super::*;
 use dpi::LogicalSize;
+use nova_plugin_api::GuiSizeUnit;
 
 #[test]
 fn clamps_a_logical_resize_request_to_logical_limits_at_any_scale() {
@@ -373,18 +374,72 @@ impl GuiFactory for NoEditor {
 }
 
 fn controller() -> GuiController {
-    let host = nova_host_context::detect_host_from_path("/some/unknown-host");
-    let (context, _) = HostContext::new(
-        host,
-        nova_host_context::LoadedFormat::Clap,
-        nova_host_context::SystemContext::detect(),
-    );
+    controller_reporting_to(Arc::new(TestHost::default()))
+}
+
+/// A controller whose editors never open, telling `host` so.
+fn controller_reporting_to(host: Arc<TestHost>) -> GuiController {
     GuiController::new_with_resize_handle(
         NoEditor,
         free_handle(),
-        context,
-        GuiSizeUnit::LogicalPoints,
+        context_for(
+            nova_host_context::HostFamily::Unknown,
+            nova_host_context::LoadedFormat::Clap,
+        ),
+        host,
     )
+}
+
+/// The host's window, in logical points: records what the controller tells it.
+#[derive(Default)]
+struct TestHost {
+    /// Each `closed` call's `was_destroyed`.
+    closed: Mutex<Vec<bool>>,
+}
+
+impl HostGui for TestHost {
+    fn size_unit(&self) -> GuiSizeUnit {
+        GuiSizeUnit::LogicalPoints
+    }
+
+    fn request_resize(&self, _size: GuiSize) -> PluginResult<()> {
+        Ok(())
+    }
+
+    fn closed(&self, was_destroyed: bool) {
+        self.closed.lock().push(was_destroyed);
+    }
+}
+
+#[test]
+fn an_editor_that_fails_to_open_is_reported_to_the_host_as_gone() {
+    let _turn = crate::runtime::RUN_LOOP_TURN.lock();
+    let guard = novonotes_run_loop::RunLoop::init().unwrap();
+    let host = Arc::new(TestHost::default());
+    let controller = controller_reporting_to(host.clone());
+    controller.create(embedded()).unwrap();
+    controller.set_parent(host_window()).unwrap();
+    assert!(host.closed.lock().is_empty(), "the editor opens later");
+    turn(guard.local());
+    assert_eq!(
+        *host.closed.lock(),
+        [true],
+        "the host destroys the GUI rather than show an empty window"
+    );
+    controller.destroy();
+}
+
+#[test]
+fn an_editor_failing_after_its_session_closed_is_not_reported() {
+    let _turn = crate::runtime::RUN_LOOP_TURN.lock();
+    let guard = novonotes_run_loop::RunLoop::init().unwrap();
+    let host = Arc::new(TestHost::default());
+    let controller = controller_reporting_to(host.clone());
+    controller.create(embedded()).unwrap();
+    controller.set_parent(host_window()).unwrap();
+    controller.destroy();
+    turn(guard.local());
+    assert!(host.closed.lock().is_empty());
 }
 
 fn embedded() -> GuiConfig {
@@ -526,7 +581,7 @@ fn open_editor(
         sizes.clone(),
         free_handle(),
         context_for(family, format),
-        GuiSizeUnit::LogicalPoints,
+        Arc::new(TestHost::default()),
     );
     controller.create(embedded()).unwrap();
     controller.set_parent(host_window()).unwrap();
@@ -613,7 +668,7 @@ fn an_editor_reopened_at_once_waits_out_the_factorys_quiet_period() {
             nova_host_context::HostFamily::Unknown,
             nova_host_context::LoadedFormat::Clap,
         ),
-        GuiSizeUnit::LogicalPoints,
+        Arc::new(TestHost::default()),
     );
     let open = || {
         controller.create(embedded()).unwrap();
@@ -631,9 +686,16 @@ fn an_editor_reopened_at_once_waits_out_the_factorys_quiet_period() {
         "the second waits for the first's teardown"
     );
 
-    std::thread::sleep(std::time::Duration::from_millis(200));
-    turn(guard.local());
-    assert_eq!(sizes.count(), 2);
+    // Run until a later timer stops the loop: `turn` posts its stop, and on Windows a timer
+    // (WM_TIMER) fires only once no posted message is waiting.
+    let local = guard.local();
+    local
+        .schedule(std::time::Duration::from_millis(500), |run_loop| {
+            run_loop.stop();
+        })
+        .detach();
+    local.run();
+    assert_eq!(sizes.count(), 2, "the second opens after the quiet period");
     controller.destroy();
 }
 
@@ -664,7 +726,7 @@ fn a_parent_replaced_before_the_editor_is_made_is_the_one_the_editor_goes_in() {
             nova_host_context::HostFamily::Unknown,
             nova_host_context::LoadedFormat::Clap,
         ),
-        GuiSizeUnit::LogicalPoints,
+        Arc::new(TestHost::default()),
     );
     controller.create(embedded()).unwrap();
     controller.set_parent(host_window_at(0x10)).unwrap();
@@ -754,7 +816,7 @@ fn keeping_controller(keeper: &Keeper) -> GuiController {
             nova_host_context::HostFamily::Unknown,
             nova_host_context::LoadedFormat::Clap,
         ),
-        GuiSizeUnit::LogicalPoints,
+        Arc::new(TestHost::default()),
     )
 }
 

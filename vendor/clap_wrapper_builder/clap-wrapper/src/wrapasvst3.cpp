@@ -214,6 +214,23 @@ tresult PLUGIN_API ClapAsVst3::terminate()
 
 tresult PLUGIN_API ClapAsVst3::setActive(TBool state)
 {
+  // [main-thread] -- [Freqlab Nova] must not run while the Linux helper thread is inside
+  // this plug-in's idle, as setupProcessing() and activateBus() must not: activate() and
+  // deactivate() are main-thread calls, and a plugin may refuse an activate() that arrives
+  // while its main-thread work runs on another thread. \see _mainThreadLock
+  std::lock_guard<std::recursive_mutex> mainThreadGuard(_mainThreadLock);
+
+  // [Freqlab Nova] \see requestHostRestart()
+  struct SetActiveScope
+  {
+    std::atomic_bool &inSetActive;
+    ~SetActiveScope()
+    {
+      inSetActive = false;
+    }
+  } setActiveScope{_inSetActive};
+  _inSetActive = true;
+
   if (state)
   {
     if (_active) return kResultFalse;
@@ -1238,7 +1255,7 @@ void ClapAsVst3::audio_ports_rescan(uint32_t flags)
       // Rebuilt from the plugin's ports, names included; setupAudioBusses keeps the
       // activation state of the busses that are still there.
       setupAudioBusses(_plugin->_plugin, ports);
-      if (componentHandler) componentHandler->restartComponent(Vst::RestartFlags::kIoChanged);
+      requestHostRestart(Vst::RestartFlags::kIoChanged);
       return;
     }
     // CLAP forbids this while the plugin is active, and VST3 cannot change the busses of an
@@ -1262,7 +1279,7 @@ void ClapAsVst3::audio_ports_rescan(uint32_t flags)
       busses[i]->setName(std::u16string(reinterpret_cast<const char16_t *>(name16)));
     }
   }
-  if (componentHandler) componentHandler->restartComponent(Vst::RestartFlags::kIoTitlesChanged);
+  requestHostRestart(Vst::RestartFlags::kIoTitlesChanged);
 }
 
 void ClapAsVst3::addAudioBusFrom(uint32_t index, const clap_audio_port_info_t *info, bool is_input)
@@ -2051,8 +2068,8 @@ void ClapAsVst3::param_rescan(clap_param_rescan_flags flags)
   }
 
   // a plugin can request a rescan from within state load(), which a host may
-  // call before it hands us the component handler
-  if (this->componentHandler) this->componentHandler->restartComponent(vstflags);
+  // call before it hands us the component handler (requestHostRestart() checks for it)
+  requestHostRestart(vstflags);
 }
 
 void ClapAsVst3::param_clear(clap_id param, clap_param_clear_flags flags)
@@ -2122,8 +2139,9 @@ bool ClapAsVst3::gui_request_hide()
 
 void ClapAsVst3::latency_changed()
 {
-  if (this->componentHandler)
-    this->componentHandler->restartComponent(Vst::RestartFlags::kLatencyChanged);
+  // CLAP allows this from inside activate(), and the wrapper sends it at the end of
+  // setActive(true) for a latency asked for while inactive.
+  requestHostRestart(Vst::RestartFlags::kLatencyChanged);
 }
 
 void ClapAsVst3::tail_changed()
@@ -2156,7 +2174,17 @@ void ClapAsVst3::request_callback()
 
 void ClapAsVst3::restartPlugin()
 {
-  _requestRestart = true;
+  _deferredRestartFlags.fetch_or(Vst::RestartFlags::kIoChanged | Vst::RestartFlags::kLatencyChanged);
+}
+
+void ClapAsVst3::requestHostRestart(int32 flags)
+{
+  if (_inSetActive)
+  {
+    _deferredRestartFlags.fetch_or(flags);
+    return;
+  }
+  if (componentHandler) componentHandler->restartComponent(flags);
 }
 
 void ClapAsVst3::onBeginEdit(clap_id id)
@@ -2406,13 +2434,9 @@ void ClapAsVst3::onIdle()
     _plugin->_plugin->on_main_thread(_plugin->_plugin);
   }
 
-  if (_requestRestart)
-  {
-    _requestRestart = false;
-    if (componentHandler)
-      componentHandler->restartComponent(Vst::RestartFlags::kIoChanged |
-                                         Vst::RestartFlags::kLatencyChanged);
-  }
+  // [Freqlab Nova] \see requestHostRestart()
+  if (const auto flags = _deferredRestartFlags.exchange(0); flags && componentHandler)
+    componentHandler->restartComponent(flags);
 
   if (_wrappedview)
   {

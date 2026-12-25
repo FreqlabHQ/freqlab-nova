@@ -17,6 +17,8 @@ fn nan_targets_and_times_are_ignored() {
 }
 
 #[test]
+// Millions of samples of plain arithmetic: too slow for CI's Miri job.
+#[cfg_attr(miri, ignore)]
 fn long_times_and_high_rates_still_arrive() {
     // (time ms, sample rate, log): cases that stall short of the target in f32.
     for (ms, rate, log) in [
@@ -89,6 +91,8 @@ fn settled_values_are_the_exact_target() {
 }
 
 #[test]
+// Millions of samples of plain arithmetic: too slow for CI's Miri job.
+#[cfg_attr(miri, ignore)]
 fn fill_follows_next_value_in_any_block_split() {
     // (time ms, rate, from, to, log). fill is closed form (log: exact points joined by
     // chords), next_value the per-sample recurrence; they agree within the 1e-4 the

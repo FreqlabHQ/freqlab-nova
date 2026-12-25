@@ -240,7 +240,7 @@ impl SettingsStore {
     /// The settings file as JSON, of a version this build reads; `Ok(None)` when there is
     /// no file yet.
     fn read(&self) -> Result<Option<serde_json::Value>, SettingsError> {
-        let text = match fs::read_to_string(self.settings_path()) {
+        let text = match nova_files::read_to_string(&self.settings_path()) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(SettingsError::Io(error)),
@@ -322,7 +322,7 @@ impl SettingsStore {
     ///
     /// The I/O error when `state.bin` is there but can't be read.
     pub fn load_state(&self) -> std::io::Result<Option<Vec<u8>>> {
-        match fs::read(self.state_path()) {
+        match nova_files::read(&self.state_path()) {
             Ok(bytes) => Ok(Some(bytes)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),

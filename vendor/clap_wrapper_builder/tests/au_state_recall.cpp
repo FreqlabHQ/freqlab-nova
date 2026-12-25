@@ -3,6 +3,10 @@
 // AU parameter cache, without depending on a plugin's editor or audio algorithm.
 // Concurrent recall is skipped if the plugin does not notify ClassInfo during load.
 //
+// [Freqlab Nova] A restore announces the present preset only when it changes it, and after
+// the load: a host that answers the announcement by reading every parameter must find the
+// restored values.
+//
 // [Freqlab Nova] Then a second instance gets the state before AudioUnitInitialize, as Logic
 // restores a project: the restore must succeed, and the parameter it carries must read back
 // before and after initializing (clap-wrapper 0.18, "allow state save/restore before
@@ -69,6 +73,20 @@ static void duringRecall(void *context, AudioUnit, AudioUnitPropertyID, AudioUni
   {
     notification.error = std::current_exception();
   }
+}
+// [Freqlab Nova] Counts PresentPreset changes, reading the watched parameter at each.
+struct PresetNotices
+{
+  AudioUnitParameterID id = 0;
+  int count = 0;
+  float value = 0;
+};
+static void presetNoticed(void *context, AudioUnit unit, AudioUnitPropertyID, AudioUnitScope,
+                          AudioUnitElement)
+{
+  auto &notices = *static_cast<PresetNotices *>(context);
+  ++notices.count;
+  AudioUnitGetParameter(unit, notices.id, kAudioUnitScope_Global, 0, &notices.value);
 }
 int main(int argc, char **argv)
 {
@@ -148,6 +166,7 @@ int main(int argc, char **argv)
                             ids.data(), &size));
     AudioUnitParameterID id = 0;
     float changed = 0;
+    float lowest = 0, highest = 0;  // [Freqlab Nova]
     bool found = false;
     for (auto candidate : ids)
     {
@@ -162,6 +181,8 @@ int main(int argc, char **argv)
       {
         id = candidate;
         changed = value == parameter.maxValue ? parameter.minValue : parameter.maxValue;
+        lowest = parameter.minValue;
+        highest = parameter.maxValue;
         found = true;
       }
       if (parameter.flags & kAudioUnitParameterFlag_CFNameRelease) CFRelease(parameter.cfNameString);
@@ -264,6 +285,36 @@ int main(int argc, char **argv)
     CFRelease(baseline);
     baseline = nullptr;
     std::puts("PASS: pre-recall values replaced, subsequent edits retained, failed recall preserved");
+
+    // [Freqlab Nova] The present preset is announced only by a restore that changes it, and
+    // after the load: the parameter read at the announcement is the restored value, not the
+    // one set just before the restore.
+    {
+      auto state = save(unit);
+      float inState = 0;
+      ok(AudioUnitGetParameter(unit, id, kAudioUnitScope_Global, 0, &inState));
+      auto restoreState = [&](CFPropertyListRef plist)
+      {
+        ok(AudioUnitSetProperty(unit, kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global, 0, &plist,
+                                sizeof(plist)));
+      };
+      PresetNotices notices{id};
+      ok(AudioUnitAddPropertyListener(unit, kAudioUnitProperty_PresentPreset, presetNoticed, &notices));
+      restoreState(state);
+      require(notices.count == 0, "Restoring a state of the present preset announced a preset change");
+      auto renamed = CFDictionaryCreateMutableCopy(nullptr, 0, static_cast<CFDictionaryRef>(state));
+      CFDictionarySetValue(renamed, CFSTR(kAUPresetNameKey), CFSTR("Recall regression rename"));
+      ok(AudioUnitSetParameter(unit, id, kAudioUnitScope_Global, 0,
+                               inState == highest ? lowest : highest, 0));
+      restoreState(renamed);
+      ok(AudioUnitRemovePropertyListenerWithUserData(unit, kAudioUnitProperty_PresentPreset,
+                                                     presetNoticed, &notices));
+      CFRelease(renamed);
+      CFRelease(state);
+      require(notices.count == 1, "Restoring a state with a new name did not announce it once");
+      require(notices.value == inState, "The new preset was announced before its state loaded");
+    }
+    std::puts("PASS: a restore announces only a new preset, after the load");
 
     // [Freqlab Nova] Logic's order: a new instance gets the project's state before
     // AudioUnitInitialize.

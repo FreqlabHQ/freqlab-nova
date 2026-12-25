@@ -154,9 +154,13 @@ fn each_build_keeps_what_still_applies_and_the_last_good_one_comes_back() {
     // among them.
     drop(processor);
     drop(slot);
+    // A library is never unloaded, and Windows can't delete a loaded one: there the
+    // copies go with the process (`BundleCopy`).
+    #[cfg(not(windows))]
     assert_eq!(std::fs::read_dir(dir.join("builds")).unwrap().count(), 0);
 }
 
+#[cfg(unix)]
 #[test]
 fn a_crashed_build_is_never_the_one_to_roll_back_to() {
     let dir = scratch("mutant-crash");

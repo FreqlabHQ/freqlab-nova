@@ -90,6 +90,9 @@ pub struct PluginManifest {
     /// plugin.toml `[build] backends`: native or wrapper per format; the plugins of a bundle
     /// agree on it.
     pub backends: Backends,
+    /// plugin.toml `[build] windows_runtime`: the C runtime Windows builds link; the plugins
+    /// of a bundle agree on it.
+    pub windows_runtime: WindowsRuntime,
     /// The plugins the library exports, in the order hosts list them. Never empty.
     pub plugins: Vec<PluginProduct>,
 }
@@ -113,6 +116,19 @@ impl Backend {
             Self::Wrapper => "wrapper",
         }
     }
+}
+
+/// plugin.toml `[build] windows_runtime`: the C runtime a Windows build links, the same
+/// for its Rust code, the C++ its build scripts compile and the clap-wrapper formats.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WindowsRuntime {
+    /// `"static"`, the default: linked into the plugin, so users install nothing.
+    #[default]
+    Static,
+    /// `"dll"`: the Visual C++ runtime DLLs, which users then need installed. For a plugin
+    /// that links a prebuilt library built against them.
+    Dll,
 }
 
 /// What builds the AUv3: only Nova's own backend (clap-wrapper has none).
@@ -549,5 +565,14 @@ mod tests {
         assert_eq!(Backends::default().aax, Backend::Wrapper);
         let backends: Backends = toml::from_str("aax = \"native\"").unwrap();
         assert_eq!(backends.aax, Backend::Native);
+    }
+
+    #[test]
+    fn the_windows_runtime_defaults_to_static_and_takes_dll() {
+        let build: nova_schema::BuildSection = toml::from_str("").unwrap();
+        assert_eq!(build.windows_runtime, WindowsRuntime::Static);
+        let build: nova_schema::BuildSection = toml::from_str("windows_runtime = \"dll\"").unwrap();
+        assert_eq!(build.windows_runtime, WindowsRuntime::Dll);
+        assert!(toml::from_str::<nova_schema::BuildSection>("windows_runtime = \"md\"").is_err());
     }
 }

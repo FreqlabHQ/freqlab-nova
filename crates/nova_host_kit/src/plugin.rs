@@ -556,7 +556,8 @@ impl Drop for LoadedPlugin {
     }
 }
 
-#[cfg(test)]
+// Out-of-process hosting is Unix-only.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

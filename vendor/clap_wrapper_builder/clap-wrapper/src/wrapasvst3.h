@@ -406,6 +406,13 @@ class ClapAsVst3 : public Steinberg::Vst::SingleComponentEffect,
 
   void restartPlugin() override;
 
+  // [Freqlab Nova] componentHandler->restartComponent(flags), or on the next idle tick when
+  // asked from inside setActive(). Hosts can hold the lock their restart handling takes
+  // while they call setActive(): pluginval's prepareToPlay holds its process lock while it
+  // deactivates and reactivates the component, and its kIoChanged answer takes that lock
+  // again, so a restart from inside setActive() hung it.
+  void requestHostRestart(int32 flags);
+
   void request_process() override;
 
   void request_callback() override;
@@ -547,7 +554,11 @@ class ClapAsVst3 : public Steinberg::Vst::SingleComponentEffect,
   ClapWrapper::detail::shared::SpinLock _processOrFlushLock;
 
   std::atomic_bool _requestUICallback = false;
-  std::atomic_bool _requestRestart = false;
+  // [Freqlab Nova] Restart flags the next idle tick sends: the plugin's restart request
+  // (kIoChanged | kLatencyChanged), and restarts asked for during setActive().
+  // \see requestHostRestart()
+  std::atomic<int32> _deferredRestartFlags{0};
+  std::atomic_bool _inSetActive = false;
 
   // Held by whichever thread is currently acting as this plug-in's main thread:
   // the host's, or the Linux helper standing in for it while no editor is open.

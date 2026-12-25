@@ -18,6 +18,8 @@ pub(crate) struct PluginMetadata {
     pub(crate) formats: Vec<PluginFormatPolicy>,
     /// plugin.toml `[build] backends`.
     pub(crate) backends: nova_manifest::Backends,
+    /// plugin.toml `[build] windows_runtime`.
+    pub(crate) windows_runtime: nova_manifest::WindowsRuntime,
     pub(crate) plugins: Vec<PluginProductMetadata>,
 }
 
@@ -209,6 +211,7 @@ impl PluginMetadata {
                 })
                 .collect(),
             backends: manifest.backends,
+            windows_runtime: manifest.windows_runtime,
             plugins: manifest
                 .plugins
                 .into_iter()
@@ -358,6 +361,7 @@ pub(crate) mod tests {
                 },
             ],
             backends: nova_manifest::Backends::default(),
+            windows_runtime: nova_manifest::WindowsRuntime::default(),
             plugins: vec![PluginProductMetadata {
                 plugin_id: "com.example.test-plugin".to_string(),
                 plugin_name: "Test Plugin".to_string(),

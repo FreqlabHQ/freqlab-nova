@@ -161,7 +161,7 @@ impl UserLibrary {
     /// Reads `path`; a missing or unreadable file is an empty library (logged), never an
     /// error: losing favourites must not stop the browser.
     pub fn load(path: &Path) -> Self {
-        match std::fs::read(path) {
+        match nova_files::read(path) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
                 log::warn!(
                     "{}: not a plugin library ({error}); starting empty",

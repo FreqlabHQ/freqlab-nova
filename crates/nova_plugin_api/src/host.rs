@@ -375,7 +375,9 @@ pub trait HostGui: Send + Sync {
         false
     }
 
-    /// The plugin closed its floating editor window itself. `[main-thread]`
+    /// The plugin closed its floating editor window itself, or its editor is gone
+    /// (`was_destroyed`: an editor that failed to open; the host should destroy the GUI).
+    /// CLAP `gui.closed`; other formats have no such call. `[main-thread]`
     fn closed(&self, _was_destroyed: bool) {}
 }
 

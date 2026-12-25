@@ -9,7 +9,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use nova_plugin_api::{GuiApi, GuiConfig, GuiSize, PluginError, PluginResult};
+use nova_plugin_api::{GuiApi, GuiConfig, GuiSize, HostGui, PluginError, PluginResult};
 use novonotes_run_loop::{RunLoop, RunLoopLocal};
 use parking_lot::Mutex;
 
@@ -99,12 +99,19 @@ impl Drop for CreationInFlight {
     }
 }
 
+/// What every creation shares with the controller.
+#[derive(Clone)]
+pub(super) struct Shared {
+    pub(super) factory: Arc<dyn GuiFactory>,
+    pub(super) runtime: Arc<Mutex<GuiRuntimeState>>,
+    pub(super) layout: Arc<HostGuiLayout>,
+    pub(super) host_gui: Arc<dyn HostGui>,
+}
+
 /// Everything a posted creation needs. It moves into the run-loop callback (and into the
 /// quiet-period timer), carrying its [`CreationInFlight`] with it.
 struct RuntimeCreationJob {
-    factory: Arc<dyn GuiFactory>,
-    runtime: Arc<Mutex<GuiRuntimeState>>,
-    layout: Arc<HostGuiLayout>,
+    shared: Shared,
     configuration: GuiConfig,
     generation: u64,
     in_flight: CreationInFlight,
@@ -140,14 +147,9 @@ impl Placement {
     }
 }
 
-pub(super) fn schedule_runtime_creation(
-    factory: Arc<dyn GuiFactory>,
-    runtime: Arc<Mutex<GuiRuntimeState>>,
-    layout: Arc<HostGuiLayout>,
-    generation: u64,
-) -> PluginResult<()> {
+pub(super) fn schedule_runtime_creation(shared: Shared, generation: u64) -> PluginResult<()> {
     let configuration = {
-        let mut state = runtime.lock();
+        let mut state = shared.runtime.lock();
         if let Creation::InFlight {
             generation: running,
         } = state.creation
@@ -175,10 +177,8 @@ pub(super) fn schedule_runtime_creation(
     };
 
     let job = RuntimeCreationJob {
-        factory,
-        in_flight: CreationInFlight::new(runtime.clone(), generation),
-        runtime,
-        layout,
+        in_flight: CreationInFlight::new(shared.runtime.clone(), generation),
+        shared,
         configuration,
         generation,
     };
@@ -196,11 +196,12 @@ fn run_runtime_creation(run_loop: &RunLoopLocal, mut job: RuntimeCreationJob) {
     // waits out the quiet period after it, as after any teardown.
     let reopened = reopen_parked(run_loop, &job);
     let since_teardown = job
+        .shared
         .runtime
         .lock()
         .last_runtime_destroyed_at
         .map(|at| at.elapsed());
-    let wait = quirks::reopen_delay(since_teardown, job.factory.recreate_quiet_period());
+    let wait = quirks::reopen_delay(since_teardown, job.shared.factory.recreate_quiet_period());
     if let (None, Some(wait)) = (&reopened, wait) {
         // Wait on the run loop rather than sleeping: a sleep would block the host's UI
         // thread for up to the whole quiet period and stop the previous editor's teardown
@@ -221,14 +222,10 @@ fn run_runtime_creation(run_loop: &RunLoopLocal, mut job: RuntimeCreationJob) {
     // Every path ends here: end this creation first, so the pending request (if any) can
     // start its own.
     let RuntimeCreationJob {
-        factory,
-        runtime,
-        layout,
-        in_flight,
-        ..
+        shared, in_flight, ..
     } = job;
     drop(in_flight);
-    schedule_pending_runtime_creation(factory, runtime, layout);
+    schedule_pending_runtime_creation(shared);
 }
 
 /// Gives the session `reopened` (a parked editor already in its window), or else a new
@@ -244,16 +241,17 @@ fn attach_runtime(
         Ok(None) => return,
         Err(error) => {
             log::warn!("gui controller: session {generation}'s editor was not created: {error:?}");
+            report_lost_editor(job);
             return;
         }
     };
-    let runtime = job.runtime.as_ref();
+    let runtime = job.shared.runtime.as_ref();
     let destroy = |handle: GuiRuntimeHandle| {
         handle.destroy();
         runtime.lock().last_runtime_destroyed_at = Some(Instant::now());
     };
 
-    let Some(latest) = latest_runtime_state(runtime, job.layout.as_ref(), generation) else {
+    let Some(latest) = latest_runtime_state(runtime, job.shared.layout.as_ref(), generation) else {
         destroy(handle);
         return;
     };
@@ -272,6 +270,7 @@ fn attach_runtime(
             "gui controller: session {generation}'s new editor refused its size, scale or visibility: {error:?}"
         );
         destroy(handle);
+        report_lost_editor(job);
         return;
     }
 
@@ -295,17 +294,34 @@ fn attach_runtime(
     }
 }
 
-fn schedule_pending_runtime_creation(
-    factory: Arc<dyn GuiFactory>,
-    runtime: Arc<Mutex<GuiRuntimeState>>,
-    layout: Arc<HostGuiLayout>,
-) {
-    let Some(generation) = runtime.lock().pending_creation.take() else {
+/// Tells the host that the editor it asked for won't open (CLAP `gui.closed(true)`), so it
+/// destroys the session rather than show an empty window. Only for the current session:
+/// one closed or replaced meanwhile has nothing to report. The host may destroy the
+/// session from inside the call, so no lock is held.
+fn report_lost_editor(job: &RuntimeCreationJob) {
+    let current = job
+        .shared
+        .runtime
+        .lock()
+        .session
+        .as_ref()
+        .is_some_and(|session| session.generation == job.generation);
+    if current {
+        log::warn!(
+            "gui controller: told the host session {}'s editor is gone",
+            job.generation
+        );
+        job.shared.host_gui.closed(true);
+    }
+}
+
+fn schedule_pending_runtime_creation(shared: Shared) {
+    let Some(generation) = shared.runtime.lock().pending_creation.take() else {
         return;
     };
     // A session that has its runtime by now is skipped by the scheduling itself. One that
     // closed, or has no parent yet, is refused: its next show or parent starts a creation.
-    if let Err(error) = schedule_runtime_creation(factory, runtime, layout, generation) {
+    if let Err(error) = schedule_runtime_creation(shared, generation) {
         log::debug!(
             "gui controller: session {generation}'s waiting editor creation was dropped: {error:?}"
         );
@@ -325,12 +341,16 @@ fn create_runtime_on_gui_thread(
         scale,
         placement,
         ..
-    }) = latest_runtime_state(job.runtime.as_ref(), job.layout.as_ref(), generation)
+    }) = latest_runtime_state(
+        job.shared.runtime.as_ref(),
+        job.shared.layout.as_ref(),
+        generation,
+    )
     else {
         log::debug!("gui controller: session {generation} closed before its editor was created");
         if let Some(reopened) = reopened {
             reopened.destroy();
-            job.runtime.lock().last_runtime_destroyed_at = Some(Instant::now());
+            job.shared.runtime.lock().last_runtime_destroyed_at = Some(Instant::now());
         }
         return Ok(None);
     };
@@ -343,7 +363,7 @@ fn create_runtime_on_gui_thread(
     let handle = match reopened {
         Some(handle) => handle,
         None => {
-            let factory = job.factory.as_ref();
+            let factory = job.shared.factory.as_ref();
             let request = GuiRuntimeRequest {
                 configuration: job.configuration,
                 size,
@@ -362,7 +382,7 @@ fn create_runtime_on_gui_thread(
              created"
         );
         handle.destroy();
-        job.runtime.lock().last_runtime_destroyed_at = Some(Instant::now());
+        job.shared.runtime.lock().last_runtime_destroyed_at = Some(Instant::now());
         return Ok(None);
     }
     Ok(Some(handle))
@@ -372,16 +392,20 @@ fn create_runtime_on_gui_thread(
 /// one and it goes in. One that doesn't is destroyed, and one closed meanwhile to free the
 /// GUI thread is gone; the factory then makes a new editor.
 fn reopen_parked(run_loop: &RunLoopLocal, job: &RuntimeCreationJob) -> Option<GuiRuntimeHandle> {
-    let placement =
-        latest_runtime_state(job.runtime.as_ref(), job.layout.as_ref(), job.generation)?.placement;
-    let parked = job.runtime.lock().parked.take()?;
+    let placement = latest_runtime_state(
+        job.shared.runtime.as_ref(),
+        job.shared.layout.as_ref(),
+        job.generation,
+    )?
+    .placement;
+    let parked = job.shared.runtime.lock().parked.take()?;
     if parked.is_closed() {
         // Its teardown may have been moments ago: the new editor waits out the quiet
         // period, as after any teardown.
         log::debug!(
             "gui controller: the parked editor was closed to free the GUI thread; making a new one"
         );
-        job.runtime.lock().last_runtime_destroyed_at = Some(Instant::now());
+        job.shared.runtime.lock().last_runtime_destroyed_at = Some(Instant::now());
         return None;
     }
     let unparked = placement
@@ -400,7 +424,7 @@ fn reopen_parked(run_loop: &RunLoopLocal, job: &RuntimeCreationJob) -> Option<Gu
                 "gui controller: the parked editor didn't reopen ({error:?}); making a new one"
             );
             parked.destroy();
-            job.runtime.lock().last_runtime_destroyed_at = Some(Instant::now());
+            job.shared.runtime.lock().last_runtime_destroyed_at = Some(Instant::now());
             None
         }
     }

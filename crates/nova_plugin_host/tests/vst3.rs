@@ -692,32 +692,29 @@ fn a_host_process_ends_cleanly_with_or_without_unloading() {
         );
         return;
     }
-    let bundles = [
-        common::bundle_of("gain", "Nova Gain", "vst3", false),
-        common::bundle_of("gain", "Nova Gain", "vst3", true),
-    ];
-    for path in bundles.into_iter().flatten() {
-        for unload in [false, true] {
-            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
-            child
-                .args([
-                    "--exact",
-                    "a_host_process_ends_cleanly_with_or_without_unloading",
-                    "--test-threads=1",
-                ])
-                .env(EXIT_CHILD, &path);
-            if unload {
-                child.env(EXIT_CHILD_UNLOADS, "1");
-            }
-            let output = child.output().unwrap();
-            assert!(
-                output.status.success()
-                    && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
-                "{} (unloading: {unload}): the process ended with {:?}\n{}",
-                path.display(),
-                output.status,
-                String::from_utf8_lossy(&output.stderr)
-            );
+    // The wrapper's build, or the native one with NOVA_VST3_BACKEND=native.
+    let Some(path) = common::wrapped_bundle("gain", "Nova Gain", "vst3") else {
+        return;
+    };
+    for unload in [false, true] {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args([
+                "--exact",
+                "a_host_process_ends_cleanly_with_or_without_unloading",
+                "--test-threads=1",
+            ])
+            .env(EXIT_CHILD, &path);
+        if unload {
+            child.env(EXIT_CHILD_UNLOADS, "1");
         }
+        let output = child.output().unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{} (unloading: {unload}): the process ended with {:?}\n{}",
+            path.display(),
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 }

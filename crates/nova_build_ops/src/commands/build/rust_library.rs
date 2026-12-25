@@ -16,7 +16,8 @@ use crate::paths::remove_inside;
 use crate::process::run;
 use crate::profile::BuildProfile;
 use crate::settings::macos_deployment_target;
-use crate::targets::Platform;
+use crate::targets::{Platform, WindowsArch};
+use nova_manifest::WindowsRuntime;
 
 /// One build of the plugin crate's libraries, each in a target directory of its own.
 #[derive(Debug, Clone, Copy)]
@@ -106,6 +107,7 @@ pub(super) fn plugin_cargo_command(
     if let Some(triple) = ctx.windows_arch.rust_target() {
         command.arg("--target").arg(triple);
     }
+    link_c_runtime(&mut command, ctx);
     // Always derived from the manifest, never inherited, so a value left in
     // the shell by another product can't make two products share Objective-C classes.
     command.env(
@@ -120,6 +122,76 @@ pub(super) fn plugin_cargo_command(
     super::editor_helper::editor_helper_env(&mut command, ctx, profile);
     command.current_dir(&ctx.root);
     command
+}
+
+/// The rustc flag that links the C runtime statically.
+const STATIC_C_RUNTIME: &str = "-Ctarget-feature=+crt-static";
+
+/// The C runtime plugin.toml's `[build] windows_runtime` names, for a Windows build: the
+/// Rust code, the C++ that build scripts compile (cc follows the target feature, `/MT` or
+/// `/MD`) and the clap-wrapper formats (`CLAP_WRAPPER_BUILDER_STATIC_CRT`) then share one
+/// runtime. The static one, the default, leaves users nothing to install; the DLL one is
+/// rustc's own default, so it needs no flag.
+pub(crate) fn link_c_runtime(command: &mut Command, ctx: &BuildContext) {
+    if ctx.platform != Platform::Windows || ctx.metadata.windows_runtime != WindowsRuntime::Static {
+        return;
+    }
+    match static_c_runtime_flags(
+        std::env::var_os("CARGO_ENCODED_RUSTFLAGS"),
+        std::env::var_os("RUSTFLAGS"),
+    ) {
+        RustFlags::Config(value) => {
+            command.arg("--config").arg(value);
+        }
+        RustFlags::Encoded(value) => {
+            command.env("CARGO_ENCODED_RUSTFLAGS", value);
+        }
+    }
+}
+
+/// Where the static runtime flag goes.
+#[derive(Debug, PartialEq, Eq)]
+enum RustFlags {
+    /// A `--config` value, added to the config files' flags.
+    Config(String),
+    /// `CARGO_ENCODED_RUSTFLAGS`: flags in the environment replace the config files' flags
+    /// entirely, so the flag joins them there.
+    Encoded(String),
+}
+
+/// The static runtime flag added to the flags cargo would use, given its two environment
+/// variables (`CARGO_ENCODED_RUSTFLAGS` wins over `RUSTFLAGS`, as in cargo).
+fn static_c_runtime_flags(
+    encoded: Option<std::ffi::OsString>,
+    plain: Option<std::ffi::OsString>,
+) -> RustFlags {
+    let existing: Option<Vec<String>> = match (encoded, plain) {
+        (Some(encoded), _) => Some(
+            encoded
+                .to_string_lossy()
+                .split('\x1f')
+                .filter(|flag| !flag.is_empty())
+                .map(str::to_string)
+                .collect(),
+        ),
+        (None, Some(plain)) => Some(
+            plain
+                .to_string_lossy()
+                .split_whitespace()
+                .map(str::to_string)
+                .collect(),
+        ),
+        (None, None) => None,
+    };
+    match existing {
+        Some(mut flags) => {
+            flags.push(STATIC_C_RUNTIME.to_string());
+            RustFlags::Encoded(flags.join("\x1f"))
+        }
+        None => RustFlags::Config(format!(
+            "target.'cfg(all(windows, target_env = \"msvc\"))'.rustflags = [\"{STATIC_C_RUNTIME}\"]"
+        )),
+    }
 }
 
 pub(crate) fn build_rust_plugin(
@@ -184,18 +256,68 @@ pub(crate) fn print_native_libraries(
 /// What the wrapper link adds for the static library: rustc's list from
 /// `--print native-static-libs` (in `file`), as CMake link items. A macOS framework stays
 /// one item (`-framework AudioToolbox`), and repeats go (Apple's linker warns about them).
-/// On Windows the C runtime choices (`/defaultlib:`) are the wrapper's own, and
-/// `windows.0.*.lib` (the `windows-targets` crate's import library, found through a search
-/// path the static library doesn't carry) is left to the Windows SDK libraries the wrapper
-/// links, which export the same functions.
-pub(crate) fn native_link_libraries(file: &Path) -> Result<Vec<String>> {
+/// On Windows the C runtime choices (`/defaultlib:`) are the wrapper's own, and a
+/// `windows-targets` import library is named by its full path: cargo finds it through a
+/// search path its crate's build script adds, which the static library doesn't carry.
+pub(crate) fn native_link_libraries(ctx: &BuildContext, file: &Path) -> Result<Vec<String>> {
     let text = std::fs::read_to_string(file).map_err(|error| {
         format!(
             "can't read the static library's native library list {}: {error}",
             file.display()
         )
     })?;
-    Ok(parse_native_libraries(&text))
+    let mut items = parse_native_libraries(&text);
+    if items.iter().any(|item| is_windows_targets_library(item)) {
+        let directories = windows_targets_library_dirs(ctx)?;
+        for item in &mut items {
+            if is_windows_targets_library(item) {
+                *item = locate_windows_targets_library(item, &directories)?
+                    .display()
+                    .to_string();
+            }
+        }
+    }
+    Ok(items)
+}
+
+/// `windows.0.52.0.lib` (`windows.lib` before 0.48): the import library of one
+/// `windows-targets` version. It declares every function its `windows-sys` versions bind,
+/// from whichever DLL exports it, so it can't be left to the few Windows SDK libraries the
+/// wrapper links by default.
+fn is_windows_targets_library(item: &str) -> bool {
+    item == "windows.lib" || (item.starts_with("windows.0.") && item.ends_with(".lib"))
+}
+
+/// The `lib` folders of the crates that carry the `windows-targets` import libraries for
+/// the CPU being built for, one per version in the lock file.
+fn windows_targets_library_dirs(ctx: &BuildContext) -> Result<Vec<PathBuf>> {
+    let crate_name = match ctx.windows_arch {
+        WindowsArch::X64 => "windows_x86_64_msvc",
+        WindowsArch::Arm64 => "windows_aarch64_msvc",
+    };
+    let metadata = cargo_metadata::MetadataCommand::new()
+        .manifest_path(&ctx.manifest_path)
+        .exec()?;
+    Ok(metadata
+        .packages
+        .iter()
+        .filter(|package| package.name.as_str() == crate_name)
+        .filter_map(|package| package.manifest_path.parent())
+        .map(|directory| directory.join("lib").into_std_path_buf())
+        .collect())
+}
+
+fn locate_windows_targets_library(name: &str, directories: &[PathBuf]) -> Result<PathBuf> {
+    directories
+        .iter()
+        .map(|directory| directory.join(name))
+        .find(|path| path.is_file())
+        .ok_or_else(|| {
+            format!(
+                "can't find {name}, the Windows import library the plugin's static library links, in the windows-targets crates of its lock file"
+            )
+            .into()
+        })
 }
 
 fn parse_native_libraries(text: &str) -> Vec<String> {
@@ -208,7 +330,6 @@ fn parse_native_libraries(text: &str) -> Vec<String> {
                 None => break,
             },
             _ if token.to_ascii_lowercase().starts_with("/defaultlib:") => continue,
-            _ if token.starts_with("windows.0.") && token.ends_with(".lib") => continue,
             _ => token.to_string(),
         };
         // A repeat keeps its last place: a library later on a GNU ld command line also
@@ -252,12 +373,74 @@ mod tests {
     }
 
     #[test]
-    fn windows_runtime_choices_and_windows_targets_import_libraries_are_left_out() {
+    fn windows_runtime_choices_are_left_out() {
+        let items = parse_native_libraries(
+            "windows.0.52.0.lib ole32.lib windows.lib kernel32.lib ntdll.lib /defaultlib:msvcrt",
+        );
         assert_eq!(
-            parse_native_libraries(
-                "windows.0.52.0.lib ole32.lib kernel32.lib ntdll.lib /defaultlib:msvcrt"
+            items,
+            [
+                "windows.0.52.0.lib",
+                "ole32.lib",
+                "windows.lib",
+                "kernel32.lib",
+                "ntdll.lib"
+            ]
+        );
+        let import_libraries: Vec<_> = items
+            .iter()
+            .filter(|item| is_windows_targets_library(item))
+            .collect();
+        assert_eq!(import_libraries, ["windows.0.52.0.lib", "windows.lib"]);
+    }
+
+    #[test]
+    fn a_windows_targets_import_library_is_found_in_the_version_that_ships_it() {
+        let root =
+            std::env::temp_dir().join(format!("nova-windows-targets-{}", std::process::id()));
+        let older = root.join("windows_x86_64_msvc-0.48.5/lib");
+        let newer = root.join("windows_x86_64_msvc-0.52.6/lib");
+        std::fs::create_dir_all(&older).unwrap();
+        std::fs::create_dir_all(&newer).unwrap();
+        std::fs::write(older.join("windows.0.48.5.lib"), b"").unwrap();
+        std::fs::write(newer.join("windows.0.52.0.lib"), b"").unwrap();
+
+        let directories = [older, newer.clone()];
+        let found = locate_windows_targets_library("windows.0.52.0.lib", &directories);
+        let missing = locate_windows_targets_library("windows.0.53.0.lib", &directories);
+        std::fs::remove_dir_all(&root).unwrap();
+
+        assert_eq!(found.unwrap(), newer.join("windows.0.52.0.lib"));
+        assert!(missing.is_err());
+    }
+
+    #[test]
+    fn the_static_runtime_goes_where_cargo_reads_flags() {
+        assert_eq!(
+            static_c_runtime_flags(None, None),
+            RustFlags::Config(
+                "target.'cfg(all(windows, target_env = \"msvc\"))'.rustflags = \
+                 [\"-Ctarget-feature=+crt-static\"]"
+                    .to_string()
             ),
-            ["ole32.lib", "kernel32.lib", "ntdll.lib"]
+            "beside the config files' own flags"
+        );
+        assert_eq!(
+            static_c_runtime_flags(None, Some("-C  opt-level=2 --cfg x".into())),
+            RustFlags::Encoded(
+                "-C\x1fopt-level=2\x1f--cfg\x1fx\x1f-Ctarget-feature=+crt-static".to_string()
+            ),
+            "RUSTFLAGS kept"
+        );
+        assert_eq!(
+            static_c_runtime_flags(Some("-Cdebuginfo=1".into()), Some("ignored".into())),
+            RustFlags::Encoded("-Cdebuginfo=1\x1f-Ctarget-feature=+crt-static".to_string()),
+            "CARGO_ENCODED_RUSTFLAGS wins over RUSTFLAGS, as in cargo"
+        );
+        assert_eq!(
+            static_c_runtime_flags(Some("".into()), None),
+            RustFlags::Encoded("-Ctarget-feature=+crt-static".to_string()),
+            "an empty variable still replaces the config files' flags"
         );
     }
 

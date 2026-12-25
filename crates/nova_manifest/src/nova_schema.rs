@@ -288,6 +288,9 @@ pub struct BuildSection {
     /// standalone = "native", aax = "native" }`; `auv3` is always `"native"`.
     #[serde(default)]
     pub backends: crate::Backends,
+    /// The C runtime Windows builds link: `"static"` (the default) or `"dll"`.
+    #[serde(default)]
+    pub windows_runtime: crate::WindowsRuntime,
 }
 
 /// plugin.toml `[plugin]`: what the plugin is and how hosts list it.

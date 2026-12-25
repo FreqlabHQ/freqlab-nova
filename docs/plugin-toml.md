@@ -361,6 +361,7 @@ Settings shared by the factory presets.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `backends` | `"wrapper"` for each | Which backend builds each format: `"native"` (Nova's own, no CMake or C++) or `"wrapper"` (clap-wrapper around the CLAP build). The keys are `vst3`, `au`, `standalone`, `aax` and `auv3`. `auv3` is always `"native"` |
+| `windows_runtime` | `"static"` | The C runtime Windows builds link, the same for the Rust code, any C++ and the wrapper formats. `"static"` puts it in the plugin, so users install nothing. `"dll"` uses the Visual C++ runtime DLLs, which users then need installed; choose it only to link a prebuilt library built against them |
 
 ```toml
 [build]
@@ -370,7 +371,7 @@ backends = { vst3 = "native", au = "native", standalone = "native" }
 `--backend vst3=native` overrides this for one run of `nova build`, `install`, `validate`
 or `launch` (see [cli.md](cli.md#build-flags)). Both backends register the same IDs, so
 install only one build of each format. Plugins in one `[bundle]` must use the same
-backends.
+backends and `windows_runtime`.
 
 ## Factory presets
 

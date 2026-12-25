@@ -862,12 +862,11 @@ impl ClapInstance {
                 height: size as u32,
             });
         }
+        let gui_lost = flags & flag::GUI_CLOSED != 0 && flags & flag::GUI_DESTROYED != 0;
         if flags & flag::GUI_CLOSED != 0 {
-            let destroyed = flags & flag::GUI_DESTROYED != 0;
-            if destroyed {
-                self.gui = None;
-            }
-            requests.push(HostRequest::GuiClosed { destroyed });
+            requests.push(HostRequest::GuiClosed {
+                destroyed: gui_lost,
+            });
         }
         for (rescan, make) in [
             (
@@ -898,6 +897,10 @@ impl ClapInstance {
             .faults
             .report(&self.descriptor.name, self.stall_timeout, &mut requests);
         shared.violations.log_new(&self.descriptor.name);
+        if gui_lost {
+            // CLAP: the host acknowledges a GUI the plugin lost by destroying it.
+            self.destroy_gui();
+        }
         requests
     }
 
