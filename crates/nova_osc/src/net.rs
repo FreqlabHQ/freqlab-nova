@@ -27,7 +27,8 @@ const RECEIVE_TIMEOUT: Duration = Duration::from_millis(200);
 /// Counters a receiver keeps (read them from any thread).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ReceiverStats {
-    /// Datagrams received.
+    /// Datagrams received and handled. A snapshot has every other count for these
+    /// datagrams (and perhaps some for the one being handled).
     pub packets: u64,
     /// Messages handed to the inbox or handler.
     pub messages: u64,
@@ -53,8 +54,11 @@ struct ReceiverCounters {
 
 impl ReceiverCounters {
     fn snapshot(&self) -> ReceiverStats {
+        // First, and acquired: the receiving thread counts a datagram after the rest of
+        // its counts, with release, so these include them.
+        let packets = self.packets.load(Ordering::Acquire);
         ReceiverStats {
-            packets: self.packets.load(Ordering::Relaxed),
+            packets,
             messages: self.messages.load(Ordering::Relaxed),
             malformed: self.malformed.load(Ordering::Relaxed),
             dropped_full: self.dropped_full.load(Ordering::Relaxed),
@@ -210,11 +214,12 @@ impl OscReceiver {
                             if thread_stop.load(Ordering::Acquire) {
                                 break;
                             }
-                            bump(&thread_counters.packets);
                             match OscPacketRef::parse(&buf[..n]) {
                                 Ok(packet) => packet.for_each_message(&mut deliver),
                                 Err(_) => bump(&thread_counters.malformed),
                             }
+                            // Last, with release (see `ReceiverCounters::snapshot`).
+                            thread_counters.packets.fetch_add(1, Ordering::Release);
                         }
                         Err(e)
                             if matches!(
