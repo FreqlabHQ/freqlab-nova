@@ -250,6 +250,7 @@ pub fn create(nova_home: &Path, options: &NewOptions) -> CliResult<NewProject> {
             nova_home.display().to_string().replace('\\', "/"),
         ),
         ("YEAR", current_year().to_string()),
+        ("RUST_TOOLCHAIN", rust_toolchain(&nova_home)?),
     ]);
     values.extend(rack_variant.values());
     let nova_path = values["NOVA_PATH"].clone();
@@ -572,6 +573,31 @@ fn escape_for(extension: &str, line_before: &str, value: &str) -> String {
         }
         _ => value.to_string(),
     }
+}
+
+/// The Rust release Nova pins (the channel in its `rust-toolchain.toml`), which a new
+/// project pins too: Nova's crates need it, and a hot-reloaded DSP has to come from the
+/// compiler that built the plugin.
+fn rust_toolchain(nova_home: &Path) -> CliResult<String> {
+    let path = nova_home.join("rust-toolchain.toml");
+    std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| {
+            text.lines().find_map(|line| {
+                let value = line
+                    .strip_prefix("channel")?
+                    .trim_start()
+                    .strip_prefix('=')?;
+                Some(value.trim().trim_matches('"').to_string())
+            })
+        })
+        .filter(|channel| !channel.is_empty())
+        .ok_or_else(|| {
+            CliError::new(
+                ErrorCode::NovaHomeNotFound,
+                format!("{} names no Rust channel", path.display()),
+            )
+        })
 }
 
 fn copy_layer(

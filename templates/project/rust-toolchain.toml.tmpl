@@ -1,0 +1,6 @@
+# The Rust release this project builds with: the one its Freqlab Nova checkout pins. rustup
+# installs it on the first build. Move it with Nova, not on its own: Nova's crates need
+# this release, and DSP hot reload loads code only from the compiler that built the plugin.
+[toolchain]
+channel = "{{RUST_TOOLCHAIN}}"
+components = ["rustfmt", "clippy"]

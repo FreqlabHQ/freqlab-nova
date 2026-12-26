@@ -320,6 +320,7 @@ fn every_template_placeholder_has_a_value() {
         "VST3_COMPONENT",
         "NOVA_PATH",
         "YEAR",
+        "RUST_TOOLCHAIN",
         "NOVA_FEATURE",
         "UI_SECTION",
         "NATIVE_EDITOR_DEPENDENCIES",
