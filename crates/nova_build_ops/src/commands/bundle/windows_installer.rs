@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::signing::WindowsSigner;
-use super::{InstallerReport, Presets, Staged, env};
+use super::{Extras, InstallerReport, Staged, env};
 use crate::Result;
 use crate::context::BuildContext;
 use crate::paths::file_name_problem;
@@ -24,7 +24,7 @@ pub(super) fn build(
     ctx: &BuildContext,
     dir: &Path,
     staged: &[Staged],
-    presets: &Presets,
+    extras: &Extras,
 ) -> Result<InstallerReport> {
     // Only a web editor needs the runtime: a headless or native-editor bundle carries none.
     let have_bootstrapper = ctx.metadata.has_web_editor() && stage_bootstrapper(dir)?;
@@ -33,7 +33,8 @@ pub(super) fn build(
         &ctx.metadata.version,
         &ctx.metadata.company_name,
         staged,
-        presets.vst3.as_deref(),
+        extras.presets.vst3.as_deref(),
+        extras.content.as_ref(),
         have_bootstrapper,
     )?;
     let script_path = dir.join("installer.iss");
@@ -176,6 +177,7 @@ fn installer_script(
     company: &str,
     staged: &[Staged],
     vst3_presets: Option<&Path>,
+    content: Option<&(PathBuf, String)>,
     with_bootstrapper: bool,
 ) -> Result<String> {
     // The company names a folder under Program Files.
@@ -215,11 +217,22 @@ fn installer_script(
                 "Source: \"{source}\"; DestDir: \"{destination}\"; Flags: ignoreversion\n"
             ));
         }
-        // The helper of a plugin that hosts plugins sits beside a single-file CLAP.
+        // The helper of a plugin that hosts plugins sits beside a single-file CLAP, and so
+        // do its bundled resources.
         if let Some(helper) = &bundle.helper {
             let helper = inno_text("the helper path", &helper.display().to_string())?;
             files.push_str(&format!(
                 "Source: \"{helper}\"; DestDir: \"{destination}\"; Flags: ignoreversion\n"
+            ));
+        }
+        if let Some(resources) = &bundle.resources {
+            let source = inno_text("the resources path", &resources.display().to_string())?;
+            let folder = inno_text(
+                "the resources folder",
+                &resources.file_name().unwrap_or_default().to_string_lossy(),
+            )?;
+            files.push_str(&format!(
+                "Source: \"{source}\\*\"; DestDir: \"{destination}\\{folder}\"; Flags: ignoreversion recursesubdirs createallsubdirs\n"
             ));
         }
     }
@@ -229,6 +242,15 @@ fn installer_script(
         let source = inno_text("the presets path", &presets.display().to_string())?;
         files.push_str(&format!(
             "Source: \"{source}\\*\"; DestDir: \"{{commonappdata}}\\VST3 Presets\"; Flags: ignoreversion recursesubdirs createallsubdirs\n"
+        ));
+    }
+    // The shared content, into `%PROGRAMDATA%\<vendor>\<name>`; uninstalling removes the
+    // files it installed.
+    if let Some((content, folder)) = content {
+        let source = inno_text("the content path", &content.display().to_string())?;
+        let folder = inno_text("the content folder", &folder.replace('/', "\\"))?;
+        files.push_str(&format!(
+            "Source: \"{source}\\*\"; DestDir: \"{{commonappdata}}\\{folder}\"; Flags: ignoreversion recursesubdirs createallsubdirs\n"
         ));
     }
     let run = if with_bootstrapper {
@@ -255,21 +277,30 @@ mod tests {
             format: PluginFormat::Clap,
             path: PathBuf::from(r"C:\b\plugins\Nova Gain.clap"),
             helper: None,
+            resources: None,
         }
     }
 
     #[test]
     fn the_script_installs_each_format_and_the_runtime_when_it_is_carried() {
         let script =
-            installer_script("Nova Gain", "1.2.0", "Freqlab", &[clap()], None, true).unwrap();
+            installer_script("Nova Gain", "1.2.0", "Freqlab", &[clap()], None, None, true).unwrap();
         assert!(script.contains("AppName=Nova Gain\nAppVersion=1.2.0\nAppPublisher=Freqlab\n"));
         assert!(script.contains("DefaultDirName={commonpf64}\\Freqlab\\Nova Gain\n"));
         assert!(script.contains(
             "Source: \"C:\\b\\plugins\\Nova Gain.clap\"; DestDir: \"{commoncf64}\\CLAP\"; Flags: ignoreversion\n"
         ));
         assert!(script.contains("Check: NeedsWebView2"));
-        let without =
-            installer_script("Nova Gain", "1.2.0", "Freqlab", &[clap()], None, false).unwrap();
+        let without = installer_script(
+            "Nova Gain",
+            "1.2.0",
+            "Freqlab",
+            &[clap()],
+            None,
+            None,
+            false,
+        )
+        .unwrap();
         assert!(!without.contains("WebView2"));
     }
 
@@ -282,6 +313,7 @@ mod tests {
             "Freqlab",
             &[clap()],
             Some(&presets),
+            None,
             false,
         )
         .unwrap();
@@ -291,8 +323,16 @@ mod tests {
             ),
             "{script}"
         );
-        let without =
-            installer_script("Nova Gain", "1.2.0", "Freqlab", &[clap()], None, false).unwrap();
+        let without = installer_script(
+            "Nova Gain",
+            "1.2.0",
+            "Freqlab",
+            &[clap()],
+            None,
+            None,
+            false,
+        )
+        .unwrap();
         assert!(!without.contains("VST3 Presets"));
     }
 
@@ -303,19 +343,70 @@ mod tests {
         metadata.plugins[0].web_editor = false;
         assert!(!metadata.has_web_editor());
         // Without the runtime the script has no step to install it.
-        let headless =
-            installer_script("Nova Gain", "1.2.0", "Freqlab", &[clap()], None, false).unwrap();
+        let headless = installer_script(
+            "Nova Gain",
+            "1.2.0",
+            "Freqlab",
+            &[clap()],
+            None,
+            None,
+            false,
+        )
+        .unwrap();
         assert!(!headless.contains("[Run]") && !headless.contains("WebView2"));
     }
 
     #[test]
     fn the_signed_file_is_the_one_the_script_tells_iscc_to_write() {
-        let script =
-            installer_script("Nova Gain", "1.2.0", "Freqlab", &[clap()], None, false).unwrap();
+        let script = installer_script(
+            "Nova Gain",
+            "1.2.0",
+            "Freqlab",
+            &[clap()],
+            None,
+            None,
+            false,
+        )
+        .unwrap();
         assert!(script.contains("OutputDir=.\nOutputBaseFilename=Nova Gain-1.2.0-setup\n"));
         assert_eq!(
             installer_path(Path::new("bundle"), "Nova Gain", "1.2.0"),
             Path::new("bundle").join("Nova Gain-1.2.0-setup.exe")
+        );
+    }
+
+    #[test]
+    fn a_clap_has_its_resources_beside_it_and_shared_content_goes_to_program_data() {
+        let mut bundle = clap();
+        // A path of this machine's, so its last component is the folder's name here too.
+        let resources = Path::new("b").join("plugins").join("Nova Gain Resources");
+        bundle.resources = Some(resources.clone());
+        let content = (
+            PathBuf::from(r"C:\b\content"),
+            "Freqlab/Nova Gain".to_string(),
+        );
+        let script = installer_script(
+            "Nova Gain",
+            "1.2.0",
+            "Freqlab",
+            &[bundle],
+            None,
+            Some(&content),
+            false,
+        )
+        .unwrap();
+        assert!(
+            script.contains(&format!(
+                "Source: \"{}\\*\"; DestDir: \"{{commoncf64}}\\CLAP\\Nova Gain Resources\"; Flags: ignoreversion recursesubdirs createallsubdirs\n",
+                resources.display()
+            )),
+            "{script}"
+        );
+        assert!(
+            script.contains(
+                "Source: \"C:\\b\\content\\*\"; DestDir: \"{commonappdata}\\Freqlab\\Nova Gain\"; Flags: ignoreversion recursesubdirs createallsubdirs\n"
+            ),
+            "{script}"
         );
     }
 
@@ -326,6 +417,7 @@ mod tests {
             "1.0.0",
             "Freq{tmp}lab",
             &[clap()],
+            None,
             None,
             false,
         )
@@ -345,7 +437,7 @@ mod tests {
             ("Gain", "AC/DC"),
         ] {
             assert!(
-                installer_script(name, "1.0.0", company, &[clap()], None, false).is_err(),
+                installer_script(name, "1.0.0", company, &[clap()], None, None, false).is_err(),
                 "{name:?} {company:?}"
             );
         }

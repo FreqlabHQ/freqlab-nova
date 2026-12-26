@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use super::{InstallerReport, Presets, Staged};
+use super::{Extras, InstallerReport, Staged};
 use crate::Result;
 use crate::context::BuildContext;
 use crate::paths::remove_inside;
@@ -17,7 +17,7 @@ pub(super) fn build(
     ctx: &BuildContext,
     dir: &Path,
     staged: &[Staged],
-    presets: &Presets,
+    extras: &Extras,
 ) -> Result<InstallerReport> {
     let script = dir.join("install.sh");
     fs::write(
@@ -26,7 +26,8 @@ pub(super) fn build(
             &ctx.metadata.bundle_name,
             &ctx.metadata.version,
             staged,
-            presets.vst3.is_some(),
+            extras.presets.vst3.is_some(),
+            extras.content.as_ref().map(|(_, folder)| folder.as_str()),
         ),
     )?;
     #[cfg(unix)]
@@ -71,8 +72,18 @@ fn comment_text(text: &str) -> String {
 /// The helper of a plugin that hosts plugins goes beside its CLAP and stays on uninstall,
 /// since other plugins in the folder may run it. With `vst3_presets`, the files under
 /// `presets/vst3` go to `~/.vst3/presets` (or `/usr/share/vst3/presets`) file by file, and
-/// uninstalling removes those files only: presets the user saved beside them stay.
-fn install_script(name: &str, version: &str, staged: &[Staged], vst3_presets: bool) -> String {
+/// uninstalling removes those files only: presets the user saved beside them stay. A
+/// CLAP's bundled resources go beside it. The shared content (`content`, its
+/// `<vendor>/<name>` folder) goes to `$XDG_DATA_HOME` (`~/.local/share`), or `/usr/share`,
+/// file by file like the presets, since the per-user folder is also the plugin's own data
+/// folder.
+fn install_script(
+    name: &str,
+    version: &str,
+    staged: &[Staged],
+    vst3_presets: bool,
+    content: Option<&str>,
+) -> String {
     let mut entries = String::new();
     for bundle in staged {
         let folder = match bundle.format {
@@ -89,9 +100,18 @@ fn install_script(name: &str, version: &str, staged: &[Staged], vst3_presets: bo
         if let Some(helper) = &bundle.helper {
             entries.push_str(&format!("  helper {} \"{folder}\"\n", file_name(helper)));
         }
+        if let Some(resources) = &bundle.resources {
+            entries.push_str(&format!("  each {} \"{folder}\"\n", file_name(resources)));
+        }
     }
     if vst3_presets {
         entries.push_str("  presets vst3 \"$vst3_presets_dir\"\n");
+    }
+    if let Some(folder) = content {
+        entries.push_str(&format!(
+            "  content \"$content_root\"/{}\n",
+            shell_quote(folder)
+        ));
     }
     format!(
         r#"#!/bin/sh
@@ -113,10 +133,12 @@ if [ "$scope" = system ]; then
   clap_dir=/usr/lib/clap
   vst3_dir=/usr/lib/vst3
   vst3_presets_dir=/usr/share/vst3/presets
+  content_root=/usr/share
 else
   clap_dir="${{HOME:?}}/.clap"
   vst3_dir="${{HOME:?}}/.vst3"
   vst3_presets_dir="${{HOME:?}}/.vst3/presets"
+  content_root="${{XDG_DATA_HOME:-${{HOME:?}}/.local/share}}"
 fi
 each() {{
   target="$2/$1"
@@ -145,6 +167,17 @@ presets() {{
   done
   echo "${{action}}ed $1 presets in $2"
 }}
+content() {{
+  (cd "$here/content" && find . -type f) | while IFS= read -r file; do
+    if [ "$action" = install ]; then
+      mkdir -p "$(dirname "$1/$file")"
+      cp "$here/content/$file" "$1/$file"
+    else
+      rm -f "$1/$file"
+    fi
+  done
+  echo "${{action}}ed shared content in $1"
+}}
 {entries}"#,
         name = comment_text(name),
         version = comment_text(version),
@@ -162,6 +195,7 @@ mod tests {
             format,
             path: PathBuf::from(path),
             helper: None,
+            resources: None,
         }
     }
 
@@ -172,7 +206,7 @@ mod tests {
             staged(PluginFormat::Vst3, "/b/plugins/Nova Gain.vst3"),
             staged(PluginFormat::Aax, "/b/plugins/Nova Gain.aaxplugin"),
         ];
-        let script = install_script("Nova Gain", "1.2.0", &bundles, false);
+        let script = install_script("Nova Gain", "1.2.0", &bundles, false, None);
         assert!(script.starts_with("#!/bin/sh\n# Installs Nova Gain 1.2.0"));
         assert!(script.contains("  each 'Nova Gain.clap' \"$clap_dir\"\n"));
         assert!(script.contains("  each 'Nova Gain.vst3' \"$vst3_dir\"\n"));
@@ -184,7 +218,7 @@ mod tests {
     fn a_hosting_plugins_helper_is_installed_beside_its_clap() {
         let mut clap = staged(PluginFormat::Clap, "/b/plugins/Rack.clap");
         clap.helper = Some(PathBuf::from("/b/plugins/nova-plugin-scanner"));
-        let script = install_script("Rack", "1.0.0", &[clap], false);
+        let script = install_script("Rack", "1.0.0", &[clap], false, None);
         assert!(script.contains("  helper 'nova-plugin-scanner' \"$clap_dir\"\n"));
     }
 
@@ -194,7 +228,7 @@ mod tests {
             PluginFormat::Clap,
             "/b/plugins/It's $(rm -rf ~).clap",
         )];
-        let script = install_script("Gain\nrm -rf /", "1.0\n0", &bundles, false);
+        let script = install_script("Gain\nrm -rf /", "1.0\n0", &bundles, false, None);
         assert!(script.contains("# Installs Gain rm -rf / 1.0 0 (CLAP, VST3)"));
         assert!(script.contains("each 'It'\\''s $(rm -rf ~).clap' \"$clap_dir\"\n"));
         assert_eq!(
@@ -205,9 +239,34 @@ mod tests {
     }
 
     #[test]
+    fn resources_go_beside_the_clap_and_shared_content_file_by_file() {
+        let mut clap = staged(PluginFormat::Clap, "/b/plugins/Nova Gain.clap");
+        clap.resources = Some(PathBuf::from("/b/plugins/Nova Gain Resources"));
+        let script = install_script(
+            "Nova Gain",
+            "1.2.0",
+            &[clap],
+            false,
+            Some("Freqlab/Nova Gain"),
+        );
+        assert!(
+            script.contains("  each 'Nova Gain Resources' \"$clap_dir\"\n"),
+            "{script}"
+        );
+        assert!(
+            script.contains("  content \"$content_root\"/'Freqlab/Nova Gain'\n"),
+            "{script}"
+        );
+        assert!(script.contains("  content_root=/usr/share\n"));
+        assert!(script.contains("  content_root=\"${XDG_DATA_HOME:-${HOME:?}/.local/share}\"\n"));
+        let without = install_script("Nova Gain", "1.2.0", &[], false, None);
+        assert!(!without.contains("  content \""));
+    }
+
+    #[test]
     fn exported_vst3_presets_are_copied_and_removed_file_by_file() {
         let bundles = [staged(PluginFormat::Vst3, "/b/plugins/Nova Gain.vst3")];
-        let script = install_script("Nova Gain", "1.2.0", &bundles, true);
+        let script = install_script("Nova Gain", "1.2.0", &bundles, true, None);
         assert!(
             script.contains("  presets vst3 \"$vst3_presets_dir\"\n"),
             "{script}"
@@ -216,6 +275,8 @@ mod tests {
         assert!(script.contains("vst3_presets_dir=\"${HOME:?}/.vst3/presets\"\n"));
         // Uninstalling removes each shipped file, never the folder the user saves into.
         assert!(script.contains("      rm -f \"$2/$file\"\n"));
-        assert!(!install_script("Nova Gain", "1.2.0", &bundles, false).contains("presets vst3"));
+        assert!(
+            !install_script("Nova Gain", "1.2.0", &bundles, false, None).contains("presets vst3")
+        );
     }
 }

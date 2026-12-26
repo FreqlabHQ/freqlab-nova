@@ -21,6 +21,8 @@ pub(crate) struct PluginMetadata {
     /// plugin.toml `[build] windows_runtime`.
     pub(crate) windows_runtime: nova_manifest::WindowsRuntime,
     pub(crate) plugins: Vec<PluginProductMetadata>,
+    /// plugin.toml `[resources]`: the folders of files the plugins ship.
+    pub(crate) resources: nova_manifest::ResourcesSection,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -214,6 +216,7 @@ impl PluginMetadata {
                 .collect(),
             backends: manifest.backends,
             windows_runtime: manifest.windows_runtime,
+            resources: manifest.resources,
             plugins: manifest
                 .plugins
                 .into_iter()
@@ -370,6 +373,7 @@ pub(crate) mod tests {
             ],
             backends: nova_manifest::Backends::default(),
             windows_runtime: nova_manifest::WindowsRuntime::default(),
+            resources: nova_manifest::ResourcesSection::default(),
             plugins: vec![PluginProductMetadata {
                 plugin_id: "com.example.test-plugin".to_string(),
                 plugin_name: "Test Plugin".to_string(),

@@ -8,6 +8,7 @@ use crate::commands::build::binaries::ensure_exported;
 use crate::commands::build::finish_release_binaries;
 use crate::commands::build::host_helper::embed_host_helper;
 use crate::commands::build::macos_bundle::{MacBundle, set_loader_relative_id};
+use crate::commands::build::resources::embed_resources;
 use crate::commands::build::rust_library::{RustPluginBuild, plugin_cargo_command};
 use crate::commands::codesign::{Signer, sign_bundle};
 use crate::commands::plist::Dict;
@@ -57,6 +58,7 @@ pub(crate) fn build_native_au(ctx: &BuildContext, profile: BuildProfile) -> Resu
     set_loader_relative_id(ctx, &binary)?;
     finish_release_binaries(ctx, profile, &bundle)?;
     embed_host_helper(ctx, profile, &bundle)?;
+    embed_resources(ctx, &bundle)?;
     sign_bundle(&bundle, Signer::AdHoc)?;
     ensure_exists(&bundle, "AU bundle")
 }

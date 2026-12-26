@@ -14,6 +14,7 @@ use crate::Result;
 use crate::commands::build::finish_release_binaries;
 use crate::commands::build::host_helper::embed_host_helper;
 use crate::commands::build::macos_bundle::MacBundle;
+use crate::commands::build::resources::embed_resources;
 use crate::commands::build::rust_library::{RustPluginBuild, plugin_cargo_command};
 use crate::commands::build::standalone_products;
 use crate::commands::build::wrapper::standalone_asio_requested;
@@ -127,6 +128,7 @@ pub(super) fn build_app(
     }
     finish_release_binaries(ctx, profile, artifact)?;
     embed_host_helper(ctx, profile, artifact)?;
+    embed_resources(ctx, artifact)?;
     if ctx.platform == Platform::Macos {
         sign_bundle(artifact, Signer::AdHoc)?;
     }

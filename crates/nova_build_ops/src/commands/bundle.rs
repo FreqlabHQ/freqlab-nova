@@ -58,6 +58,9 @@ pub struct BundleReport {
     /// The DAW preset kinds (`vst3`, `au`) the installer puts in the system's preset
     /// folders, from `presets/`. Other exported kinds stay in `presets/` for the user.
     pub installer_presets: Vec<&'static str>,
+    /// plugin.toml `[resources] shared`, staged as `content/`, which the installer places
+    /// in the system's shared data folder under `<vendor>/<name>`; `None` without one.
+    pub content: Option<PathBuf>,
 }
 
 /// One format's staged bundle.
@@ -119,6 +122,20 @@ pub(crate) struct Staged {
     /// The plugin-hosting helper staged beside a single-file artifact (the CLAP on
     /// Windows and Linux); a bundle carries its own inside.
     pub(crate) helper: Option<PathBuf>,
+    /// The bundled resources staged beside a single-file artifact, `<Name> Resources`; a
+    /// bundle carries its own inside.
+    pub(crate) resources: Option<PathBuf>,
+}
+
+/// What an installer places besides the plugins.
+#[derive(Debug, Default)]
+pub(crate) struct Extras {
+    /// The exported DAW presets.
+    pub(crate) presets: Presets,
+    /// `content/`, plugin.toml `[resources] shared`, and the folder it goes in under the
+    /// system's shared data folder: `<vendor>/<name>`, as nova_plugin's
+    /// `paths::Resources` looks for it.
+    pub(crate) content: Option<(PathBuf, String)>,
 }
 
 /// The exported DAW presets an installer places, each a `<vendor>/<plugin>/` tree under
@@ -295,10 +312,19 @@ pub fn bundle_package(
         } else {
             None
         };
+        let built_resources = super::build::artifact_resources(&source)?;
+        let resources = if source.is_file() && built_resources.is_dir() {
+            let resources = super::build::artifact_resources(&path)?;
+            copy_path(&built_resources, &resources)?;
+            Some(resources)
+        } else {
+            None
+        };
         staged.push(Staged {
             format,
             path,
             helper,
+            resources,
         });
     }
     if staged.is_empty() {
@@ -343,14 +369,17 @@ pub fn bundle_package(
         }
     }
 
-    let presets = Presets::stage(&dir, presets, &staged)?;
+    let extras = Extras {
+        presets: Presets::stage(&dir, presets, &staged)?,
+        content: stage_content(ctx, &dir)?,
+    };
     let (installer, installer_presets) = if installer {
         let made = match ctx.platform {
-            Platform::Macos => macos_installer::build(ctx, &dir, &staged, &presets, &credentials)?,
-            Platform::Windows => windows_installer::build(ctx, &dir, &staged, &presets)?,
-            Platform::Linux => linux_installer::build(ctx, &dir, &staged, &presets)?,
+            Platform::Macos => macos_installer::build(ctx, &dir, &staged, &extras, &credentials)?,
+            Platform::Windows => windows_installer::build(ctx, &dir, &staged, &extras)?,
+            Platform::Linux => linux_installer::build(ctx, &dir, &staged, &extras)?,
         };
-        (made, presets.kinds())
+        (made, extras.presets.kinds())
     } else {
         let skipped = InstallerReport::Skipped {
             skipped: "--no-installer",
@@ -367,9 +396,30 @@ pub fn bundle_package(
         notices,
         installer,
         installer_presets,
+        content: extras.content.map(|(staged, _)| staged),
     };
     fs::write(dir.join("bundle.json"), serde_json::to_vec_pretty(&report)?)?;
     Ok(report)
+}
+
+/// Copies plugin.toml `[resources] shared` into `dir/content`, links followed, with the
+/// folder it is installed in: `<vendor>/<name>`.
+fn stage_content(ctx: &BuildContext, dir: &Path) -> Result<Option<(PathBuf, String)>> {
+    let Some(folder) = &ctx.metadata.resources.shared else {
+        return Ok(None);
+    };
+    let source = ctx
+        .manifest_path
+        .parent()
+        .ok_or("plugin.toml has no folder")?
+        .join(folder);
+    if !source.is_dir() {
+        return Err(format!("[resources] shared: {} is not a folder", source.display()).into());
+    }
+    let content = dir.join("content");
+    super::build::copy_followed(&source, &content)?;
+    let installed = format!("{}/{}", ctx.metadata.company_name, ctx.metadata.bundle_name);
+    Ok(Some((content, installed)))
 }
 
 #[cfg(test)]
@@ -400,6 +450,7 @@ mod tests {
                 skipped: "--no-installer",
             },
             installer_presets: Vec::new(),
+            content: None,
         };
         assert_eq!(
             serde_json::to_value(&report).unwrap(),
@@ -423,6 +474,7 @@ mod tests {
                 },
                 "installer": { "skipped": "--no-installer" },
                 "installer_presets": [],
+                "content": null,
             })
         );
         let windows = InstallerReport::Windows {

@@ -15,6 +15,7 @@ use crate::Result;
 use crate::commands::build::binaries::ensure_exported;
 use crate::commands::build::host_helper::embed_host_helper;
 use crate::commands::build::macos_bundle::{MacBundle, set_loader_relative_id};
+use crate::commands::build::resources::embed_resources;
 use crate::commands::build::rust_library::{RustPluginBuild, plugin_cargo_command};
 use crate::commands::build::{copy_windows_pdb_to, finish_release_binaries};
 use crate::commands::codesign::{Signer, sign_bundle};
@@ -82,6 +83,7 @@ pub(crate) fn build_native_aax(ctx: &BuildContext, profile: BuildProfile) -> Res
     copy_page_tables(ctx, &resources)?;
     finish_release_binaries(ctx, profile, &bundle)?;
     embed_host_helper(ctx, profile, &bundle)?;
+    embed_resources(ctx, &bundle)?;
     if ctx.platform == Platform::Windows {
         copy_windows_pdb_to(ctx, profile, &bundle.with_extension("pdb"))?;
     }

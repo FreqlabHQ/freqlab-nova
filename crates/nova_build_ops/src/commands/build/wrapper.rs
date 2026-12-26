@@ -355,9 +355,14 @@ fn build_wrapper_target_in_dir(
     purpose: &str,
     helper: Option<&Path>,
 ) -> Result<()> {
-    // A plugin that hosts plugins carries its helper; it goes in before the signature.
-    let embed =
-        |artifact: &Path| helper.map_or(Ok(()), |helper| embed_helper(ctx, helper, artifact));
+    // A plugin that hosts plugins carries its helper, and every plugin its bundled
+    // resources; they go in before the signature.
+    let embed = |artifact: &Path| -> Result<()> {
+        if let Some(helper) = helper {
+            embed_helper(ctx, helper, artifact)?;
+        }
+        super::resources::embed_resources(ctx, artifact)
+    };
     let build_dir = ctx.cmake_dir(purpose, profile);
     for cmake_target in cmake_wrapper_targets(ctx, build, target, standalone_plugin_id)? {
         crate::commands::cmake::build_target(

@@ -69,8 +69,8 @@ pub(crate) fn sign_staged(
         (Platform::Windows, PluginFormat::Aax) => sign_windows_aax(&bundle.path),
         (Platform::Windows, _) => match WindowsSigner::from_env()? {
             Some(signer) => {
-                if let Some(helper) = &bundle.helper {
-                    signer.sign_code_in(helper)?;
+                for beside in [&bundle.helper, &bundle.resources].into_iter().flatten() {
+                    signer.sign_code_in(beside)?;
                 }
                 signer.sign_code_in(&bundle.path)?;
                 Ok("signed".into())
@@ -247,8 +247,8 @@ impl WindowsSigner {
     }
 }
 
-/// The files Authenticode signs: the plugin binaries, and the helper a plugin that hosts
-/// plugins carries.
+/// The files Authenticode signs: the plugin binaries, the helper a plugin that hosts
+/// plugins carries, and any library or program among its bundled resources.
 fn is_windows_code(file: &Path) -> bool {
     file.extension().is_some_and(|extension| {
         matches!(

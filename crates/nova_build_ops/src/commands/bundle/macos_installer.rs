@@ -1,13 +1,14 @@
-//! The macOS installer: a .pkg installing each format into `/Library`, and the exported
-//! VST3 and AU presets into `/Library/Audio/Presets`, signed and notarized when the
-//! identities are set.
+//! The macOS installer: a .pkg installing each format into `/Library`, the exported VST3
+//! and AU presets into `/Library/Audio/Presets` and the shared content into
+//! `/Library/Application Support/<vendor>/<name>`, signed and notarized when the identities
+//! are set.
 
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 
 use super::signing::MacosCredentials;
-use super::{InstallerReport, Presets, Staged};
+use super::{Extras, InstallerReport, Staged};
 use crate::Result;
 use crate::commands::install::macos_system_dir;
 use crate::context::BuildContext;
@@ -18,7 +19,7 @@ pub(super) fn build(
     ctx: &BuildContext,
     dir: &Path,
     staged: &[Staged],
-    presets: &Presets,
+    extras: &Extras,
     credentials: &MacosCredentials,
 ) -> Result<InstallerReport> {
     let work = dir.join("pkg-work");
@@ -59,6 +60,7 @@ pub(super) fn build(
     // Each kind's `<vendor>/<plugin>/` tree goes into the folder VST3 and AU hosts both
     // read for every user, as its own component. Installing adds files: presets the user
     // saved beside them stay.
+    let presets = &extras.presets;
     for (kind, folder) in [("vst3", &presets.vst3), ("au", &presets.au)] {
         let Some(folder) = folder else { continue };
         let root = work.join(format!("root-presets-{kind}"));
@@ -71,6 +73,18 @@ pub(super) fn build(
             .args(["--identifier", &format!("{identifier}.presets-{kind}")])
             .args(["--version", version])
             .args(["--install-location", PRESETS_DIR])
+            .arg(&component))?;
+        components.push(component);
+    }
+    // The shared content, as its own component in `/Library/Application Support`.
+    if let Some((content, folder)) = &extras.content {
+        let component = work.join(format!("{}-content.pkg", ctx.package_name));
+        run(Command::new("pkgbuild")
+            .arg("--root")
+            .arg(content)
+            .args(["--identifier", &format!("{identifier}.content")])
+            .args(["--version", version])
+            .args(["--install-location", &content_location(folder)])
             .arg(&component))?;
         components.push(component);
     }
@@ -112,6 +126,11 @@ pub(super) fn build(
 
 /// Where VST3 and AU hosts look for every user's presets, `<vendor>/<plugin>/` below it.
 const PRESETS_DIR: &str = "/Library/Audio/Presets";
+
+/// Where the shared content's `<vendor>/<name>` folder goes.
+fn content_location(folder: &str) -> String {
+    format!("/Library/Application Support/{folder}")
+}
 
 /// Rewrites the component plist `pkgbuild --analyze` wrote with every bundle, child
 /// bundles too, marked not relocatable: a plug-in must install where it is put, not be
@@ -224,6 +243,14 @@ mod tests {
             let error = not_relocatable(&mut components).unwrap_err().to_string();
             assert!(error.contains("listed no bundle"), "{error}");
         }
+    }
+
+    #[test]
+    fn shared_content_goes_where_plugins_look_for_it() {
+        assert_eq!(
+            content_location("Freqlab/Nova Piano"),
+            "/Library/Application Support/Freqlab/Nova Piano"
+        );
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::build::artifact_helper;
+use super::build::{artifact_helper, artifact_resources};
 use crate::console::print_detail;
 use crate::context::BuildContext;
 use crate::paths::{copy_path, ensure_exists, remove_inside, replace_inside};
@@ -12,7 +12,8 @@ use crate::{BuildProfile, InstallScope, Result, UninstallScope};
 
 /// Copies `target`'s `profile` build into its plug-in folder for `scope`, replacing an
 /// installed bundle of the same name whole (a failed copy leaves the old one in place). A
-/// single-file CLAP of a plugin that hosts plugins gets its helper beside it.
+/// single-file CLAP gets its bundled resources beside it, and the helper when the plugin
+/// hosts plugins.
 ///
 /// # Errors
 ///
@@ -33,9 +34,13 @@ pub fn install_plugin_target(
                 install_dir(ctx, place(scope, PluginFormat::Clap), PluginFormat::Clap)?;
             let clap = ctx.clap_bundle(profile);
             install_artifact(&clap, &install_dir)?;
-            // A single-file CLAP (Windows, Linux) finds its plugin-hosting helper beside it.
+            // A single-file CLAP (Windows, Linux) finds its plugin-hosting helper and its
+            // resources beside it.
             if ctx.hosts_plugins() && clap.is_file() {
                 install_artifact(&artifact_helper(ctx, &clap)?, &install_dir)?;
+            }
+            if clap.is_file() {
+                install_resources(&artifact_resources(&clap)?, &install_dir)?;
             }
         }
         PluginTarget::Vst3 => install_artifact(
@@ -85,6 +90,13 @@ pub fn uninstall_plugin_target(
             found.removed += 1;
         } else {
             found.missing += 1;
+        }
+        // A one-file CLAP's resources, beside it.
+        if target == PluginTarget::Clap && ctx.platform != Platform::Macos {
+            let resources = artifact_resources(&path)?;
+            if resources.is_dir() {
+                uninstall_artifact(&folder, &resources, dry_run)?;
+            }
         }
     }
     Ok(found)
@@ -208,6 +220,18 @@ fn install_dir(ctx: &BuildContext, place: Place, format: PluginFormat) -> Result
 /// name whole: nothing of the old one stays, and it is only removed once the new copy is
 /// complete, so a failed copy leaves it installed and a host scanning the folder never
 /// loads half a bundle.
+/// Installs the bundled `resources` built beside a one-file plugin into `destination_dir`,
+/// or removes an installed copy when the build has none.
+fn install_resources(resources: &Path, destination_dir: &Path) -> Result<()> {
+    if resources.is_dir() {
+        return install_artifact(resources, destination_dir);
+    }
+    let name = resources
+        .file_name()
+        .ok_or_else(|| format!("{} has no file name", resources.display()))?;
+    remove_inside(destination_dir, &destination_dir.join(name))
+}
+
 fn install_artifact(artifact: &Path, destination_dir: &Path) -> Result<()> {
     ensure_exists(artifact, "install artifact")?;
     let name = artifact

@@ -20,9 +20,10 @@ use std::process::Command;
 use crate::Result;
 use crate::commands::build::au_native::audio_component;
 use crate::commands::build::finish_release_binaries;
+use crate::commands::build::resources::embed_resources;
 use crate::commands::build::rust_library::{RustPluginBuild, plugin_cargo_command};
 use crate::commands::build::standalone_native::{self, bundle_identifier};
-use crate::commands::codesign::{Signer, sign};
+use crate::commands::codesign::{Signer, sign, sign_nested};
 use crate::commands::plist::Dict;
 use crate::context::BuildContext;
 use crate::metadata::PluginMetadata;
@@ -86,11 +87,13 @@ pub(crate) fn build_native_auv3(ctx: &BuildContext, profile: BuildProfile) -> Re
             .join(format!("{}.appex", ctx.metadata.bundle_name)),
         Auv3Platform::Ios | Auv3Platform::IosSimulator => {
             write_ios_app(ctx, profile, &app, &program, &container_id, platform)?;
+            embed_resources(ctx, &app)?;
             app.join("PlugIns")
                 .join(format!("{}.appex", ctx.metadata.bundle_name))
         }
     };
     write_appex(ctx, profile, &appex, &program, &container_id, platform)?;
+    embed_resources(ctx, &appex)?;
     let entitlements = ctx
         .auv3_dir(profile)
         .join(format!("{}.appex.entitlements", ctx.metadata.bundle_name));
@@ -98,7 +101,9 @@ pub(crate) fn build_native_auv3(ctx: &BuildContext, profile: BuildProfile) -> Re
         &entitlements,
         extension_entitlements(ctx.needs_network_client()).to_document(),
     )?;
-    // Inside out: the extension (sandboxed), then the app that contains it.
+    // Inside out: the code in the extension's resources, the extension (sandboxed), then
+    // the app that contains it.
+    sign_nested(&appex, Signer::AdHoc)?;
     sign(
         &appex,
         Signer::AdHoc,
