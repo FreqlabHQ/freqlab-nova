@@ -9,7 +9,9 @@ members = ["src-plugin"]
 nova = { path = "{{NOVA_PATH}}/crates/nova", default-features = false }
 
 # Whole-program optimization for the DSP loops. Keep `panic = "unwind"` (the default):
-# Nova catches panics at the plugin boundary.
+# Nova catches panics at the plugin boundary. `trim-paths` keeps the build machine's
+# folders (and your user name) out of the shipped binaries.
 [profile.release]
 lto = "fat"
 codegen-units = 1
+trim-paths = "all"

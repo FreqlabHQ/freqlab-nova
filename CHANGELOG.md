@@ -49,6 +49,10 @@ without notice. This is what the repository holds.
   sections, and every public type implements `Debug`.
 - The documentation site's search finds Rust and TypeScript API items in an "API
   reference" tab, each linking to its rustdoc or TypeDoc entry.
-- Needs Rust 1.96 or later.
+- Release builds keep the build machine's folders and user name out of the binaries they
+  ship: source paths in panic messages and debug info are relative (`trim-paths` in the
+  workspace's and new projects' release profiles), and CI checks every Linux release
+  bundle for paths under the build user's home folder.
+- Needs Rust 1.101 or later.
 
 [Unreleased]: https://github.com/FreqlabHQ/freqlab-nova/commits/main

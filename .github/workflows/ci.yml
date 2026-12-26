@@ -256,6 +256,18 @@ jobs:
           for package in $LINUX_PLUGINS; do
             cargo xtask build -p "$package" --release --target=clap,vst3,standalone
           done
+      # Release builds keep the build machine's folders out of everything they ship
+      # (`trim-paths` in the release profile; the wrapper's C++ adds none).
+      - name: Release bundles hold no build-machine paths
+        run: |
+          files=$(find target/nova-plugins -path '*/plugins/release/*' -type f | wc -l)
+          [ "$files" -gt 0 ] || { echo "no release bundles found"; exit 1; }
+          if find target/nova-plugins -path '*/plugins/release/*' -type f \
+              -exec grep -l -a -F "$HOME" {} +; then
+            echo "these files name a folder under $HOME"
+            exit 1
+          fi
+          echo "$files files, none naming a folder under $HOME"
       # pluginval's Linux build needs glibc 2.38: it runs in the next job, on 24.04.
       - name: Validate plugins
         run: |
