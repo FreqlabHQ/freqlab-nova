@@ -21,8 +21,8 @@ can't contain control characters such as newlines or tabs.
 | --- | --- | --- |
 | `schema` | yes | Always `1` |
 
-The sections are `[plugin]`, `[ids]`, `[state]`, `[ui]`, `[audio]`, `[midi]`, `[build]`
-and `[presets]`, plus the arrays `[[param]]`, `[[group]]`, `[[signal]]`, `[[bus]]`,
+The sections are `[plugin]`, `[ids]`, `[state]`, `[ui]`, `[audio]`, `[midi]`, `[build]`,
+`[presets]` and `[resources]`, plus the arrays `[[param]]`, `[[group]]`, `[[signal]]`, `[[bus]]`,
 `[[keyswitch]]`, `[[midi_map]]`, `[[note_name]]` and `[[remote_page]]`. A crate that
 builds several plugins uses a [`[bundle]`](#several-plugins-in-one-crate-bundle) file
 instead.
@@ -360,6 +360,51 @@ Settings shared by the factory presets.
 | `author` | the vendor | The author, for MediaBay, CLAP preset discovery and NKS. A preset's own `author` wins |
 | `tags` | `[]` | Tags allowed besides MediaBay's character tags (`Warm`, `Bright`, `Analog` and so on). Can't contain `\|` |
 
+## `[resources]`
+
+Files the plugin ships besides its code. Both keys name a folder next to plugin.toml.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `bundled` | none | A folder whose contents go into every format the plugin is built as |
+| `shared` | none | A folder the installer places once, for every format, in the system's shared data folder |
+
+```toml
+[resources]
+bundled = "resources"   # src-plugin/resources/
+shared = "content"      # src-plugin/content/
+```
+
+Bundled files go in each bundle's `Contents/Resources/Bundled`. The CLAP and the
+standalone app on Windows and Linux are single files, so their bundled files go in a
+`<Name> Resources` folder beside them, which `nova install` and the installers put there
+too. Use `bundled` for files that must exist on disk, such as a font or a model that a
+library opens by path. Small data is simpler as `include_bytes!`.
+
+Shared content is for large files that shouldn't be copied into each format, such as a
+sample library. `nova bundle` puts it in the installer, which places it in
+`<vendor>/<name>` under one of these folders:
+
+| Platform | Folder |
+| --- | --- |
+| macOS | `/Library/Application Support` |
+| Windows | `%PROGRAMDATA%` |
+| Linux | `~/.local/share`, or with `install.sh --system`, `/usr/share` |
+
+`<name>` is `[plugin] name`, or `[bundle] name` for a bundle. Using shared content
+requires a vendor that can be a folder name.
+
+The plugin finds both through `nova_generated::RESOURCES`:
+
+```rust
+let ir = nova_generated::RESOURCES.bundled("ir/hall.wav");          // Option<PathBuf>
+let piano = nova_generated::RESOURCES.shared("pianos/grand/C4.flac");
+```
+
+Debug builds also look in the project's own folders. Hot reload and tests find the files
+that way, and shared content needs no installing while you develop. Release builds don't
+look there, since they carry no paths from the machine that built them.
+
 ## `[build]`
 
 | Key | Default | Meaning |
@@ -425,6 +470,8 @@ copyright = "Copyright 2026 You"
 | `copyright` | no | Defaults to the first plugin's |
 
 Each directory holds an ordinary `plugin.toml`, a `params.lock` and a `presets/` folder.
+`[resources]` goes in this file, not in the plugins' own: they share one library and its
+files.
 Editor bindings go to `src-gui/src/nova.<name>.generated.ts`.
 
 The plugins must share `[plugin] vendor`, `formats` and `development_only`, and `[ids]

@@ -261,6 +261,45 @@ client.history.endTransaction();
 
 [plugin-toml.md](plugin-toml.md#factory-presets) has the preset file format.
 
+## Ship files with your plugin
+
+Embed small files in the binary, where they can't go missing:
+
+```rust
+static IMPULSE: &[u8] = include_bytes!("../resources/hall.wav");
+```
+
+Name a folder in `[resources]` for files that must exist on disk, and for a sample
+library shared by every format:
+
+```toml
+[resources]
+bundled = "resources"
+shared = "content"
+```
+
+Then load them off the audio thread, in `prepare_data` or a task, and stream large files
+from disk:
+
+```rust
+use nova::audio_io::StreamingReader;
+use nova::dsp::Interpolation;
+use nova::dsp::source::{ResamplingSource, Source};
+
+let path = nova_generated::RESOURCES
+    .shared("pianos/grand/C4.flac")
+    .ok_or("the piano samples aren't installed")?;
+let reader = StreamingReader::open(path, 96_000)?;   // reads ahead on its own thread
+let file_rate = f64::from(reader.sample_rate());
+let mut source = ResamplingSource::new(reader, 2, Interpolation::Hermite, 4.0);
+source.set_ratio(file_rate / sample_rate);           // play at the session's rate
+source.prepare(sample_rate, max_block);
+// In process: source.render(&mut out);
+```
+
+A `StreamingReader` is a `Source` like a file loaded into memory, so it fits the same
+chains. [plugin-toml.md](plugin-toml.md#resources) says where each folder is installed.
+
 ## Send data between the editor and the DSP
 
 `sendMessage(name, numbers)` sends up to 8 floats. For more, such as a drawn wavetable,

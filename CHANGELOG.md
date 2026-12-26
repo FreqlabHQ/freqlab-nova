@@ -68,6 +68,13 @@ without notice. This is what the repository holds.
 - An editor that can't open (an OpenGL editor on a machine without the graphics it needs,
   say) shows a short notice in its place in VST3 and AU hosts, which have no way to be
   told, instead of an empty window. CLAP hosts are told and close the window.
+- `[resources]` in plugin.toml: `bundled` files go into every format's bundle (beside
+  the CLAP and standalone on Windows and Linux), and `shared` content is installed once
+  for every format, into `/Library/Application Support`, `%PROGRAMDATA%` or
+  `~/.local/share`. The plugin finds both through `nova_generated::RESOURCES`. Debug
+  builds also look in the project's folders.
+- `StreamingReader` is a `Source` and `Positionable`, so a file streamed from disk feeds
+  the same chains as one in memory.
 - Needs Rust 1.101 or later. `nova new` pins a project to the Rust release Nova pins, in
   the project's `rust-toolchain.toml`.
 

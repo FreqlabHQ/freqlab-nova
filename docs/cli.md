@@ -158,6 +158,11 @@ Inno Setup installer on Windows. Bundles are signed when you've set up signing (
 | `--no-installer` | Skip the installer |
 | `--export <kinds>` | Also write DAW preset files into the bundle's `presets/` folder, as `nova export` does. The installer puts the VST3 and AU ones in the system's preset folders, for the formats it installs; users' own presets there are left alone |
 
+A plugin with `[resources] shared` gets its content copied to the bundle's `content/`
+folder. The installer places it in the system's shared data folder (see
+[plugin-toml.md](plugin-toml.md#resources)), and uninstalling removes only the files it
+installed.
+
 A Windows installer needs `iscc` on `PATH`, and the WebView2 bootstrapper if the plugin
 has a web editor. If either is missing, `bundle` fails.
 
