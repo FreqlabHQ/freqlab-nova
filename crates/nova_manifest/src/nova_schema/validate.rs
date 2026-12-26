@@ -25,6 +25,7 @@ impl NovaManifest {
         self.validate_midi()?;
         self.validate_buses()?;
         self.validate_ui()?;
+        self.resources.validate()?;
         if self.state.version == 0 {
             return Err(invalid("state.version", "starts at 1"));
         }

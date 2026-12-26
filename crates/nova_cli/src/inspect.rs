@@ -33,7 +33,9 @@ pub fn inspect(plugin_dir: &Path) -> CliResult<Value> {
         CrateManifest::Single(single) => inspect_plugin(single, &crate_dir.join("presets")),
         // A bundle (plugin.toml `[bundle]`): each plugin as it would be alone, with its
         // module name.
-        CrateManifest::Bundle { bundle, members } => {
+        CrateManifest::Bundle {
+            bundle, members, ..
+        } => {
             let mut plugins = Vec::with_capacity(members.len());
             let mut summaries = Vec::with_capacity(members.len());
             for member in members {

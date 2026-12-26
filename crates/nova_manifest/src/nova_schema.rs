@@ -286,6 +286,9 @@ pub struct NovaManifest {
     /// Articulation key switches.
     #[serde(default, rename = "keyswitch")]
     pub keyswitches: Vec<KeyswitchDecl>,
+    /// `[resources]`: the folders of files the plugin ships besides its code.
+    #[serde(default)]
+    pub resources: crate::ResourcesSection,
     /// `count` declarations, filled when the params are expanded.
     #[serde(skip)]
     pub param_arrays: Vec<ParamArray>,

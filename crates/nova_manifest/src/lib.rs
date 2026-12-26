@@ -26,6 +26,7 @@ pub mod file_name;
 pub mod layouts;
 pub mod mediabay;
 pub mod nova_schema;
+pub mod resources;
 mod text;
 pub mod ui_assets;
 mod validate;
@@ -36,6 +37,7 @@ pub use cargo::read_cargo_package_info;
 use error::invalid;
 pub use error::{Error, Result};
 pub use nova_schema::{NOVA_MANIFEST_FILE, NovaManifest};
+pub use resources::ResourcesSection;
 pub use vst3::{vst3_class_id, vst3_component_id_bytes};
 
 /// The Cargo package a plugin is built from ([`read_cargo_package_info`]). All `None` until the
@@ -94,6 +96,9 @@ pub struct PluginManifest {
     pub windows_runtime: WindowsRuntime,
     /// The plugins the library exports, in the order hosts list them. Never empty.
     pub plugins: Vec<PluginProduct>,
+    /// plugin.toml `[resources]`: the folders of files the plugins ship, from the crate's own
+    /// plugin.toml (a bundle's, not its members').
+    pub resources: ResourcesSection,
 }
 
 /// What builds a format: Nova's own Rust backend, or clap-wrapper around the CLAP build.

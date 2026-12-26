@@ -31,9 +31,9 @@ impl PluginManifest {
     /// name; an AU or AAX code isn't four printable ASCII characters; `formats` is empty or
     /// lists one twice; there are no plugins; a CLAP feature, VST3 component ID, replaced
     /// class ID, AAX category, stem layout or meter kind isn't recognised; AAX is listed
-    /// without its manufacturer, product, categories or plugin IDs; or two plugins share an
-    /// ID, a standalone name, an AU type and subtype, a VST3 component ID, or an AAX product
-    /// and plugin ID.
+    /// without its manufacturer, product, categories or plugin IDs; `[resources] shared` is
+    /// set and the vendor isn't a file name; or two plugins share an ID, a standalone name,
+    /// an AU type and subtype, a VST3 component ID, or an AAX product and plugin ID.
     pub fn validate(&self) -> Result<()> {
         // A bundle's name and identifier come from `[bundle]`, one plugin's from `[plugin]`.
         let is_bundle = self.plugins.iter().any(|plugin| plugin.module.is_some());
@@ -46,6 +46,10 @@ impl PluginManifest {
         check_four_ascii("ids.au_manufacturer", &self.auv2_manufacturer_code)?;
         file_name::check(name_key, &self.bundle_name)?;
         crate::text::check_reverse_dns(id_key, &self.bundle_identifier)?;
+        // The shared content folder is `<vendor>/<name>`.
+        if self.resources.shared.is_some() {
+            file_name::check("plugin.vendor", &self.company_name)?;
+        }
         // URLs may be empty: plugin.toml's `url` is optional, and an empty
         // descriptor URL is valid in CLAP, VST3 and AU (a placeholder would ship).
         required("plugin.description", &self.description)?;

@@ -6,13 +6,17 @@
 //! fails; none creates a folder. They read the environment and the file system, so call
 //! them from `Dsp::prepare_data`, `Dsp::run_task` or a `MainThread`, never from `process`.
 //!
-//! Files a plugin ships with (wavetables, impulse responses) are best embedded with
-//! `include_bytes!`: Nova's bundles carry no resource folder, and an embedded file can't go
-//! missing. Files the user adds belong under [`plugin_data`].
+//! Files a plugin ships with: small ones (wavetables, impulse responses) are best embedded
+//! with `include_bytes!`, which can't go missing. Files it needs as files, and large content
+//! shared by every format, are plugin.toml `[resources]`, found through [`Resources`]
+//! (`nova_generated::RESOURCES`). Files the user adds belong under [`plugin_data`].
 
 use std::path::{Path, PathBuf};
 
 use crate::info::PluginInfo;
+
+mod resources;
+pub use resources::Resources;
 
 /// The user's home folder.
 pub fn home() -> Option<PathBuf> {

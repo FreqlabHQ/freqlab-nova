@@ -985,6 +985,7 @@ mod tests {
                 module: None,
                 description: None,
             }],
+            resources: nova_manifest::ResourcesSection::default(),
         };
         manifest.validate().unwrap();
         manifest

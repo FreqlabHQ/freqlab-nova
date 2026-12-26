@@ -208,6 +208,7 @@ impl NovaManifest {
                 module: None,
                 description: None,
             }],
+            resources: self.resources.clone(),
         };
         manifest.validate()?;
         Ok(manifest)
