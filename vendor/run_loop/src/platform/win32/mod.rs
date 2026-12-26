@@ -229,7 +229,8 @@ impl State {
     fn process_callbacks(&self) {
         let callbacks: Vec<SenderCallback> = {
             let mut state = self.sender_state.lock().unwrap();
-            state.callbacks.drain(0..).collect()
+            // [Freqlab Nova] `mem::take` rather than draining into a new vector (clippy 1.101).
+            std::mem::take(&mut state.callbacks)
         };
         for c in callbacks {
             c()

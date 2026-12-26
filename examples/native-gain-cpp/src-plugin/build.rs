@@ -58,6 +58,13 @@ fn main() -> Result<(), env::VarError> {
     if os == "macos" {
         build.flag("-fobjc-arc");
     }
+    // Release builds keep the build machine's folders out of the binary, as Rust's
+    // `trim-paths` does for the Rust code: `assert`s are compiled out with Rust's debug
+    // assertions, and any `__FILE__` is relative to this crate (GCC and Clang).
+    if env::var_os("CARGO_CFG_DEBUG_ASSERTIONS").is_none() {
+        build.define("NDEBUG", None);
+    }
+    build.flag_if_supported(format!("-ffile-prefix-map={}=.", manifest.display()));
     build.compile("nova_native_gain_cpp_editor");
 
     // The panel as C functions, for tests/panel.rs; its code comes from the library above.

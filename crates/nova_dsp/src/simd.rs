@@ -194,19 +194,31 @@ macro_rules! lanes {
 
 lanes!(
     /// Four `f32` lanes (one SSE / NEON / `simd128` register).
-    F32x4, f32, 4, 16
+    F32x4,
+    f32,
+    4,
+    16
 );
 lanes!(
     /// Eight `f32` lanes (one AVX register, two SSE / NEON ones).
-    F32x8, f32, 8, 32
+    F32x8,
+    f32,
+    8,
+    32
 );
 lanes!(
     /// Two `f64` lanes.
-    F64x2, f64, 2, 16
+    F64x2,
+    f64,
+    2,
+    16
 );
 lanes!(
     /// Four `f64` lanes.
-    F64x4, f64, 4, 32
+    F64x4,
+    f64,
+    4,
+    32
 );
 
 /// `a · b` over the shorter length, in sixteen partial sums (so the order of the sums is
@@ -244,14 +256,13 @@ fn dot_lanes(a: &[f32], b: &[f32]) -> f32 {
     let len = a.len().min(b.len());
     let (a, b) = (&a[..len], &b[..len]);
     let mut sums = [0.0_f32; 16];
-    let mut chunks_a = a.chunks_exact(16);
-    let mut chunks_b = b.chunks_exact(16);
-    for (x, y) in (&mut chunks_a).zip(&mut chunks_b) {
+    let (chunks_a, mut a) = a.as_chunks::<16>();
+    let (chunks_b, mut b) = b.as_chunks::<16>();
+    for (x, y) in chunks_a.iter().zip(chunks_b) {
         for ((sum, x), y) in sums.iter_mut().zip(x).zip(y) {
             *sum += x * y;
         }
     }
-    let (mut a, mut b) = (chunks_a.remainder(), chunks_b.remainder());
     if a.len() >= 8 {
         for ((sum, x), y) in sums.iter_mut().zip(&a[..8]).zip(&b[..8]) {
             *sum += x * y;
@@ -280,14 +291,6 @@ fn sum16(mut s: [f32; 16]) -> f32 {
     s[0]
 }
 
-/// Eight values from a `chunks_exact(8)` chunk, loaded in one go.
-#[inline(always)]
-fn load8(values: &[f32]) -> F32x8 {
-    let mut lanes = [0.0; 8];
-    lanes.copy_from_slice(&values[..8]);
-    F32x8(lanes)
-}
-
 /// [`dot`] for a length known when compiling: the loop unrolls completely, for short
 /// fixed filters such as the oversampler's half-band branches. The same partial sums in
 /// the same order, so it gives exactly [`dot`]'s result.
@@ -309,14 +312,12 @@ pub(crate) fn dot_prefix<const N: usize>(a: &[f32; N], b: &[f32]) -> f32 {
 /// The largest absolute sample (0 for an empty slice; NaN samples are ignored).
 #[inline]
 pub fn peak(samples: &[f32]) -> f32 {
-    let mut chunks = samples.chunks_exact(8);
+    let (chunks, rest) = samples.as_chunks::<8>();
     let mut peaks = F32x8::ZERO;
-    for chunk in &mut chunks {
-        peaks = load8(chunk).abs().max(peaks);
+    for &chunk in chunks {
+        peaks = F32x8(chunk).abs().max(peaks);
     }
-    chunks
-        .remainder()
-        .iter()
+    rest.iter()
         .fold(peaks.reduce_max(), |peak, s| peak.max(s.abs()))
 }
 
@@ -324,17 +325,15 @@ pub fn peak(samples: &[f32]) -> f32 {
 /// one of only NaN.
 #[inline]
 pub fn min_max(samples: &[f32]) -> (f32, f32) {
-    let mut chunks = samples.chunks_exact(8);
+    let (chunks, rest) = samples.as_chunks::<8>();
     let mut low = F32x8::splat(f32::INFINITY);
     let mut high = F32x8::splat(f32::NEG_INFINITY);
-    for chunk in &mut chunks {
-        let lanes = load8(chunk);
+    for &chunk in chunks {
+        let lanes = F32x8(chunk);
         low = lanes.min(low);
         high = lanes.max(high);
     }
-    chunks
-        .remainder()
-        .iter()
+    rest.iter()
         .fold((low.reduce_min(), high.reduce_max()), |(low, high), &s| {
             (low.min(s), high.max(s))
         })
@@ -343,20 +342,14 @@ pub fn min_max(samples: &[f32]) -> (f32, f32) {
 /// `Σ x²`, accumulated in `f64` in four lanes (long blocks stay accurate).
 #[inline]
 pub fn sum_of_squares(samples: &[f32]) -> f64 {
-    let mut chunks = samples.chunks_exact(4);
+    let (chunks, rest) = samples.as_chunks::<4>();
     let mut sums = F64x4::ZERO;
-    for chunk in &mut chunks {
-        let x = F64x4([
-            f64::from(chunk[0]),
-            f64::from(chunk[1]),
-            f64::from(chunk[2]),
-            f64::from(chunk[3]),
-        ]);
+    for chunk in chunks {
+        let x = F64x4(chunk.map(f64::from));
         sums += x * x;
     }
     sums.reduce_add()
-        + chunks
-            .remainder()
+        + rest
             .iter()
             .map(|&s| f64::from(s) * f64::from(s))
             .sum::<f64>()
@@ -551,9 +544,8 @@ impl Biquad4 {
     /// Filters interleaved four-channel frames in place (`frames.len()` a multiple of 4;
     /// a trailing partial frame is left alone). `[audio-thread]`
     pub fn process_interleaved(&mut self, frames: &mut [f32]) {
-        for frame in frames.chunks_exact_mut(4) {
-            let y = self.process_sample(F32x4::from_slice(frame));
-            y.write_to_slice(frame);
+        for frame in frames.as_chunks_mut::<4>().0 {
+            *frame = self.process_sample(F32x4(*frame)).0;
         }
         self.snap_to_zero();
     }

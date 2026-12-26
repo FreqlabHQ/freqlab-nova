@@ -91,7 +91,7 @@ pub fn channel_map(arrangement: SpeakerArrangement) -> Option<Vec<u8>> {
     let mut map = Vec::new();
     let mut bits = arrangement;
     while bits != 0 {
-        let speaker = bits & bits.wrapping_neg();
+        let speaker = bits.isolate_lowest_one();
         bits &= bits - 1;
         let (_, position) = SPEAKERS.iter().find(|&&(vst3, _)| vst3 == speaker)?;
         map.push(*position);

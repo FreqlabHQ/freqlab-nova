@@ -45,7 +45,8 @@ fn test_task_abort() {
     handle.abort();
 
     // Confirm the task was aborted
-    let mut handle = Box::pin(handle);
+    // [Freqlab Nova] Pinned on the stack (clippy 1.101's `box_pin_local`).
+    let mut handle = std::pin::pin!(handle);
     let waker = futures::task::noop_waker();
     let mut cx = Context::from_waker(&waker);
 

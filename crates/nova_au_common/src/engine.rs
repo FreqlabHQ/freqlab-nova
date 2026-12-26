@@ -703,7 +703,7 @@ impl<R> Engine<R> {
         // Never below zero: a deactivation zeroes the count whatever was open.
         let _ = self
             .open_gestures
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |open| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |open| {
                 open.checked_sub(1)
             });
     }

@@ -194,7 +194,7 @@ fn msrv(run: &mut StepRun) -> StepResult {
     let mut failures = Vec::new();
     for (package, declared) in workspace.rust_versions() {
         match declared {
-            // `1.96` declared, `1.96.0` pinned.
+            // `1.101` declared, `1.101.0` pinned.
             Some(declared) if format!("{channel}.").starts_with(&format!("{declared}.")) => {}
             Some(declared) => failures.push(format!(
                 "{package} declares rust-version {declared}; the toolchain is {channel}"

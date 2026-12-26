@@ -11,10 +11,6 @@
     clippy::mod_module_files,
     reason = "a module test binaries share has to be a `mod.rs`; clippy exempts tests/ only outside a workspace"
 )]
-#![expect(
-    clippy::needless_range_loop,
-    reason = "the loops index several channels by the same frame"
-)]
 
 use nova_audio_io::{
     AudioFile, AudioStream, Metadata, SubsectionReader, WavFormat, load, write_wav, write_wav_with,

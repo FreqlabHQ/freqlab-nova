@@ -233,19 +233,15 @@ fn copy_checked<T: Sample, S: Sample>(
     convert: impl Fn(S) -> T,
 ) -> bool {
     let mut lanes = [T::ZERO; 8];
-    let mut outputs = output.chunks_exact_mut(8);
-    let mut sources = source.chunks_exact(8);
-    for (output, source) in (&mut outputs).zip(&mut sources) {
+    let (outputs, output_rest) = output.as_chunks_mut::<8>();
+    let (sources, source_rest) = source.as_chunks::<8>();
+    for (output, source) in outputs.iter_mut().zip(sources) {
         for ((lane, sample), &value) in lanes.iter_mut().zip(output).zip(source) {
             *sample = convert(value);
             *lane += *sample - *sample;
         }
     }
-    for ((lane, sample), &value) in lanes
-        .iter_mut()
-        .zip(outputs.into_remainder())
-        .zip(sources.remainder())
-    {
+    for ((lane, sample), &value) in lanes.iter_mut().zip(output_rest).zip(source_rest) {
         *sample = convert(value);
         *lane += *sample - *sample;
     }

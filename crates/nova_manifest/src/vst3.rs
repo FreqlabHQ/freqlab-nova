@@ -88,9 +88,9 @@ pub fn vst3_component_id_bytes(value: &str) -> Result<[u8; 16]> {
     let hex = vst3_class_id(value)
         .map_err(|_| invalid("vst3_component", format_args!("{value:?} must be a UUID")))?;
     let mut bytes = [0_u8; 16];
-    for (byte, digits) in bytes.iter_mut().zip(hex.as_bytes().chunks_exact(2)) {
-        let nibble = |digit: u8| (digit as char).to_digit(16).unwrap_or(0) as u8;
-        *byte = nibble(digits[0]) << 4 | nibble(digits[1]);
+    let nibble = |digit: u8| (digit as char).to_digit(16).unwrap_or(0) as u8;
+    for (byte, &[high, low]) in bytes.iter_mut().zip(hex.as_bytes().as_chunks::<2>().0) {
+        *byte = nibble(high) << 4 | nibble(low);
     }
     Ok(tuid_order(bytes))
 }
@@ -111,10 +111,10 @@ fn sha1(data: &[u8]) -> [u8; 20] {
         message.push(0);
     }
     message.extend_from_slice(&bit_length.to_be_bytes());
-    for chunk in message.chunks_exact(64) {
+    for chunk in message.as_chunks::<64>().0 {
         let mut words = [0_u32; 80];
-        for (index, word) in chunk.chunks_exact(4).enumerate() {
-            words[index] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+        for (word, &bytes) in words.iter_mut().zip(chunk.as_chunks::<4>().0) {
+            *word = u32::from_be_bytes(bytes);
         }
         for index in 16..80 {
             words[index] =
@@ -146,8 +146,8 @@ fn sha1(data: &[u8]) -> [u8; 20] {
         }
     }
     let mut digest = [0_u8; 20];
-    for (bytes, value) in digest.chunks_exact_mut(4).zip(state) {
-        bytes.copy_from_slice(&value.to_be_bytes());
+    for (bytes, value) in digest.as_chunks_mut::<4>().0.iter_mut().zip(state) {
+        *bytes = value.to_be_bytes();
     }
     digest
 }

@@ -266,14 +266,14 @@ fn fill_linear_curve(out: &mut [f32], target: f64, distance: f64, decay: f64) {
         distance * decay2 * decay,
         distance * decay4,
     ];
-    let mut chunks = out.chunks_exact_mut(4);
-    for chunk in &mut chunks {
+    let (chunks, rest) = out.as_chunks_mut::<4>();
+    for chunk in chunks {
         for (sample, lane) in chunk.iter_mut().zip(&mut lanes) {
             *sample = (target - *lane) as f32;
             *lane *= decay4;
         }
     }
-    for (sample, lane) in chunks.into_remainder().iter_mut().zip(&lanes) {
+    for (sample, lane) in rest.iter_mut().zip(&lanes) {
         *sample = (target - *lane) as f32;
     }
 }

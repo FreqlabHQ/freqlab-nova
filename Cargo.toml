@@ -22,7 +22,7 @@ resolver = "3"
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.96"
+rust-version = "1.101"
 # Crates that carry MIT-licensed code from another project declare MIT themselves, with its
 # licence beside them (NOTICE lists them).
 license = "MIT OR Apache-2.0"
@@ -159,10 +159,13 @@ x11-dl = "2.21"
 
 # Plugins are DSP-bound: whole-program optimization speeds up the inner loops (`cargo bench
 # -p nova_dsp` measures them). `panic = "unwind"` stays: the CLAP adapter catches panics at
-# the FFI boundary and latches the plugin silent.
+# the FFI boundary and latches the plugin silent. `trim-paths` writes source paths relative
+# to each crate (`src/lib.rs`, `serde-1.0.228/src/de.rs`) into panic messages and debug
+# info, so a shipped plugin doesn't carry the build machine's folders or user name.
 [profile.release]
 lto = "fat"
 codegen-units = 1
+trim-paths = "all"
 
 # Dependencies build at opt-level 1 in dev and test builds (the test profile inherits dev),
 # keeping debug assertions and overflow checks, with line tables only for debug info

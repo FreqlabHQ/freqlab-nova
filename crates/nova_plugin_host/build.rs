@@ -58,6 +58,11 @@ fn main() {
             sources.push("public.sdk/source/common/threadchecker_linux.cpp");
         }
     }
+    // A build without Rust's debug assertions compiles out the SDK's C++ `assert`s too, and
+    // with them the `__FILE__` paths of the build machine; any other `__FILE__` names the
+    // SDK's folder as `vst3sdk` (GCC and Clang).
+    let release = std::env::var_os("CARGO_CFG_DEBUG_ASSERTIONS").is_none();
+    let prefix_map = format!("-ffile-prefix-map={}=vst3sdk", sdk.display());
     let mut build = cc::Build::new();
     build
         .cpp(true)
@@ -65,7 +70,11 @@ fn main() {
         .include(&sdk)
         .define("RELEASE", "1")
         .warnings(false)
+        .flag_if_supported(&prefix_map)
         .file(manifest.join("vst3/shim.cpp"));
+    if release {
+        build.define("NDEBUG", None);
+    }
     if std::env::var_os("CARGO_FEATURE_VST3_TEST_SUPPORT").is_some() {
         build.define("NOVA_VST3_TEST_SUPPORT", "1");
     }
@@ -85,7 +94,11 @@ fn main() {
             .warnings(false)
             .flag("-fobjc-arc")
             .flag(format!("-mmacosx-version-min={target}"))
+            .flag(&prefix_map)
             .file(sdk.join("public.sdk/source/vst/hosting/module_mac.mm"));
+        if release {
+            mac.define("NDEBUG", None);
+        }
         mac.compile("nova_vst3_module");
         println!("cargo:rustc-link-lib=framework=Foundation");
         println!("cargo:rustc-link-lib=framework=CoreFoundation");

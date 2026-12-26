@@ -81,11 +81,10 @@ jobs:
         if: runner.os == 'macOS'
         run: cargo xtask ci --verbose --only quality,msrv
 
-      # Pinned: cargo-machete 0.10 uses `Path::is_empty`, unstable in Nova's Rust 1.96.
       - name: Unused dependencies
         if: runner.os == 'macOS'
         run: |
-          cargo install cargo-machete@0.9.2 --locked
+          cargo install cargo-machete@0.10.1 --locked
           cargo xtask ci --verbose --only machete
 
       - name: Clippy
@@ -270,6 +269,18 @@ jobs:
           for package in $LINUX_PLUGINS; do
             cargo xtask build -p "$package" --release --target=clap,vst3,standalone
           done
+      # Release builds keep the build machine's folders out of everything they ship
+      # (`trim-paths` in the release profile; the wrapper's C++ adds none).
+      - name: Release bundles hold no build-machine paths
+        run: |
+          files=$(find target/nova-plugins -path '*/plugins/release/*' -type f | wc -l)
+          [ "$files" -gt 0 ] || { echo "no release bundles found"; exit 1; }
+          if find target/nova-plugins -path '*/plugins/release/*' -type f \
+              -exec grep -l -a -F "$HOME" {} +; then
+            echo "these files name a folder under $HOME"
+            exit 1
+          fi
+          echo "$files files, none naming a folder under $HOME"
       # pluginval's Linux build needs glibc 2.38: it runs in the next job, on 24.04.
       - name: Validate plugins
         run: |

@@ -95,7 +95,7 @@ impl SignalTap {
     pub(crate) fn remove_subscriber(&self) {
         let _ = self
             .subscribers
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
                 Some(count.saturating_sub(1))
             });
     }

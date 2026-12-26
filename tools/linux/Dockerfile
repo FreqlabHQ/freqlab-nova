@@ -8,7 +8,7 @@
 #     cargo test --workspace
 FROM ubuntu:22.04
 
-ARG RUST_VERSION=1.96.0
+ARG RUST_VERSION=1.101.0
 ARG NODE_MAJOR=22
 
 ENV DEBIAN_FRONTEND=noninteractive \

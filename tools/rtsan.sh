@@ -47,7 +47,9 @@ if [ "$(uname)" = Darwin ]; then
   # rtsan-standalone-sys's build script rewrites the runtime's install name in its copy,
   # which voids the copy's code signature, and macOS kills a process that loads it
   # (SIGKILL before any test runs). Sign the copy again, ad hoc.
-  for lib in "$CARGO_TARGET_DIR"/debug/build/rtsan-standalone-sys-*/out/*.dylib; do
+  # Build scripts' output is in build/<package>/<hash>/out (build/<package>-<hash>/out
+  # before Cargo 1.101's layout).
+  for lib in "$CARGO_TARGET_DIR"/debug/build/rtsan-standalone-sys{/*,-*}/out/*.dylib; do
     # Nothing matched (the runtime is linked another way): the pattern itself comes back.
     [ -e "$lib" ] || continue
     codesign --force --sign - "$lib"
