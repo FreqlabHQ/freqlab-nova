@@ -2,12 +2,23 @@
 # to the steps that download the SDK.
 # Nova ships on macOS and Windows, so plugin builds run there; Linux (beta) builds, tests and
 # validates in the `linux` jobs.
+#
+# Two lanes. Every pull request and push to `main` runs the fast lane: every job but the
+# full lane's, about 25 minutes. The full lane adds the macOS and Windows plugin builds
+# with their validators and the native VST3 and AU backends, which take over an hour: it
+# runs nightly on `main`, when run by hand, and on a pull request labelled `full-ci` (give
+# that label to changes to the wrapper, a format backend or the build tooling).
 
 name: CI
 
 on:
   workflow_dispatch:
+  # `labeled`: adding `full-ci` to an open pull request starts its full run.
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  # The nightly full run on `main`.
+  schedule:
+    - cron: "0 8 * * *"
   # Branch pushes don't run CI on their own: the full run uses macOS and Windows runners,
   # which are costly. Open a pull request or run it manually.
   push:
@@ -18,8 +29,10 @@ on:
 permissions:
   contents: read
 
+# A newer run of the same kind replaces an older one; a push to `main` doesn't cancel the
+# nightly or a manual run there.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 defaults:
@@ -396,8 +409,10 @@ jobs:
           pnpm --filter nova-browser-tests exec playwright install chromium
           NOVA_BROWSER_SUITE=templates pnpm --filter nova-browser-tests exec playwright test
 
+  # Full lane.
   plugins:
     name: Plugins and validators (${{ matrix.os }})
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     runs-on: ${{ matrix.os }}
     needs: [rust, ui]
     strategy:
@@ -491,11 +506,10 @@ jobs:
           path: target/nova-plugins/*/validation/
           if-no-files-found: ignore
 
-  # The native VST3 backend beside the wrapper builds. Manual runs only: it doubles the
-  # plugin builds on macOS and Windows.
+  # The native VST3 backend beside the wrapper builds. Full lane.
   vst3-native:
     name: Native VST3 (${{ matrix.os }})
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     runs-on: ${{ matrix.os }}
     needs: [rust, ui]
     strategy:
@@ -567,7 +581,7 @@ jobs:
   # Manual only (workflow_dispatch), like vst3-native: macOS runners cost the most.
   au-native:
     name: Native AU v2 (${{ matrix.os }})
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     runs-on: ${{ matrix.os }}
     needs: [rust, ui]
     strategy:
@@ -636,7 +650,7 @@ jobs:
     name: AAX Validator
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
-    if: vars.AAX_VALIDATION == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: vars.AAX_VALIDATION == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     strategy:
       fail-fast: false
       matrix:

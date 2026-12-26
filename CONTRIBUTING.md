@@ -47,7 +47,10 @@ needs `cargo install cargo-machete@0.9.2 --locked`.
 
 CI also builds every plugin and runs the format validators, the browser tests, Miri, loom
 and `cargo deny`. Those aren't part of `cargo xtask ci`; the workflow file has the
-commands. CI runs on pull requests and on pushes to `main`, not on other branch pushes.
+commands. Pull requests and pushes to `main` run the fast lane, everything but the macOS
+and Windows plugin builds, their validators and the native backends. Those run nightly on
+`main`, by hand (`gh workflow run ci.yml --ref <branch>`), and on a pull request labelled
+`full-ci`. Other branch pushes run nothing.
 
 ## Lints
 
