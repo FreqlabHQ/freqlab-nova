@@ -305,7 +305,7 @@ fn wam_version(gui: &Path) -> CliResult<String> {
         CliError::new(
             ErrorCode::ManifestInvalid,
             format!(
-                "--wam needs the plugin's version, written in `[package]` of {} (one inherited with `version.workspace = true` isn't read): {cause}",
+                "--wam needs the plugin's version, from `[package]` of {} (or the workspace's, with `version.workspace = true`): {cause}",
                 cargo.display()
             ),
         )
@@ -488,16 +488,21 @@ mod tests {
             "[package]\nname = \"gain\"\nversion.workspace = true\n",
         )
         .unwrap();
-        let inherited = wam_version(&gui).unwrap_err();
-        assert_eq!(inherited.code, ErrorCode::ManifestInvalid);
+        // Inherited: read from the workspace's `[workspace.package]`, and an error that
+        // says so when there is no workspace.
+        let orphan = wam_version(&gui).unwrap_err();
+        assert_eq!(orphan.code, ErrorCode::ManifestInvalid);
         assert!(
-            inherited
-                .message
-                .contains("`version.workspace = true` isn't read")
-                && inherited.message.contains("expected a string"),
+            orphan.message.contains("has a [workspace]"),
             "{}",
-            inherited.message
+            orphan.message
         );
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"src-plugin\"]\n\n[workspace.package]\nversion = \"2.0.0\"\n",
+        )
+        .unwrap();
+        assert_eq!(wam_version(&gui).unwrap(), "2.0.0");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
