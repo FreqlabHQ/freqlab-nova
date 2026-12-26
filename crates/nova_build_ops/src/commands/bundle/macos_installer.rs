@@ -41,7 +41,7 @@ pub(super) fn build(
             .arg("--root")
             .arg(&root)
             .arg(&plist))?;
-        fs::write(&plist, not_relocatable(&fs::read_to_string(&plist)?)?)?;
+        make_not_relocatable(&plist)?;
         let component = work.join(format!("{}-{format}.pkg", ctx.package_name));
         run(Command::new("pkgbuild")
             .arg("--root")
@@ -90,40 +90,60 @@ pub(super) fn build(
     })
 }
 
-/// The component plist `pkgbuild --analyze` wrote, with every bundle marked not
-/// relocatable: a plug-in must install where it is put, not be "relocated" onto a copy
-/// the installer finds elsewhere on disk (a build folder, say).
+/// Rewrites the component plist `pkgbuild --analyze` wrote with every bundle, child
+/// bundles too, marked not relocatable: a plug-in must install where it is put, not be
+/// "relocated" onto a copy the installer finds elsewhere on disk (a build folder, say).
+/// pkgbuild writes the key as `true`, or (macOS 26) leaves it out, which says nothing of
+/// what the installer does: either way it ends up `false`.
+fn make_not_relocatable(plist: &Path) -> Result<()> {
+    let json = Run::new(
+        Command::new("plutil")
+            .args(["-convert", "json", "-o", "-"])
+            .arg(plist),
+    )
+    .output()?;
+    let mut components: serde_json::Value = serde_json::from_slice(&json.stdout)
+        .map_err(|error| format!("{} isn't a plist plutil can read: {error}", plist.display()))?;
+    not_relocatable(&mut components)?;
+    fs::write(plist, serde_json::to_vec(&components)?)?;
+    run(Command::new("plutil").args(["-convert", "xml1"]).arg(plist))?;
+    Ok(())
+}
+
+/// Sets `BundleIsRelocatable` to `false` in every bundle of a component plist (an array
+/// of bundle dictionaries, each with its `ChildBundles`).
 ///
-/// Fails when the plist has no relocatable bundle to change: pkgbuild's output has then
-/// changed shape, and an installer built from it would relocate silently.
-fn not_relocatable(plist: &str) -> Result<String> {
-    const KEY: &str = "<key>BundleIsRelocatable</key>";
-    let mut patched = String::with_capacity(plist.len());
-    let mut rest = plist;
-    let mut changed = 0;
-    while let Some(at) = rest.find(KEY) {
-        let (before, after) = rest.split_at(at + KEY.len());
-        patched.push_str(before);
-        let value = after.trim_start();
-        let space = &after[..after.len() - value.len()];
-        patched.push_str(space);
-        rest = match value.strip_prefix("<true/>") {
-            Some(after_value) => {
-                patched.push_str("<false/>");
-                changed += 1;
-                after_value
+/// Fails when the plist lists no bundle: pkgbuild's output has then changed shape, and an
+/// installer built from it could relocate silently.
+fn not_relocatable(components: &mut serde_json::Value) -> Result<()> {
+    fn mark(bundles: &mut [serde_json::Value]) -> usize {
+        let mut marked = 0;
+        for bundle in bundles {
+            let Some(bundle) = bundle.as_object_mut() else {
+                continue;
+            };
+            if !bundle.contains_key("RootRelativeBundlePath") {
+                continue;
             }
-            None => value,
-        };
+            bundle.insert("BundleIsRelocatable".into(), false.into());
+            marked += 1;
+            if let Some(children) = bundle
+                .get_mut("ChildBundles")
+                .and_then(serde_json::Value::as_array_mut)
+            {
+                marked += mark(children);
+            }
+        }
+        marked
     }
-    patched.push_str(rest);
-    if changed == 0 {
+    let marked = components.as_array_mut().map_or(0, |bundles| mark(bundles));
+    if marked == 0 {
         return Err(
-            "pkgbuild --analyze listed no relocatable bundle (no `BundleIsRelocatable` set to true), so the installer can't be told to install the plug-ins in place"
+            "pkgbuild --analyze listed no bundle (no `RootRelativeBundlePath`), so the installer can't be told to install the plug-ins in place (`BundleIsRelocatable`)"
                 .into(),
         );
     }
-    Ok(patched)
+    Ok(())
 }
 
 /// Fails unless `notarytool submit --wait --output-format json` printed an accepted
@@ -148,23 +168,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_bundle_in_the_component_plist_is_made_not_relocatable() {
-        // pkgbuild's layout, and the same keys with different whitespace.
-        let plist = "<dict>\n\t\t<key>BundleIsRelocatable</key>\n\t\t<true/>\n\t\t<key>BundleIsVersionChecked</key>\n\t\t<true/>\n</dict>\n<dict><key>BundleIsRelocatable</key> <true/></dict>\n";
+    fn every_bundle_and_child_bundle_is_made_not_relocatable() {
+        // pkgbuild's shapes: the key set to true (older macOS), left out (macOS 26), and a
+        // bundle holding another.
+        let mut components = serde_json::json!([
+            { "RootRelativeBundlePath": "A.vst3", "BundleIsRelocatable": true,
+              "BundleIsVersionChecked": true },
+            { "RootRelativeBundlePath": "B.clap", "BundleOverwriteAction": "upgrade",
+              "ChildBundles": [{ "RootRelativeBundlePath": "B.clap/Contents/PlugIns/C.clap" }] },
+        ]);
+        not_relocatable(&mut components).unwrap();
         assert_eq!(
-            not_relocatable(plist).unwrap(),
-            "<dict>\n\t\t<key>BundleIsRelocatable</key>\n\t\t<false/>\n\t\t<key>BundleIsVersionChecked</key>\n\t\t<true/>\n</dict>\n<dict><key>BundleIsRelocatable</key> <false/></dict>\n"
+            components,
+            serde_json::json!([
+                { "RootRelativeBundlePath": "A.vst3", "BundleIsRelocatable": false,
+                  "BundleIsVersionChecked": true },
+                { "RootRelativeBundlePath": "B.clap", "BundleOverwriteAction": "upgrade",
+                  "BundleIsRelocatable": false,
+                  "ChildBundles": [{ "RootRelativeBundlePath": "B.clap/Contents/PlugIns/C.clap",
+                                     "BundleIsRelocatable": false }] },
+            ])
         );
     }
 
     #[test]
-    fn a_component_plist_with_nothing_to_change_is_an_error() {
-        for plist in [
-            "<dict><key>RootRelativeBundlePath</key><string>A.clap</string></dict>",
-            "<dict><key>BundleIsRelocatable</key><false/></dict>",
+    fn a_component_plist_without_a_bundle_is_an_error() {
+        for mut components in [
+            serde_json::json!([]),
+            serde_json::json!([{ "BundleIsRelocatable": true }]),
+            serde_json::json!({ "RootRelativeBundlePath": "A.clap" }),
         ] {
-            let error = not_relocatable(plist).unwrap_err().to_string();
-            assert!(error.contains("BundleIsRelocatable"), "{error}");
+            let error = not_relocatable(&mut components).unwrap_err().to_string();
+            assert!(error.contains("listed no bundle"), "{error}");
         }
     }
 
