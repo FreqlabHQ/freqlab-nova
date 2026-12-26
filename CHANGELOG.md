@@ -53,6 +53,8 @@ without notice. This is what the repository holds.
   ship: source paths in panic messages and debug info are relative (`trim-paths` in the
   workspace's and new projects' release profiles), and CI checks every Linux release
   bundle for paths under the build user's home folder.
+- A plugin can take its version and repository from its Cargo workspace
+  (`version.workspace = true`), so the plugins of one workspace can share a version.
 - Needs Rust 1.101 or later. `nova new` pins a project to the Rust release Nova pins, in
   the project's `rust-toolchain.toml`.
 

@@ -57,6 +57,10 @@ The AU type follows `kind`: `aumu` for instruments, `aumi` for note effects and 
 effects. An effect with `[midi] input = true` becomes `aumf`, since Logic only sends MIDI
 to that type.
 
+The plugin's version is its crate's `version` in Cargo.toml, as hosts and installers show
+it. `version.workspace = true` takes it from the workspace's `[workspace.package]`, so the
+plugins of one workspace can share a version; `repository` inherits the same way.
+
 ## `[ids]`
 
 Format-specific IDs. Changing any of them makes hosts see a different plugin and breaks

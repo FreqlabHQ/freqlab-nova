@@ -14,15 +14,13 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
 pub mod aax;
 pub mod bundle;
+mod cargo;
 mod error;
 pub mod file_name;
 pub mod layouts;
@@ -34,6 +32,7 @@ mod validate;
 pub mod vst3;
 pub use aax::{aax_category_bits, aax_stem_format_value};
 pub use bundle::CrateManifest;
+pub use cargo::read_cargo_package_info;
 use error::invalid;
 pub use error::{Error, Result};
 pub use nova_schema::{NOVA_MANIFEST_FILE, NovaManifest};
@@ -385,24 +384,6 @@ pub fn read_manifest(path: &Path) -> Result<PluginManifest> {
     CrateManifest::read(path)?.to_plugin_manifest()
 }
 
-/// The name, version and repository of the package whose `Cargo.toml` is at `path`.
-///
-/// # Errors
-///
-/// [`Error::Read`] when the file can't be read; [`Error::Parse`] when it isn't TOML or
-/// `[package]` lacks a string `name` or `version` (a version inherited with `version.workspace
-/// = true` is a table, so it fails here).
-pub fn read_cargo_package_info(path: &Path) -> Result<ManifestPackageInfo> {
-    let manifest = fs::read_to_string(path).map_err(|source| Error::read(path, source))?;
-    let cargo_manifest: CargoManifest =
-        toml::from_str(&manifest).map_err(|source| Error::parse(source).in_file(path))?;
-    Ok(ManifestPackageInfo {
-        package_name: Some(cargo_manifest.package.name),
-        version: Some(cargo_manifest.package.version),
-        repository: cargo_manifest.package.repository,
-    })
-}
-
 impl PluginManifest {
     /// Whether the plugin is built as `format`.
     pub fn supports_format(&self, format: PluginFormat) -> bool {
@@ -499,18 +480,6 @@ pub(crate) fn check_four_ascii(key: impl std::fmt::Display, value: &str) -> Resu
     four_ascii_bytes(value)
         .map(drop)
         .map_err(|_| invalid(key, format_args!("{FOUR_CHARACTER_RULE} (got {value:?})")))
-}
-
-#[derive(Debug, Deserialize)]
-struct CargoManifest {
-    package: CargoPackage,
-}
-
-#[derive(Debug, Deserialize)]
-struct CargoPackage {
-    name: String,
-    version: String,
-    repository: Option<String>,
 }
 
 #[cfg(test)]
