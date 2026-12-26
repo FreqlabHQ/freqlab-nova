@@ -60,6 +60,9 @@ without notice. This is what the repository holds.
   `%PROGRAMDATA%\VST3 Presets`, `~/.vst3/presets`) without touching users' own presets.
 - The macOS installer builds on macOS 26, whose `pkgbuild` no longer writes whether a
   bundle may be relocated: Nova now sets it to false for every bundle.
+- Hosting: a hosted plugin can be told to render offline in every format
+  (`HostedPlugin::set_offline`), and the rack passes the host's render mode on, so an
+  offline bounce waits for an out-of-process plugin's every block.
 - Needs Rust 1.101 or later. `nova new` pins a project to the Rust release Nova pins, in
   the project's `rust-toolchain.toml`.
 
