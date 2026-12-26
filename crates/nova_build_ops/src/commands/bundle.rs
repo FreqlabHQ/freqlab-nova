@@ -55,6 +55,9 @@ pub struct BundleReport {
     pub notices: NoticesReport,
     /// The installer made, or why none was.
     pub installer: InstallerReport,
+    /// The DAW preset kinds (`vst3`, `au`) the installer puts in the system's preset
+    /// folders, from `presets/`. Other exported kinds stay in `presets/` for the user.
+    pub installer_presets: Vec<&'static str>,
 }
 
 /// One format's staged bundle.
@@ -116,6 +119,44 @@ pub(crate) struct Staged {
     /// The plugin-hosting helper staged beside a single-file artifact (the CLAP on
     /// Windows and Linux); a bundle carries its own inside.
     pub(crate) helper: Option<PathBuf>,
+}
+
+/// The exported DAW presets an installer places, each a `<vendor>/<plugin>/` tree under
+/// the bundle folder's `presets/`: only for a format the bundle ships.
+#[derive(Debug, Default)]
+pub(crate) struct Presets {
+    /// `presets/vst3`: `.vstpreset` files, into the VST3 preset folder.
+    pub(crate) vst3: Option<PathBuf>,
+    /// `presets/au`: `.aupreset` files, into `/Library/Audio/Presets` (macOS).
+    pub(crate) au: Option<PathBuf>,
+}
+
+impl Presets {
+    /// Copies the exported `source` (a folder per kind) into `dir/presets`, keeping the
+    /// kinds an installer places for the formats in `staged`.
+    fn stage(dir: &Path, source: Option<&Path>, staged: &[Staged]) -> Result<Self> {
+        let Some(source) = source else {
+            return Ok(Self::default());
+        };
+        let presets = dir.join("presets");
+        copy_path(source, &presets)?;
+        let kind = |name: &str, format: PluginFormat| {
+            let folder = presets.join(name);
+            (folder.is_dir() && staged.iter().any(|bundle| bundle.format == format))
+                .then_some(folder)
+        };
+        Ok(Self {
+            vst3: kind("vst3", PluginFormat::Vst3),
+            au: kind("au", PluginFormat::Au),
+        })
+    }
+
+    fn kinds(&self) -> Vec<&'static str> {
+        [("vst3", &self.vst3), ("au", &self.au)]
+            .into_iter()
+            .filter_map(|(name, folder)| folder.as_ref().map(|_| name))
+            .collect()
+    }
 }
 
 /// An environment variable that is set to something.
@@ -197,6 +238,11 @@ pub fn check_bundle_credentials(installer: bool) -> Result<()> {
 /// release (and, on macOS, universal) build must already have run, after
 /// [`check_bundle_credentials`].
 ///
+/// `presets` is a folder of exported DAW presets, one folder per kind (`vst3`, `au`,
+/// `reaper`...), as `nova export` writes it. It is copied to the bundle's `presets/`, and
+/// the installer places the VST3 and AU presets in the system's preset folders, for the
+/// formats it installs.
+///
 /// # Errors
 ///
 /// - [`check_bundle_credentials`] fails.
@@ -210,6 +256,7 @@ pub fn bundle_package(
     ctx: &BuildContext,
     universal: bool,
     installer: bool,
+    presets: Option<&Path>,
 ) -> Result<BundleReport> {
     check_bundle_credentials(installer)?;
     let credentials = signing::MacosCredentials::from_env();
@@ -296,16 +343,19 @@ pub fn bundle_package(
         }
     }
 
-    let installer = if installer {
-        match ctx.platform {
-            Platform::Macos => macos_installer::build(ctx, &dir, &staged, &credentials)?,
-            Platform::Windows => windows_installer::build(ctx, &dir, &staged)?,
-            Platform::Linux => linux_installer::build(ctx, &dir, &staged)?,
-        }
+    let presets = Presets::stage(&dir, presets, &staged)?;
+    let (installer, installer_presets) = if installer {
+        let made = match ctx.platform {
+            Platform::Macos => macos_installer::build(ctx, &dir, &staged, &presets, &credentials)?,
+            Platform::Windows => windows_installer::build(ctx, &dir, &staged, &presets)?,
+            Platform::Linux => linux_installer::build(ctx, &dir, &staged, &presets)?,
+        };
+        (made, presets.kinds())
     } else {
-        InstallerReport::Skipped {
+        let skipped = InstallerReport::Skipped {
             skipped: "--no-installer",
-        }
+        };
+        (skipped, Vec::new())
     };
 
     let report = BundleReport {
@@ -316,6 +366,7 @@ pub fn bundle_package(
         formats,
         notices,
         installer,
+        installer_presets,
     };
     fs::write(dir.join("bundle.json"), serde_json::to_vec_pretty(&report)?)?;
     Ok(report)
@@ -348,6 +399,7 @@ mod tests {
             installer: InstallerReport::Skipped {
                 skipped: "--no-installer",
             },
+            installer_presets: Vec::new(),
         };
         assert_eq!(
             serde_json::to_value(&report).unwrap(),
@@ -370,6 +422,7 @@ mod tests {
                     "missing": [],
                 },
                 "installer": { "skipped": "--no-installer" },
+                "installer_presets": [],
             })
         );
         let windows = InstallerReport::Windows {

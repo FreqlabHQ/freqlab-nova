@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::signing::WindowsSigner;
-use super::{InstallerReport, Staged, env};
+use super::{InstallerReport, Presets, Staged, env};
 use crate::Result;
 use crate::context::BuildContext;
 use crate::paths::file_name_problem;
@@ -20,7 +20,12 @@ const BOOTSTRAPPER: &str = "MicrosoftEdgeWebview2Setup.exe";
 /// instead ([`require_microsoft_signature`]).
 const BOOTSTRAPPER_URL: &str = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
 
-pub(super) fn build(ctx: &BuildContext, dir: &Path, staged: &[Staged]) -> Result<InstallerReport> {
+pub(super) fn build(
+    ctx: &BuildContext,
+    dir: &Path,
+    staged: &[Staged],
+    presets: &Presets,
+) -> Result<InstallerReport> {
     // Only a web editor needs the runtime: a headless or native-editor bundle carries none.
     let have_bootstrapper = ctx.metadata.has_web_editor() && stage_bootstrapper(dir)?;
     let script = installer_script(
@@ -28,6 +33,7 @@ pub(super) fn build(ctx: &BuildContext, dir: &Path, staged: &[Staged]) -> Result
         &ctx.metadata.version,
         &ctx.metadata.company_name,
         staged,
+        presets.vst3.as_deref(),
         have_bootstrapper,
     )?;
     let script_path = dir.join("installer.iss");
@@ -169,6 +175,7 @@ fn installer_script(
     version: &str,
     company: &str,
     staged: &[Staged],
+    vst3_presets: Option<&Path>,
     with_bootstrapper: bool,
 ) -> Result<String> {
     // The company names a folder under Program Files.
@@ -216,6 +223,14 @@ fn installer_script(
             ));
         }
     }
+    // VST3 presets, `<vendor>\<plugin>\` trees, into every user's VST3 preset folder.
+    // Inno removes on uninstall only the files it installed: the user's own stay.
+    if let Some(presets) = vst3_presets {
+        let source = inno_text("the presets path", &presets.display().to_string())?;
+        files.push_str(&format!(
+            "Source: \"{source}\\*\"; DestDir: \"{{commonappdata}}\\VST3 Presets\"; Flags: ignoreversion recursesubdirs createallsubdirs\n"
+        ));
+    }
     let run = if with_bootstrapper {
         files.push_str(&format!(
             "Source: \"{BOOTSTRAPPER}\"; DestDir: \"{{tmp}}\"; Flags: deleteafterinstall\n"
@@ -245,15 +260,40 @@ mod tests {
 
     #[test]
     fn the_script_installs_each_format_and_the_runtime_when_it_is_carried() {
-        let script = installer_script("Nova Gain", "1.2.0", "Freqlab", &[clap()], true).unwrap();
+        let script =
+            installer_script("Nova Gain", "1.2.0", "Freqlab", &[clap()], None, true).unwrap();
         assert!(script.contains("AppName=Nova Gain\nAppVersion=1.2.0\nAppPublisher=Freqlab\n"));
         assert!(script.contains("DefaultDirName={commonpf64}\\Freqlab\\Nova Gain\n"));
         assert!(script.contains(
             "Source: \"C:\\b\\plugins\\Nova Gain.clap\"; DestDir: \"{commoncf64}\\CLAP\"; Flags: ignoreversion\n"
         ));
         assert!(script.contains("Check: NeedsWebView2"));
-        let without = installer_script("Nova Gain", "1.2.0", "Freqlab", &[clap()], false).unwrap();
+        let without =
+            installer_script("Nova Gain", "1.2.0", "Freqlab", &[clap()], None, false).unwrap();
         assert!(!without.contains("WebView2"));
+    }
+
+    #[test]
+    fn exported_vst3_presets_go_to_every_users_preset_folder() {
+        let presets = PathBuf::from("C:\\b\\presets\\vst3");
+        let script = installer_script(
+            "Nova Gain",
+            "1.2.0",
+            "Freqlab",
+            &[clap()],
+            Some(&presets),
+            false,
+        )
+        .unwrap();
+        assert!(
+            script.contains(
+                "Source: \"C:\\b\\presets\\vst3\\*\"; DestDir: \"{commonappdata}\\VST3 Presets\"; Flags: ignoreversion recursesubdirs createallsubdirs\n"
+            ),
+            "{script}"
+        );
+        let without =
+            installer_script("Nova Gain", "1.2.0", "Freqlab", &[clap()], None, false).unwrap();
+        assert!(!without.contains("VST3 Presets"));
     }
 
     #[test]
@@ -263,13 +303,15 @@ mod tests {
         metadata.plugins[0].web_editor = false;
         assert!(!metadata.has_web_editor());
         // Without the runtime the script has no step to install it.
-        let headless = installer_script("Nova Gain", "1.2.0", "Freqlab", &[clap()], false).unwrap();
+        let headless =
+            installer_script("Nova Gain", "1.2.0", "Freqlab", &[clap()], None, false).unwrap();
         assert!(!headless.contains("[Run]") && !headless.contains("WebView2"));
     }
 
     #[test]
     fn the_signed_file_is_the_one_the_script_tells_iscc_to_write() {
-        let script = installer_script("Nova Gain", "1.2.0", "Freqlab", &[clap()], false).unwrap();
+        let script =
+            installer_script("Nova Gain", "1.2.0", "Freqlab", &[clap()], None, false).unwrap();
         assert!(script.contains("OutputDir=.\nOutputBaseFilename=Nova Gain-1.2.0-setup\n"));
         assert_eq!(
             installer_path(Path::new("bundle"), "Nova Gain", "1.2.0"),
@@ -279,8 +321,15 @@ mod tests {
 
     #[test]
     fn a_brace_in_manifest_text_is_not_an_inno_constant() {
-        let script =
-            installer_script("Gain {app}", "1.0.0", "Freq{tmp}lab", &[clap()], false).unwrap();
+        let script = installer_script(
+            "Gain {app}",
+            "1.0.0",
+            "Freq{tmp}lab",
+            &[clap()],
+            None,
+            false,
+        )
+        .unwrap();
         assert!(script.contains("AppName=Gain {{app}\n"));
         assert!(script.contains("AppPublisher=Freq{{tmp}lab\n"));
         assert!(script.contains("DefaultDirName={commonpf64}\\Freq{{tmp}lab\\Gain {{app}\n"));
@@ -296,7 +345,7 @@ mod tests {
             ("Gain", "AC/DC"),
         ] {
             assert!(
-                installer_script(name, "1.0.0", company, &[clap()], false).is_err(),
+                installer_script(name, "1.0.0", company, &[clap()], None, false).is_err(),
                 "{name:?} {company:?}"
             );
         }

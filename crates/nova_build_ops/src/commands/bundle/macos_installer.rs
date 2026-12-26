@@ -1,12 +1,13 @@
-//! The macOS installer: a .pkg installing each format into `/Library`, signed and
-//! notarized when the identities are set.
+//! The macOS installer: a .pkg installing each format into `/Library`, and the exported
+//! VST3 and AU presets into `/Library/Audio/Presets`, signed and notarized when the
+//! identities are set.
 
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 
 use super::signing::MacosCredentials;
-use super::{InstallerReport, Staged};
+use super::{InstallerReport, Presets, Staged};
 use crate::Result;
 use crate::commands::install::macos_system_dir;
 use crate::context::BuildContext;
@@ -17,6 +18,7 @@ pub(super) fn build(
     ctx: &BuildContext,
     dir: &Path,
     staged: &[Staged],
+    presets: &Presets,
     credentials: &MacosCredentials,
 ) -> Result<InstallerReport> {
     let work = dir.join("pkg-work");
@@ -51,6 +53,24 @@ pub(super) fn build(
             .args(["--identifier", &format!("{identifier}.{format}")])
             .args(["--version", version])
             .args(["--install-location", location])
+            .arg(&component))?;
+        components.push(component);
+    }
+    // Each kind's `<vendor>/<plugin>/` tree goes into the folder VST3 and AU hosts both
+    // read for every user, as its own component. Installing adds files: presets the user
+    // saved beside them stay.
+    for (kind, folder) in [("vst3", &presets.vst3), ("au", &presets.au)] {
+        let Some(folder) = folder else { continue };
+        let root = work.join(format!("root-presets-{kind}"));
+        remove_inside(&work, &root)?;
+        copy_path(folder, &root)?;
+        let component = work.join(format!("{}-presets-{kind}.pkg", ctx.package_name));
+        run(Command::new("pkgbuild")
+            .arg("--root")
+            .arg(&root)
+            .args(["--identifier", &format!("{identifier}.presets-{kind}")])
+            .args(["--version", version])
+            .args(["--install-location", PRESETS_DIR])
             .arg(&component))?;
         components.push(component);
     }
@@ -89,6 +109,9 @@ pub(super) fn build(
         notarization: notarization.to_string(),
     })
 }
+
+/// Where VST3 and AU hosts look for every user's presets, `<vendor>/<plugin>/` below it.
+const PRESETS_DIR: &str = "/Library/Audio/Presets";
 
 /// Rewrites the component plist `pkgbuild --analyze` wrote with every bundle, child
 /// bundles too, marked not relocatable: a plug-in must install where it is put, not be

@@ -46,16 +46,47 @@ pub(crate) fn bundle(
     if universal {
         build_universal(&ctx)?;
     }
-    let report = nova_build_ops::bundle_package(&ctx, universal, installer)
-        .map_err(|error| classify(ErrorCode::BuildFailed, error))?;
-    let mut summary = format!("bundle in {}", report.dir.display());
-    let export = if export.is_empty() {
+    // Exported before the installer is made, so it can install the VST3 and AU presets.
+    let staging = ctx.nova_dir().join("bundle-presets");
+    let mut export = if export.is_empty() {
         None
     } else {
-        let exported = nova_cli::export::export(&plugin.root, export, &report.dir.join("presets"))?;
-        summary = format!("{summary}; {}", exported.summary);
-        Some(exported)
+        if staging.exists() {
+            std::fs::remove_dir_all(&staging)?;
+        }
+        Some(nova_cli::export::export(&plugin.root, export, &staging)?)
     };
+    let report = nova_build_ops::bundle_package(
+        &ctx,
+        universal,
+        installer,
+        export.as_ref().map(|_| staging.as_path()),
+    )
+    .map_err(|error| classify(ErrorCode::BuildFailed, error))?;
+    let mut summary = format!("bundle in {}", report.dir.display());
+    if let Some(exported) = &mut export {
+        // Reported where the files now are: the bundle's `presets/`.
+        let presets = report.dir.join("presets");
+        for file in &mut exported.files {
+            if let Ok(relative) = file.strip_prefix(&staging) {
+                *file = presets.join(relative);
+            }
+        }
+        exported.summary = format!(
+            "wrote {} file(s) ({}) to {}",
+            exported.files.len(),
+            exported.kinds.join(", "),
+            presets.display()
+        );
+        exported.out = presets;
+        summary = format!("{summary}; {}", exported.summary);
+        if !report.installer_presets.is_empty() {
+            summary = format!(
+                "{summary}; the installer places the {} presets",
+                report.installer_presets.join(" and ")
+            );
+        }
+    }
     Ok(Bundled {
         report,
         export,

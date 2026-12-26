@@ -55,6 +55,11 @@ without notice. This is what the repository holds.
   bundle for paths under the build user's home folder.
 - A plugin can take its version and repository from its Cargo workspace
   (`version.workspace = true`), so the plugins of one workspace can share a version.
+- `nova bundle --export` puts the exported VST3 and AU presets in the installer, which
+  places them in the system's preset folders (`/Library/Audio/Presets`,
+  `%PROGRAMDATA%\VST3 Presets`, `~/.vst3/presets`) without touching users' own presets.
+- The macOS installer builds on macOS 26, whose `pkgbuild` no longer writes whether a
+  bundle may be relocated: Nova now sets it to false for every bundle.
 - Needs Rust 1.101 or later. `nova new` pins a project to the Rust release Nova pins, in
   the project's `rust-toolchain.toml`.
 
