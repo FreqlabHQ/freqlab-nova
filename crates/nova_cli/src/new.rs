@@ -250,7 +250,7 @@ pub fn create(nova_home: &Path, options: &NewOptions) -> CliResult<NewProject> {
             nova_home.display().to_string().replace('\\', "/"),
         ),
         ("YEAR", current_year().to_string()),
-        ("RUST_TOOLCHAIN", rust_toolchain(&nova_home)?),
+        ("RUST_TOOLCHAIN", rust_toolchain(nova_home)?),
     ]);
     values.extend(rack_variant.values());
     let nova_path = values["NOVA_PATH"].clone();
