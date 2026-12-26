@@ -297,9 +297,8 @@ pub fn build_script() -> Result<PathBuf> {
     };
     let report = sync_crate(&crate_dir, mode)?;
     // For DSP hot reload in debug builds: the cargo profile directory the plugin's library
-    // is rebuilt in (OUT_DIR is <profile>/build/<package>-<hash>/out), and a fingerprint a
-    // reloaded library must match.
-    if let Some(profile_dir) = out_dir.ancestors().nth(3) {
+    // is rebuilt in, and a fingerprint a reloaded library must match.
+    if let Some(profile_dir) = profile_dir(&out_dir) {
         println!(
             "cargo:rustc-env=NOVA_HOT_PROFILE_DIR={}",
             profile_dir.display()
@@ -328,6 +327,16 @@ pub fn build_script() -> Result<PathBuf> {
 
 /// Writes `text` to `path` unless the file already holds it, so a build script that reruns
 /// to the same bindings leaves the file's modification time, and what depends on it, alone.
+/// The cargo profile directory a build script's `OUT_DIR` sits in: the parent of its `build`
+/// folder, which holds `<package>/<hash>/out` (Cargo 1.101 and later) or
+/// `<package>-<hash>/out` (before).
+fn profile_dir(out_dir: &Path) -> Option<&Path> {
+    out_dir
+        .ancestors()
+        .find(|dir| dir.file_name().is_some_and(|name| name == "build"))
+        .and_then(Path::parent)
+}
+
 fn write_if_changed(path: &Path, text: &str) -> Result<()> {
     if std::fs::read_to_string(path).is_ok_and(|current| current == text) {
         return Ok(());

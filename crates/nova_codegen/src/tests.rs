@@ -718,3 +718,14 @@ fn unchanged_bindings_are_not_rewritten() {
     assert_ne!(modified(), long_ago);
     assert_eq!(std::fs::read_to_string(&output).unwrap(), "pub mod b {}\n");
 }
+
+#[test]
+fn the_profile_directory_is_found_in_either_cargo_layout() {
+    let profile = Path::new("/work/build/app/target/debug");
+    for out_dir in [
+        "/work/build/app/target/debug/build/nova_gain/567e84c0fefcad15/out",
+        "/work/build/app/target/debug/build/nova_gain-567e84c0fefcad15/out",
+    ] {
+        assert_eq!(profile_dir(Path::new(out_dir)), Some(profile), "{out_dir}");
+    }
+}
