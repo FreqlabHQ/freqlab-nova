@@ -218,3 +218,14 @@ Each is marked `[Freqlab Nova]`.
 | `clap_wrapper_builder/CMakeLists.txt` | On Linux the wrappers link `pthread;dl;m;rt` instead of webkit2gtk, GTK and GDK | Plugins link no GTK or WebKit, so a host without them can load and scan them |
 | `clap_wrapper_builder/clap-wrapper/src/detail/os/linux.cpp` | `LinuxHelper`'s destructor stops and joins the idle thread (detaches it if the process ends on that thread) | A host that ends without `ModuleExit` destroyed the thread joinable at static destruction, and `std::terminate` aborted it after its work was done (`nova_plugin_host`'s VST3 tests ended in SIGABRT) |
 | `clap_wrapper_builder/CMakeLists.txt` | Linux release VST3s get a version script exporting only `GetPluginFactory`, `ModuleEntry`, `ModuleExit` and `clap_entry`, and link libstdc++ and libgcc statically | Without it the `.so` exported every C++ symbol and bound to whichever libstdc++ the host loaded first; macOS has had the same export list (`-exported_symbols_list`) |
+
+## Toolchain updates
+
+Each is marked `[Freqlab Nova]`.
+
+| File | Change | Why |
+| --- | --- | --- |
+| `run_loop/src/platform/darwin/mod.rs` | `std::mem::take` instead of draining the callbacks into a new vector | Clippy 1.101's `drain_collect` |
+| `run_loop_timer/Cargo.toml` | `[lints.cargo] missing_lints_inheritance = "allow"` | Cargo 1.101 warns when a workspace member doesn't inherit `[workspace.lints]`; vendored code keeps its own lints |
+| `run_loop/tests/task_test.rs` | The aborted task's handle is pinned with `pin!` rather than `Box::pin` | Clippy 1.101's `box_pin_local` |
+| `host_window/Cargo.toml` | The unused `core-graphics` and `foreign-types` dependencies are removed | Cargo 1.101's `unused_dependencies` |

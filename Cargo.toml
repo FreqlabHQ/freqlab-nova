@@ -22,7 +22,7 @@ resolver = "3"
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.96"
+rust-version = "1.101"
 # Crates that carry MIT-licensed code from another project declare MIT themselves, with its
 # licence beside them (NOTICE lists them).
 license = "MIT OR Apache-2.0"

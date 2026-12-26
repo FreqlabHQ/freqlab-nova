@@ -395,7 +395,7 @@ mod tests {
                     let map = aax_channel_map(layout.name)
                         .unwrap_or_else(|| panic!("{}: a speaker is missing", layout.name));
                     // A permutation: every AAX channel is used exactly once.
-                    let mut seen = map.clone();
+                    let mut seen = map;
                     seen.sort_unstable();
                     assert_eq!(
                         seen,

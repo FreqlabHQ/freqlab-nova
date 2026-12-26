@@ -203,8 +203,10 @@ pub(crate) fn sample_bytes(channels: &[Vec<f32>]) -> Vec<u8> {
 
 pub(crate) fn samples(bytes: Vec<u8>) -> Vec<f32> {
     bytes
-        .chunks_exact(4)
-        .map(|chunk| f32::from_bits(u32::from_le_bytes(chunk.try_into().unwrap())))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&chunk| f32::from_le_bytes(chunk))
         .collect()
 }
 

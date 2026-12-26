@@ -174,8 +174,8 @@ pub(crate) fn split(data: &[u8], size: usize) -> impl Iterator<Item = (Form, &[u
 /// A 128-bit packet's bytes, first byte first.
 pub(crate) fn packet_bytes(packet: [u32; 4]) -> [u8; 16] {
     let mut bytes = [0; 16];
-    for (chunk, word) in bytes.chunks_exact_mut(4).zip(packet) {
-        chunk.copy_from_slice(&word.to_be_bytes());
+    for (chunk, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(packet) {
+        *chunk = word.to_be_bytes();
     }
     bytes
 }

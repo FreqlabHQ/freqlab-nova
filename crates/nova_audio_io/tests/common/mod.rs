@@ -165,8 +165,10 @@ pub(crate) fn wav_i32(path: &Path) -> Vec<i32> {
         let size = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap()) as usize;
         if &bytes[at..at + 4] == b"data" {
             return bytes[at + 8..at + 8 + size]
-                .chunks_exact(4)
-                .map(|b| i32::from_le_bytes(b.try_into().unwrap()))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|&b| i32::from_le_bytes(b))
                 .collect();
         }
         at += 8 + size + (size & 1);
@@ -197,8 +199,10 @@ pub(crate) fn ffmpeg_decodes_it(path: &Path, file: &AudioFile, bits: u32) -> Opt
     let channels = file.channels.len();
     let samples: Vec<i32> = std::fs::read(&raw)
         .unwrap()
-        .chunks_exact(4)
-        .map(|b| i32::from_le_bytes(b.try_into().unwrap()))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&b| i32::from_le_bytes(b))
         .collect();
     assert_eq!(
         samples.len(),

@@ -26,14 +26,14 @@ pub(crate) fn all_finite_as<S: Sample, T: Sample>(
         // Eight independent sums, so the loop isn't one long dependency chain.
         let mut lanes = [T::ZERO; 8];
         let samples = &channel[..frames];
-        let mut chunks = samples.chunks_exact(8);
-        for chunk in &mut chunks {
+        let (chunks, rest) = samples.as_chunks::<8>();
+        for chunk in chunks {
             for (lane, &sample) in lanes.iter_mut().zip(chunk) {
                 let sample = convert(sample);
                 *lane += sample - sample;
             }
         }
-        for (lane, &sample) in lanes.iter_mut().zip(chunks.remainder()) {
+        for (lane, &sample) in lanes.iter_mut().zip(rest) {
             let sample = convert(sample);
             *lane += sample - sample;
         }

@@ -163,18 +163,16 @@ fn parse_pan(spec: &ParamSpec, lower: &str) -> Option<f64> {
     if matches!(compact.as_str(), "c" | "center" | "centre") {
         return Some(0.0);
     }
-    let (sign, digits) = if let Some(rest) = compact
-        .strip_suffix('l')
-        .or_else(|| compact.strip_prefix('l'))
-    {
-        (-1.0, rest)
-    } else if let Some(rest) = compact
-        .strip_suffix('r')
-        .or_else(|| compact.strip_prefix('r'))
-    {
-        (1.0, rest)
-    } else {
-        return None;
+    // "l20", "20l", "r35%": the side's letter before or after the amount.
+    let strip_side = |letter| {
+        compact
+            .strip_suffix(letter)
+            .or_else(|| compact.strip_prefix(letter))
+    };
+    let (sign, digits) = match (strip_side('l'), strip_side('r')) {
+        (Some(rest), _) => (-1.0, rest),
+        (None, Some(rest)) => (1.0, rest),
+        (None, None) => return None,
     };
     let percent: f64 = digits.trim_end_matches('%').parse().ok()?;
     Some(sign * percent / 100.0 * side)

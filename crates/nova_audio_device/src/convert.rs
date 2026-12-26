@@ -232,8 +232,10 @@ mod tests {
         let mut frames = vec![0xAAu8; 2 * 3 * 4];
         write_interleaved(SampleFormat::F32, &channels, 2, &mut frames, 3);
         let floats: Vec<f32> = frames
-            .chunks_exact(4)
-            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&b| f32::from_le_bytes(b))
             .collect();
         assert_eq!(floats, [0.25, -0.25, 0.0, 0.5, -0.5, 0.0]);
 

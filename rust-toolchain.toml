@@ -1,5 +1,5 @@
 [toolchain]
-channel = "1.96.0"
+channel = "1.101.0"
 # rust-analyzer: editors use the one matching this toolchain (their bundled one may be
 # newer than it supports and warn on every open).
 components = ["rustfmt", "clippy", "rust-analyzer"]

@@ -119,9 +119,10 @@ impl FirUp {
         self.history[keep..keep + n].copy_from_slice(source);
         let centre = 2.0 * self.centre;
         let fixed = (N > 0).then(|| self.branch.first_chunk::<N>()).flatten();
-        for (m, pair) in target[..2 * n].chunks_exact_mut(2).enumerate() {
-            pair[0] = 2.0 * branch_dot(fixed, &self.branch, &self.history[m..]);
-            pair[1] = centre * self.history[m + self.centre_at];
+        let pairs = target[..2 * n].as_chunks_mut::<2>().0;
+        for (m, [even, odd]) in pairs.iter_mut().enumerate() {
+            *even = 2.0 * branch_dot(fixed, &self.branch, &self.history[m..]);
+            *odd = centre * self.history[m + self.centre_at];
         }
         self.history.copy_within(n..n + keep, 0);
     }
@@ -176,9 +177,10 @@ impl FirDown {
         let keep = self.branch.len() - 1;
         let even = &mut self.even[keep..keep + n];
         let odd = &mut self.odd[self.odd_keep..self.odd_keep + n];
-        for ((pair, even), odd) in source[..2 * n].chunks_exact(2).zip(even).zip(odd) {
-            *even = pair[0];
-            *odd = pair[1];
+        let pairs = source[..2 * n].as_chunks::<2>().0;
+        for ((&[first, second], even), odd) in pairs.iter().zip(even).zip(odd) {
+            *even = first;
+            *odd = second;
         }
         let fixed = (N > 0).then(|| self.branch.first_chunk::<N>()).flatten();
         let centre = self.centre;

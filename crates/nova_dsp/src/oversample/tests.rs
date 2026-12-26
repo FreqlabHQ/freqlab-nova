@@ -8,10 +8,10 @@ fn a_passband_sine_comes_back_delayed_by_the_reported_latency() {
         let mut oversampler = Oversampler::new(stages, 256);
         let latency = oversampler.latency_exact();
         let frequency = 1_000.0 / 48_000.0;
-        let input: Vec<f32> = (0..4_096)
+        // The sine, processed in place.
+        let mut output: Vec<f32> = (0..4_096)
             .map(|n| (2.0 * PI * frequency * n as f32).sin())
             .collect();
-        let mut output = input.clone();
         for block in output.chunks_mut(256) {
             oversampler.process_block(block, |_| {});
         }

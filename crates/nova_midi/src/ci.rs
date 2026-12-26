@@ -104,9 +104,7 @@ impl<'a> Profiles<'a> {
 
     /// The profiles, in the order the message lists them.
     pub fn iter(&self) -> impl Iterator<Item = Profile> + 'a {
-        self.0
-            .chunks_exact(5)
-            .map(|chunk| [chunk[0], chunk[1], chunk[2], chunk[3], chunk[4]])
+        self.0.as_chunks::<5>().0.iter().copied()
     }
 }
 

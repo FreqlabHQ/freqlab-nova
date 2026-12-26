@@ -594,11 +594,8 @@ unsafe extern "C" fn state_load(plugin: *const clap_plugin, stream: *const clap_
     if !plugin.build.reads.contains(&tag) || values.len() % 12 != 0 {
         return false;
     }
-    for pair in values.chunks_exact(12) {
-        let id = u32::from_le_bytes([pair[0], pair[1], pair[2], pair[3]]);
-        let mut value = [0; 8];
-        value.copy_from_slice(&pair[4..]);
-        plugin.set(id, f64::from_le_bytes(value));
+    for &[a, b, c, d, value @ ..] in values.as_chunks::<12>().0 {
+        plugin.set(u32::from_le_bytes([a, b, c, d]), f64::from_le_bytes(value));
     }
     true
 }

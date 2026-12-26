@@ -92,7 +92,8 @@ impl State {
             .collect();
 
         StatePendingExecution {
-            callbacks: self.callbacks.drain(0..).collect(),
+            // [Freqlab Nova] `mem::take` rather than draining into a new vector (clippy 1.101).
+            callbacks: std::mem::take(&mut self.callbacks),
             timers: pending
                 .iter()
                 .map(|h| self.timers.remove(h).unwrap())

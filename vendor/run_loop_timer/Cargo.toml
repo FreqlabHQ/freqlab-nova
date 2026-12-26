@@ -14,3 +14,7 @@ novonotes_run_loop = { workspace = true }
 
 [dev-dependencies]
 serial_test = { workspace = true }
+
+# [Freqlab Nova] Vendored code keeps its own lints rather than the workspace's.
+[lints.cargo]
+missing_lints_inheritance = "allow"

@@ -45,6 +45,11 @@
               build without an SDK"
 )]
 
+// Only the modules that need the SDK use the shared format runtime; a build without an
+// SDK still counts it as used.
+#[cfg(not(nova_aax_sdk))]
+use nova_format_runtime as _;
+
 #[cfg(nova_aax_sdk)]
 mod algorithm;
 #[cfg(nova_aax_sdk)]

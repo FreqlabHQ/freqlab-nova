@@ -136,9 +136,9 @@ pub(super) struct IirUp {
 impl IirUp {
     pub(super) fn process(&mut self, source: &[f32], target: &mut [f32]) {
         let [first, second] = &mut self.branches;
-        for (&x, pair) in source.iter().zip(target.chunks_exact_mut(2)) {
-            pair[0] = chain(first, x);
-            pair[1] = chain(second, x);
+        for (&x, [even, odd]) in source.iter().zip(target.as_chunks_mut::<2>().0) {
+            *even = chain(first, x);
+            *odd = chain(second, x);
         }
         snap_branches(&mut self.branches);
     }
@@ -156,9 +156,9 @@ pub(super) struct IirDown {
 impl IirDown {
     pub(super) fn process(&mut self, source: &[f32], target: &mut [f32]) {
         let [first, second] = &mut self.branches;
-        for (pair, out) in source.chunks_exact(2).zip(target.iter_mut()) {
-            *out = 0.5 * (chain(first, pair[0]) + chain(second, self.previous_odd));
-            self.previous_odd = pair[1];
+        for (&[even, odd], out) in source.as_chunks::<2>().0.iter().zip(target.iter_mut()) {
+            *out = 0.5 * (chain(first, even) + chain(second, self.previous_odd));
+            self.previous_odd = odd;
         }
         snap_branches(&mut self.branches);
         self.previous_odd = snap(self.previous_odd);

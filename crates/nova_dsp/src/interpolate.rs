@@ -390,7 +390,7 @@ impl SamplePlayer {
         let fade = looping.and_then(|(start, end, crossfade)| {
             let fade_start = end - crossfade;
             (crossfade > 0.0 && position >= fade_start && position < end)
-                .then(|| (((position - fade_start) / crossfade) as f32, end - start))
+                .then_some((((position - fade_start) / crossfade) as f32, end - start))
         });
         for (c, value) in out.iter_mut().enumerate() {
             let samples = source[c % source.len()].as_ref();
