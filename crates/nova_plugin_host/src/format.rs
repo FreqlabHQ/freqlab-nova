@@ -81,6 +81,17 @@ pub trait HostedPlugin {
     fn configure_ports(&mut self, requests: &[PortRequest]) -> Result<(), HostError>;
     /// Every audio port's channel count and layout, read from the plugin on each call.
     fn port_shapes(&self) -> PortShapes;
+    /// Renders offline (faster or slower than real time, where the plugin may use costlier
+    /// algorithms) or in real time, from now on. A VST3 plugin takes the mode when it is
+    /// activated, so while active it applies from the next activation; out of process,
+    /// the host also waits for every block offline instead of dropping a late one.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::Refused`] when the plugin refuses the mode (a CLAP plugin with a hard
+    /// real-time requirement, an Audio Unit that doesn't take `OfflineRender`); out of
+    /// process, the helper's errors.
+    fn set_offline(&mut self, offline: bool) -> Result<(), HostError>;
 }
 
 impl HostedPlugin for ClapInstance {
@@ -127,6 +138,18 @@ impl HostedPlugin for ClapInstance {
     }
     fn port_shapes(&self) -> PortShapes {
         ClapInstance::port_shapes(self)
+    }
+    fn set_offline(&mut self, offline: bool) -> Result<(), HostError> {
+        // A plugin without the render extension has nothing to be told.
+        if self
+            .extension::<clap_sys::ext::render::clap_plugin_render>(
+                clap_sys::ext::render::CLAP_EXT_RENDER,
+            )
+            .is_none()
+        {
+            return Ok(());
+        }
+        crate::error::accepted(ClapInstance::set_offline(self, offline), "render.set")
     }
 }
 
@@ -175,6 +198,10 @@ impl HostedPlugin for crate::vst3::Vst3Instance {
     fn port_shapes(&self) -> PortShapes {
         crate::vst3::Vst3Instance::port_shapes(self)
     }
+    fn set_offline(&mut self, offline: bool) -> Result<(), HostError> {
+        crate::vst3::Vst3Instance::set_offline(self, offline);
+        Ok(())
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -221,6 +248,12 @@ impl HostedPlugin for crate::au::AuInstance {
     }
     fn port_shapes(&self) -> PortShapes {
         crate::au::AuInstance::port_shapes(self)
+    }
+    fn set_offline(&mut self, offline: bool) -> Result<(), HostError> {
+        crate::error::accepted(
+            crate::au::AuInstance::set_offline(self, offline),
+            "kAudioUnitProperty_OfflineRender",
+        )
     }
 }
 

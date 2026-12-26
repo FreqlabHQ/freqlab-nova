@@ -93,6 +93,9 @@ struct Inner {
     has_gui: bool,
     link: Option<Arc<AudioLink>>,
     activation: Option<Activation>,
+    /// Offline rendering: told to the helper, kept by each activation's link, and
+    /// restored with the rest after a restart.
+    offline: bool,
     /// What a restart restores: the port layouts asked for, the last state seen, and
     /// parameters set since.
     ports: Vec<PortRequest>,
@@ -127,6 +130,7 @@ impl Inner {
             has_gui: false,
             link: None,
             activation: None,
+            offline: false,
             ports: Vec::new(),
             state: None,
             params_since: Vec::new(),
@@ -310,6 +314,9 @@ impl Inner {
         if !self.ports.is_empty() {
             self.call(Request::ConfigurePorts(self.ports.clone()), &[])?;
         }
+        if self.offline {
+            self.call(Request::SetOffline(true), &[])?;
+        }
         let (Some(activation), Some(link)) = (self.activation, self.link.clone()) else {
             return Ok(None);
         };
@@ -467,6 +474,7 @@ fn request_name(request: &Request) -> &'static str {
         Request::LoadState => "load_state",
         Request::ConfigurePorts(_) => "configure_ports",
         Request::PortShapes => "port_shapes",
+        Request::SetOffline(_) => "set_offline",
         Request::Activate { .. } => "activate",
         Request::Attach => "attach",
         Request::Deactivate => "deactivate",
@@ -541,10 +549,17 @@ impl RemotePlugin {
         self.inner.borrow().dropouts()
     }
 
-    /// Offline rendering: the audio thread waits for every block (up to the hang
-    /// timeout) instead of dropping late ones.
-    pub fn set_offline(&mut self, offline: bool) {
-        self.inner.get_mut().set_offline(offline);
+    /// Offline or realtime rendering, from now on: the plugin is told (as
+    /// [`HostedPlugin::set_offline`]), and offline the audio thread waits for every block
+    /// (up to the hang timeout) instead of dropping late ones. Kept across activations and
+    /// restarts.
+    ///
+    /// # Errors
+    ///
+    /// The plugin's refusal, [`HostError::TimedOut`] if the helper doesn't answer within
+    /// [`RemoteOptions::call_timeout`], or [`HostError::Crashed`] if it dies.
+    pub fn set_offline(&mut self, offline: bool) -> Result<(), HostError> {
+        self.inner.get_mut().set_offline(offline)
     }
 
     /// Opens the plugin's editor in a window the helper owns, titled `title`; returns its
@@ -707,6 +722,9 @@ impl HostedPlugin for RemotePlugin {
         })
         .unwrap_or_default()
     }
+    fn set_offline(&mut self, offline: bool) -> Result<(), HostError> {
+        RemotePlugin::set_offline(self, offline)
+    }
 }
 
 impl Inner {
@@ -723,10 +741,16 @@ impl Inner {
         })
     }
 
-    fn set_offline(&mut self, offline: bool) {
+    fn set_offline(&mut self, offline: bool) -> Result<(), HostError> {
+        self.offline = offline;
         if let Some(link) = &self.link {
             link.offline.store(offline, Ordering::Relaxed);
         }
+        // A helper that is down gets it when it is restarted.
+        if self.process.is_some() {
+            self.call(Request::SetOffline(offline), &[])?;
+        }
+        Ok(())
     }
 
     fn open_editor(&mut self, title: &str) -> Result<(u32, u32), HostError> {
@@ -856,7 +880,7 @@ impl Inner {
         let link = Arc::new(AudioLink {
             block,
             attached: AtomicBool::new(true),
-            offline: AtomicBool::new(false),
+            offline: AtomicBool::new(self.offline),
             hang_timeout: self.options.hang_timeout,
             deadline: self.options.deadline,
             late: AtomicU32::new(0),

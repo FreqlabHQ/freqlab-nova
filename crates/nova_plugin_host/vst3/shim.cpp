@@ -972,9 +972,10 @@ bool nova_vst3_supports_double(NovaVst3Plugin *plugin) noexcept
 }
 
 // `off_bus_buffers`: whether buses switched off get buffers of their own, which is
-// nova_plugin_host's quirk `SWITCHED_OFF_BUSES_GET_BUFFERS` (src/quirks.rs).
+// nova_plugin_host's quirk `SWITCHED_OFF_BUSES_GET_BUFFERS` (src/quirks.rs). `offline`:
+// the process mode `setupProcessing` gets, offline or realtime.
 bool nova_vst3_activate(NovaVst3Plugin *plugin, double sample_rate, int32_t max_block, bool double_precision,
-                        bool off_bus_buffers) noexcept
+                        bool off_bus_buffers, bool offline) noexcept
 {
   if (plugin->active) return false;
   plugin->sampleSize = double_precision ? kSample64 : kSample32;
@@ -986,7 +987,7 @@ bool nova_vst3_activate(NovaVst3Plugin *plugin, double sample_rate, int32_t max_
         plugin->component->activateBus(media == 0 ? kAudio : kEvent, direction == 0 ? kInput : kOutput,
                                        static_cast<int32>(i), state[i]);
     }
-  ProcessSetup setup{kRealtime, plugin->sampleSize, max_block, sample_rate};
+  ProcessSetup setup{offline ? kOffline : kRealtime, plugin->sampleSize, max_block, sample_rate};
   if (plugin->processor->setupProcessing(setup) != kResultOk) return false;
   int32 params = plugin->controller->getParameterCount();
   plugin->inputChanges.setMaxParameters(params + 64);

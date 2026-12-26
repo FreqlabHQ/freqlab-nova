@@ -172,6 +172,10 @@ impl Child {
                 self.plugin()?.set_param(id, value)?;
                 done(Reply::Done)
             }
+            Request::SetOffline(offline) => {
+                self.plugin()?.set_offline(offline)?;
+                done(Reply::Done)
+            }
             Request::ParamToText(id, value) => {
                 done(Reply::Text(self.plugin()?.param_to_text(id, value)))
             }

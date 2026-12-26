@@ -28,6 +28,8 @@ pub(crate) enum Request {
     ConfigurePorts(Vec<PortRequest>),
     /// Every audio port's channels and layout.
     PortShapes,
+    /// Offline or realtime rendering, from now on.
+    SetOffline(bool),
     /// Activates the plugin; the reply says what audio region to make.
     Activate {
         sample_rate: f64,
