@@ -299,6 +299,16 @@ impl LoadedPlugin {
         self.hosted().port_shapes()
     }
 
+    /// Offline or realtime rendering, from now on (see [`HostedPlugin::set_offline`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`HostedPlugin::set_offline`]; out of process also [`HostError::Crashed`] or
+    /// [`HostError::TimedOut`] when the helper is down or doesn't answer.
+    pub fn set_offline(&mut self, offline: bool) -> Result<(), HostError> {
+        self.hosted_mut().set_offline(offline)
+    }
+
     /// Activates the plugin at `sample_rate` (Hz) for blocks up to `max_block` frames and
     /// returns its audio half as a graph node; dropping the node deactivates it.
     ///

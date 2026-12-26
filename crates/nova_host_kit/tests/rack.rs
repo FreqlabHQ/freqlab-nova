@@ -816,6 +816,10 @@ fn midi_fx_rack_runs_arp(plugins: &Plugins) {
     ))
     .unwrap();
     assert_ne!(param_names(&rack)[1], "Macro 1", "Arp loads");
+    // Offline, as a bounce: the rack passes the mode to Arp, out of process, so every
+    // block is waited for. In real time a block the helper is late with comes out
+    // empty, and the chord, sent once, could be lost on a busy machine.
+    assert!(rack.set_offline(true), "the rack takes the render mode");
     let mut processor = rack.activate(48_000.0, 1, BLOCK as u32).unwrap();
     use nova_graph::Node;
     let (inputs, mut outputs): (Vec<Vec<f32>>, Vec<Vec<f32>>) = (Vec::new(), Vec::new());
