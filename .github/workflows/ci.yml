@@ -134,6 +134,22 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2
         with:
           command: check
+      # fuzz/ is its own workspace with its own lockfile, under the same policy (cargo-deny
+      # reads deny.toml from the folder it runs in, the repository root).
+      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2
+        with:
+          command: check
+          manifest-path: fuzz/Cargo.toml
+      # The UI packages' advisories. Production dependencies only, as `exclude-dev` in
+      # deny.toml: build and test tooling never ships in a plugin.
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 10.27.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+      - name: pnpm audit
+        run: bash .github/scripts/retry.sh pnpm audit --prod
 
   miri:
     name: Miri (lock-free structures)
