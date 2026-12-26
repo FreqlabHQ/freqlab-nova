@@ -411,6 +411,7 @@ look there, since they carry no paths from the machine that built them.
 | --- | --- | --- |
 | `backends` | `"wrapper"` for each | Which backend builds each format: `"native"` (Nova's own, no CMake or C++) or `"wrapper"` (clap-wrapper around the CLAP build). The keys are `vst3`, `au`, `standalone`, `aax` and `auv3`. `auv3` is always `"native"` |
 | `windows_runtime` | `"static"` | The C runtime Windows builds link, the same for the Rust code, any C++ and the wrapper formats. `"static"` puts it in the plugin, so users install nothing. `"dll"` uses the Visual C++ runtime DLLs, which users then need installed; choose it only to link a prebuilt library built against them |
+| `macos_minimum` | `"12.0"` | The oldest macOS the plugin runs on, 11 or later. Every macOS build is compiled for it, and every bundle's `Info.plist` states it as `LSMinimumSystemVersion`. Without it, `MACOSX_DEPLOYMENT_TARGET` is used if set. Current Xcode refuses anything below 12.0 for the wrapper formats |
 
 ```toml
 [build]
@@ -420,7 +421,7 @@ backends = { vst3 = "native", au = "native", standalone = "native" }
 `--backend vst3=native` overrides this for one run of `nova build`, `install`, `validate`
 or `launch` (see [cli.md](cli.md#build-flags)). Both backends register the same IDs, so
 install only one build of each format. Plugins in one `[bundle]` must use the same
-backends and `windows_runtime`.
+backends, `windows_runtime` and `macos_minimum`.
 
 ## Factory presets
 

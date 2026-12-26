@@ -147,6 +147,7 @@ pub(crate) fn info_plist(metadata: &PluginMetadata, network_client: bool) -> Dic
         .string("CFBundleShortVersionString", &metadata.version)
         .string("CFBundleVersion", &metadata.version)
         .strings("CFBundleSupportedPlatforms", ["MacOSX"])
+        .string("LSMinimumSystemVersion", metadata.macos_minimum())
         .bool("NSHighResolutionCapable", true)
         .string("NSHumanReadableCopyright", &metadata.copyright)
         .dicts(

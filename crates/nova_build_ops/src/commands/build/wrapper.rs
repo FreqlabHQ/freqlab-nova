@@ -32,7 +32,6 @@ use crate::metadata::PluginProductMetadata;
 use crate::paths::ensure_exists;
 use crate::process::run;
 use crate::profile::BuildProfile;
-use crate::settings::macos_deployment_target;
 use crate::targets::Platform;
 
 mod macos_universal;
@@ -264,7 +263,7 @@ fn configure_wrapper_with_options(
             &mut args,
             format!(
                 "-DCMAKE_OSX_DEPLOYMENT_TARGET={}",
-                macos_deployment_target()
+                ctx.metadata.macos_minimum()
             ),
         );
         if let Some(architectures) = options.macos_architectures {
@@ -318,7 +317,7 @@ fn configure_wrapper_with_options(
     let mut configure = Command::new("cmake");
     configure.args(&args);
     if ctx.platform == Platform::Macos {
-        configure.env("MACOSX_DEPLOYMENT_TARGET", macos_deployment_target());
+        configure.env("MACOSX_DEPLOYMENT_TARGET", ctx.metadata.macos_minimum());
     }
     run(configure.current_dir(&ctx.root))?;
     write_cmake_configure_stamp(&build_dir, &args, &ctx.wrapper_dir)?;
@@ -356,12 +355,16 @@ fn build_wrapper_target_in_dir(
     helper: Option<&Path>,
 ) -> Result<()> {
     // A plugin that hosts plugins carries its helper, and every plugin its bundled
-    // resources; they go in before the signature.
+    // resources and its minimum macOS; they go in before the signature.
     let embed = |artifact: &Path| -> Result<()> {
         if let Some(helper) = helper {
             embed_helper(ctx, helper, artifact)?;
         }
-        super::resources::embed_resources(ctx, artifact)
+        super::resources::embed_resources(ctx, artifact)?;
+        if ctx.platform == Platform::Macos {
+            state_minimum_macos(ctx, artifact)?;
+        }
+        Ok(())
     };
     let build_dir = ctx.cmake_dir(purpose, profile);
     for cmake_target in cmake_wrapper_targets(ctx, build, target, standalone_plugin_id)? {
@@ -422,6 +425,18 @@ fn build_wrapper_target_in_dir(
         }
     }
 
+    Ok(())
+}
+
+/// Writes the plugin's minimum macOS into the Info.plist CMake gave `bundle`, as the native
+/// backends write it into theirs.
+fn state_minimum_macos(ctx: &BuildContext, bundle: &Path) -> Result<()> {
+    let plist = bundle.join("Contents").join("Info.plist");
+    ensure_exists(&plist, "the bundle's Info.plist")?;
+    run(Command::new("plutil")
+        .args(["-replace", "LSMinimumSystemVersion", "-string"])
+        .arg(ctx.metadata.macos_minimum())
+        .arg(&plist))?;
     Ok(())
 }
 
@@ -492,6 +507,31 @@ fn standalone_asio_arg(platform: Platform, value: Option<&str>) -> Option<&'stat
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_wrapper_bundle_states_the_plugins_minimum_macos() {
+        let root = std::env::temp_dir().join(format!("nova-minimum-macos-{}", std::process::id()));
+        let bundle = root.join("Gain.vst3");
+        fs::create_dir_all(bundle.join("Contents")).unwrap();
+        let plist = bundle.join("Contents/Info.plist");
+        fs::write(
+            &plist,
+            crate::commands::plist::Dict::new()
+                .string("CFBundleName", "Gain")
+                .to_document(),
+        )
+        .unwrap();
+        let mut ctx = BuildContext::for_tests(&root, Platform::Macos);
+        ctx.metadata.macos_minimum = Some("13.5".into());
+
+        state_minimum_macos(&ctx, &bundle).unwrap();
+        let text = fs::read_to_string(&plist).unwrap();
+        assert!(text.contains("<key>LSMinimumSystemVersion</key>"), "{text}");
+        assert!(text.contains("<string>13.5</string>"), "{text}");
+        assert!(text.contains("<string>Gain</string>"), "{text}");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
     use super::*;
 
     #[test]

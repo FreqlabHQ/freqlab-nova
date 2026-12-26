@@ -77,6 +77,8 @@ pub(crate) fn info_plist(metadata: &PluginMetadata) -> Dict {
         .string("CFBundleSignature", "????")
         .string("CFBundleShortVersionString", &metadata.version)
         .string("CFBundleVersion", &metadata.version)
+        // The system the binary was built for: an older one couldn't load it.
+        .string("LSMinimumSystemVersion", metadata.macos_minimum())
         .string("NSHumanReadableCopyright", &metadata.copyright)
         .bool("NSHighResolutionCapable", true)
 }

@@ -23,6 +23,8 @@ pub(crate) struct PluginMetadata {
     pub(crate) plugins: Vec<PluginProductMetadata>,
     /// plugin.toml `[resources]`: the folders of files the plugins ship.
     pub(crate) resources: nova_manifest::ResourcesSection,
+    /// plugin.toml `[build] macos_minimum`; [`Self::macos_minimum`] applies the fallbacks.
+    pub(crate) macos_minimum: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -70,6 +72,15 @@ pub(crate) struct PluginProductMetadata {
 pub(crate) const WRY_OBJC_SUFFIX_ENV: &str = "WRY_OBJC_SUFFIX";
 
 impl PluginMetadata {
+    /// The oldest macOS the bundles run on, which every macOS build compiles for and every
+    /// bundle's `LSMinimumSystemVersion` states: plugin.toml `[build] macos_minimum`, else
+    /// `MACOSX_DEPLOYMENT_TARGET`, else Nova's default.
+    pub(crate) fn macos_minimum(&self) -> String {
+        self.macos_minimum
+            .clone()
+            .unwrap_or_else(crate::settings::macos_deployment_target)
+    }
+
     /// Whether any plugin of the bundle shows a web editor, which needs WebKit or WebView2.
     pub(crate) fn has_web_editor(&self) -> bool {
         self.plugins.iter().any(|plugin| plugin.web_editor)
@@ -217,6 +228,7 @@ impl PluginMetadata {
             backends: manifest.backends,
             windows_runtime: manifest.windows_runtime,
             resources: manifest.resources,
+            macos_minimum: manifest.macos_minimum,
             plugins: manifest
                 .plugins
                 .into_iter()
@@ -374,6 +386,7 @@ pub(crate) mod tests {
             backends: nova_manifest::Backends::default(),
             windows_runtime: nova_manifest::WindowsRuntime::default(),
             resources: nova_manifest::ResourcesSection::default(),
+            macos_minimum: None,
             plugins: vec![PluginProductMetadata {
                 plugin_id: "com.example.test-plugin".to_string(),
                 plugin_name: "Test Plugin".to_string(),

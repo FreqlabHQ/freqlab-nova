@@ -9,7 +9,6 @@ use crate::{
     BuildProfile, Result,
     context::BuildContext,
     paths::{ensure_exists, remove_inside},
-    settings::macos_deployment_target,
     target_resolution::resolve_build_targets_from_metadata,
     targets::{MACOS_UNIVERSAL_TARGETS, Platform, Target},
 };
@@ -169,7 +168,7 @@ fn build_universal_helper(
             .arg("--release")
             .arg("--target")
             .arg(rust_target)
-            .env("MACOSX_DEPLOYMENT_TARGET", macos_deployment_target());
+            .env("MACOSX_DEPLOYMENT_TARGET", ctx.metadata.macos_minimum());
         run(&mut command)?;
         let slice = cargo_root.join(rust_target).join(profile.cargo_dir()).join(
             host_helper_binary(ctx, profile)

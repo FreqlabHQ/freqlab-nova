@@ -75,6 +75,9 @@ without notice. This is what the repository holds.
   builds also look in the project's folders.
 - `StreamingReader` is a `Source` and `Positionable`, so a file streamed from disk feeds
   the same chains as one in memory.
+- `[build] macos_minimum` in plugin.toml sets the oldest macOS a plugin runs on (12.0 by
+  default, or `MACOSX_DEPLOYMENT_TARGET`). Every bundle's `Info.plist` now states it as
+  `LSMinimumSystemVersion`, the plugin bundles as well as the standalone app.
 - Needs Rust 1.101 or later. `nova new` pins a project to the Rust release Nova pins, in
   the project's `rust-toolchain.toml`.
 

@@ -26,7 +26,6 @@ use crate::paths::ensure_exists;
 use crate::paths::remove_inside;
 use crate::process::run;
 use crate::profile::BuildProfile;
-use crate::settings::macos_deployment_target;
 use crate::targets::Platform;
 
 /// The cfg the export macros read.
@@ -166,7 +165,7 @@ pub(crate) fn info_plist(metadata: &PluginMetadata, plugin: &PluginProductMetada
         .string("CFBundleShortVersionString", &metadata.version)
         .string("CFBundleVersion", &metadata.version)
         // The system the binary was built for: an older one couldn't load it.
-        .string("LSMinimumSystemVersion", macos_deployment_target())
+        .string("LSMinimumSystemVersion", metadata.macos_minimum())
         .string("LSApplicationCategoryType", "public.app-category.music")
         .bool("NSHighResolutionCapable", true)
         .string("NSHumanReadableCopyright", &metadata.copyright)

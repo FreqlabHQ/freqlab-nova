@@ -94,6 +94,9 @@ pub struct PluginManifest {
     /// plugin.toml `[build] windows_runtime`: the C runtime Windows builds link; the plugins
     /// of a bundle agree on it.
     pub windows_runtime: WindowsRuntime,
+    /// plugin.toml `[build] macos_minimum`: the oldest macOS the bundles run on; the plugins
+    /// of a bundle agree on it. `None`: the build's default.
+    pub macos_minimum: Option<String>,
     /// The plugins the library exports, in the order hosts list them. Never empty.
     pub plugins: Vec<PluginProduct>,
     /// plugin.toml `[resources]`: the folders of files the plugins ship, from the crate's own
@@ -555,5 +558,7 @@ mod tests {
         let build: nova_schema::BuildSection = toml::from_str("windows_runtime = \"dll\"").unwrap();
         assert_eq!(build.windows_runtime, WindowsRuntime::Dll);
         assert!(toml::from_str::<nova_schema::BuildSection>("windows_runtime = \"md\"").is_err());
+        let build: nova_schema::BuildSection = toml::from_str("macos_minimum = \"13.0\"").unwrap();
+        assert_eq!(build.macos_minimum.as_deref(), Some("13.0"));
     }
 }

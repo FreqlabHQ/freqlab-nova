@@ -26,6 +26,9 @@ impl NovaManifest {
         self.validate_buses()?;
         self.validate_ui()?;
         self.resources.validate()?;
+        if let Some(version) = &self.build.macos_minimum {
+            check_macos_version("build.macos_minimum", version)?;
+        }
         if self.state.version == 0 {
             return Err(invalid("state.version", "starts at 1"));
         }
@@ -726,6 +729,24 @@ fn origin_host(origin: &str) -> Option<(bool, &str)> {
     (host_ok && port_ok).then_some((secure, host))
 }
 
+/// A macOS version as a deployment target takes it: `12`, `12.0` or `13.5.1`, 11 or later
+/// (the oldest Rust builds Apple silicon code for).
+fn check_macos_version(key: &str, version: &str) -> Result<()> {
+    let parts: Vec<&str> = version.split('.').collect();
+    let numeric = parts.len() <= 3
+        && parts
+            .iter()
+            .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()));
+    let major = parts.first().and_then(|major| major.parse::<u32>().ok());
+    match major {
+        Some(major) if numeric && major >= 11 => Ok(()),
+        _ => Err(invalid(
+            key,
+            format_args!("{version:?} must be a macOS version, 11 or later, such as \"12.0\""),
+        )),
+    }
+}
+
 #[cfg(test)]
 mod network_tests {
     use super::{is_exact_origin, origin_host};
@@ -774,6 +795,21 @@ mod network_tests {
             "data:",
         ] {
             assert!(!is_exact_origin(bad), "{bad}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod macos_version_tests {
+    use super::check_macos_version;
+
+    #[test]
+    fn a_minimum_macos_is_a_version_from_11_on() {
+        for good in ["11", "12.0", "13.5.1", "26.0"] {
+            assert!(check_macos_version("k", good).is_ok(), "{good}");
+        }
+        for bad in ["10.15", "", "12.", "12.x", "v12", "12.0.0.1", " 12"] {
+            assert!(check_macos_version("k", bad).is_err(), "{bad}");
         }
     }
 }

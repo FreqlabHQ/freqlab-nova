@@ -24,6 +24,8 @@
     <array>
       <string>MacOSX</string>
     </array>
+    <key>LSMinimumSystemVersion</key>
+    <string>{DEPLOYMENT_TARGET}</string>
     <key>CSResourcesFileMapped</key>
     <true/>
     <key>NSHighResolutionCapable</key>

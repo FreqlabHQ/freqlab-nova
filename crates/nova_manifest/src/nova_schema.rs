@@ -298,7 +298,7 @@ pub struct NovaManifest {
 }
 
 /// `[build]`: how `nova build` makes each format.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BuildSection {
     /// The backend of each format: `backends = { vst3 = "native", au = "native",
@@ -308,6 +308,9 @@ pub struct BuildSection {
     /// The C runtime Windows builds link: `"static"` (the default) or `"dll"`.
     #[serde(default)]
     pub windows_runtime: crate::WindowsRuntime,
+    /// The oldest macOS the plugin runs on (`"12.0"`), 11 or later.
+    #[serde(default)]
+    pub macos_minimum: Option<String>,
 }
 
 /// plugin.toml `[plugin]`: what the plugin is and how hosts list it.

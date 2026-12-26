@@ -31,7 +31,6 @@ use crate::paths::ensure_exists;
 use crate::paths::remove_inside;
 use crate::process::run;
 use crate::profile::BuildProfile;
-use crate::settings::macos_deployment_target;
 use crate::targets::{Auv3Platform, Platform, PluginFormat};
 
 /// The cfg the export macros read.
@@ -246,7 +245,7 @@ pub(crate) fn appex_info_plist(
         .string("CFBundleVersion", &metadata.version)
         .strings("CFBundleSupportedPlatforms", [platform.bundle_platform()])
         .when(platform == Auv3Platform::Macos, |info| {
-            info.string("LSMinimumSystemVersion", macos_deployment_target())
+            info.string("LSMinimumSystemVersion", metadata.macos_minimum())
         })
         .when(platform != Auv3Platform::Macos, |info| {
             info.string("MinimumOSVersion", MINIMUM_IOS)

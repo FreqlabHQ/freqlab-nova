@@ -165,6 +165,7 @@ pub(super) fn info_plist(metadata: &PluginMetadata) -> Dict {
         .string("CFBundleShortVersionString", &metadata.version)
         .string("CFBundleVersion", &metadata.version)
         .strings("CFBundleSupportedPlatforms", ["MacOSX"])
+        .string("LSMinimumSystemVersion", metadata.macos_minimum())
         .string("NSHumanReadableCopyright", &metadata.copyright)
         .bool("CSResourcesFileMapped", true)
 }

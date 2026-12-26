@@ -15,7 +15,6 @@ use crate::paths::ensure_exists;
 use crate::paths::remove_inside;
 use crate::process::run;
 use crate::profile::BuildProfile;
-use crate::settings::macos_deployment_target;
 use crate::targets::{Platform, WindowsArch};
 use nova_manifest::WindowsRuntime;
 
@@ -120,8 +119,8 @@ pub(super) fn plugin_cargo_command_in(
         ctx.metadata.objc_class_suffix(),
     );
     if ctx.platform == Platform::Macos {
-        // A value set by CI or the user wins.
-        command.env("MACOSX_DEPLOYMENT_TARGET", macos_deployment_target());
+        // plugin.toml's minimum, else one set by CI or the user.
+        command.env("MACOSX_DEPLOYMENT_TARGET", ctx.metadata.macos_minimum());
     }
     symbols_env(&mut command, ctx, profile);
     super::editor_helper::editor_helper_env(&mut command, ctx, profile);
