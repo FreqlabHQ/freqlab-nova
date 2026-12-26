@@ -65,6 +65,9 @@ without notice. This is what the repository holds.
   offline bounce waits for an out-of-process plugin's every block.
 - New projects' editor pages show a loading indicator, plain HTML and CSS in
   `index.html`, from the first frame until the editor's first render replaces it.
+- An editor that can't open (an OpenGL editor on a machine without the graphics it needs,
+  say) shows a short notice in its place in VST3 and AU hosts, which have no way to be
+  told, instead of an empty window. CLAP hosts are told and close the window.
 - Needs Rust 1.101 or later. `nova new` pins a project to the Rust release Nova pins, in
   the project's `rust-toolchain.toml`.
 

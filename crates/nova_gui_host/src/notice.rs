@@ -7,9 +7,10 @@
 //! window procedure is registered for it: nothing that two plugins in one host could collide
 //! on, or that could outlive the plugin's binary.
 
-use nova_plugin_api::{PluginError, PluginResult};
+use nova_plugin_api::{GuiSize, PluginError, PluginResult};
+use novonotes_run_loop::RunLoopLocal;
 
-use crate::ParentWindowHandle;
+use crate::{AUDIO_UNAFFECTED, GuiRuntime, ParentWindowHandle};
 
 /// One native message, removed from the parent when dropped.
 pub trait Notice {
@@ -51,6 +52,48 @@ impl NoticeFactory for NativeNotices {
     ) -> PluginResult<Box<dyn Notice>> {
         platform::show(parent, text, reload_button)
     }
+}
+
+/// A notice standing in an editor's place, as the editor: it fills the host's view, follows
+/// its size and visibility, and goes with the session.
+struct NoticeRuntime(Box<dyn Notice>);
+
+impl GuiRuntime for NoticeRuntime {
+    fn set_scale(&mut self, _scale: f64) -> PluginResult<()> {
+        Ok(())
+    }
+
+    fn set_size(&mut self, _size: GuiSize) -> PluginResult<()> {
+        self.0.fit_to_parent();
+        Ok(())
+    }
+
+    fn show(&mut self, _run_loop: &RunLoopLocal) -> PluginResult<()> {
+        self.0.set_visible(true);
+        Ok(())
+    }
+
+    fn hide(&mut self) -> PluginResult<()> {
+        self.0.set_visible(false);
+        Ok(())
+    }
+}
+
+/// A native notice saying `text`, as an editor in `parent`.
+pub(crate) fn notice_runtime(
+    parent: &ParentWindowHandle,
+    text: &str,
+) -> PluginResult<Box<dyn GuiRuntime>> {
+    let notice = NativeNotices.show(parent, text, false)?;
+    Ok(Box::new(NoticeRuntime(notice)))
+}
+
+/// What an editor that couldn't open shows in its place: why, what to try, and that the
+/// audio is unaffected.
+pub(crate) fn failed_editor_text(error: &PluginError) -> String {
+    format!(
+        "The editor couldn't open ({error}).\n\nClose this window and open the editor again. If it still doesn't open, restart the host. On a virtual machine or a remote desktop, the graphics the editor needs may be missing.\n\n{AUDIO_UNAFFECTED}"
+    )
 }
 
 // The drawn notice's layout.
