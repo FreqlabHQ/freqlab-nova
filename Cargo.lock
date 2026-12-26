@@ -3148,9 +3148,13 @@ dependencies = [
  "nova_ipc",
  "nova_plugin_api",
  "novonotes_run_loop",
+ "objc2 0.6.4",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "parking_lot",
  "raw-window-handle",
  "windows-sys 0.59.0",
+ "x11-dl",
 ]
 
 [[package]]
@@ -3519,14 +3523,12 @@ dependencies = [
  "nova_webview",
  "objc2 0.6.4",
  "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
  "raw-window-handle",
  "serde",
  "serde_json",
  "url",
  "windows-sys 0.59.0",
  "wxp",
- "x11-dl",
 ]
 
 [[package]]

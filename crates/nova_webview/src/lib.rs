@@ -406,12 +406,7 @@ impl RestartBudget {
 /// past the Safari 15 language level editor bundles are built for.
 pub const MIN_WEBVIEW2_RUNTIME: &str = "97.0.0.0";
 
-/// The editor's colour where the plugin sets none (`ui.background`): the fallback and
-/// dev-server pages', and the Linux notice's.
-pub const DEFAULT_BACKGROUND: (u8, u8, u8) = (0x15, 0x16, 0x1c);
-
-/// The last sentence of every text shown in an editor's place.
-pub const AUDIO_UNAFFECTED: &str = "Audio, automation and the saved session are unaffected.";
+pub use nova_gui_host::{AUDIO_UNAFFECTED, DEFAULT_BACKGROUND};
 
 /// Where the WebView2 Runtime's installers are, for a notice.
 pub const WEBVIEW2_DOWNLOAD: &str = "developer.microsoft.com/microsoft-edge/webview2";
