@@ -42,13 +42,13 @@ serde_json = { workspace = true }
 
 nova_alloc_check = { workspace = true, optional = true }
 nova_plugin_api = { workspace = true, optional = true }
-# The WebView's command dispatch runs on the GUI thread's run loop.
-novonotes_run_loop = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # The rack's editor (macOS only): the WebView strip and the hosted editor side by side in
 # the host's view.
 nova_webview_editor = { workspace = true, optional = true }
+# The WebView's command dispatch runs on the GUI thread's run loop.
+novonotes_run_loop = { workspace = true, optional = true }
 objc2 = { workspace = true, optional = true }
 objc2-app-kit = { workspace = true, optional = true, features = ["std", "NSResponder", "NSView", "NSWindow", "NSScrollView", "NSClipView", "NSScreen", "NSGraphics"] }
 objc2-foundation = { workspace = true, optional = true, features = ["std", "NSGeometry", "NSArray"] }
