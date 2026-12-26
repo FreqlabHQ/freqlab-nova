@@ -225,7 +225,7 @@ Each is marked `[Freqlab Nova]`.
 
 | File | Change | Why |
 | --- | --- | --- |
-| `run_loop/src/platform/darwin/mod.rs` | `std::mem::take` instead of draining the callbacks into a new vector | Clippy 1.101's `drain_collect` |
+| `run_loop/src/platform/darwin/mod.rs`, `win32/mod.rs`, `android/mod.rs` | `std::mem::take` instead of draining the callbacks into a new vector | Clippy 1.101's `drain_collect` |
 | `run_loop_timer/Cargo.toml` | `[lints.cargo] missing_lints_inheritance = "allow"` | Cargo 1.101 warns when a workspace member doesn't inherit `[workspace.lints]`; vendored code keeps its own lints |
 | `run_loop/tests/task_test.rs` | The aborted task's handle is pinned with `pin!` rather than `Box::pin` | Clippy 1.101's `box_pin_local` |
 | `host_window/Cargo.toml` | The unused `core-graphics` and `foreign-types` dependencies are removed | Cargo 1.101's `unused_dependencies` |
