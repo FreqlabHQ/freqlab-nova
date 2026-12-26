@@ -157,10 +157,13 @@ fn streaming_loops_a_range_or_the_whole_file() {
         WavFormat::Float32,
     )
     .unwrap();
-    // A range: 0..300, then 200..300 over and over.
+    // A range: 0..300, then 200..300 over and over. The worker starts decoding at
+    // `open`, and the whole file is one chunk: the seek makes the loop apply from the
+    // first frame.
     let mut reader = StreamingReader::open(&path, 4_096).unwrap();
     reader.set_loop_range(200, Some(300));
     reader.set_looping(true);
+    reader.seek(0);
     assert!(reader.is_looping());
     let mut got = Vec::new();
     let mut block = [vec![0.0_f32; 50]];
@@ -183,6 +186,7 @@ fn streaming_loops_a_range_or_the_whole_file() {
     // The whole file, then looping off: it ends at the file's end.
     let mut reader = StreamingReader::open(&path, 4_096).unwrap();
     reader.set_looping(true);
+    reader.seek(0);
     let mut got = Vec::new();
     let mut block = [vec![0.0_f32; 100]];
     while got.len() < 2_500 {
@@ -204,6 +208,7 @@ fn streaming_loops_a_range_or_the_whole_file() {
     let mut reader = StreamingReader::open(&path, 4_096).unwrap();
     reader.set_loop_range(500, Some(100));
     reader.set_looping(true);
+    reader.seek(0);
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut total = 0;
     while !reader.is_finished() {

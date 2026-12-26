@@ -512,8 +512,18 @@ mod tests {
             "the channel is still in step: {request:?}"
         );
         drop(writer.join().unwrap());
+        // The main loop goes on through idle waits until the stream ends: a process
+        // another test forks meanwhile holds a copy of the host's end until it execs, so
+        // the end can come after more than one wait.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let end = loop {
+            match next_request(&mut child) {
+                Ok(None) if Instant::now() < deadline => {}
+                other => break other,
+            }
+        };
         assert_eq!(
-            next_request(&mut child).unwrap_err().kind(),
+            end.unwrap_err().kind(),
             io::ErrorKind::UnexpectedEof,
             "a host that is gone ends the child"
         );
