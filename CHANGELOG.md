@@ -63,6 +63,8 @@ without notice. This is what the repository holds.
 - Hosting: a hosted plugin can be told to render offline in every format
   (`HostedPlugin::set_offline`), and the rack passes the host's render mode on, so an
   offline bounce waits for an out-of-process plugin's every block.
+- New projects' editor pages show a loading indicator, plain HTML and CSS in
+  `index.html`, from the first frame until the editor's first render replaces it.
 - Needs Rust 1.101 or later. `nova new` pins a project to the Rust release Nova pins, in
   the project's `rust-toolchain.toml`.
 

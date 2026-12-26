@@ -5,9 +5,49 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="data:," />
     <title>{{NAME}}</title>
+    <!-- The loading screen: plain HTML and CSS, so it draws before any script runs, until
+         the editor's first render replaces it. Restyle it or delete it. -->
+    <style>
+      .nova-loading {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+      }
+      .nova-loading::after {
+        content: "";
+        width: 22px;
+        height: 22px;
+        border: 2px solid #8a8a8a;
+        border-right-color: transparent;
+        border-radius: 50%;
+        opacity: 0;
+        /* Shown only if loading takes a moment, so a quick open doesn't flash it. */
+        animation:
+          nova-loading-show 0.2s ease 150ms forwards,
+          nova-loading-spin 0.9s linear infinite;
+      }
+      @keyframes nova-loading-show {
+        to {
+          opacity: 0.7;
+        }
+      }
+      @keyframes nova-loading-spin {
+        to {
+          rotate: 1turn;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .nova-loading::after {
+          animation: nova-loading-show 0.2s ease 150ms forwards;
+        }
+      }
+    </style>
     <script type="module" src="/src/main.tsx"></script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="nova-loading" role="status" aria-label="Loading"></div>
+    </div>
   </body>
 </html>

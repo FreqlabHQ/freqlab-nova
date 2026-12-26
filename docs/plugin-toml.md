@@ -102,7 +102,7 @@ meaning, range or unit changes, or when your plugin data changes shape.
 | `keyboard` | `"host"` | Where key presses go by default: `"host"`, `"editor"` or `"js"` |
 | `allowed_origins` | `[]` | `http(s)://` origins the page may fetch from or navigate to, besides its own bundle |
 | `network` | none | Lets the editor reach the network. See below |
-| `background` | none | A `"#rrggbb"` colour painted before the page draws, so the editor doesn't flash white. Use your UI's background colour |
+| `background` | none | A `"#rrggbb"` colour painted before the page draws, so the editor doesn't flash white. Use your UI's background colour. New projects' `src-gui/index.html` also shows a small loading indicator until the editor's first render; restyle or delete it there |
 | `keep_alive` | `false` | Keep the web editor's page running, hidden, after the host closes it, so it reopens instantly with its state. Costs the page's memory for as long as the plugin is loaded. macOS only |
 
 With `keyboard = "host"`, keys go to the host unless the page claims them (a text field,
