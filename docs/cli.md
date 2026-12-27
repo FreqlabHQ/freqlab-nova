@@ -5,10 +5,10 @@ tasks with `cargo xtask` and works on any Nova project.
 
 ## Install
 
-From your freqlab-nova checkout:
+From your freqlab-nova checkout, at a release tag (see [setup.md](setup.md#install-nova)):
 
 ```sh
-cargo install --path crates/nova_cli
+cargo install --path crates/nova_cli --locked
 ```
 
 `nova` finds the checkout it was built from, which holds the templates, crates and
@@ -67,7 +67,7 @@ Projects with `--ui native` or `--ui none` have no `src-gui/` or pnpm workspace,
 | `export <kind>...` | Write DAW preset files from the factory presets and remote pages (see [export](#export)) |
 | `bundle` | Make release bundles and an installer (see [bundle](#bundle)) |
 | `web` | Build a static web page that runs the plugin in a browser (see [web](#web)) |
-| `doctor` | Check that this machine has the tools Nova needs, with a fix for each one missing |
+| `doctor` | Check that this machine has the tools Nova needs, and that the Nova checkout is this `nova`'s release with its SDK submodules and packages, with a fix for each one missing |
 | `errors` | List the error codes |
 
 Every command takes `--json` (see [JSON output](#json-output-and-error-codes)) and

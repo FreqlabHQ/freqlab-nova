@@ -96,6 +96,8 @@ without notice. This is what the repository holds.
   `.pdb`) in a folder beside the bundle, which the installers leave out.
 - `nova bundle`'s universal CLAP on macOS is stripped like every other release binary.
   It shipped with its local symbol table.
+- `nova doctor` checks the Nova checkout too: that it is the release `nova` was built
+  from, and that its SDK submodules are there.
 - Needs Rust 1.101 or later. `nova new` pins a project to the Rust release Nova pins, in
   the project's `rust-toolchain.toml`.
 

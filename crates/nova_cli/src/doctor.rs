@@ -1,5 +1,7 @@
 //! `nova doctor`: whether this machine has what Nova needs, with a fix for each gap.
 
+use std::path::Path;
+
 use serde::Serialize;
 
 /// What `nova doctor` found.
@@ -57,10 +59,58 @@ fn check(name: &str, found: Option<String>, required: bool, hint: &str) -> Check
     }
 }
 
+/// The Nova checkout's: that it is the release this `nova` was built from (projects build
+/// against the checkout's crates and packages), that its SDK submodules are there, and
+/// that its frontend packages are installed.
+fn checkout_checks(home: &Path) -> Vec<Check> {
+    let this = env!("CARGO_PKG_VERSION");
+    let cli = home.join("crates").join("nova_cli");
+    let checkout = nova_manifest::read_cargo_package_info(&cli.join("Cargo.toml"))
+        .ok()
+        .and_then(|info| info.version);
+    let reinstall = format!(
+        "the checkout is Nova {}, this nova is {this}: cargo install --path {} --locked",
+        checkout.as_deref().unwrap_or("unknown"),
+        cli.display()
+    );
+    let wrapper = home.join("vendor").join("clap_wrapper_builder");
+    let mut sdks = vec![
+        wrapper.join("clap/include/clap/clap.h"),
+        wrapper.join("vst3sdk/CMakeLists.txt"),
+    ];
+    if cfg!(target_os = "macos") {
+        sdks.push(wrapper.join("AudioUnitSDK/include/AudioUnitSDK/AudioUnitSDK.h"));
+    }
+    let installed = |found: bool| found.then(|| "installed".to_string());
+    vec![
+        check(
+            "nova checkout",
+            checkout.filter(|version| version == this),
+            true,
+            &reinstall,
+        ),
+        check(
+            "plugin SDKs (git submodules)",
+            installed(sdks.iter().all(|file| file.is_file())),
+            true,
+            &format!(
+                "git submodule update --init --recursive in {}",
+                home.display()
+            ),
+        ),
+        check(
+            "nova frontend packages",
+            installed(home.join("node_modules").is_dir()),
+            true,
+            &format!("pnpm install in {}", home.display()),
+        ),
+    ]
+}
+
 /// Checks the toolchain (cargo, rustc, CMake, Node, pnpm; Xcode and the macOS Rust
-/// targets on macOS) and, given the Nova checkout, its frontend packages. Runs each
-/// tool's version command, so it takes as long as they do.
-pub fn doctor(nova_home: Option<&std::path::Path>) -> DoctorReport {
+/// targets on macOS) and, given the Nova checkout, its version, SDK submodules and
+/// frontend packages. Runs each tool's version command, so it takes as long as they do.
+pub fn doctor(nova_home: Option<&Path>) -> DoctorReport {
     let mut checks = vec![
         check(
             "cargo",
@@ -114,13 +164,7 @@ pub fn doctor(nova_home: Option<&std::path::Path>) -> DoctorReport {
         }
     }
     if let Some(home) = nova_home {
-        let modules = home.join("node_modules").is_dir();
-        checks.push(check(
-            "nova frontend packages",
-            modules.then(|| "installed".to_string()),
-            true,
-            &format!("pnpm install in {}", home.display()),
-        ));
+        checks.extend(checkout_checks(home));
     }
     let missing: Vec<String> = checks
         .iter()
@@ -150,5 +194,33 @@ pub fn doctor(nova_home: Option<&std::path::Path>) -> DoctorReport {
         missing,
         checks,
         summary: lines.join("\n"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn this_checkout_is_the_release_nova_was_built_from() {
+        let home = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let checks = checkout_checks(&home);
+        assert_eq!(checks[0].tool, "nova checkout");
+        assert!(checks[0].ok, "{:?}", checks[0]);
+        assert_eq!(
+            checks[0].version.as_deref(),
+            Some(env!("CARGO_PKG_VERSION"))
+        );
+
+        let elsewhere = std::env::temp_dir().join(format!("nova-doctor-{}", std::process::id()));
+        let checks = checkout_checks(&elsewhere);
+        assert!(checks.iter().all(|check| !check.ok && check.required));
+        assert!(
+            checks[0]
+                .hint
+                .as_deref()
+                .unwrap()
+                .contains("the checkout is Nova unknown")
+        );
     }
 }
