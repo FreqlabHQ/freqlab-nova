@@ -74,6 +74,9 @@ mod tests {
         assert!(rust.contains(&debug), "{rust}");
         let release = "#[cfg(all(not(debug_assertions), not(target_family = \"wasm\")))]\nconst RESOURCES_DEV: (Option<&str>, Option<&str>) = (None, None);";
         assert!(rust.contains(release), "{rust}");
-        assert_eq!(rust.matches(&*dir.to_string_lossy()).count(), 1, "{rust}");
+        // The project's folder, as the generated string spells it (escaped on Windows).
+        let escaped = format!("{:?}", dir.to_string_lossy().as_ref());
+        let folder = &escaped[1..escaped.len() - 1];
+        assert_eq!(rust.matches(folder).count(), 1, "{rust}");
     }
 }
