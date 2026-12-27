@@ -1,7 +1,8 @@
 //! Release bundles: what `nova bundle` hands to users.
 //!
 //! Each publicly distributed format's release build is staged, signed, and listed with
-//! the third-party notices; then an installer is made, signed and notarized. Everything
+//! the third-party notices, and with plugin.toml `ship_standalone` each plugin's
+//! standalone app too; then an installer is made, signed and notarized. Everything
 //! that needs credentials reads them from the environment and is skipped, and reported as
 //! skipped, when they're unset:
 //!
@@ -51,6 +52,9 @@ pub struct BundleReport {
     pub universal: bool,
     /// Each publicly distributed format staged under `plugins/`.
     pub formats: Vec<BundledFormat>,
+    /// Each plugin's standalone app staged under `apps/` (format `standalone`), with
+    /// plugin.toml `ship_standalone`; empty without.
+    pub apps: Vec<BundledFormat>,
     /// The third-party notices written beside them.
     pub notices: NoticesReport,
     /// The installer made, or why none was.
@@ -66,7 +70,7 @@ pub struct BundleReport {
 /// One format's staged bundle.
 #[derive(Debug, Clone, Serialize)]
 pub struct BundledFormat {
-    /// `clap`, `vst3`, `au` or `aax`.
+    /// `clap`, `vst3`, `au`, `aax`, or `standalone` for an app.
     pub format: &'static str,
     /// Its copy under the bundle folder's `plugins/`.
     pub path: PathBuf,
@@ -127,6 +131,24 @@ pub(crate) struct Staged {
     pub(crate) resources: Option<PathBuf>,
 }
 
+/// A standalone app staged in the bundle folder's `apps/`.
+#[derive(Debug)]
+pub(crate) struct StagedApp {
+    /// plugin.toml's standalone name, which menus and shortcuts show.
+    pub(crate) name: String,
+    /// The plugin's ID, which names its Linux desktop entry.
+    pub(crate) plugin_id: String,
+    /// The `.app` (macOS) or the program (Windows, Linux).
+    pub(crate) path: PathBuf,
+    /// The plugin-hosting helper beside a program; an `.app` carries its own.
+    pub(crate) helper: Option<PathBuf>,
+    /// The bundled resources beside a program, `<Name> Resources`; an `.app` carries its
+    /// own.
+    pub(crate) resources: Option<PathBuf>,
+    /// Whether the app opens the audio input (plugin.toml `standalone_audio_input`).
+    pub(crate) audio_input: bool,
+}
+
 /// What an installer places besides the plugins.
 #[derive(Debug, Default)]
 pub(crate) struct Extras {
@@ -136,6 +158,8 @@ pub(crate) struct Extras {
     /// system's shared data folder: `<vendor>/<name>`, as nova_plugin's
     /// `paths::Resources` looks for it.
     pub(crate) content: Option<(PathBuf, String)>,
+    /// The standalone apps, with plugin.toml `ship_standalone`.
+    pub(crate) apps: Vec<StagedApp>,
 }
 
 /// The exported DAW presets an installer places, each a `<vendor>/<plugin>/` tree under
@@ -299,27 +323,7 @@ pub fn bundle_package(
         if !ctx.metadata.publicly_distributes_format(format) || !source.exists() {
             continue;
         }
-        let name = source
-            .file_name()
-            .ok_or_else(|| format!("{} has no file name", source.display()))?;
-        let path = plugins.join(name);
-        copy_path(&source, &path)?;
-        let helper = if ctx.hosts_plugins() && source.is_file() {
-            let built = super::build::artifact_helper(ctx, &source)?;
-            let helper = plugins.join(built.file_name().ok_or("the helper has no name")?);
-            fs::copy(&built, &helper)?;
-            Some(helper)
-        } else {
-            None
-        };
-        let built_resources = super::build::artifact_resources(&source)?;
-        let resources = if source.is_file() && built_resources.is_dir() {
-            let resources = super::build::artifact_resources(&path)?;
-            copy_path(&built_resources, &resources)?;
-            Some(resources)
-        } else {
-            None
-        };
+        let (path, helper, resources) = stage_copy(ctx, &source, &plugins)?;
         staged.push(Staged {
             format,
             path,
@@ -355,6 +359,20 @@ pub fn bundle_package(
         });
     }
 
+    let apps = stage_apps(ctx, &dir)?;
+    let mut bundled_apps = Vec::new();
+    for app in &apps {
+        bundled_apps.push(BundledFormat {
+            format: "standalone",
+            path: app.path.clone(),
+            architectures: (ctx.platform == Platform::Macos)
+                .then(|| super::build::macos_bundle::bundle_executable(&app.path).ok())
+                .flatten()
+                .and_then(|binary| architectures(&binary)),
+            signing: signing::sign_app(ctx.platform, app, &credentials)?,
+        });
+    }
+
     let bundled: Vec<PluginFormat> = staged.iter().map(|bundle| bundle.format).collect();
     let notices = notices::write_notices(
         ctx,
@@ -372,6 +390,7 @@ pub fn bundle_package(
     let extras = Extras {
         presets: Presets::stage(&dir, presets, &staged)?,
         content: stage_content(ctx, &dir)?,
+        apps,
     };
     let (installer, installer_presets) = if installer {
         let made = match ctx.platform {
@@ -393,6 +412,7 @@ pub fn bundle_package(
         dir: dir.clone(),
         universal,
         formats,
+        apps: bundled_apps,
         notices,
         installer,
         installer_presets,
@@ -400,6 +420,69 @@ pub fn bundle_package(
     };
     fs::write(dir.join("bundle.json"), serde_json::to_vec_pretty(&report)?)?;
     Ok(report)
+}
+
+/// Copies `source`, a release build's bundle or single file, into the folder `into`,
+/// with the plugin-hosting helper and the bundled resources a single file has beside it.
+/// Returns the copy, and the helper's and the resources' copies.
+fn stage_copy(
+    ctx: &BuildContext,
+    source: &Path,
+    into: &Path,
+) -> Result<(PathBuf, Option<PathBuf>, Option<PathBuf>)> {
+    let name = source
+        .file_name()
+        .ok_or_else(|| format!("{} has no file name", source.display()))?;
+    let path = into.join(name);
+    copy_path(source, &path)?;
+    let helper = if ctx.hosts_plugins() && source.is_file() {
+        let built = super::build::artifact_helper(ctx, source)?;
+        let helper = into.join(built.file_name().ok_or("the helper has no name")?);
+        fs::copy(&built, &helper)?;
+        Some(helper)
+    } else {
+        None
+    };
+    let built_resources = super::build::artifact_resources(source)?;
+    let resources = if source.is_file() && built_resources.is_dir() {
+        let resources = super::build::artifact_resources(&path)?;
+        copy_path(&built_resources, &resources)?;
+        Some(resources)
+    } else {
+        None
+    };
+    Ok((path, helper, resources))
+}
+
+/// Copies each plugin's release standalone app into `dir/apps`, with plugin.toml
+/// `ship_standalone`.
+fn stage_apps(ctx: &BuildContext, dir: &Path) -> Result<Vec<StagedApp>> {
+    if !ctx.ships_standalone() {
+        return Ok(Vec::new());
+    }
+    let into = dir.join("apps");
+    fs::create_dir_all(&into)?;
+    let mut apps = Vec::new();
+    for plugin in &ctx.metadata.plugins {
+        let source = ctx.standalone_artifact_for(BuildProfile::Release, plugin);
+        if !source.exists() {
+            return Err(format!(
+                "ship_standalone is set, but the release build made no standalone app at {}",
+                source.display()
+            )
+            .into());
+        }
+        let (path, helper, resources) = stage_copy(ctx, &source, &into)?;
+        apps.push(StagedApp {
+            name: plugin.standalone_name.clone(),
+            plugin_id: plugin.plugin_id.clone(),
+            path,
+            helper,
+            resources,
+            audio_input: plugin.standalone_audio_input,
+        });
+    }
+    Ok(apps)
 }
 
 /// Copies plugin.toml `[resources] shared` into `dir/content`, links followed, with the
@@ -439,6 +522,7 @@ mod tests {
                 architectures: None,
                 signing: "signed".into(),
             }],
+            apps: Vec::new(),
             notices: NoticesReport {
                 path: PathBuf::from("/b/THIRD_PARTY_NOTICES.txt"),
                 rust_crates: 3,
@@ -465,6 +549,7 @@ mod tests {
                     "architectures": null,
                     "signing": "signed",
                 }],
+                "apps": [],
                 "notices": {
                     "path": "/b/THIRD_PARTY_NOTICES.txt",
                     "rust_crates": 3,

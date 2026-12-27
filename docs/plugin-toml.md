@@ -48,6 +48,7 @@ instead.
 | `vst3_snapshot` | none | A PNG of the editor next to plugin.toml, shown in Cubase's plug-in manager. A file with `@2x` before `.png` is used as the high-resolution version |
 | `development_only` | `[]` | Formats to build during development but leave out of release bundles |
 | `standalone_audio_input` | `true` for effects | Whether the standalone app opens the audio input (on macOS, this asks for microphone access) |
+| `ship_standalone` | `false` | Whether `nova bundle` ships each plugin's standalone app with the plugins: signed, and installed by the installer (see [cli.md](cli.md#bundle)) |
 
 The `name` can't contain `/`, `\`, `<`, `>`, `:`, `"`, `|`, `?`, `*` or control
 characters, can't start or end with a space or dot, and can't be a Windows device name

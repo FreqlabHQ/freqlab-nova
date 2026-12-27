@@ -97,6 +97,9 @@ pub struct PluginManifest {
     /// plugin.toml `[build] macos_minimum`: the oldest macOS the bundles run on; the plugins
     /// of a bundle agree on it. `None`: the build's default.
     pub macos_minimum: Option<String>,
+    /// plugin.toml `[plugin] ship_standalone`: release bundles carry each plugin's standalone
+    /// app; the plugins of a bundle agree on it.
+    pub ship_standalone: bool,
     /// The plugins the library exports, in the order hosts list them. Never empty.
     pub plugins: Vec<PluginProduct>,
     /// plugin.toml `[resources]`: the folders of files the plugins ship, from the crate's own

@@ -37,7 +37,9 @@ use crate::targets::Platform;
 mod macos_universal;
 
 pub use macos_universal::build_macos_universal_wrappers;
-pub(crate) use macos_universal::{embed_universal_host_helper, universal_cargo_root};
+pub(crate) use macos_universal::{
+    embed_universal_host_helper, universal_cargo_root, verify_universal_binary,
+};
 
 /// One clap-wrapper CMake configuration, with a build tree of its own.
 #[derive(Debug, Clone, Copy)]
@@ -355,17 +357,20 @@ fn build_wrapper_target_in_dir(
     helper: Option<&Path>,
 ) -> Result<()> {
     // A plugin that hosts plugins carries its helper, and every plugin its bundled
-    // resources and its minimum macOS; they go in before the signature.
-    let embed = |artifact: &Path| -> Result<()> {
+    // resources, and on macOS its bundle ID and minimum macOS; they go in before the
+    // signature.
+    let embed = |artifact: &Path, bundle_id: &str| -> Result<()> {
         if let Some(helper) = helper {
             embed_helper(ctx, helper, artifact)?;
         }
         super::resources::embed_resources(ctx, artifact)?;
         if ctx.platform == Platform::Macos {
-            state_minimum_macos(ctx, artifact)?;
+            state_identity(ctx, artifact, bundle_id)?;
         }
         Ok(())
     };
+    // The IDs the native backends give the same bundles.
+    let id = &ctx.metadata.bundle_identifier;
     let build_dir = ctx.cmake_dir(purpose, profile);
     for cmake_target in cmake_wrapper_targets(ctx, build, target, standalone_plugin_id)? {
         crate::commands::cmake::build_target(
@@ -380,7 +385,7 @@ fn build_wrapper_target_in_dir(
         WrapperTarget::Vst3 => {
             ensure_exists(&ctx.vst3_bundle(profile), "VST3 artifact")?;
             finish_release_binaries(ctx, profile, &ctx.vst3_bundle(profile))?;
-            embed(&ctx.vst3_bundle(profile))?;
+            embed(&ctx.vst3_bundle(profile), &format!("{id}.vst3"))?;
             if ctx.platform == Platform::Macos {
                 // macOS hosts may reject unsigned bundles: ad-hoc signed for development.
                 sign_bundle(&ctx.vst3_bundle(profile), Signer::AdHoc)?;
@@ -397,14 +402,14 @@ fn build_wrapper_target_in_dir(
             let artifact = ctx.au_bundle(profile);
             ensure_exists(&artifact, "AU artifact")?;
             finish_release_binaries(ctx, profile, &artifact)?;
-            embed(&artifact)?;
+            embed(&artifact, &format!("{id}.component"))?;
             // AudioComponentRegistrar loads only signed components, local builds included.
             sign_bundle(&artifact, Signer::AdHoc)?;
         }
         WrapperTarget::Aax => {
             ensure_exists(&ctx.aax_bundle(profile), "AAX artifact")?;
             finish_release_binaries(ctx, profile, &ctx.aax_bundle(profile))?;
-            embed(&ctx.aax_bundle(profile))?;
+            embed(&ctx.aax_bundle(profile), &format!("{id}.aax"))?;
             if ctx.platform == Platform::Macos {
                 // AAX developer validation loads the bundle directly, so it is ad-hoc
                 // signed first.
@@ -416,7 +421,10 @@ fn build_wrapper_target_in_dir(
                 let artifact = ctx.standalone_artifact_for(profile, plugin);
                 ensure_exists(&artifact, "standalone artifact")?;
                 finish_release_binaries(ctx, profile, &artifact)?;
-                embed(&artifact)?;
+                embed(
+                    &artifact,
+                    &super::standalone_native::bundle_identifier(plugin),
+                )?;
                 if ctx.platform == Platform::Macos {
                     // Signed like the plugin bundles, for Gatekeeper and the loader.
                     sign_bundle(&artifact, Signer::AdHoc)?;
@@ -428,15 +436,22 @@ fn build_wrapper_target_in_dir(
     Ok(())
 }
 
-/// Writes the plugin's minimum macOS into the Info.plist CMake gave `bundle`, as the native
-/// backends write it into theirs.
-fn state_minimum_macos(ctx: &BuildContext, bundle: &Path) -> Result<()> {
+/// Writes `bundle_id` and the plugin's minimum macOS into the Info.plist CMake gave
+/// `bundle`, as the native backends write them into theirs. clap-wrapper's own IDs are
+/// `org.wrapper.<name>…`, which two vendors' plugins of one name would share; macOS keys
+/// an app's microphone permission to its ID.
+fn state_identity(ctx: &BuildContext, bundle: &Path, bundle_id: &str) -> Result<()> {
     let plist = bundle.join("Contents").join("Info.plist");
     ensure_exists(&plist, "the bundle's Info.plist")?;
-    run(Command::new("plutil")
-        .args(["-replace", "LSMinimumSystemVersion", "-string"])
-        .arg(ctx.metadata.macos_minimum())
-        .arg(&plist))?;
+    for (key, value) in [
+        ("CFBundleIdentifier", bundle_id.to_string()),
+        ("LSMinimumSystemVersion", ctx.metadata.macos_minimum()),
+    ] {
+        run(Command::new("plutil")
+            .args(["-replace", key, "-string"])
+            .arg(value)
+            .arg(&plist))?;
+    }
     Ok(())
 }
 
@@ -509,7 +524,7 @@ fn standalone_asio_arg(platform: Platform, value: Option<&str>) -> Option<&'stat
 mod tests {
     #[cfg(target_os = "macos")]
     #[test]
-    fn a_wrapper_bundle_states_the_plugins_minimum_macos() {
+    fn a_wrapper_bundle_states_the_plugins_id_and_minimum_macos() {
         let root = std::env::temp_dir().join(format!("nova-minimum-macos-{}", std::process::id()));
         let bundle = root.join("Gain.vst3");
         fs::create_dir_all(bundle.join("Contents")).unwrap();
@@ -524,10 +539,15 @@ mod tests {
         let mut ctx = BuildContext::for_tests(&root, Platform::Macos);
         ctx.metadata.macos_minimum = Some("13.5".into());
 
-        state_minimum_macos(&ctx, &bundle).unwrap();
+        state_identity(&ctx, &bundle, "com.example.gain.vst3").unwrap();
         let text = fs::read_to_string(&plist).unwrap();
         assert!(text.contains("<key>LSMinimumSystemVersion</key>"), "{text}");
         assert!(text.contains("<string>13.5</string>"), "{text}");
+        assert!(
+            text.contains("<key>CFBundleIdentifier</key>")
+                && text.contains("<string>com.example.gain.vst3</string>"),
+            "{text}"
+        );
         assert!(text.contains("<string>Gain</string>"), "{text}");
         fs::remove_dir_all(&root).unwrap();
     }

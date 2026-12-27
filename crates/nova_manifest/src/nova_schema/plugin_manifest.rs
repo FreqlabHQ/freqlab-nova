@@ -156,6 +156,7 @@ impl NovaManifest {
             backends: self.build.backends,
             windows_runtime: self.build.windows_runtime,
             macos_minimum: self.build.macos_minimum.clone(),
+            ship_standalone: plugin.ship_standalone,
             plugins: vec![PluginProduct {
                 plugin_id: plugin.id.clone(),
                 plugin_name: plugin.name.clone(),

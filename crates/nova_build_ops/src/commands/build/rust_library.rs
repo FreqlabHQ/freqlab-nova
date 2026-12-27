@@ -128,6 +128,27 @@ pub(super) fn plugin_cargo_command_in(
     command
 }
 
+/// [`plugin_cargo_command_in`] for a native format's own build: in the plugin's target
+/// directory, or for `slice`, a `(target directory, Rust target)` of a macOS universal
+/// build. The caller adds its rustc arguments after `--`.
+pub(super) fn native_cargo_command(
+    ctx: &BuildContext,
+    profile: BuildProfile,
+    crate_type: &str,
+    slice: Option<(&Path, &str)>,
+) -> Command {
+    let target_dir = slice.map_or_else(
+        || RustPluginBuild::Default.cargo_target_dir(ctx),
+        |(dir, _)| dir.to_path_buf(),
+    );
+    let mut command =
+        plugin_cargo_command_in(ctx, profile, &target_dir, &["--crate-type", crate_type]);
+    if let Some((_, triple)) = slice {
+        command.arg("--target").arg(triple);
+    }
+    command
+}
+
 /// The rustc flag that links the C runtime statically.
 const STATIC_C_RUNTIME: &str = "-Ctarget-feature=+crt-static";
 

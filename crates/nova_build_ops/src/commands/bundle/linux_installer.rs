@@ -1,4 +1,4 @@
-//! The Linux installer: `install.sh` beside the plugins, and the whole folder as
+//! The Linux installer: `install.sh` beside the plugins and apps, and the whole folder as
 //! `<package>-<version>-linux-<arch>.tar.gz` next to it. Linux plugins aren't signed, and
 //! there are no package-manager formats.
 
@@ -25,9 +25,9 @@ pub(super) fn build(
         install_script(
             &ctx.metadata.bundle_name,
             &ctx.metadata.version,
+            &ctx.metadata.company_name,
             staged,
-            extras.presets.vst3.is_some(),
-            extras.content.as_ref().map(|(_, folder)| folder.as_str()),
+            extras,
         ),
     )?;
     #[cfg(unix)]
@@ -76,13 +76,15 @@ fn comment_text(text: &str) -> String {
 /// CLAP's bundled resources go beside it. The shared content (`content`, its
 /// `<vendor>/<name>` folder) goes to `$XDG_DATA_HOME` (`~/.local/share`), or `/usr/share`,
 /// file by file like the presets, since the per-user folder is also the plugin's own data
-/// folder.
+/// folder. The standalone apps, with what they have beside them, go to
+/// `/opt/<vendor>/<name>` (or `~/.local/lib/<vendor>/<name>`), each with a desktop entry
+/// that puts it in the applications menu.
 fn install_script(
     name: &str,
     version: &str,
+    company: &str,
     staged: &[Staged],
-    vst3_presets: bool,
-    content: Option<&str>,
+    extras: &Extras,
 ) -> String {
     let mut entries = String::new();
     for bundle in staged {
@@ -104,10 +106,21 @@ fn install_script(
             entries.push_str(&format!("  each {} \"{folder}\"\n", file_name(resources)));
         }
     }
-    if vst3_presets {
+    if !extras.apps.is_empty() {
+        entries.push_str("  apps\n");
+    }
+    for app in &extras.apps {
+        entries.push_str(&format!(
+            "  desktop_entry {} {} {}\n",
+            shell_quote(&app.path.file_name().unwrap_or_default().to_string_lossy()),
+            shell_quote(&app.plugin_id),
+            shell_quote(&app.name),
+        ));
+    }
+    if extras.presets.vst3.is_some() {
         entries.push_str("  presets vst3 \"$vst3_presets_dir\"\n");
     }
-    if let Some(folder) = content {
+    if let Some((_, folder)) = &extras.content {
         entries.push_str(&format!(
             "  content \"$content_root\"/{}\n",
             shell_quote(folder)
@@ -134,11 +147,15 @@ if [ "$scope" = system ]; then
   vst3_dir=/usr/lib/vst3
   vst3_presets_dir=/usr/share/vst3/presets
   content_root=/usr/share
+  apps_dir=/opt/{apps_folder}
+  applications_dir=/usr/share/applications
 else
   clap_dir="${{HOME:?}}/.clap"
   vst3_dir="${{HOME:?}}/.vst3"
   vst3_presets_dir="${{HOME:?}}/.vst3/presets"
   content_root="${{XDG_DATA_HOME:-${{HOME:?}}/.local/share}}"
+  apps_dir="${{HOME:?}}/.local/lib"/{apps_folder}
+  applications_dir="${{XDG_DATA_HOME:-${{HOME:?}}/.local/share}}/applications"
 fi
 each() {{
   target="$2/$1"
@@ -178,9 +195,32 @@ content() {{
   done
   echo "${{action}}ed shared content in $1"
 }}
+apps() {{
+  rm -rf "$apps_dir"
+  if [ "$action" = install ]; then
+    mkdir -p "$apps_dir"
+    cp -R "$here/apps/." "$apps_dir"
+    echo "installed the apps in $apps_dir"
+  else
+    echo "removed $apps_dir"
+  fi
+}}
+desktop_entry() {{
+  entry="$applications_dir/$2.desktop"
+  if [ "$action" = install ]; then
+    mkdir -p "$applications_dir"
+    # Exec quotes the path: a backslash, quote, backquote or dollar sign in it gets a
+    # backslash before it, and every backslash is then doubled once more.
+    program=$(printf '%s' "$apps_dir/$1" | sed -e 's/\\/\\\\\\\\/g' -e 's/["`$]/\\\\&/g')
+    printf '[Desktop Entry]\nType=Application\nName=%s\nExec="%s"\nCategories=AudioVideo;Audio;\nTerminal=false\n' "$3" "$program" > "$entry"
+  else
+    rm -f "$entry"
+  fi
+}}
 {entries}"#,
         name = comment_text(name),
         version = comment_text(version),
+        apps_folder = shell_quote(&format!("{company}/{name}")),
     )
 }
 
@@ -206,7 +246,13 @@ mod tests {
             staged(PluginFormat::Vst3, "/b/plugins/Nova Gain.vst3"),
             staged(PluginFormat::Aax, "/b/plugins/Nova Gain.aaxplugin"),
         ];
-        let script = install_script("Nova Gain", "1.2.0", &bundles, false, None);
+        let script = install_script(
+            "Nova Gain",
+            "1.2.0",
+            "Freqlab",
+            &bundles,
+            &Extras::default(),
+        );
         assert!(script.starts_with("#!/bin/sh\n# Installs Nova Gain 1.2.0"));
         assert!(script.contains("  each 'Nova Gain.clap' \"$clap_dir\"\n"));
         assert!(script.contains("  each 'Nova Gain.vst3' \"$vst3_dir\"\n"));
@@ -218,7 +264,7 @@ mod tests {
     fn a_hosting_plugins_helper_is_installed_beside_its_clap() {
         let mut clap = staged(PluginFormat::Clap, "/b/plugins/Rack.clap");
         clap.helper = Some(PathBuf::from("/b/plugins/nova-plugin-scanner"));
-        let script = install_script("Rack", "1.0.0", &[clap], false, None);
+        let script = install_script("Rack", "1.0.0", "Freqlab", &[clap], &Extras::default());
         assert!(script.contains("  helper 'nova-plugin-scanner' \"$clap_dir\"\n"));
     }
 
@@ -228,27 +274,32 @@ mod tests {
             PluginFormat::Clap,
             "/b/plugins/It's $(rm -rf ~).clap",
         )];
-        let script = install_script("Gain\nrm -rf /", "1.0\n0", &bundles, false, None);
+        let script = install_script(
+            "Gain\nrm -rf /",
+            "1.0\n0",
+            "Freqlab",
+            &bundles,
+            &Extras::default(),
+        );
         assert!(script.contains("# Installs Gain rm -rf / 1.0 0 (CLAP, VST3)"));
         assert!(script.contains("each 'It'\\''s $(rm -rf ~).clap' \"$clap_dir\"\n"));
         assert_eq!(
             script.matches("rm -rf").count(),
-            3,
-            "the script's own, and the two quoted"
+            6,
+            "the script's own two, the comment's, and three quoted: the file's and the apps folders'"
         );
+        assert!(script.contains("  apps_dir=/opt/'Freqlab/Gain\nrm -rf /'\n"));
     }
 
     #[test]
     fn resources_go_beside_the_clap_and_shared_content_file_by_file() {
         let mut clap = staged(PluginFormat::Clap, "/b/plugins/Nova Gain.clap");
         clap.resources = Some(PathBuf::from("/b/plugins/Nova Gain Resources"));
-        let script = install_script(
-            "Nova Gain",
-            "1.2.0",
-            &[clap],
-            false,
-            Some("Freqlab/Nova Gain"),
-        );
+        let extras = Extras {
+            content: Some((PathBuf::from("/b/content"), "Freqlab/Nova Gain".into())),
+            ..Extras::default()
+        };
+        let script = install_script("Nova Gain", "1.2.0", "Freqlab", &[clap], &extras);
         assert!(
             script.contains("  each 'Nova Gain Resources' \"$clap_dir\"\n"),
             "{script}"
@@ -259,14 +310,21 @@ mod tests {
         );
         assert!(script.contains("  content_root=/usr/share\n"));
         assert!(script.contains("  content_root=\"${XDG_DATA_HOME:-${HOME:?}/.local/share}\"\n"));
-        let without = install_script("Nova Gain", "1.2.0", &[], false, None);
+        let without = install_script("Nova Gain", "1.2.0", "Freqlab", &[], &Extras::default());
         assert!(!without.contains("  content \""));
     }
 
     #[test]
     fn exported_vst3_presets_are_copied_and_removed_file_by_file() {
         let bundles = [staged(PluginFormat::Vst3, "/b/plugins/Nova Gain.vst3")];
-        let script = install_script("Nova Gain", "1.2.0", &bundles, true, None);
+        let presets = Extras {
+            presets: super::super::Presets {
+                vst3: Some(PathBuf::from("/b/presets/vst3")),
+                au: None,
+            },
+            ..Extras::default()
+        };
+        let script = install_script("Nova Gain", "1.2.0", "Freqlab", &bundles, &presets);
         assert!(
             script.contains("  presets vst3 \"$vst3_presets_dir\"\n"),
             "{script}"
@@ -276,7 +334,101 @@ mod tests {
         // Uninstalling removes each shipped file, never the folder the user saves into.
         assert!(script.contains("      rm -f \"$2/$file\"\n"));
         assert!(
-            !install_script("Nova Gain", "1.2.0", &bundles, false, None).contains("presets vst3")
+            !install_script(
+                "Nova Gain",
+                "1.2.0",
+                "Freqlab",
+                &bundles,
+                &Extras::default()
+            )
+            .contains("presets vst3")
         );
+    }
+
+    fn app(name: &str) -> super::super::StagedApp {
+        super::super::StagedApp {
+            name: name.into(),
+            plugin_id: "com.freqlab.gain".into(),
+            path: PathBuf::from(format!("/b/apps/{name}")),
+            helper: None,
+            resources: None,
+            audio_input: true,
+        }
+    }
+
+    #[test]
+    fn each_app_goes_to_the_vendors_folder_with_a_menu_entry() {
+        let extras = Extras {
+            apps: vec![app("Nova Gain Standalone")],
+            ..Extras::default()
+        };
+        let script = install_script("Nova Gain", "1.2.0", "Freqlab", &[], &extras);
+        assert!(
+            script.contains("  apps_dir=/opt/'Freqlab/Nova Gain'\n"),
+            "{script}"
+        );
+        assert!(script.contains("  apps_dir=\"${HOME:?}/.local/lib\"/'Freqlab/Nova Gain'\n"));
+        assert!(
+            script.contains(
+                "  apps\n  desktop_entry 'Nova Gain Standalone' 'com.freqlab.gain' 'Nova Gain Standalone'\n"
+            ),
+            "{script}"
+        );
+        let without = install_script("Nova Gain", "1.2.0", "Freqlab", &[], &Extras::default());
+        assert!(!without.contains("  apps\n"));
+    }
+
+    /// Runs the script on a staged app into a temporary home, and back out.
+    #[cfg(unix)]
+    #[test]
+    fn the_script_installs_an_app_with_a_desktop_entry_and_removes_both() {
+        let root = std::env::temp_dir().join(format!("nova-linux-apps-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let bundle = root.join("bundle");
+        let home = root.join("home with $pace");
+        fs::create_dir_all(bundle.join("apps/Gain Standalone Resources")).unwrap();
+        fs::create_dir_all(&home).unwrap();
+        fs::write(bundle.join("apps/Gain Standalone"), "#!/bin/sh\n").unwrap();
+        fs::write(bundle.join("apps/Gain Standalone Resources/ir.wav"), "ir").unwrap();
+        let extras = Extras {
+            apps: vec![app("Gain Standalone")],
+            ..Extras::default()
+        };
+        let script = bundle.join("install.sh");
+        fs::write(
+            &script,
+            install_script("Gain", "1.0.0", "Freqlab", &[], &extras),
+        )
+        .unwrap();
+        let run = |arguments: &[&str]| {
+            let status = Command::new("sh")
+                .arg(&script)
+                .args(arguments)
+                .env("HOME", &home)
+                .env_remove("XDG_DATA_HOME")
+                .stdout(std::process::Stdio::null())
+                .status()
+                .unwrap();
+            assert!(status.success(), "install.sh {arguments:?}");
+        };
+        run(&[]);
+        let installed = home.join(".local/lib/Freqlab/Gain");
+        assert!(installed.join("Gain Standalone").is_file());
+        assert!(installed.join("Gain Standalone Resources/ir.wav").is_file());
+        let entry = home.join(".local/share/applications/com.freqlab.gain.desktop");
+        let text = fs::read_to_string(&entry).unwrap();
+        assert!(text.contains("Name=Gain Standalone\n"), "{text}");
+        let exec = format!(
+            "Exec=\"{}\"\n",
+            installed
+                .join("Gain Standalone")
+                .display()
+                .to_string()
+                .replace('$', "\\\\$")
+        );
+        assert!(text.contains(&exec), "{exec} missing from\n{text}");
+        run(&["--uninstall"]);
+        assert!(!installed.exists() && !entry.exists());
+        fs::remove_dir_all(&root).unwrap();
     }
 }

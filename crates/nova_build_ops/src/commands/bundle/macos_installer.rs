@@ -1,10 +1,11 @@
-//! The macOS installer: a .pkg installing each format into `/Library`, the exported VST3
-//! and AU presets into `/Library/Audio/Presets` and the shared content into
+//! The macOS installer: a .pkg installing each format into `/Library`, the standalone
+//! apps into `/Applications`, the exported VST3 and AU presets into
+//! `/Library/Audio/Presets` and the shared content into
 //! `/Library/Application Support/<vendor>/<name>`, signed and notarized when the identities
 //! are set.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::signing::MacosCredentials;
@@ -28,34 +29,24 @@ pub(super) fn build(
     let version = &ctx.metadata.version;
     let mut components = Vec::new();
     for bundle in staged {
-        let format = bundle.format.key();
-        let location = macos_system_dir(bundle.format);
-        let root = work.join(format!("root-{format}"));
-        remove_inside(&work, &root)?;
-        fs::create_dir_all(&root)?;
-        let name = bundle
-            .path
-            .file_name()
-            .ok_or_else(|| format!("{} has no file name", bundle.path.display()))?;
-        copy_path(&bundle.path, &root.join(name))?;
-        let plist = work.join(format!("{format}.plist"));
-        run(Command::new("pkgbuild")
-            .arg("--analyze")
-            .arg("--root")
-            .arg(&root)
-            .arg(&plist))?;
-        make_not_relocatable(&plist)?;
-        let component = work.join(format!("{}-{format}.pkg", ctx.package_name));
-        run(Command::new("pkgbuild")
-            .arg("--root")
-            .arg(&root)
-            .arg("--component-plist")
-            .arg(&plist)
-            .args(["--identifier", &format!("{identifier}.{format}")])
-            .args(["--version", version])
-            .args(["--install-location", location])
-            .arg(&component))?;
-        components.push(component);
+        components.push(bundles_component(
+            ctx,
+            &work,
+            bundle.format.key(),
+            &[&bundle.path],
+            macos_system_dir(bundle.format),
+        )?);
+    }
+    // Every plugin's app, as one component.
+    if !extras.apps.is_empty() {
+        let apps: Vec<&Path> = extras.apps.iter().map(|app| app.path.as_path()).collect();
+        components.push(bundles_component(
+            ctx,
+            &work,
+            "apps",
+            &apps,
+            APPLICATIONS_DIR,
+        )?);
     }
     // Each kind's `<vendor>/<plugin>/` tree goes into the folder VST3 and AU hosts both
     // read for every user, as its own component. Installing adds files: presets the user
@@ -123,6 +114,51 @@ pub(super) fn build(
         notarization: notarization.to_string(),
     })
 }
+
+/// A component package installing `bundles` into `location`, each where it is put: the
+/// component plist marks every bundle not relocatable ([`make_not_relocatable`]). `key`
+/// names the component (`<identifier>.<key>`).
+fn bundles_component(
+    ctx: &BuildContext,
+    work: &Path,
+    key: &str,
+    bundles: &[&Path],
+    location: &str,
+) -> Result<PathBuf> {
+    let root = work.join(format!("root-{key}"));
+    remove_inside(work, &root)?;
+    fs::create_dir_all(&root)?;
+    for bundle in bundles {
+        let name = bundle
+            .file_name()
+            .ok_or_else(|| format!("{} has no file name", bundle.display()))?;
+        copy_path(bundle, &root.join(name))?;
+    }
+    let plist = work.join(format!("{key}.plist"));
+    run(Command::new("pkgbuild")
+        .arg("--analyze")
+        .arg("--root")
+        .arg(&root)
+        .arg(&plist))?;
+    make_not_relocatable(&plist)?;
+    let component = work.join(format!("{}-{key}.pkg", ctx.package_name));
+    run(Command::new("pkgbuild")
+        .arg("--root")
+        .arg(&root)
+        .arg("--component-plist")
+        .arg(&plist)
+        .args([
+            "--identifier",
+            &format!("{}.{key}", ctx.metadata.bundle_identifier),
+        ])
+        .args(["--version", &ctx.metadata.version])
+        .args(["--install-location", location])
+        .arg(&component))?;
+    Ok(component)
+}
+
+/// Where the standalone apps go.
+const APPLICATIONS_DIR: &str = "/Applications";
 
 /// Where VST3 and AU hosts look for every user's presets, `<vendor>/<plugin>/` below it.
 const PRESETS_DIR: &str = "/Library/Audio/Presets";

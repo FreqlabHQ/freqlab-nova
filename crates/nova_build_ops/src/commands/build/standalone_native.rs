@@ -15,7 +15,7 @@ use crate::commands::build::finish_release_binaries;
 use crate::commands::build::host_helper::embed_host_helper;
 use crate::commands::build::macos_bundle::MacBundle;
 use crate::commands::build::resources::embed_resources;
-use crate::commands::build::rust_library::{RustPluginBuild, plugin_cargo_command};
+use crate::commands::build::rust_library::native_cargo_command;
 use crate::commands::build::standalone_products;
 use crate::commands::build::wrapper::standalone_asio_requested;
 use crate::commands::codesign::{Signer, sign_bundle};
@@ -63,12 +63,50 @@ pub(super) fn build_app(
     plugin: &PluginProductMetadata,
     artifact: &std::path::Path,
 ) -> Result<()> {
-    let mut command = plugin_cargo_command(
-        ctx,
-        profile,
-        RustPluginBuild::Default,
-        &["--crate-type", "bin"],
-    );
+    run(&mut cargo_command(ctx, profile, plugin, None))?;
+    let executable = ctx.cargo_profile_dir(profile).join(program_name(ctx));
+    ensure_exists(&executable, "standalone executable")?;
+
+    remove_inside(&ctx.nova_dir(), artifact)?;
+    fs::create_dir_all(artifact.parent().ok_or("standalone path has no parent")?)?;
+    match ctx.platform {
+        Platform::Macos => {
+            MacBundle {
+                path: artifact,
+                executable: &plugin.standalone_name,
+                info: info_plist(&ctx.metadata, plugin),
+                pkg_info: "APPL????",
+            }
+            .write(&executable)?;
+        }
+        Platform::Windows | Platform::Linux => {
+            fs::copy(&executable, artifact)?;
+        }
+    }
+    finish_release_binaries(ctx, profile, artifact)?;
+    embed_host_helper(ctx, profile, artifact)?;
+    embed_resources(ctx, artifact)?;
+    if ctx.platform == Platform::Macos {
+        sign_bundle(artifact, Signer::AdHoc)?;
+    }
+    ensure_exists(artifact, "standalone app")
+}
+
+/// The program cargo writes for the plugin crate.
+pub(crate) fn program_name(ctx: &BuildContext) -> String {
+    ctx.platform
+        .executable_name(&ctx.metadata.package_name.replace('-', "_"))
+}
+
+/// `plugin`'s app's `cargo rustc`, for this machine or for one `slice` of a universal
+/// build ([`native_cargo_command`]).
+pub(crate) fn cargo_command(
+    ctx: &BuildContext,
+    profile: BuildProfile,
+    plugin: &PluginProductMetadata,
+    slice: Option<(&std::path::Path, &str)>,
+) -> std::process::Command {
+    let mut command = native_cargo_command(ctx, profile, "bin", slice);
     // ASIO is opt-in, as for the wrapper standalone: shipping it needs Steinberg's licence.
     let asio = standalone_asio_requested(
         ctx.platform,
@@ -102,36 +140,7 @@ pub(super) fn build_app(
             "link-arg=/ENTRY:mainCRTStartup",
         ]);
     }
-    run(&mut command)?;
-    let executable = ctx.cargo_profile_dir(profile).join(
-        ctx.platform
-            .executable_name(&ctx.metadata.package_name.replace('-', "_")),
-    );
-    ensure_exists(&executable, "standalone executable")?;
-
-    remove_inside(&ctx.nova_dir(), artifact)?;
-    fs::create_dir_all(artifact.parent().ok_or("standalone path has no parent")?)?;
-    match ctx.platform {
-        Platform::Macos => {
-            MacBundle {
-                path: artifact,
-                executable: &plugin.standalone_name,
-                info: info_plist(&ctx.metadata, plugin),
-                pkg_info: "APPL????",
-            }
-            .write(&executable)?;
-        }
-        Platform::Windows | Platform::Linux => {
-            fs::copy(&executable, artifact)?;
-        }
-    }
-    finish_release_binaries(ctx, profile, artifact)?;
-    embed_host_helper(ctx, profile, artifact)?;
-    embed_resources(ctx, artifact)?;
-    if ctx.platform == Platform::Macos {
-        sign_bundle(artifact, Signer::AdHoc)?;
-    }
-    ensure_exists(artifact, "standalone app")
+    command
 }
 
 /// The app's bundle identifier: the plugin's ID, which is reverse-DNS, with `.standalone`.

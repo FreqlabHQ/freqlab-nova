@@ -33,6 +33,29 @@ impl MacBundle<'_> {
     }
 }
 
+/// The executable of the macOS bundle at `bundle`, as its `Info.plist` names it
+/// (`CFBundleExecutable`).
+///
+/// # Errors
+///
+/// The `Info.plist` is missing or names no executable, or the named file isn't there.
+pub(crate) fn bundle_executable(bundle: &Path) -> Result<PathBuf> {
+    let plist = bundle.join("Contents/Info.plist");
+    let output = Command::new("plutil")
+        .args(["-extract", "CFBundleExecutable", "raw", "-o", "-"])
+        .arg(&plist)
+        .output()?;
+    let name = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if !output.status.success() || name.is_empty() {
+        return Err(format!("{} names no CFBundleExecutable", plist.display()).into());
+    }
+    let executable = bundle.join("Contents/MacOS").join(name);
+    if !executable.is_file() {
+        return Err(format!("{} is missing", executable.display()).into());
+    }
+    Ok(executable)
+}
+
 /// Gives a plugin library an install name relative to whatever loads it, so the bundle
 /// loads from any folder it is installed in.
 pub(crate) fn set_loader_relative_id(ctx: &BuildContext, library: &Path) -> Result<()> {

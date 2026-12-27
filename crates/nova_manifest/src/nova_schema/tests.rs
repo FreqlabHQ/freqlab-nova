@@ -246,6 +246,10 @@ fn instruments_get_instrument_categories() {
             .contains(&"instrument".to_string())
     );
     assert!(!manifest.plugins[0].standalone_audio_input);
+    assert!(!manifest.ship_standalone, "the standalone ships only when asked");
+    let shipped = text.replacen("kind = ", "ship_standalone = true\nkind = ", 1);
+    let shipped = NovaManifest::parse(&shipped).unwrap();
+    assert!(shipped.to_plugin_manifest().unwrap().ship_standalone);
     assert_eq!(manifest.plugins[0].au_channels, [(0, 2), (0, 1)]);
     // An audio input is the AU's first input element: its width stands in the pairs.
     let with_input = format!(

@@ -291,10 +291,11 @@ impl CrateManifest {
     ///
     /// [`Error::Invalid`] when a plugin's metadata can't be built
     /// ([`NovaManifest::to_plugin_manifest`]; the error names the member's file), when a
-    /// bundle's plugins differ in vendor, formats, `development_only`, `[build] backends` or
-    /// `windows_runtime`, `macos_minimum`, AU manufacturer or AAX manufacturer, when the bundle has no plugins, or when the combined
-    /// metadata fails [`PluginManifest::validate`] (two plugins sharing an ID, name, AU subtype
-    /// or VST3 component ID).
+    /// bundle's plugins differ in vendor, formats, `development_only`, `ship_standalone`,
+    /// `[build] backends`, `windows_runtime` or `macos_minimum`, AU manufacturer or AAX
+    /// manufacturer, when the bundle has no plugins, or when the combined metadata fails
+    /// [`PluginManifest::validate`] (two plugins sharing an ID, name, AU subtype or VST3
+    /// component ID).
     pub fn to_plugin_manifest(&self) -> Result<PluginManifest> {
         let (bundle, members) = match self {
             Self::Single(manifest) => return manifest.to_plugin_manifest(),
@@ -358,6 +359,13 @@ impl CrateManifest {
                     "build.macos_minimum",
                     &combined.macos_minimum,
                     &manifest.macos_minimum,
+                ));
+            }
+            if manifest.ship_standalone != combined.ship_standalone {
+                return Err(shared(
+                    "plugin.ship_standalone",
+                    &combined.ship_standalone,
+                    &manifest.ship_standalone,
                 ));
             }
             if manifest.auv2_manufacturer_code != combined.auv2_manufacturer_code {
@@ -575,6 +583,26 @@ plugins = ["trim", "balance"]
             .unwrap_err()
             .to_string();
         assert!(error.contains("plugin.vendor"), "{error}");
+        // One ships its standalone app, the other doesn't.
+        let balance = member(
+            "com.test.balance",
+            "Balance",
+            "TsBl",
+            "1f6c4e1e-0000-4000-8000-000000000002",
+            "Test",
+        );
+        let shipped = balance.replace("kind = ", "ship_standalone = true\nkind = ");
+        let (_dir, path) = fixture(
+            "standalone",
+            ROOT,
+            &[("trim", trim.clone()), ("balance", shipped)],
+        );
+        let error = CrateManifest::read(&path)
+            .unwrap()
+            .to_plugin_manifest()
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("plugin.ship_standalone"), "{error}");
         // The same AU subtype.
         let (_dir, path) = fixture(
             "subtype",

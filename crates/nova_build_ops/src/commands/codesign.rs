@@ -56,8 +56,14 @@ pub(crate) fn sign_bundle(bundle: &Path, signer: Signer<'_>) -> Result<()> {
 /// Signs the code inside `bundle`, inside out, leaving the bundle itself to the caller
 /// (PACE's wraptool signs an AAX after wrapping it).
 pub(crate) fn sign_nested(bundle: &Path, signer: Signer<'_>) -> Result<()> {
+    // Under the hardened runtime the helper could load only libraries signed by its own
+    // team, and the plugins it scans and runs are other vendors', so its Developer ID
+    // signature lifts library validation.
     let helper_entitlements = match signer {
-        Signer::DeveloperId(_) => Some(HostingEntitlements::write()?),
+        Signer::DeveloperId(_) => Some(Entitlements::write(
+            "hosting-helper",
+            Dict::new().bool("com.apple.security.cs.disable-library-validation", true),
+        )?),
         Signer::AdHoc => None,
     };
     for path in nested_code(bundle)? {
@@ -70,25 +76,47 @@ pub(crate) fn sign_nested(bundle: &Path, signer: Signer<'_>) -> Result<()> {
     Ok(())
 }
 
-/// The entitlements the plugin-hosting helper is signed with, in a file removed when
-/// dropped. Under the hardened runtime the helper could load only libraries signed by
-/// its own team, and the plugins it scans and runs are other vendors', so its Developer
-/// ID signature lifts library validation.
-struct HostingEntitlements(PathBuf);
+/// Signs the app at `app` and the code in it. With `audio_input`, a Developer ID
+/// signature carries the entitlement without which the hardened runtime gives the app
+/// silence from every input, microphone permission or not.
+pub(crate) fn sign_app(app: &Path, signer: Signer<'_>, audio_input: bool) -> Result<()> {
+    sign_nested(app, signer)?;
+    let entitlements = app_entitlements(signer, audio_input)
+        .map(|entitlements| Entitlements::write("app", entitlements))
+        .transpose()?;
+    sign(
+        app,
+        signer,
+        entitlements.as_ref().map(|file| file.0.as_path()),
+    )
+}
 
-/// How many names [`HostingEntitlements::write`] tries.
+/// The entitlements an app's own signature carries: only a hardened-runtime signature
+/// needs any.
+fn app_entitlements(signer: Signer<'_>, audio_input: bool) -> Option<Dict> {
+    match signer {
+        Signer::DeveloperId(_) if audio_input => {
+            Some(Dict::new().bool("com.apple.security.device.audio-input", true))
+        }
+        _ => None,
+    }
+}
+
+/// Entitlements for a signature, in a file removed when dropped.
+struct Entitlements(PathBuf);
+
+/// How many names [`Entitlements::write`] tries.
 const NAME_ATTEMPTS: u32 = 64;
 
-impl HostingEntitlements {
-    fn write() -> Result<Self> {
-        let document = Dict::new()
-            .bool("com.apple.security.cs.disable-library-validation", true)
-            .to_document();
+impl Entitlements {
+    /// Writes `entitlements` to a new file in the temp folder named for `what` is signed.
+    fn write(what: &str, entitlements: Dict) -> Result<Self> {
+        let document = entitlements.to_document();
         // The temp folder is shared, so the file is always a new one: creating it fails
         // on a name that exists (a link someone planted included) and the next is tried.
         for attempt in 0..NAME_ATTEMPTS {
             let path = std::env::temp_dir().join(format!(
-                "nova-hosting-helper-{}-{attempt}.entitlements",
+                "nova-{what}-{}-{attempt}.entitlements",
                 std::process::id()
             ));
             match File::options().write(true).create_new(true).open(&path) {
@@ -101,11 +129,11 @@ impl HostingEntitlements {
                 Err(error) => return Err(error.into()),
             }
         }
-        Err("no free name for the helper's entitlements file in the temp folder".into())
+        Err(format!("no free name for the {what} entitlements file in the temp folder").into())
     }
 }
 
-impl Drop for HostingEntitlements {
+impl Drop for Entitlements {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
     }
@@ -181,7 +209,11 @@ mod tests {
         let _ = fs::remove_file(&planted);
         std::os::unix::fs::symlink(&victim, &planted).unwrap();
 
-        let entitlements = HostingEntitlements::write().unwrap();
+        let entitlements = Entitlements::write(
+            "hosting-helper",
+            Dict::new().bool("com.apple.security.cs.disable-library-validation", true),
+        )
+        .unwrap();
         assert_ne!(entitlements.0, planted);
         assert!(
             fs::read_to_string(&entitlements.0)
@@ -193,6 +225,19 @@ mod tests {
         drop(entitlements);
         fs::remove_file(planted).unwrap();
         fs::remove_file(victim).unwrap();
+    }
+
+    #[test]
+    fn only_a_developer_id_signature_of_an_app_that_listens_carries_the_audio_input_entitlement() {
+        let identity = Signer::DeveloperId("Developer ID Application: Example (TEAM)");
+        let listening = app_entitlements(identity, true).unwrap().to_document();
+        assert!(
+            listening.contains("<key>com.apple.security.device.audio-input</key>")
+                && listening.contains("<true/>"),
+            "{listening}"
+        );
+        assert!(app_entitlements(identity, false).is_none());
+        assert!(app_entitlements(Signer::AdHoc, true).is_none());
     }
 
     fn arguments(command: &Command) -> Vec<String> {

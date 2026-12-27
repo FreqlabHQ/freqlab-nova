@@ -1,8 +1,9 @@
 //! `nova bundle`: release builds, made universal on macOS, then staged with notices,
 //! signed when configured, and packed into an installer.
 
-use nova_build_ops::targets::PluginFormat;
+use nova_build_ops::targets::{PluginFormat, Target};
 use nova_build_ops::{BuildConfig, BuildContext, BundleReport, WrapperTarget};
+use nova_manifest::Backend;
 use nova_cli::errors::{CliError, CliResult, ErrorCode, classify};
 use nova_cli::export::ExportReport;
 use nova_cli::tasks;
@@ -94,7 +95,8 @@ pub(crate) fn bundle(
     })
 }
 
-/// Rebuilds the distributed formats as x86_64 and arm64 universal binaries.
+/// Rebuilds the distributed formats, and the standalone apps when they ship, as x86_64 and
+/// arm64 universal binaries, each with the backend that built it.
 fn build_universal(ctx: &BuildContext) -> CliResult<()> {
     // A toolchain installed without rustup can't be asked: its build says what it lacks.
     if let Some(installed) = nova_build_ops::installed_rust_targets() {
@@ -109,19 +111,36 @@ fn build_universal(ctx: &BuildContext) -> CliResult<()> {
             }
         }
     }
-    // The wrappers plugin.toml distributes (the CLAP is made universal below). An empty
-    // list still builds both Rust slices, which the universal CLAP needs.
-    let wrappers: Vec<_> = ctx
+    let mut shipped: Vec<_> = ctx
         .public_plugin_formats()
         .filter_map(|format| match format {
-            PluginFormat::Vst3 => Some(WrapperTarget::Vst3),
-            PluginFormat::Au => Some(WrapperTarget::Au),
-            PluginFormat::Aax => Some(WrapperTarget::Aax),
+            PluginFormat::Vst3 => Some((Target::Vst3, WrapperTarget::Vst3, ctx.vst3_backend())),
+            PluginFormat::Au => Some((Target::Au, WrapperTarget::Au, ctx.au_backend())),
+            PluginFormat::Aax => Some((Target::Aax, WrapperTarget::Aax, ctx.aax_backend())),
+            // Made universal below.
             PluginFormat::Clap => None,
         })
         .collect();
+    if ctx.ships_standalone() {
+        shipped.push((
+            Target::Standalone,
+            WrapperTarget::Standalone,
+            ctx.standalone_backend(),
+        ));
+    }
+    let (native, wrapped): (Vec<_>, Vec<_>) = shipped
+        .into_iter()
+        .partition(|(_, _, backend)| *backend == Backend::Native);
+    let wrappers: Vec<_> = wrapped.into_iter().map(|(_, wrapper, _)| wrapper).collect();
+    // An empty list still builds both Rust slices, which the universal CLAP needs.
     nova_build_ops::build_macos_universal_wrappers(ctx, &wrappers)
         .map_err(|error| classify(ErrorCode::BuildFailed, error))?;
     nova_build_ops::make_universal_clap(ctx)
-        .map_err(|error| classify(ErrorCode::BuildFailed, error))
+        .map_err(|error| classify(ErrorCode::BuildFailed, error))?;
+    // After the CLAP, whose libraries these builds replace.
+    for (target, _, _) in native {
+        nova_build_ops::make_universal_native(ctx, target)
+            .map_err(|error| classify(ErrorCode::BuildFailed, error))?;
+    }
+    Ok(())
 }

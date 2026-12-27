@@ -163,6 +163,16 @@ folder. The installer places it in the system's shared data folder (see
 [plugin-toml.md](plugin-toml.md#resources)), and uninstalling removes only the files it
 installed.
 
+With `ship_standalone = true` in plugin.toml, each plugin's standalone app goes in the
+bundle's `apps/` folder, universal on macOS like the plugins and signed the same way. On
+macOS an app with `standalone_audio_input` is signed with the audio-input entitlement, so
+it can hear its input under the hardened runtime. The installer puts the apps in
+`/Applications` on macOS, and under Program Files with a Start menu entry on Windows. On
+Linux, `install.sh` puts them in `~/.local/lib/<vendor>/<name>`, or
+`/opt/<vendor>/<name>` with `--system`, with an entry in the applications menu.
+
+Each format is made universal by the backend that builds it, native or wrapper.
+
 A Windows installer needs `iscc` on `PATH`, and the WebView2 bootstrapper if the plugin
 has a web editor. If either is missing, `bundle` fails.
 

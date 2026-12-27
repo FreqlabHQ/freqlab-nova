@@ -14,12 +14,13 @@ use crate::{
 };
 
 use super::super::host_helper::{embed_helper, host_helper_binary, host_helper_cargo_command};
+use super::super::macos_bundle::bundle_executable;
 use super::super::rust_library::{
     SHIPPED_CRATE_TYPES, native_libraries_file, plugin_cargo_command_in, print_native_libraries,
 };
 use super::{
     WrapperBuild, WrapperBuildOptions, WrapperTarget, build_wrapper_target_in_dir,
-    configure_wrapper_with_options,
+    configure_wrapper_with_options, standalone_products,
 };
 
 /// Where the per-architecture and universal libraries are built. Not the native target
@@ -53,7 +54,8 @@ pub(crate) fn embed_universal_host_helper(ctx: &BuildContext, bundle: &Path) -> 
 ///
 /// # Errors
 ///
-/// - Not on macOS, or `targets` includes [`WrapperTarget::Standalone`].
+/// - Not on macOS, or a target's format is built by its native backend, which
+///   `make_universal_native` makes universal instead.
 /// - A target isn't in plugin.toml's `formats` or doesn't build here
 ///   ([`resolve_build_targets_from_metadata`]).
 /// - cargo, `lipo` or a CMake configure or build fails, or an expected library, helper or
@@ -66,21 +68,23 @@ pub fn build_macos_universal_wrappers(ctx: &BuildContext, targets: &[WrapperTarg
     if ctx.platform != Platform::Macos {
         return Err("macOS universal wrappers can only be built on macOS".into());
     }
-    if targets
-        .iter()
-        .any(|target| matches!(target, WrapperTarget::Standalone))
-    {
-        return Err("macOS universal standalone builds are not supported".into());
+    let mut requested = Vec::new();
+    for wrapper in targets {
+        let (target, backend) = match wrapper {
+            WrapperTarget::Vst3 => (Target::Vst3, ctx.vst3_backend()),
+            WrapperTarget::Au => (Target::Au, ctx.au_backend()),
+            WrapperTarget::Aax => (Target::Aax, ctx.aax_backend()),
+            WrapperTarget::Standalone => (Target::Standalone, ctx.standalone_backend()),
+        };
+        if backend == nova_manifest::Backend::Native {
+            return Err(format!(
+                "the {} is built by its native backend, not the wrapper",
+                target.display()
+            )
+            .into());
+        }
+        requested.push(target);
     }
-    let requested = targets
-        .iter()
-        .map(|target| match target {
-            WrapperTarget::Vst3 => Target::Vst3,
-            WrapperTarget::Au => Target::Au,
-            WrapperTarget::Aax => Target::Aax,
-            WrapperTarget::Standalone => unreachable!(),
-        })
-        .collect::<Vec<_>>();
     resolve_build_targets_from_metadata(ctx, &requested)?;
 
     let profile = BuildProfile::Release;
@@ -135,6 +139,10 @@ pub fn build_macos_universal_wrappers(ctx: &BuildContext, targets: &[WrapperTarg
             targets.contains(&WrapperTarget::Vst3) || targets.contains(&WrapperTarget::Au),
         ),
         (WrapperBuild::Aax, targets.contains(&WrapperTarget::Aax)),
+        (
+            WrapperBuild::Standalone,
+            targets.contains(&WrapperTarget::Standalone),
+        ),
     ];
     for (build, enabled) in builds {
         if !enabled {
@@ -202,23 +210,26 @@ fn build_and_verify_wrappers(
             matches!(target, WrapperTarget::Vst3 | WrapperTarget::Au)
         }
         WrapperBuild::Aax => matches!(target, WrapperTarget::Aax),
-        WrapperBuild::Standalone => false,
+        WrapperBuild::Standalone => matches!(target, WrapperTarget::Standalone),
     }) {
         build_wrapper_target_in_dir(ctx, profile, build, target, None, &purpose, helper)?;
-        let executable = match target {
-            WrapperTarget::Vst3 => ctx.vst3_bundle(profile),
-            WrapperTarget::Au => ctx.au_bundle(profile),
-            WrapperTarget::Aax => ctx.aax_bundle(profile),
-            WrapperTarget::Standalone => unreachable!(),
+        let bundles = match target {
+            WrapperTarget::Vst3 => vec![ctx.vst3_bundle(profile)],
+            WrapperTarget::Au => vec![ctx.au_bundle(profile)],
+            WrapperTarget::Aax => vec![ctx.aax_bundle(profile)],
+            WrapperTarget::Standalone => standalone_products(ctx, None)?
+                .into_iter()
+                .map(|(_, plugin)| ctx.standalone_artifact_for(profile, plugin))
+                .collect(),
+        };
+        for bundle in bundles {
+            verify_universal_binary(&bundle_executable(&bundle)?)?;
         }
-        .join("Contents/MacOS")
-        .join(&ctx.metadata.bundle_name);
-        verify_universal_binary(&executable)?;
     }
     Ok(())
 }
 
-fn verify_universal_binary(binary: &Path) -> Result<()> {
+pub(crate) fn verify_universal_binary(binary: &Path) -> Result<()> {
     // One architecture per call: some lipo versions take only one per `-verify_arch`.
     for (_, architecture) in MACOS_UNIVERSAL_TARGETS {
         run(Command::new("lipo")

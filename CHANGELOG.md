@@ -78,6 +78,16 @@ without notice. This is what the repository holds.
 - `[build] macos_minimum` in plugin.toml sets the oldest macOS a plugin runs on (12.0 by
   default, or `MACOSX_DEPLOYMENT_TARGET`). Every bundle's `Info.plist` now states it as
   `LSMinimumSystemVersion`, the plugin bundles as well as the standalone app.
+- `ship_standalone = true` in plugin.toml makes `nova bundle` ship each plugin's
+  standalone app: universal and signed on macOS, with the audio-input entitlement when it
+  opens an input, and installed into `/Applications`, Program Files with a Start menu
+  entry, or `/opt` or `~/.local/lib` on Linux with an applications menu entry.
+- `nova bundle` on macOS makes a format built by its native backend universal with that
+  backend. It used to rebuild it with the wrapper, and then fail its own check.
+- The wrapper backend's macOS bundles take their bundle IDs from the plugin's `id`, as the
+  native backends' do: `<id>.vst3`, `<id>.component`, `<id>.aax`, and `<id>.standalone`
+  for the app. They were `org.wrapper.<name>…`, which two vendors' plugins of one name
+  would share.
 - Needs Rust 1.101 or later. `nova new` pins a project to the Rust release Nova pins, in
   the project's `rust-toolchain.toml`.
 

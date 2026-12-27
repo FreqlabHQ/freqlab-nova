@@ -16,7 +16,7 @@ use crate::commands::build::binaries::ensure_exported;
 use crate::commands::build::host_helper::embed_host_helper;
 use crate::commands::build::macos_bundle::{MacBundle, set_loader_relative_id};
 use crate::commands::build::resources::embed_resources;
-use crate::commands::build::rust_library::{RustPluginBuild, plugin_cargo_command};
+use crate::commands::build::rust_library::{RustPluginBuild, native_cargo_command};
 use crate::commands::build::{copy_windows_pdb_to, finish_release_binaries};
 use crate::commands::codesign::{Signer, sign_bundle};
 use crate::commands::plist::Dict;
@@ -40,19 +40,7 @@ pub(crate) fn build_native_aax(ctx: &BuildContext, profile: BuildProfile) -> Res
         return Err("AAX on Windows is x64 only (NOVA_WINDOWS_ARCH=x64)".into());
     }
     let sdk = aax_sdk_root(ctx)?;
-    let mut command = plugin_cargo_command(
-        ctx,
-        profile,
-        RustPluginBuild::Default,
-        &["--crate-type", "cdylib"],
-    );
-    command
-        .arg("--features")
-        .arg(ctx.runtime_feature("aax"))
-        // nova_aax's build script generates its bindings from this SDK.
-        .env("NOVA_AAX_SDK", &sdk)
-        .args(["--", "--cfg", FORMAT_CFG]);
-    run(&mut command)?;
+    run(&mut cargo_command(ctx, profile, &sdk, None))?;
     let library = RustPluginBuild::Default.dynamic_library(ctx, profile);
     ensure_exists(&library, "AAX plug-in library")?;
     ensure_exported(ctx.platform, &library, "ACFRegisterPlugin", "AAX")?;
@@ -97,6 +85,24 @@ pub(crate) fn build_native_aax(ctx: &BuildContext, profile: BuildProfile) -> Res
 
 /// Each plug-in's `aax_page_table`, next to plugin.toml, into `Contents/Resources`, where
 /// the describe phase names it.
+/// The AAX library's `cargo rustc` against the AAX SDK at `sdk`, for this machine or for
+/// one `slice` of a universal build ([`native_cargo_command`]).
+pub(crate) fn cargo_command(
+    ctx: &BuildContext,
+    profile: BuildProfile,
+    sdk: &std::path::Path,
+    slice: Option<(&std::path::Path, &str)>,
+) -> std::process::Command {
+    let mut command = native_cargo_command(ctx, profile, "cdylib", slice);
+    command
+        .arg("--features")
+        .arg(ctx.runtime_feature("aax"))
+        // nova_aax's build script generates its bindings from this SDK.
+        .env("NOVA_AAX_SDK", sdk)
+        .args(["--", "--cfg", FORMAT_CFG]);
+    command
+}
+
 fn copy_page_tables(ctx: &BuildContext, resources: &std::path::Path) -> Result<()> {
     let dir = ctx
         .manifest_path

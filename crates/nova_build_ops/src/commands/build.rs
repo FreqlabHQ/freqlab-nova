@@ -19,6 +19,7 @@ mod resources;
 pub(crate) mod rust_library;
 mod standalone_native;
 mod tools;
+mod universal_native;
 mod vst3_native;
 mod wrapper;
 
@@ -43,6 +44,7 @@ pub use rust_library::RustPluginBuild;
 pub(super) use rust_library::build_rust_plugin;
 pub(super) use standalone_native::build_native_standalone;
 pub use tools::{installed_rust_targets, tool_command};
+pub use universal_native::make_universal_native;
 pub(super) use vst3_native::build_native_vst3;
 pub use wrapper::{WrapperBuild, WrapperTarget, build_macos_universal_wrappers};
 pub(super) use wrapper::{build_wrapper_target, configure_wrapper};

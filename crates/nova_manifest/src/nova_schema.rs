@@ -380,6 +380,10 @@ pub struct PluginSection {
     /// effects; set false so smoke tests never trigger a microphone permission prompt.
     #[serde(default)]
     pub standalone_audio_input: Option<bool>,
+    /// `ship_standalone`: `nova bundle` ships each plugin's standalone app with the plugins,
+    /// signed and in the installer. Default false.
+    #[serde(default)]
+    pub ship_standalone: bool,
 }
 
 fn default_formats() -> Vec<PluginFormat> {
