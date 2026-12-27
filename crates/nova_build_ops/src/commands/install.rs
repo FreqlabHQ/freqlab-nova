@@ -30,8 +30,7 @@ pub fn install_plugin_target(
 ) -> Result<()> {
     match target {
         PluginTarget::Clap => {
-            let install_dir =
-                install_dir(ctx, place(scope, PluginFormat::Clap), PluginFormat::Clap)?;
+            let install_dir = destination(ctx, scope, PluginFormat::Clap)?;
             let clap = ctx.clap_bundle(profile);
             install_artifact(&clap, &install_dir)?;
             // A single-file CLAP (Windows, Linux) finds its plugin-hosting helper and its
@@ -45,15 +44,15 @@ pub fn install_plugin_target(
         }
         PluginTarget::Vst3 => install_artifact(
             &ctx.vst3_bundle(profile),
-            &install_dir(ctx, place(scope, PluginFormat::Vst3), PluginFormat::Vst3)?,
+            &destination(ctx, scope, PluginFormat::Vst3)?,
         )?,
         PluginTarget::Aax => install_artifact(
             &ctx.aax_bundle(profile),
-            &install_dir(ctx, place(scope, PluginFormat::Aax), PluginFormat::Aax)?,
+            &destination(ctx, scope, PluginFormat::Aax)?,
         )?,
         PluginTarget::Au => install_artifact(
             &ctx.au_bundle(profile),
-            &install_dir(ctx, place(scope, PluginFormat::Au), PluginFormat::Au)?,
+            &destination(ctx, scope, PluginFormat::Au)?,
         )?,
     }
     Ok(())
@@ -132,7 +131,7 @@ pub fn check_install_dir(
     scope: InstallScope,
     format: PluginFormat,
 ) -> Result<()> {
-    install_dir(ctx, place(scope, format), format).map(|_| ())
+    destination(ctx, scope, format).map(|_| ())
 }
 
 /// One of the two places a format's plug-in folder can be.
@@ -159,6 +158,27 @@ pub(crate) fn macos_system_dir(format: PluginFormat) -> &'static str {
         PluginFormat::Vst3 => "/Library/Audio/Plug-Ins/VST3",
         PluginFormat::Au => "/Library/Audio/Plug-Ins/Components",
         PluginFormat::Aax => "/Library/Application Support/Avid/Audio/Plug-Ins",
+    }
+}
+
+/// The folder `NOVA_<FORMAT>_DIR` names (`NOVA_VST3_DIR`; environment or `.env`), where
+/// `nova install` puts the format when `--scope` is left to the default.
+fn custom_dir(ctx: &BuildContext, format: PluginFormat) -> Option<PathBuf> {
+    let key = match format {
+        PluginFormat::Clap => "NOVA_CLAP_DIR",
+        PluginFormat::Vst3 => "NOVA_VST3_DIR",
+        PluginFormat::Au => "NOVA_AU_DIR",
+        PluginFormat::Aax => "NOVA_AAX_DIR",
+    };
+    ctx.settings.path(key, &ctx.root)
+}
+
+/// Where an install in `scope` puts `format`: the custom folder for the default scope when
+/// one is set, else the plug-in folder of [`place`].
+fn destination(ctx: &BuildContext, scope: InstallScope, format: PluginFormat) -> Result<PathBuf> {
+    match custom_dir(ctx, format) {
+        Some(dir) if scope == InstallScope::Default => Ok(dir),
+        _ => install_dir(ctx, place(scope, format), format),
     }
 }
 
@@ -261,6 +281,11 @@ fn installed_artifacts(
         PluginTarget::Au => ctx.metadata.au_bundle_name(),
     };
     let mut artifacts = Vec::new();
+    // `all` also covers the custom folder an install without `--scope` used.
+    if let Some(folder) = custom_dir(ctx, format).filter(|_| scope == UninstallScope::All) {
+        let path = folder.join(&bundle_name);
+        artifacts.push((folder, path));
+    }
     for place in uninstall_places(ctx.platform, scope, format) {
         let folder = install_dir(ctx, *place, format)?;
         let path = folder.join(&bundle_name);
@@ -325,6 +350,41 @@ mod tests {
         fs::create_dir_all(&victim).unwrap();
         fs::write(victim.join("keep"), "").unwrap();
         (base, plugins, victim)
+    }
+
+    #[test]
+    fn a_custom_folder_takes_the_default_scope_and_uninstall_looks_there_too() {
+        let root = std::env::temp_dir().join(format!("nova-custom-dir-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join(".env"), "NOVA_VST3_DIR=plugins/vst3\n").unwrap();
+        let mut ctx = BuildContext::for_tests(&root, Platform::Macos);
+        ctx.settings = crate::settings::Settings::load(&root).unwrap();
+        let custom = root.join("plugins/vst3");
+        let vst3 = PluginFormat::Vst3;
+        assert_eq!(
+            destination(&ctx, InstallScope::Default, vst3).unwrap(),
+            custom
+        );
+        assert_eq!(
+            destination(&ctx, InstallScope::System, vst3).unwrap(),
+            Path::new("/Library/Audio/Plug-Ins/VST3")
+        );
+        assert_ne!(
+            destination(&ctx, InstallScope::Default, PluginFormat::Clap).unwrap(),
+            root.join("plugins/vst3")
+        );
+        let folders = |scope| {
+            installed_artifacts(&ctx, scope, PluginTarget::Vst3)
+                .unwrap()
+                .into_iter()
+                .map(|(folder, _)| folder)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(folders(UninstallScope::All)[0], custom);
+        assert_eq!(folders(UninstallScope::All).len(), 3);
+        assert!(!folders(UninstallScope::System).contains(&custom));
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
