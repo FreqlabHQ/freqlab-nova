@@ -959,9 +959,7 @@ mod tests {
             plugins: vec![nova_manifest::PluginProduct {
                 plugin_id: "com.your-company.example-gain".into(),
                 plugin_name: "Example Gain".into(),
-                clap_features: ["audio-effect", "utility", "stereo"]
-                    .map(String::from)
-                    .to_vec(),
+                clap_features: vec!["audio-effect".into(), "utility".into(), "stereo".into()],
                 vst3_subcategories: "Fx|Tools".into(),
                 vst3_component_id: "822011ca-37ec-5cef-92d7-ec7e67207195".into(),
                 vst3_replaces: Vec::new(),
