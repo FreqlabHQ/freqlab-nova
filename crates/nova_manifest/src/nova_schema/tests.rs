@@ -246,10 +246,25 @@ fn instruments_get_instrument_categories() {
             .contains(&"instrument".to_string())
     );
     assert!(!manifest.plugins[0].standalone_audio_input);
-    assert!(!manifest.ship_standalone, "the standalone ships only when asked");
+    assert!(
+        !manifest.ship_standalone,
+        "the standalone ships only when asked"
+    );
     let shipped = text.replacen("kind = ", "ship_standalone = true\nkind = ", 1);
     let shipped = NovaManifest::parse(&shipped).unwrap();
     assert!(shipped.to_plugin_manifest().unwrap().ship_standalone);
+    // The apps go in a `<vendor>/<name>` folder, so the vendor must be a folder name.
+    for vendor in ["..", "../usr", "a/b"] {
+        let text = text
+            .replacen("kind = ", "ship_standalone = true\nkind = ", 1)
+            .replacen("vendor = \"Test\"", &format!("vendor = {vendor:?}"), 1);
+        let error = NovaManifest::parse(&text)
+            .unwrap()
+            .to_plugin_manifest()
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("plugin.vendor"), "{vendor}: {error}");
+    }
     assert_eq!(manifest.plugins[0].au_channels, [(0, 2), (0, 1)]);
     // An audio input is the AU's first input element: its width stands in the pairs.
     let with_input = format!(

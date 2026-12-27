@@ -46,8 +46,8 @@ impl PluginManifest {
         check_four_ascii("ids.au_manufacturer", &self.auv2_manufacturer_code)?;
         file_name::check(name_key, &self.bundle_name)?;
         crate::text::check_reverse_dns(id_key, &self.bundle_identifier)?;
-        // The shared content folder is `<vendor>/<name>`.
-        if self.resources.shared.is_some() {
+        // The shared content folder and the apps' folder are `<vendor>/<name>`.
+        if self.resources.shared.is_some() || self.ship_standalone {
             file_name::check("plugin.vendor", &self.company_name)?;
         }
         // URLs may be empty: plugin.toml's `url` is optional, and an empty

@@ -9,7 +9,7 @@ use std::process::Command;
 use super::{Extras, InstallerReport, Staged};
 use crate::Result;
 use crate::context::BuildContext;
-use crate::paths::remove_inside;
+use crate::paths::{file_name_problem, remove_inside};
 use crate::process::run;
 use crate::targets::PluginFormat;
 
@@ -19,6 +19,16 @@ pub(super) fn build(
     staged: &[Staged],
     extras: &Extras,
 ) -> Result<InstallerReport> {
+    // install.sh replaces the apps' `<vendor>/<name>` folder whole, as root with --system.
+    if !extras.apps.is_empty()
+        && let Some(problem) = file_name_problem(&ctx.metadata.company_name)
+    {
+        return Err(format!(
+            "the vendor {:?} names the apps' folder, so it {problem}",
+            ctx.metadata.company_name
+        )
+        .into());
+    }
     let script = dir.join("install.sh");
     fs::write(
         &script,
