@@ -21,8 +21,8 @@ can't contain control characters such as newlines or tabs.
 | --- | --- | --- |
 | `schema` | yes | Always `1` |
 
-The sections are `[plugin]`, `[ids]`, `[state]`, `[ui]`, `[audio]`, `[midi]`, `[build]`
-and `[presets]`, plus the arrays `[[param]]`, `[[group]]`, `[[signal]]`, `[[bus]]`,
+The sections are `[plugin]`, `[ids]`, `[state]`, `[ui]`, `[audio]`, `[midi]`, `[build]`,
+`[presets]` and `[resources]`, plus the arrays `[[param]]`, `[[group]]`, `[[signal]]`, `[[bus]]`,
 `[[keyswitch]]`, `[[midi_map]]`, `[[note_name]]` and `[[remote_page]]`. A crate that
 builds several plugins uses a [`[bundle]`](#several-plugins-in-one-crate-bundle) file
 instead.
@@ -48,6 +48,8 @@ instead.
 | `vst3_snapshot` | none | A PNG of the editor next to plugin.toml, shown in Cubase's plug-in manager. A file with `@2x` before `.png` is used as the high-resolution version |
 | `development_only` | `[]` | Formats to build during development but leave out of release bundles |
 | `standalone_audio_input` | `true` for effects | Whether the standalone app opens the audio input (on macOS, this asks for microphone access) |
+| `icon` | none | The standalone app's icon: a square PNG next to plugin.toml, at least 256 pixels a side (1024 is best). Nova makes the macOS `.icns`, the Windows program icon and the Linux menu icon from it. macOS 26 shows an icon that isn't a rounded square on a grey tile: draw it in Apple's shape, an 824-pixel rounded square in the middle of the 1024 |
+| `ship_standalone` | `false` | Whether `nova bundle` ships each plugin's standalone app with the plugins: signed, and installed by the installer (see [cli.md](cli.md#bundle)) |
 
 The `name` can't contain `/`, `\`, `<`, `>`, `:`, `"`, `|`, `?`, `*` or control
 characters, can't start or end with a space or dot, and can't be a Windows device name
@@ -56,6 +58,10 @@ such as `CON` or `NUL`.
 The AU type follows `kind`: `aumu` for instruments, `aumi` for note effects and `aufx` for
 effects. An effect with `[midi] input = true` becomes `aumf`, since Logic only sends MIDI
 to that type.
+
+The plugin's version is its crate's `version` in Cargo.toml, as hosts and installers show
+it. `version.workspace = true` takes it from the workspace's `[workspace.package]`, so the
+plugins of one workspace can share a version; `repository` inherits the same way.
 
 ## `[ids]`
 
@@ -98,7 +104,7 @@ meaning, range or unit changes, or when your plugin data changes shape.
 | `keyboard` | `"host"` | Where key presses go by default: `"host"`, `"editor"` or `"js"` |
 | `allowed_origins` | `[]` | `http(s)://` origins the page may fetch from or navigate to, besides its own bundle |
 | `network` | none | Lets the editor reach the network. See below |
-| `background` | none | A `"#rrggbb"` colour painted before the page draws, so the editor doesn't flash white. Use your UI's background colour |
+| `background` | none | A `"#rrggbb"` colour painted before the page draws, so the editor doesn't flash white. Use your UI's background colour. New projects' `src-gui/index.html` also shows a small loading indicator until the editor's first render; restyle or delete it there |
 | `keep_alive` | `false` | Keep the web editor's page running, hidden, after the host closes it, so it reopens instantly with its state. Costs the page's memory for as long as the plugin is loaded. macOS only |
 
 With `keyboard = "host"`, keys go to the host unless the page claims them (a text field,
@@ -356,12 +362,58 @@ Settings shared by the factory presets.
 | `author` | the vendor | The author, for MediaBay, CLAP preset discovery and NKS. A preset's own `author` wins |
 | `tags` | `[]` | Tags allowed besides MediaBay's character tags (`Warm`, `Bright`, `Analog` and so on). Can't contain `\|` |
 
+## `[resources]`
+
+Files the plugin ships besides its code. Both keys name a folder next to plugin.toml.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `bundled` | none | A folder whose contents go into every format the plugin is built as |
+| `shared` | none | A folder the installer places once, for every format, in the system's shared data folder |
+
+```toml
+[resources]
+bundled = "resources"   # src-plugin/resources/
+shared = "content"      # src-plugin/content/
+```
+
+Bundled files go in each bundle's `Contents/Resources/Bundled`. The CLAP and the
+standalone app on Windows and Linux are single files, so their bundled files go in a
+`<Name> Resources` folder beside them, which `nova install` and the installers put there
+too. Use `bundled` for files that must exist on disk, such as a font or a model that a
+library opens by path. Small data is simpler as `include_bytes!`.
+
+Shared content is for large files that shouldn't be copied into each format, such as a
+sample library. `nova bundle` puts it in the installer, which places it in
+`<vendor>/<name>` under one of these folders:
+
+| Platform | Folder |
+| --- | --- |
+| macOS | `/Library/Application Support` |
+| Windows | `%PROGRAMDATA%` |
+| Linux | `~/.local/share`, or with `install.sh --system`, `/usr/share` |
+
+`<name>` is `[plugin] name`, or `[bundle] name` for a bundle. Using shared content
+requires a vendor that can be a folder name.
+
+The plugin finds both through `nova_generated::RESOURCES`:
+
+```rust
+let ir = nova_generated::RESOURCES.bundled("ir/hall.wav");          // Option<PathBuf>
+let piano = nova_generated::RESOURCES.shared("pianos/grand/C4.flac");
+```
+
+Debug builds also look in the project's own folders. Hot reload and tests find the files
+that way, and shared content needs no installing while you develop. Release builds don't
+look there, since they carry no paths from the machine that built them.
+
 ## `[build]`
 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `backends` | `"wrapper"` for each | Which backend builds each format: `"native"` (Nova's own, no CMake or C++) or `"wrapper"` (clap-wrapper around the CLAP build). The keys are `vst3`, `au`, `standalone`, `aax` and `auv3`. `auv3` is always `"native"` |
 | `windows_runtime` | `"static"` | The C runtime Windows builds link, the same for the Rust code, any C++ and the wrapper formats. `"static"` puts it in the plugin, so users install nothing. `"dll"` uses the Visual C++ runtime DLLs, which users then need installed; choose it only to link a prebuilt library built against them |
+| `macos_minimum` | `"12.0"` | The oldest macOS the plugin runs on, 11 or later. Every macOS build is compiled for it, and every bundle's `Info.plist` states it as `LSMinimumSystemVersion`. Without it, `MACOSX_DEPLOYMENT_TARGET` is used if set. Current Xcode refuses anything below 12.0 for the wrapper formats |
 
 ```toml
 [build]
@@ -371,7 +423,7 @@ backends = { vst3 = "native", au = "native", standalone = "native" }
 `--backend vst3=native` overrides this for one run of `nova build`, `install`, `validate`
 or `launch` (see [cli.md](cli.md#build-flags)). Both backends register the same IDs, so
 install only one build of each format. Plugins in one `[bundle]` must use the same
-backends and `windows_runtime`.
+backends, `windows_runtime` and `macos_minimum`.
 
 ## Factory presets
 
@@ -421,6 +473,8 @@ copyright = "Copyright 2026 You"
 | `copyright` | no | Defaults to the first plugin's |
 
 Each directory holds an ordinary `plugin.toml`, a `params.lock` and a `presets/` folder.
+`[resources]` goes in this file, not in the plugins' own: they share one library and its
+files.
 Editor bindings go to `src-gui/src/nova.<name>.generated.ts`.
 
 The plugins must share `[plugin] vendor`, `formats` and `development_only`, and `[ids]

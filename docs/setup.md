@@ -18,15 +18,22 @@ This guide takes you from a fresh checkout to a plugin running in your DAW.
 
 ## Install `nova`
 
+Nova is used from a checkout of its repository, at a release tag:
+
 ```sh
-git clone <freqlab-nova> && cd freqlab-nova
-git submodule update --init --recursive
+git clone --branch v0.1.0 --recurse-submodules https://github.com/FreqlabHQ/freqlab-nova
+cd freqlab-nova
 pnpm install
-cargo install --path crates/nova_cli
+cargo install --path crates/nova_cli --locked
 ```
 
-`nova` remembers the checkout it was built from. If you move the checkout, set
-`NOVA_HOME` to its new path.
+The submodules are the plugin SDKs the wrapper builds use. `nova` remembers the checkout
+it was built from. If you move the checkout, set `NOVA_HOME` to its new path.
+
+Projects that `nova new` makes depend on the checkout by path, its crates and its editor
+packages alike, so they build against the Nova you installed. To update, check out a
+newer tag, run `pnpm install`, and install `nova` again; `nova doctor` says when `nova`
+and the checkout are different releases.
 
 ## Create a project
 

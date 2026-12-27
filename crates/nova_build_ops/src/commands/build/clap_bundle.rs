@@ -5,6 +5,7 @@ use std::fs;
 use crate::Result;
 use crate::commands::build::host_helper::embed_host_helper;
 use crate::commands::build::macos_bundle::{MacBundle, set_loader_relative_id};
+use crate::commands::build::resources::embed_resources;
 use crate::commands::build::{copy_windows_pdb, finish_release_binaries};
 use crate::commands::codesign::{Signer, sign_bundle};
 use crate::commands::plist::Dict;
@@ -17,7 +18,8 @@ use crate::targets::Platform;
 
 /// Packages the built dynamic library as the `.clap` at [`BuildContext::clap_bundle`]:
 /// an ad hoc signed bundle on macOS, the library renamed elsewhere (with its PDB on
-/// Windows). Release binaries are stripped, and a plugin that hosts plugins gets its helper.
+/// Windows). Release binaries are stripped, a plugin that hosts plugins gets its helper,
+/// and the bundled resources go in.
 ///
 /// # Errors
 ///
@@ -44,6 +46,7 @@ pub fn package_clap(ctx: &BuildContext, profile: BuildProfile) -> Result<()> {
             set_loader_relative_id(ctx, &binary)?;
             finish_release_binaries(ctx, profile, &bundle)?;
             embed_host_helper(ctx, profile, &bundle)?;
+            embed_resources(ctx, &bundle)?;
             sign_bundle(&bundle, Signer::AdHoc)?;
         }
         Platform::Windows | Platform::Linux => {
@@ -52,6 +55,7 @@ pub fn package_clap(ctx: &BuildContext, profile: BuildProfile) -> Result<()> {
             fs::copy(ctx.dynamic_library(profile), &bundle)?;
             finish_release_binaries(ctx, profile, &bundle)?;
             embed_host_helper(ctx, profile, &bundle)?;
+            embed_resources(ctx, &bundle)?;
             copy_windows_pdb(ctx, profile)?;
         }
     }
@@ -73,6 +77,8 @@ pub(crate) fn info_plist(metadata: &PluginMetadata) -> Dict {
         .string("CFBundleSignature", "????")
         .string("CFBundleShortVersionString", &metadata.version)
         .string("CFBundleVersion", &metadata.version)
+        // The system the binary was built for: an older one couldn't load it.
+        .string("LSMinimumSystemVersion", metadata.macos_minimum())
         .string("NSHumanReadableCopyright", &metadata.copyright)
         .bool("NSHighResolutionCapable", true)
 }

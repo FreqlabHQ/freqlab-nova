@@ -75,6 +75,9 @@ pub(crate) struct Shared {
     pub(crate) host_params: Arc<dyn HostParams>,
     pub(crate) host_gui: Arc<dyn HostGui>,
     pub(crate) bypass: AtomicBool,
+    /// The host renders offline: the slot is told at each activation, and at once when
+    /// the mode changes on the main thread.
+    pub(crate) offline: AtomicBool,
     pub(crate) latency: AtomicU32,
     pub(crate) tail: AtomicU32,
     pub(crate) tail_dirty: AtomicBool,
@@ -172,6 +175,7 @@ impl Shared {
             host_params: context.host_params.clone(),
             host_gui: context.host_gui.clone(),
             bypass: AtomicBool::new(false),
+            offline: AtomicBool::new(false),
             latency: AtomicU32::new(0),
             tail: AtomicU32::new(0),
             tail_dirty: AtomicBool::new(false),
@@ -555,6 +559,8 @@ impl Main {
     ) -> (GraphProcessor, u32) {
         self.slot
             .set_bypassed(shared.bypass.load(Ordering::Acquire));
+        self.slot
+            .set_offline(shared.offline.load(Ordering::Acquire));
         // The host may have chosen other layouts since the last activation: the hosted
         // plugin is asked for them, and the routing refits.
         let (inputs, outputs) = layout.shapes();

@@ -249,6 +249,12 @@ impl BuildContext {
         self.metadata.public_formats()
     }
 
+    /// Whether release bundles carry each plugin's standalone app (plugin.toml
+    /// `ship_standalone`).
+    pub fn ships_standalone(&self) -> bool {
+        self.metadata.ship_standalone
+    }
+
     /// The plugin package's `Cargo.toml`.
     pub fn plugin_manifest(&self) -> PathBuf {
         self.manifest_path.clone()

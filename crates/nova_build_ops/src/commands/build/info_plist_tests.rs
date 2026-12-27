@@ -4,7 +4,6 @@
 use super::{aax_native, au_native, auv3_native, clap_bundle, standalone_native, vst3_native};
 use crate::commands::plist::Dict;
 use crate::metadata::PluginMetadata;
-use crate::settings::macos_deployment_target;
 use crate::targets::Auv3Platform;
 
 fn metadata() -> PluginMetadata {
@@ -20,7 +19,7 @@ fn without_tags(mut metadata: PluginMetadata) -> PluginMetadata {
 
 #[track_caller]
 fn assert_matches(info: Dict, fixture: &str) {
-    let expected = fixture.replace("{DEPLOYMENT_TARGET}", &macos_deployment_target());
+    let expected = fixture.replace("{DEPLOYMENT_TARGET}", &metadata().macos_minimum());
     assert_eq!(info.to_document(), expected);
 }
 

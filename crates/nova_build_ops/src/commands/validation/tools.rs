@@ -12,7 +12,6 @@ use crate::commands::sdk::ensure_vst3_sdk_input;
 use crate::context::BuildContext;
 use crate::paths::{ensure_exists, make_dir_whole, remove_inside};
 use crate::process::{Run, run};
-use crate::settings::macos_deployment_target;
 use crate::targets::{Platform, PluginFormat};
 
 use super::quirks;
@@ -304,7 +303,8 @@ fn ensure_vst3_sdk_tool(ctx: &BuildContext, target: &str) -> Result<PathBuf> {
         configure
             .arg(format!(
                 "-DCMAKE_OSX_DEPLOYMENT_TARGET={}",
-                macos_deployment_target()
+                // A tool for this machine, not the plugin's minimum.
+                crate::settings::macos_deployment_target()
             ))
             .arg("-G")
             .arg("Xcode");

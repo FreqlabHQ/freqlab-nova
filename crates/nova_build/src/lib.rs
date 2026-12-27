@@ -887,8 +887,7 @@ mod tests {
             generated
                 .contains("format_in: 0x00000001, format_out: 0x00000001, plugin_id: 0x5774474D }")
         );
-        // 5.1 (AAX_STEM_FORMAT(6, 6)) with CLAP->AAX maps (AAX is L C R Ls Rs LFE), handed
-        // out through get_stem_channel_map.
+        // 5.1 (AAX_STEM_FORMAT(6, 6)), its CLAP->AAX maps (L C R Ls Rs LFE) in the table.
         assert!(
             generated.contains("static PLUGIN_0_AAX_STEM_2_MAP_IN: [u8; 6] = [0, 2, 1, 5, 3, 4];")
         );
@@ -955,12 +954,12 @@ mod tests {
             ],
             backends: nova_manifest::Backends::default(),
             windows_runtime: nova_manifest::WindowsRuntime::default(),
+            macos_minimum: None,
+            ship_standalone: false,
             plugins: vec![nova_manifest::PluginProduct {
                 plugin_id: "com.your-company.example-gain".into(),
                 plugin_name: "Example Gain".into(),
-                clap_features: ["audio-effect", "utility", "stereo"]
-                    .map(String::from)
-                    .to_vec(),
+                clap_features: vec!["audio-effect".into(), "utility".into(), "stereo".into()],
                 vst3_subcategories: "Fx|Tools".into(),
                 vst3_component_id: "822011ca-37ec-5cef-92d7-ec7e67207195".into(),
                 vst3_replaces: Vec::new(),
@@ -977,6 +976,7 @@ mod tests {
                 aax_audiosuite: true,
                 aax_page_table: None,
                 vst3_snapshot: None,
+                icon: None,
                 midi_output: false,
                 midi_input: false,
                 output_params: false,
@@ -985,6 +985,7 @@ mod tests {
                 module: None,
                 description: None,
             }],
+            resources: nova_manifest::ResourcesSection::default(),
         };
         manifest.validate().unwrap();
         manifest

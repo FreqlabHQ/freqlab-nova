@@ -8,7 +8,8 @@ use crate::commands::build::binaries::ensure_exported;
 use crate::commands::build::finish_release_binaries;
 use crate::commands::build::host_helper::embed_host_helper;
 use crate::commands::build::macos_bundle::{MacBundle, set_loader_relative_id};
-use crate::commands::build::rust_library::{RustPluginBuild, plugin_cargo_command};
+use crate::commands::build::resources::embed_resources;
+use crate::commands::build::rust_library::{RustPluginBuild, native_cargo_command};
 use crate::commands::codesign::{Signer, sign_bundle};
 use crate::commands::plist::Dict;
 use crate::context::BuildContext;
@@ -26,14 +27,7 @@ pub(crate) fn build_native_au(ctx: &BuildContext, profile: BuildProfile) -> Resu
     if ctx.platform != Platform::Macos {
         return Err("the native AU builds on macOS only".into());
     }
-    let mut command = plugin_cargo_command(
-        ctx,
-        profile,
-        RustPluginBuild::Default,
-        &["--crate-type", "cdylib"],
-    );
-    command.args(["--", "--cfg", FORMAT_CFG]);
-    run(&mut command)?;
+    run(&mut cargo_command(ctx, profile, None))?;
     let library = RustPluginBuild::Default.dynamic_library(ctx, profile);
     ensure_exists(&library, "AU plugin library")?;
     ensure_exported(
@@ -57,12 +51,25 @@ pub(crate) fn build_native_au(ctx: &BuildContext, profile: BuildProfile) -> Resu
     set_loader_relative_id(ctx, &binary)?;
     finish_release_binaries(ctx, profile, &bundle)?;
     embed_host_helper(ctx, profile, &bundle)?;
+    embed_resources(ctx, &bundle)?;
     sign_bundle(&bundle, Signer::AdHoc)?;
     ensure_exists(&bundle, "AU bundle")
 }
 
 /// The component version AU hosts compare: `major << 16 | minor << 8 | patch`, at least 1,
 /// as clap-wrapper's build helper computes it from the bundle version.
+/// The AU library's `cargo rustc`, for this machine or for one `slice` of a universal
+/// build ([`native_cargo_command`]).
+pub(crate) fn cargo_command(
+    ctx: &BuildContext,
+    profile: BuildProfile,
+    slice: Option<(&std::path::Path, &str)>,
+) -> std::process::Command {
+    let mut command = native_cargo_command(ctx, profile, "cdylib", slice);
+    command.args(["--", "--cfg", FORMAT_CFG]);
+    command
+}
+
 pub(super) fn component_version(version: &str) -> u32 {
     let mut parts = version
         .split('.')
@@ -145,6 +152,7 @@ pub(crate) fn info_plist(metadata: &PluginMetadata, network_client: bool) -> Dic
         .string("CFBundleShortVersionString", &metadata.version)
         .string("CFBundleVersion", &metadata.version)
         .strings("CFBundleSupportedPlatforms", ["MacOSX"])
+        .string("LSMinimumSystemVersion", metadata.macos_minimum())
         .bool("NSHighResolutionCapable", true)
         .string("NSHumanReadableCopyright", &metadata.copyright)
         .dicts(

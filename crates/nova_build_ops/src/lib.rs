@@ -34,9 +34,9 @@ pub use commands::{
     build_native_standalone, build_native_vst3, build_rust_plugin, build_wrapper_target,
     bundle_package, check_bundle_credentials, check_install_dir, clean, configure_wrapper,
     hot_reload_library, install_plugin_target, installed_rust_targets, launch, make_universal_clap,
-    package_clap, print_build_outputs, rebuild_hot_reload_library, reset_validation_report,
-    retired_key_warning, run_codegen, sync_codegen, tool_command, uninstall_plugin_target,
-    validate_plugin_target,
+    make_universal_native, package_clap, print_build_outputs, rebuild_hot_reload_library,
+    reset_validation_report, retired_key_warning, run_codegen, sync_codegen, tool_command,
+    uninstall_plugin_target, validate_plugin_target,
 };
 pub use context::{BuildContext, cargo_target_dir};
 pub use error::{ErrorKind, OpsError};

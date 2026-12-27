@@ -16,6 +16,7 @@
 mod controller;
 #[cfg(unix)]
 pub mod helper;
+pub mod notice;
 mod quirks;
 mod runtime;
 mod units;
@@ -26,3 +27,10 @@ pub use dpi::{LogicalSize, PhysicalSize, Size};
 pub use runtime::{GuiFactory, GuiRuntime, GuiRuntimeRequest, GuiWindow};
 pub use units::DpiConverter;
 pub use window::ParentWindowHandle;
+
+/// An editor's colour where the plugin sets none (`ui.background`): the WebView editor's
+/// fallback and dev-server pages', and the Linux notice's.
+pub const DEFAULT_BACKGROUND: (u8, u8, u8) = (0x15, 0x16, 0x1c);
+
+/// The last sentence of every text shown in an editor's place.
+pub const AUDIO_UNAFFECTED: &str = "Audio, automation and the saved session are unaffected.";

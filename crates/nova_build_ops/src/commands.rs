@@ -24,8 +24,8 @@ mod validation;
 pub(crate) use self::build::{EDITOR_HELPER_PACKAGE, HOSTING_CRATE, standalone_products};
 pub use self::build::{
     RustPluginBuild, WrapperBuild, WrapperTarget, build_macos_universal_wrappers,
-    hot_reload_library, installed_rust_targets, package_clap, rebuild_hot_reload_library,
-    retired_key_warning, run_codegen, sync_codegen, tool_command,
+    hot_reload_library, installed_rust_targets, make_universal_native, package_clap,
+    rebuild_hot_reload_library, retired_key_warning, run_codegen, sync_codegen, tool_command,
 };
 pub use self::bundle::{
     BundleReport, BundledFormat, InstallerReport, NoticesReport, bundle_package,

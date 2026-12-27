@@ -45,8 +45,9 @@ use nova_plugin_api::{
     PluginAudioPortsActivationExtension, PluginAudioPortsExtension,
     PluginConfigurableAudioPortsExtension, PluginDescriptor, PluginEntry, PluginError,
     PluginFactory, PluginFeature, PluginGuiExtension, PluginInstance, PluginInstanceContext,
-    PluginLatencyExtension, PluginNotePortsExtension, PluginParamsQuery, PluginResult,
-    PluginStateExtension, PluginSurroundExtension, PluginTailExtension, PreparedStateSave, State,
+    PluginLatencyExtension, PluginNotePortsExtension, PluginParamsQuery, PluginRenderExtension,
+    PluginRenderMode, PluginResult, PluginStateExtension, PluginSurroundExtension,
+    PluginTailExtension, PreparedStateSave, ProcessMode, State,
 };
 
 pub use commands::COMMANDS;
@@ -318,6 +319,13 @@ impl PluginInstance for RackInstance {
         mut context: ActivateContext,
         _processor: Box<dyn InactiveProcessor>,
     ) -> PluginResult<ActivateResult> {
+        // A format that gives the render mode at activation (VST3, AU): the slot takes it
+        // in `activate` below. CLAP gives it through `render` instead.
+        if let Some(mode) = context.process_mode {
+            self.shared
+                .offline
+                .store(mode == ProcessMode::Offline, Ordering::Release);
+        }
         // The layout the host chose last, for the slot and the processor alike; the host
         // changes it only while the rack is inactive.
         let layout = self.shared.layout().clone();
@@ -412,6 +420,10 @@ impl PluginInstance for RackInstance {
     fn tail(&self) -> Option<Arc<dyn PluginTailExtension>> {
         Some(Arc::new(RackTail(self.shared.clone())))
     }
+
+    fn render(&self) -> Option<Arc<dyn PluginRenderExtension>> {
+        Some(Arc::new(RackRender(self.shared.clone())))
+    }
 }
 
 struct RackState(Arc<Shared>);
@@ -435,6 +447,20 @@ struct RackLatency(Arc<Shared>);
 impl PluginLatencyExtension for RackLatency {
     fn latency_frames(&self) -> u32 {
         self.0.latency.load(Ordering::Acquire)
+    }
+}
+
+/// The host's render mode, passed on to the hosted plugin: offline, a bounce waits for
+/// an out-of-process plugin's every block instead of dropping late ones.
+struct RackRender(Arc<Shared>);
+
+impl PluginRenderExtension for RackRender {
+    fn set_render_mode(&self, mode: PluginRenderMode) -> PluginResult<()> {
+        let offline = mode == PluginRenderMode::Offline;
+        self.0.offline.store(offline, Ordering::Release);
+        // Off the main thread, the slot takes it at the next activation.
+        let _ = self.0.try_main(|main, _| main.slot.set_offline(offline));
+        Ok(())
     }
 }
 

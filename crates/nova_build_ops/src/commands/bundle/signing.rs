@@ -4,9 +4,9 @@
 use std::path::Path;
 use std::process::Command;
 
-use super::{Staged, env};
+use super::{Staged, StagedApp, env};
 use crate::Result;
-use crate::commands::codesign::{Signer, sign_bundle, sign_nested};
+use crate::commands::codesign::{Signer, sign_app as sign_macos_app, sign_bundle, sign_nested};
 use crate::paths::files_in;
 use crate::process::Run;
 use crate::process::split_command_line;
@@ -69,8 +69,8 @@ pub(crate) fn sign_staged(
         (Platform::Windows, PluginFormat::Aax) => sign_windows_aax(&bundle.path),
         (Platform::Windows, _) => match WindowsSigner::from_env()? {
             Some(signer) => {
-                if let Some(helper) = &bundle.helper {
-                    signer.sign_code_in(helper)?;
+                for beside in [&bundle.helper, &bundle.resources].into_iter().flatten() {
+                    signer.sign_code_in(beside)?;
                 }
                 signer.sign_code_in(&bundle.path)?;
                 Ok("signed".into())
@@ -78,6 +78,40 @@ pub(crate) fn sign_staged(
             None => Ok(format!("unsigned (set {WINDOWS_SIGN_COMMAND} to sign)")),
         },
         (Platform::Linux, _) => Ok("unsigned".into()),
+    }
+}
+
+/// Signs one staged standalone app for `platform` and says how, for the report. On macOS
+/// an app that opens the audio input is signed with the entitlement for it.
+pub(crate) fn sign_app(
+    platform: Platform,
+    app: &StagedApp,
+    credentials: &MacosCredentials,
+) -> Result<String> {
+    match platform {
+        Platform::Macos => match credentials.sign_identity.as_deref() {
+            Some(identity) => {
+                sign_macos_app(&app.path, Signer::DeveloperId(identity), app.audio_input)?;
+                Ok(if app.audio_input {
+                    "signed, with the audio-input entitlement".into()
+                } else {
+                    "signed".into()
+                })
+            }
+            // The build already ad-hoc signed it.
+            None => Ok("ad-hoc (set NOVA_MACOS_SIGN_IDENTITY to sign)".into()),
+        },
+        Platform::Windows => match WindowsSigner::from_env()? {
+            Some(signer) => {
+                for beside in [&app.helper, &app.resources].into_iter().flatten() {
+                    signer.sign_code_in(beside)?;
+                }
+                signer.sign_code_in(&app.path)?;
+                Ok("signed".into())
+            }
+            None => Ok(format!("unsigned (set {WINDOWS_SIGN_COMMAND} to sign)")),
+        },
+        Platform::Linux => Ok("unsigned".into()),
     }
 }
 
@@ -247,8 +281,8 @@ impl WindowsSigner {
     }
 }
 
-/// The files Authenticode signs: the plugin binaries, and the helper a plugin that hosts
-/// plugins carries.
+/// The files Authenticode signs: the plugin binaries, the helper a plugin that hosts
+/// plugins carries, and any library or program among its bundled resources.
 fn is_windows_code(file: &Path) -> bool {
     file.extension().is_some_and(|extension| {
         matches!(

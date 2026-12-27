@@ -307,9 +307,13 @@ impl BuildArgs {
         Self::of(package, release, vec![Target::Clap])
     }
 
-    /// A release build of every format the package declares.
-    pub fn release_all(package: &str) -> Self {
-        Self::of(package, true, Vec::new())
+    /// A release build of every format the package declares, with their symbols beside
+    /// them when `symbols`.
+    pub fn release_all(package: &str, symbols: bool) -> Self {
+        Self {
+            symbols,
+            ..Self::of(package, true, Vec::new())
+        }
     }
 
     fn of(package: &str, release: bool, target: Vec<Target>) -> Self {

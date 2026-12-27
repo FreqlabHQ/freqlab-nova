@@ -136,7 +136,7 @@ fn a_remote_plugin_processes_exactly_like_the_same_plugin_in_process() {
         local.param_to_text(level, half)
     );
     let mut node = remote.activate(48_000.0, BLOCK as u32).unwrap();
-    remote.set_offline(true);
+    remote.set_offline(true).unwrap();
     assert!(remote.is_active());
     let (rendered, _) = render(node.as_mut(), &input, &EventBuffer::default(), None);
     assert_eq!(rendered, expected, "bit for bit");
@@ -193,7 +193,7 @@ fn notes_midi_parameter_events_transport_and_state_reach_a_remote_instrument() {
     let state = remote.save_state().unwrap();
     assert!(!state.is_empty());
     let mut node = remote.activate(48_000.0, BLOCK as u32).unwrap();
-    remote.set_offline(true);
+    remote.set_offline(true).unwrap();
     let silence = vec![vec![vec![0.0_f32; BLOCK]; 2]; 8];
     let peak = |rendered: &[Vec<f32>]| {
         rendered
@@ -266,7 +266,7 @@ fn a_killed_helper_is_restarted_with_its_last_state_under_the_same_graph_node() 
     // Set before activating: Nova Gain ramps changes made while it runs.
     remote.set_param(level, quarter).unwrap();
     let mut node = remote.activate(48_000.0, BLOCK as u32).unwrap();
-    remote.set_offline(true);
+    remote.set_offline(true).unwrap();
     let input = noise(4);
     let before = render(node.as_mut(), &input, &EventBuffer::default(), None).0;
     let first = remote.process_id();
@@ -589,7 +589,7 @@ fn a_plugin_slow_to_save_neither_holds_a_poll_nor_is_taken_for_hung() {
     )
     .unwrap();
     let mut node = plugin.activate(48_000.0, BLOCK as u32).unwrap();
-    plugin.set_offline(true);
+    plugin.set_offline(true).unwrap();
     automate(node.as_mut(), 0, 1.5);
     let first = plugin.process_id();
 

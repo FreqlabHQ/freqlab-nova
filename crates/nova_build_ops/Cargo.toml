@@ -22,6 +22,8 @@ nova_manifest = { workspace = true }
 nova_build = { workspace = true }
 nova_codegen = { workspace = true }
 nova_workflow = { workspace = true }
+# Reads the standalone app's icon and writes the sizes each system shows.
+png = "0.18"
 
 [target.'cfg(unix)'.dependencies]
 # Stops a timed-out validator together with the programs it started.

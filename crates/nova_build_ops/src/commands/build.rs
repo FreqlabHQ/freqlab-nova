@@ -1,6 +1,7 @@
 //! The build steps behind `nova build`.
 
 mod aax_native;
+mod app_icon;
 mod au_native;
 mod auv3_native;
 mod binaries;
@@ -15,13 +16,17 @@ mod hot_reload;
 pub(crate) mod macos_bundle;
 mod macos_webview;
 mod moduleinfo;
+mod resources;
 pub(crate) mod rust_library;
 mod standalone_native;
 mod tools;
+mod universal_native;
 mod vst3_native;
+mod windows_resource;
 mod wrapper;
 
 pub(super) use aax_native::build_native_aax;
+pub(crate) use app_icon::icon_path;
 pub(super) use au_native::build_native_au;
 pub(super) use auv3_native::build_native_auv3;
 pub(crate) use binaries::{copy_windows_pdb, copy_windows_pdb_to, finish_release_binaries};
@@ -37,10 +42,12 @@ pub(super) use host_helper::build_host_helper;
 pub(crate) use host_helper::{HELPER_BINARY, HOSTING_CRATE, artifact_helper};
 pub use hot_reload::{hot_reload_library, rebuild_hot_reload_library};
 pub(crate) use macos_webview::{macos_binary_loads_webkit, macos_library_links_webview};
+pub(crate) use resources::{artifact_resources, copy_followed};
 pub use rust_library::RustPluginBuild;
 pub(super) use rust_library::build_rust_plugin;
 pub(super) use standalone_native::build_native_standalone;
 pub use tools::{installed_rust_targets, tool_command};
+pub use universal_native::make_universal_native;
 pub(super) use vst3_native::build_native_vst3;
 pub use wrapper::{WrapperBuild, WrapperTarget, build_macos_universal_wrappers};
 pub(super) use wrapper::{build_wrapper_target, configure_wrapper};

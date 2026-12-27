@@ -246,6 +246,25 @@ fn instruments_get_instrument_categories() {
             .contains(&"instrument".to_string())
     );
     assert!(!manifest.plugins[0].standalone_audio_input);
+    assert!(
+        !manifest.ship_standalone,
+        "the standalone ships only when asked"
+    );
+    let shipped = text.replacen("kind = ", "ship_standalone = true\nkind = ", 1);
+    let shipped = NovaManifest::parse(&shipped).unwrap();
+    assert!(shipped.to_plugin_manifest().unwrap().ship_standalone);
+    // The apps go in a `<vendor>/<name>` folder, so the vendor must be a folder name.
+    for vendor in ["..", "../usr", "a/b"] {
+        let text = text
+            .replacen("kind = ", "ship_standalone = true\nkind = ", 1)
+            .replacen("vendor = \"Test\"", &format!("vendor = {vendor:?}"), 1);
+        let error = NovaManifest::parse(&text)
+            .unwrap()
+            .to_plugin_manifest()
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("plugin.vendor"), "{vendor}: {error}");
+    }
     assert_eq!(manifest.plugins[0].au_channels, [(0, 2), (0, 1)]);
     // An audio input is the AU's first input element: its width stands in the pairs.
     let with_input = format!(
@@ -695,6 +714,8 @@ fn names_that_become_file_names_are_checked_when_plugin_toml_is_read() {
         ("vst3_snapshot", "..", "\".\" or \"..\""),
         ("vst3_snapshot", "shots/editor.png", "path separator"),
         ("vst3_snapshot", "editor.jpg", "PNG"),
+        ("icon", "art/icon.png", "path separator"),
+        ("icon", "icon.icns", "PNG"),
     ] {
         let text = MINIMAL.replace("[ids]", &format!("{key} = {file:?}\n\n[ids]"));
         let error = NovaManifest::parse(&text).unwrap_err().to_string();
@@ -705,6 +726,12 @@ fn names_that_become_file_names_are_checked_when_plugin_toml_is_read() {
     }
     let text = MINIMAL.replace("[ids]", "vst3_snapshot = \"Editor.PNG\"\n\n[ids]");
     assert!(NovaManifest::parse(&text).is_ok());
+    let text = MINIMAL.replace("[ids]", "icon = \"Icon.png\"\n\n[ids]");
+    let manifest = NovaManifest::parse(&text)
+        .unwrap()
+        .to_plugin_manifest()
+        .unwrap();
+    assert_eq!(manifest.plugins[0].icon.as_deref(), Some("Icon.png"));
 }
 
 /// The same check guards a [`PluginManifest`] that didn't come from plugin.toml.

@@ -15,7 +15,6 @@ use crate::paths::ensure_exists;
 use crate::paths::remove_inside;
 use crate::process::run;
 use crate::profile::BuildProfile;
-use crate::settings::macos_deployment_target;
 use crate::targets::{Platform, WindowsArch};
 use nova_manifest::WindowsRuntime;
 
@@ -120,12 +119,33 @@ pub(super) fn plugin_cargo_command_in(
         ctx.metadata.objc_class_suffix(),
     );
     if ctx.platform == Platform::Macos {
-        // A value set by CI or the user wins.
-        command.env("MACOSX_DEPLOYMENT_TARGET", macos_deployment_target());
+        // plugin.toml's minimum, else one set by CI or the user.
+        command.env("MACOSX_DEPLOYMENT_TARGET", ctx.metadata.macos_minimum());
     }
     symbols_env(&mut command, ctx, profile);
     super::editor_helper::editor_helper_env(&mut command, ctx, profile);
     command.current_dir(&ctx.root);
+    command
+}
+
+/// [`plugin_cargo_command_in`] for a native format's own build: in the plugin's target
+/// directory, or for `slice`, a `(target directory, Rust target)` of a macOS universal
+/// build. The caller adds its rustc arguments after `--`.
+pub(super) fn native_cargo_command(
+    ctx: &BuildContext,
+    profile: BuildProfile,
+    crate_type: &str,
+    slice: Option<(&Path, &str)>,
+) -> Command {
+    let target_dir = slice.map_or_else(
+        || RustPluginBuild::Default.cargo_target_dir(ctx),
+        |(dir, _)| dir.to_path_buf(),
+    );
+    let mut command =
+        plugin_cargo_command_in(ctx, profile, &target_dir, &["--crate-type", crate_type]);
+    if let Some((_, triple)) = slice {
+        command.arg("--target").arg(triple);
+    }
     command
 }
 
@@ -208,6 +228,11 @@ pub(crate) fn build_rust_plugin(
     // clap-wrapper links the static library directly rather than loading the CLAP bundle.
     let static_library = build.static_library(ctx, profile);
     print_native_libraries(ctx, &mut command, &static_library)?;
+    // After the `--` print_native_libraries adds; the static library ignores it.
+    command.args(super::windows_resource::link_args(
+        ctx,
+        super::windows_resource::Binary::Plugins,
+    )?);
     run(&mut command)?;
 
     ensure_exists(

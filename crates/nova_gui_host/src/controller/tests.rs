@@ -3,6 +3,9 @@ use super::*;
 use dpi::LogicalSize;
 use nova_plugin_api::GuiSizeUnit;
 
+/// The notice shown in place of an editor that can't open.
+mod notice;
+
 #[test]
 fn clamps_a_logical_resize_request_to_logical_limits_at_any_scale() {
     let layout = HostGuiLayout::new(

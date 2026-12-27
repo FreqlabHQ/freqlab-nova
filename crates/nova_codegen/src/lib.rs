@@ -20,6 +20,7 @@ use nova_manifest::nova_schema::NovaManifest;
 mod error;
 mod presets;
 mod registry;
+mod resources;
 mod rust;
 mod typescript;
 
@@ -227,8 +228,18 @@ fn sync_module(paths: &PluginPaths, mode: Mode, module: &str) -> Result<Report> 
 /// that failed and why, after all of them were tried.
 pub fn sync_crate(crate_dir: &Path, mode: Mode) -> Result<Report> {
     let plugins = PluginPaths::for_crate(crate_dir)?;
+    // Read once every plugin's own file has been checked, so the errors name them.
+    let resources = || -> Result<String> {
+        let manifest =
+            nova_manifest::CrateManifest::read(&crate_dir.join(nova_manifest::NOVA_MANIFEST_FILE))?;
+        Ok(resources::generate_resources(crate_dir, &manifest))
+    };
     if let [(None, paths)] = plugins.as_slice() {
-        return sync(paths, mode);
+        let mut report = sync(paths, mode)?;
+        // Inside the module, before its closing brace.
+        let end = report.rust.trim_end().len().saturating_sub(1);
+        report.rust.insert_str(end, &resources()?);
+        return Ok(report);
     }
     let mut combined = Report {
         rust: format!(
@@ -259,6 +270,7 @@ pub fn sync_crate(crate_dir: &Path, mode: Mode) -> Result<Report> {
     if !failures.is_empty() {
         return Err(Error::Bundle(failures));
     }
+    combined.rust.push_str(&resources()?);
     combined.rust.push_str("}\n");
     Ok(combined)
 }

@@ -17,7 +17,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 [features]
 # VST3 hosting: builds a C++ shim over the vendored VST3 SDK's hosting helpers, which
 # needs the vst3sdk submodule. Opt-in, as in `nova` (`hosting-vst3`).
-vst3 = []
+vst3 = ["dep:nova_midi"]
 # The plugin's side of a VST3 context menu, compiled into the shim for this crate's tests
 # (`Vst3Instance::emulate_plugin_context_menu`). Not for products.
 vst3-test-support = ["vst3"]
@@ -33,7 +33,8 @@ libloading = { workspace = true }
 log = { workspace = true }
 nova_files = { workspace = true }
 nova_graph = { workspace = true }
-nova_midi = { workspace = true }
+# MIDI conversions for the VST3 and AU processors: with `vst3`, and always on macOS.
+nova_midi = { workspace = true, optional = true }
 # How VST3 speaker arrangements and AU channel layouts spell a port's speakers: the same
 # table Nova's plugin backends use, so a layout asked for here is one they offer.
 nova_speakers = { workspace = true }
@@ -50,6 +51,7 @@ libc = { workspace = true }
 nova_ipc = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+nova_midi = { workspace = true }
 # The AU's UMP MIDI output (kAudioUnitProperty_MIDIOutputEventListCallback) is a block.
 block2 = { workspace = true }
 # Audio Unit editors are Cocoa views.

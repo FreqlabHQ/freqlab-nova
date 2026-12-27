@@ -53,6 +53,51 @@ without notice. This is what the repository holds.
   ship: source paths in panic messages and debug info are relative (`trim-paths` in the
   workspace's and new projects' release profiles), and CI checks every Linux release
   bundle for paths under the build user's home folder.
+- A plugin can take its version and repository from its Cargo workspace
+  (`version.workspace = true`), so the plugins of one workspace can share a version.
+- `nova bundle --export` puts the exported VST3 and AU presets in the installer, which
+  places them in the system's preset folders (`/Library/Audio/Presets`,
+  `%PROGRAMDATA%\VST3 Presets`, `~/.vst3/presets`) without touching users' own presets.
+- The macOS installer builds on macOS 26, whose `pkgbuild` no longer writes whether a
+  bundle may be relocated: Nova now sets it to false for every bundle.
+- Hosting: a hosted plugin can be told to render offline in every format
+  (`HostedPlugin::set_offline`), and the rack passes the host's render mode on, so an
+  offline bounce waits for an out-of-process plugin's every block.
+- New projects' editor pages show a loading indicator, plain HTML and CSS in
+  `index.html`, from the first frame until the editor's first render replaces it.
+- An editor that can't open (an OpenGL editor on a machine without the graphics it needs,
+  say) shows a short notice in its place in VST3 and AU hosts, which have no way to be
+  told, instead of an empty window. CLAP hosts are told and close the window.
+- `[resources]` in plugin.toml: `bundled` files go into every format's bundle (beside
+  the CLAP and standalone on Windows and Linux), and `shared` content is installed once
+  for every format, into `/Library/Application Support`, `%PROGRAMDATA%` or
+  `~/.local/share`. The plugin finds both through `nova_generated::RESOURCES`. Debug
+  builds also look in the project's folders.
+- `StreamingReader` is a `Source` and `Positionable`, so a file streamed from disk feeds
+  the same chains as one in memory.
+- `[build] macos_minimum` in plugin.toml sets the oldest macOS a plugin runs on (12.0 by
+  default, or `MACOSX_DEPLOYMENT_TARGET`). Every bundle's `Info.plist` now states it as
+  `LSMinimumSystemVersion`, the plugin bundles as well as the standalone app.
+- `ship_standalone = true` in plugin.toml makes `nova bundle` ship each plugin's
+  standalone app: universal and signed on macOS, with the audio-input entitlement when it
+  opens an input, and installed into `/Applications`, Program Files with a Start menu
+  entry, or `/opt` or `~/.local/lib` on Linux with an applications menu entry.
+- `nova bundle` on macOS makes a format built by its native backend universal with that
+  backend. It used to rebuild it with the wrapper, and then fail its own check.
+- The wrapper backend's macOS bundles take their bundle IDs from the plugin's `id`, as the
+  native backends' do: `<id>.vst3`, `<id>.component`, `<id>.aax`, and `<id>.standalone`
+  for the app. They were `org.wrapper.<name>…`, which two vendors' plugins of one name
+  would share.
+- `icon` in plugin.toml gives the standalone app an icon, from one square PNG: the macOS
+  `.icns`, the Windows program's icon, and the Linux menu entry's.
+- Every Windows binary Nova builds carries version information (product, company,
+  version and copyright, in Explorer's Properties > Details), with both backends.
+- `nova bundle --symbols` keeps the release binaries' debug symbols (`.dSYM`, `.debug` or
+  `.pdb`) in a folder beside the bundle, which the installers leave out.
+- `nova bundle`'s universal CLAP on macOS is stripped like every other release binary.
+  It shipped with its local symbol table.
+- `nova doctor` checks the Nova checkout too: that it is the release `nova` was built
+  from, and that its SDK submodules are there.
 - Needs Rust 1.101 or later. `nova new` pins a project to the Rust release Nova pins, in
   the project's `rust-toolchain.toml`.
 

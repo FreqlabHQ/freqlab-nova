@@ -14,29 +14,30 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
 pub mod aax;
 pub mod bundle;
+mod cargo;
 mod error;
 pub mod file_name;
 pub mod layouts;
 pub mod mediabay;
 pub mod nova_schema;
+pub mod resources;
 mod text;
 pub mod ui_assets;
 mod validate;
 pub mod vst3;
 pub use aax::{aax_category_bits, aax_stem_format_value};
 pub use bundle::CrateManifest;
+pub use cargo::read_cargo_package_info;
 use error::invalid;
 pub use error::{Error, Result};
 pub use nova_schema::{NOVA_MANIFEST_FILE, NovaManifest};
+pub use resources::ResourcesSection;
 pub use vst3::{vst3_class_id, vst3_component_id_bytes};
 
 /// The Cargo package a plugin is built from ([`read_cargo_package_info`]). All `None` until the
@@ -93,8 +94,17 @@ pub struct PluginManifest {
     /// plugin.toml `[build] windows_runtime`: the C runtime Windows builds link; the plugins
     /// of a bundle agree on it.
     pub windows_runtime: WindowsRuntime,
+    /// plugin.toml `[build] macos_minimum`: the oldest macOS the bundles run on; the plugins
+    /// of a bundle agree on it. `None`: the build's default.
+    pub macos_minimum: Option<String>,
+    /// plugin.toml `[plugin] ship_standalone`: release bundles carry each plugin's standalone
+    /// app; the plugins of a bundle agree on it.
+    pub ship_standalone: bool,
     /// The plugins the library exports, in the order hosts list them. Never empty.
     pub plugins: Vec<PluginProduct>,
+    /// plugin.toml `[resources]`: the folders of files the plugins ship, from the crate's own
+    /// plugin.toml (a bundle's, not its members').
+    pub resources: ResourcesSection,
 }
 
 /// What builds a format: Nova's own Rust backend, or clap-wrapper around the CLAP build.
@@ -300,6 +310,8 @@ pub struct PluginProduct {
     /// The editor's picture for VST3 hosts (plugin.toml `vst3_snapshot`), a PNG next to
     /// plugin.toml.
     pub vst3_snapshot: Option<String>,
+    /// The standalone app's icon (plugin.toml `icon`), a square PNG next to plugin.toml.
+    pub icon: Option<String>,
     /// The plugin sends notes or MIDI (plugin.toml `[midi] output`).
     pub midi_output: bool,
     /// The plugin takes notes or MIDI (plugin.toml `[midi] input`).
@@ -383,24 +395,6 @@ pub fn discover_manifest(package_manifest_path: &Path) -> Result<PathBuf> {
 /// [`Error::Invalid`] for a value that isn't allowed.
 pub fn read_manifest(path: &Path) -> Result<PluginManifest> {
     CrateManifest::read(path)?.to_plugin_manifest()
-}
-
-/// The name, version and repository of the package whose `Cargo.toml` is at `path`.
-///
-/// # Errors
-///
-/// [`Error::Read`] when the file can't be read; [`Error::Parse`] when it isn't TOML or
-/// `[package]` lacks a string `name` or `version` (a version inherited with `version.workspace
-/// = true` is a table, so it fails here).
-pub fn read_cargo_package_info(path: &Path) -> Result<ManifestPackageInfo> {
-    let manifest = fs::read_to_string(path).map_err(|source| Error::read(path, source))?;
-    let cargo_manifest: CargoManifest =
-        toml::from_str(&manifest).map_err(|source| Error::parse(source).in_file(path))?;
-    Ok(ManifestPackageInfo {
-        package_name: Some(cargo_manifest.package.name),
-        version: Some(cargo_manifest.package.version),
-        repository: cargo_manifest.package.repository,
-    })
 }
 
 impl PluginManifest {
@@ -501,18 +495,6 @@ pub(crate) fn check_four_ascii(key: impl std::fmt::Display, value: &str) -> Resu
         .map_err(|_| invalid(key, format_args!("{FOUR_CHARACTER_RULE} (got {value:?})")))
 }
 
-#[derive(Debug, Deserialize)]
-struct CargoManifest {
-    package: CargoPackage,
-}
-
-#[derive(Debug, Deserialize)]
-struct CargoPackage {
-    name: String,
-    version: String,
-    repository: Option<String>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -581,5 +563,7 @@ mod tests {
         let build: nova_schema::BuildSection = toml::from_str("windows_runtime = \"dll\"").unwrap();
         assert_eq!(build.windows_runtime, WindowsRuntime::Dll);
         assert!(toml::from_str::<nova_schema::BuildSection>("windows_runtime = \"md\"").is_err());
+        let build: nova_schema::BuildSection = toml::from_str("macos_minimum = \"13.0\"").unwrap();
+        assert_eq!(build.macos_minimum.as_deref(), Some("13.0"));
     }
 }

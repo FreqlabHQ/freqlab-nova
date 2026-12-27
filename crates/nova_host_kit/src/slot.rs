@@ -255,6 +255,9 @@ pub struct Slot {
     input_matrix: Option<ChannelMatrix>,
     output_matrix: Option<ChannelMatrix>,
     bypassed: bool,
+    /// Offline rendering, told to each plugin the slot loads (see
+    /// [`set_offline`](Self::set_offline)).
+    offline: bool,
     /// The plugin's source isn't offering it ([`crate::binding`]): bypassed like the user's
     /// bypass, which leaves an effect's input dry and an instrument silent.
     standby: bool,
@@ -321,6 +324,7 @@ impl Slot {
             input_matrix: None,
             output_matrix: None,
             bypassed: false,
+            offline: false,
             standby: false,
             meter: Arc::new(LoadMeter::default()),
             log: EventLog::new(64),
@@ -499,6 +503,25 @@ impl Slot {
         self.apply_bypass();
     }
 
+    /// Offline or realtime rendering, from now on: for the plugin loaded now and every one
+    /// the slot loads after it (a swap, a new build, a reload after a crash). Offline, an
+    /// out-of-process plugin's blocks are waited for instead of dropped when late. A
+    /// plugin that refuses the mode is logged and keeps rendering as it did.
+    pub fn set_offline(&mut self, offline: bool) {
+        if self.offline == offline {
+            return;
+        }
+        self.offline = offline;
+        if let Some(current) = &mut self.current
+            && let Err(error) = current.plugin.set_offline(offline)
+        {
+            log::warn!(
+                "slot: {} keeps its render mode: {error}",
+                current.plugin.description().name
+            );
+        }
+    }
+
     /// Puts the slot in standby or takes it out: the chain is bypassed as by
     /// [`set_bypassed`](Self::set_bypassed), so an effect passes its input through dry and
     /// an instrument (no input) is silent, while the plugin stays loaded for the user to
@@ -608,6 +631,11 @@ impl Slot {
         };
         if plugin.isolation() == Isolation::InProcess {
             self.loaded_paths.insert(description.path.clone());
+        }
+        if self.offline
+            && let Err(error) = plugin.set_offline(true)
+        {
+            log::warn!("slot: {} renders in real time: {error}", description.name);
         }
         let loaded_at = Instant::now();
         let outcome = match (&carried, &state) {

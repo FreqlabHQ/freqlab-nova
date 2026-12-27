@@ -286,6 +286,7 @@ unsafe extern "C" {
         max_block: i32,
         double_precision: bool,
         off_bus_buffers: bool,
+        offline: bool,
     ) -> bool;
     pub(crate) fn nova_vst3_deactivate(plugin: *mut NovaVst3Plugin);
     pub(crate) fn nova_vst3_reset(plugin: *mut NovaVst3Plugin);

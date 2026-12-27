@@ -202,6 +202,22 @@ pub trait GuiFactory: Send + Sync + 'static {
     fn supports_floating(&self, _api: GuiApi) -> bool {
         false
     }
+
+    /// `[main-thread]` What stands in an embedded editor's place when it couldn't be made
+    /// and the host can't be told (VST3 and AU have no call for it; CLAP's `gui.closed`
+    /// has the host close the window). By default a native notice saying `text`.
+    ///
+    /// # Errors
+    ///
+    /// The stand-in couldn't be made either; the host's window stays empty.
+    fn create_failure_runtime(
+        &self,
+        _run_loop: &RunLoopLocal,
+        parent: &ParentWindowHandle,
+        text: &str,
+    ) -> PluginResult<Box<dyn GuiRuntime>> {
+        crate::notice::notice_runtime(parent, text)
+    }
 }
 
 #[derive(Clone)]

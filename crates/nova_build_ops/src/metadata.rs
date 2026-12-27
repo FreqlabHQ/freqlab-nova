@@ -21,6 +21,12 @@ pub(crate) struct PluginMetadata {
     /// plugin.toml `[build] windows_runtime`.
     pub(crate) windows_runtime: nova_manifest::WindowsRuntime,
     pub(crate) plugins: Vec<PluginProductMetadata>,
+    /// plugin.toml `[resources]`: the folders of files the plugins ship.
+    pub(crate) resources: nova_manifest::ResourcesSection,
+    /// plugin.toml `[build] macos_minimum`; [`Self::macos_minimum`] applies the fallbacks.
+    pub(crate) macos_minimum: Option<String>,
+    /// plugin.toml `[plugin] ship_standalone`: `nova bundle` ships the standalone apps.
+    pub(crate) ship_standalone: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -59,6 +65,8 @@ pub(crate) struct PluginProductMetadata {
     pub(crate) aax_page_table: Option<String>,
     /// The editor's picture for VST3 hosts, next to plugin.toml (`vst3_snapshot`).
     pub(crate) vst3_snapshot: Option<String>,
+    /// The standalone app's icon, next to plugin.toml (`icon`).
+    pub(crate) icon: Option<String>,
     /// Whether the editor is a web page (`[ui] option` is `dom` or an `r3f` one), which
     /// WebKit shows.
     pub(crate) web_editor: bool,
@@ -68,6 +76,15 @@ pub(crate) struct PluginProductMetadata {
 pub(crate) const WRY_OBJC_SUFFIX_ENV: &str = "WRY_OBJC_SUFFIX";
 
 impl PluginMetadata {
+    /// The oldest macOS the bundles run on, which every macOS build compiles for and every
+    /// bundle's `LSMinimumSystemVersion` states: plugin.toml `[build] macos_minimum`, else
+    /// `MACOSX_DEPLOYMENT_TARGET`, else Nova's default.
+    pub(crate) fn macos_minimum(&self) -> String {
+        self.macos_minimum
+            .clone()
+            .unwrap_or_else(crate::settings::macos_deployment_target)
+    }
+
     /// Whether any plugin of the bundle shows a web editor, which needs WebKit or WebView2.
     pub(crate) fn has_web_editor(&self) -> bool {
         self.plugins.iter().any(|plugin| plugin.web_editor)
@@ -214,6 +231,9 @@ impl PluginMetadata {
                 .collect(),
             backends: manifest.backends,
             windows_runtime: manifest.windows_runtime,
+            resources: manifest.resources,
+            macos_minimum: manifest.macos_minimum,
+            ship_standalone: manifest.ship_standalone,
             plugins: manifest
                 .plugins
                 .into_iter()
@@ -241,6 +261,7 @@ impl PluginMetadata {
                         description: plugin.description.unwrap_or_else(|| description.clone()),
                         aax_page_table: plugin.aax_page_table,
                         vst3_snapshot: plugin.vst3_snapshot,
+                        icon: plugin.icon,
                         // Read from each plugin's `[ui]` by `read_discovered`.
                         web_editor: false,
                     })
@@ -370,6 +391,9 @@ pub(crate) mod tests {
             ],
             backends: nova_manifest::Backends::default(),
             windows_runtime: nova_manifest::WindowsRuntime::default(),
+            resources: nova_manifest::ResourcesSection::default(),
+            macos_minimum: None,
+            ship_standalone: false,
             plugins: vec![PluginProductMetadata {
                 plugin_id: "com.example.test-plugin".to_string(),
                 plugin_name: "Test Plugin".to_string(),
@@ -388,6 +412,7 @@ pub(crate) mod tests {
                 description: "A test plugin".to_string(),
                 aax_page_table: None,
                 vst3_snapshot: None,
+                icon: None,
                 web_editor: true,
             }],
         }

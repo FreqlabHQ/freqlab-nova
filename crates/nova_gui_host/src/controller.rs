@@ -246,6 +246,8 @@ impl GuiController {
                 runtime: self.runtime.clone(),
                 layout: self.layout.clone(),
                 host_gui: self.host_gui.clone(),
+                host_hears_lost_editors: self.host_context.plugin_format
+                    == nova_host_context::LoadedFormat::Clap,
             },
             generation,
         )

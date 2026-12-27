@@ -141,6 +141,8 @@ pub struct Vst3Instance {
     /// Each parameter's latest value set while inactive, for the next activation.
     params_while_inactive: std::collections::BTreeMap<u32, f64>,
     precision: Precision,
+    /// The process mode of the next activation: offline or realtime.
+    offline: bool,
     view_open: bool,
     /// The context menu the plugin popped up: target and position.
     menu_popup: Option<(crate::ContextMenuTarget, i32, i32)>,
@@ -187,6 +189,7 @@ impl Vst3Instance {
             precision: Precision::F32,
             view_open: false,
             menu_popup: None,
+            offline: false,
             _main_thread: std::marker::PhantomData,
         })
     }
@@ -522,6 +525,12 @@ impl Vst3Instance {
         })
     }
 
+    /// Renders offline (faster or slower than real time) or in real time: the process mode
+    /// `setupProcessing` gives the plugin, from the next activation on.
+    pub fn set_offline(&mut self, offline: bool) {
+        self.offline = offline;
+    }
+
     /// Activates the plugin and returns its audio-thread half.
     ///
     /// # Errors
@@ -552,6 +561,7 @@ impl Vst3Instance {
                 max_block as i32,
                 self.precision == Precision::F64,
                 crate::quirks::SWITCHED_OFF_BUSES_GET_BUFFERS,
+                self.offline,
             )
         };
         accepted(ok, "setupProcessing / setActive")?;

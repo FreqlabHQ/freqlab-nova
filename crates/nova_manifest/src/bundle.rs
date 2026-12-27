@@ -53,6 +53,8 @@ pub struct BundleSection {
 struct BundleFile {
     schema: u32,
     bundle: BundleSection,
+    #[serde(default)]
+    resources: crate::ResourcesSection,
 }
 
 /// One plugin of a bundle.
@@ -75,6 +77,8 @@ pub enum CrateManifest {
     Bundle {
         /// The root file's `[bundle]` section.
         bundle: BundleSection,
+        /// The root file's `[resources]`: the plugins share one library, and its files.
+        resources: crate::ResourcesSection,
         /// The plugins in `[bundle] plugins` order, which is the order hosts list them in.
         /// Never empty when read from disk.
         members: Vec<BundleMember>,
@@ -166,7 +170,11 @@ impl CrateManifest {
     /// A bundle from its root file's `text`. Errors about the root file carry no file; errors
     /// about a member name the member's file.
     fn read_bundle(path: &Path, text: &str) -> Result<Self> {
-        let BundleFile { schema, bundle } = BundleFile::parse(text)?;
+        let BundleFile {
+            schema,
+            bundle,
+            resources,
+        } = BundleFile::parse(text)?;
         if schema != crate::nova_schema::NOVA_SCHEMA_VERSION {
             return Err(invalid(
                 "schema",
@@ -178,6 +186,7 @@ impl CrateManifest {
         }
         crate::file_name::check("[bundle] name", &bundle.name)?;
         crate::text::check_reverse_dns("[bundle] id", &bundle.id)?;
+        resources.validate()?;
         if bundle.plugins.is_empty() {
             return Err(invalid("[bundle] plugins", "must list at least one plugin"));
         }
@@ -206,13 +215,25 @@ impl CrateManifest {
                         .in_file(&member_path),
                 );
             }
+            let manifest = NovaManifest::read(&member_path)?;
+            if !manifest.resources.is_empty() {
+                return Err(invalid(
+                    "[resources]",
+                    "goes in the bundle's own plugin.toml: its plugins share one library, and its files",
+                )
+                .in_file(&member_path));
+            }
             members.push(BundleMember {
                 name: name.clone(),
                 dir: member_dir,
-                manifest: NovaManifest::read(&member_path)?,
+                manifest,
             });
         }
-        Ok(Self::Bundle { bundle, members })
+        Ok(Self::Bundle {
+            bundle,
+            resources,
+            members,
+        })
     }
 
     /// Every plugin's manifest, with its module name in a bundle (`None` for one plugin).
@@ -235,6 +256,14 @@ impl CrateManifest {
         match self {
             Self::Single(manifest) => manifest,
             Self::Bundle { members, .. } => &members[0].manifest,
+        }
+    }
+
+    /// The crate's `[resources]`: a bundle's own, or its one plugin's.
+    pub fn resources(&self) -> &crate::ResourcesSection {
+        match self {
+            Self::Single(manifest) => &manifest.resources,
+            Self::Bundle { resources, .. } => resources,
         }
     }
 
@@ -262,14 +291,17 @@ impl CrateManifest {
     ///
     /// [`Error::Invalid`] when a plugin's metadata can't be built
     /// ([`NovaManifest::to_plugin_manifest`]; the error names the member's file), when a
-    /// bundle's plugins differ in vendor, formats, `development_only`, `[build] backends` or
-    /// `windows_runtime`, AU manufacturer or AAX manufacturer, when the bundle has no plugins, or when the combined
-    /// metadata fails [`PluginManifest::validate`] (two plugins sharing an ID, name, AU subtype
-    /// or VST3 component ID).
+    /// bundle's plugins differ in vendor, formats, `development_only`, `ship_standalone`,
+    /// `[build] backends`, `windows_runtime` or `macos_minimum`, AU manufacturer or AAX
+    /// manufacturer, when the bundle has no plugins, or when the combined metadata fails
+    /// [`PluginManifest::validate`] (two plugins sharing an ID, name, AU subtype or VST3
+    /// component ID).
     pub fn to_plugin_manifest(&self) -> Result<PluginManifest> {
         let (bundle, members) = match self {
             Self::Single(manifest) => return manifest.to_plugin_manifest(),
-            Self::Bundle { bundle, members } => (bundle, members),
+            Self::Bundle {
+                bundle, members, ..
+            } => (bundle, members),
         };
         let mut combined: Option<(&str, PluginManifest)> = None;
         for member in members {
@@ -322,6 +354,20 @@ impl CrateManifest {
                     &manifest.windows_runtime,
                 ));
             }
+            if manifest.macos_minimum != combined.macos_minimum {
+                return Err(shared(
+                    "build.macos_minimum",
+                    &combined.macos_minimum,
+                    &manifest.macos_minimum,
+                ));
+            }
+            if manifest.ship_standalone != combined.ship_standalone {
+                return Err(shared(
+                    "plugin.ship_standalone",
+                    &combined.ship_standalone,
+                    &manifest.ship_standalone,
+                ));
+            }
             if manifest.auv2_manufacturer_code != combined.auv2_manufacturer_code {
                 return Err(shared(
                     "ids.au_manufacturer",
@@ -351,6 +397,7 @@ impl CrateManifest {
         if let Some(copyright) = &bundle.copyright {
             combined.copyright = copyright.clone();
         }
+        combined.resources = self.resources().clone();
         combined.validate()?;
         Ok(combined)
     }
@@ -536,6 +583,26 @@ plugins = ["trim", "balance"]
             .unwrap_err()
             .to_string();
         assert!(error.contains("plugin.vendor"), "{error}");
+        // One ships its standalone app, the other doesn't.
+        let balance = member(
+            "com.test.balance",
+            "Balance",
+            "TsBl",
+            "1f6c4e1e-0000-4000-8000-000000000002",
+            "Test",
+        );
+        let shipped = balance.replace("kind = ", "ship_standalone = true\nkind = ");
+        let (_dir, path) = fixture(
+            "standalone",
+            ROOT,
+            &[("trim", trim.clone()), ("balance", shipped)],
+        );
+        let error = CrateManifest::read(&path)
+            .unwrap()
+            .to_plugin_manifest()
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("plugin.ship_standalone"), "{error}");
         // The same AU subtype.
         let (_dir, path) = fixture(
             "subtype",

@@ -1,6 +1,10 @@
 //! Disk streaming with read-ahead: a worker thread decodes a file into a ring buffer ahead
 //! of playback, and the audio thread reads the ring without locking, allocating or
 //! touching the disk, looping the file or a range of it if asked.
+//!
+//! A [`StreamingReader`] is also a [`Source`] (and [`Positionable`]), so it feeds the same
+//! chains a file loaded into memory does: a `ResamplingSource` to play it at the session's
+//! rate, a `ProcessorSource`, a `MixerSource`.
 
 use crate::error::AudioIoError;
 use std::path::Path;
@@ -9,6 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use nova_dsp::source::{Output, Positionable, Source};
 use nova_sync::{AudioConsumer, AudioProducer, audio_ring};
 
 use crate::{AudioStream, MAX_CHANNELS};
@@ -41,6 +46,8 @@ pub struct StreamingReader {
     position: u64,
     /// The seek this reader is waiting for the worker to finish, or the last one done.
     generation: u64,
+    /// One block per file channel for [`Source::render`], sized by [`Source::prepare`].
+    scratch: Vec<Vec<f32>>,
 }
 
 /// A seek, between the reader and the worker.
@@ -128,6 +135,7 @@ impl StreamingReader {
             frames,
             position: 0,
             generation: 1,
+            scratch: Vec::new(),
         })
     }
 
@@ -277,6 +285,62 @@ impl StreamingReader {
 
     fn is_ready(&self) -> bool {
         self.inner.ready.load(Ordering::Acquire) == self.generation
+    }
+}
+
+/// Plays the file as [`read`](StreamingReader::read) does, at the file's own rate: output
+/// channel `c` takes file channel `c % channels`, as a `MemorySource` does, so a mono file
+/// plays on every channel. Rendering before [`prepare`](Source::prepare) is silent.
+impl Source for StreamingReader {
+    fn prepare(&mut self, _sample_rate: f64, max_block: usize) {
+        // Not `vec![..; n]`: a cloned vector doesn't keep the capacity.
+        self.scratch = (0..self.channels)
+            .map(|_| Vec::with_capacity(max_block))
+            .collect();
+    }
+
+    fn render(&mut self, out: &mut Output<'_>) {
+        let block = self.scratch.first().map_or(0, Vec::capacity);
+        if block == 0 {
+            out.clear();
+            return;
+        }
+        let mut done = 0;
+        while done < out.len() {
+            let frames = (out.len() - done).min(block);
+            for channel in &mut self.scratch {
+                // Within the capacity `prepare` gave: no allocation.
+                channel.resize(frames, 0.0);
+            }
+            let mut scratch = std::mem::take(&mut self.scratch);
+            self.read(&mut scratch);
+            self.scratch = scratch;
+            let channels = self.scratch.len();
+            out.sub_block(done, frames)
+                .for_each_channel(|index, target| {
+                    target.copy_from_slice(&self.scratch[index % channels]);
+                });
+            done += frames;
+        }
+    }
+}
+
+impl Positionable for StreamingReader {
+    fn position(&self) -> u64 {
+        self.position
+    }
+
+    /// [`seek`](StreamingReader::seek): silent until the worker has refilled from there.
+    fn set_position(&mut self, frame: u64) {
+        self.seek(frame);
+    }
+
+    fn len(&self) -> Option<u64> {
+        self.frames
+    }
+
+    fn is_looping(&self) -> bool {
+        StreamingReader::is_looping(self)
     }
 }
 

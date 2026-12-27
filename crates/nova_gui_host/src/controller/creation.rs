@@ -105,6 +105,9 @@ pub(super) struct Shared {
     pub(super) runtime: Arc<Mutex<GuiRuntimeState>>,
     pub(super) layout: Arc<HostGuiLayout>,
     pub(super) host_gui: Arc<dyn HostGui>,
+    /// The host closes the window of an editor reported lost (CLAP `gui.closed`); for the
+    /// others (VST3, AU) the controller shows a notice in the editor's place instead.
+    pub(super) host_hears_lost_editors: bool,
 }
 
 /// Everything a posted creation needs. It moves into the run-loop callback (and into the
@@ -240,8 +243,13 @@ fn attach_runtime(
         Ok(None) => return,
         Err(error) => {
             log::warn!("gui controller: session {generation}'s editor was not created: {error:?}");
-            report_lost_editor(job);
-            return;
+            match stand_in(run_loop, job, &error) {
+                Some(handle) => handle,
+                None => {
+                    report_lost_editor(job);
+                    return;
+                }
+            }
         }
     };
     let runtime = job.shared.runtime.as_ref();
@@ -288,6 +296,35 @@ fn attach_runtime(
             destroy(handle);
         }
     }
+}
+
+/// A notice in the place of the session's editor that couldn't be made, for a host that
+/// can't be told it failed: without it, VST3 and AU hosts show an empty window. `None`
+/// when the host can be told, or for a floating editor (it has no window to stand in).
+fn stand_in(
+    run_loop: &RunLoopLocal,
+    job: &RuntimeCreationJob,
+    error: &PluginError,
+) -> Option<GuiRuntimeHandle> {
+    if job.shared.host_hears_lost_editors {
+        return None;
+    }
+    let SessionNow { placement, .. } = latest_runtime_state(
+        job.shared.runtime.as_ref(),
+        job.shared.layout.as_ref(),
+        job.generation,
+    )?;
+    let Ok(GuiWindow::Embedded(parent)) = placement.window() else {
+        return None;
+    };
+    let text = crate::notice::failed_editor_text(error);
+    let factory = job.shared.factory.as_ref();
+    create_gui_runtime_handle(
+        |run_loop| factory.create_failure_runtime(run_loop, &parent, &text),
+        run_loop,
+    )
+    .inspect_err(|error| log::warn!("gui controller: no notice in the editor's place: {error:?}"))
+    .ok()
 }
 
 /// Tells the host that the editor it asked for won't open (CLAP `gui.closed(true)`), so it

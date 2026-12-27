@@ -218,3 +218,35 @@ fn streaming_loops_a_range_or_the_whole_file() {
     }
     assert_eq!(total, 1_000);
 }
+
+#[test]
+fn a_reader_is_a_source_that_renders_in_blocks_without_allocating() {
+    use nova_dsp::AudioBlockMut;
+    use nova_dsp::source::{Positionable, Source};
+
+    let path = ramp_file("source.wav", 10_000);
+    let mut reader = StreamingReader::open(&path, 4096).unwrap();
+    let mut out = vec![vec![1.0_f32; 300]; 3];
+    // Before `prepare` there is nothing to render into: silence.
+    reader.render(&mut AudioBlockMut::new(&mut out));
+    assert!(out.iter().flatten().all(|x| *x == 0.0));
+
+    // Blocks larger than `prepare` asked for are rendered in parts.
+    reader.prepare(48_000.0, 128);
+    wait_for(&reader, 300);
+    nova_alloc_check::assert_no_alloc(|| reader.render(&mut AudioBlockMut::new(&mut out)));
+    for n in 0..300 {
+        let expected = n as f32 / 65_536.0;
+        assert_eq!(out[0][n], expected, "frame {n}");
+        assert_eq!(out[1][n], -expected);
+        // A third output channel takes the file's first again.
+        assert_eq!(out[2][n], expected);
+    }
+    assert_eq!(Positionable::position(&reader), 300);
+    assert_eq!(Positionable::len(&reader), Some(10_000));
+
+    reader.set_position(5_000);
+    wait_for(&reader, 300);
+    reader.render(&mut AudioBlockMut::new(&mut out));
+    assert_eq!(out[0][0], 5_000.0 / 65_536.0);
+}

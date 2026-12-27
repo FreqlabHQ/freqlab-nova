@@ -5,10 +5,10 @@ tasks with `cargo xtask` and works on any Nova project.
 
 ## Install
 
-From your freqlab-nova checkout:
+From your freqlab-nova checkout, at a release tag (see [setup.md](setup.md#install-nova)):
 
 ```sh
-cargo install --path crates/nova_cli
+cargo install --path crates/nova_cli --locked
 ```
 
 `nova` finds the checkout it was built from, which holds the templates, crates and
@@ -67,7 +67,7 @@ Projects with `--ui native` or `--ui none` have no `src-gui/` or pnpm workspace,
 | `export <kind>...` | Write DAW preset files from the factory presets and remote pages (see [export](#export)) |
 | `bundle` | Make release bundles and an installer (see [bundle](#bundle)) |
 | `web` | Build a static web page that runs the plugin in a browser (see [web](#web)) |
-| `doctor` | Check that this machine has the tools Nova needs, with a fix for each one missing |
+| `doctor` | Check that this machine has the tools Nova needs, and that the Nova checkout is this `nova`'s release with its SDK submodules and packages, with a fix for each one missing |
 | `errors` | List the error codes |
 
 Every command takes `--json` (see [JSON output](#json-output-and-error-codes)) and
@@ -156,7 +156,26 @@ Inno Setup installer on Windows. Bundles are signed when you've set up signing (
 | --- | --- |
 | `--native` | Build for this machine's architecture only. macOS builds universal binaries by default |
 | `--no-installer` | Skip the installer |
-| `--export <kinds>` | Also write DAW preset files into the bundle's `presets/` folder, as `nova export` does |
+| `--symbols` | Also keep the release binaries' debug symbols for crash reports (`.dSYM`, `.debug` or `.pdb`) in `<package>-<version>-symbols/` beside the bundle folder. Nothing there is installed or archived |
+| `--export <kinds>` | Also write DAW preset files into the bundle's `presets/` folder, as `nova export` does. The installer puts the VST3 and AU ones in the system's preset folders, for the formats it installs; users' own presets there are left alone |
+
+A plugin with `[resources] shared` gets its content copied to the bundle's `content/`
+folder. The installer places it in the system's shared data folder (see
+[plugin-toml.md](plugin-toml.md#resources)), and uninstalling removes only the files it
+installed.
+
+With `ship_standalone = true` in plugin.toml, each plugin's standalone app goes in the
+bundle's `apps/` folder, universal on macOS like the plugins and signed the same way. On
+macOS an app with `standalone_audio_input` is signed with the audio-input entitlement, so
+it can hear its input under the hardened runtime. The installer puts the apps in
+`/Applications` on macOS, and under Program Files with a Start menu entry on Windows. On
+Linux, `install.sh` puts them in `~/.local/lib/<vendor>/<name>`, or
+`/opt/<vendor>/<name>` with `--system`, with an entry in the applications menu. Each
+app shows plugin.toml's `icon`.
+
+Each format is made universal by the backend that builds it, native or wrapper. On
+Windows, every binary carries version information: the name, vendor, version and
+copyright, shown in Explorer's Properties > Details.
 
 A Windows installer needs `iscc` on `PATH`, and the WebView2 bootstrapper if the plugin
 has a web editor. If either is missing, `bundle` fails.

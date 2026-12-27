@@ -286,6 +286,9 @@ pub struct NovaManifest {
     /// Articulation key switches.
     #[serde(default, rename = "keyswitch")]
     pub keyswitches: Vec<KeyswitchDecl>,
+    /// `[resources]`: the folders of files the plugin ships besides its code.
+    #[serde(default)]
+    pub resources: crate::ResourcesSection,
     /// `count` declarations, filled when the params are expanded.
     #[serde(skip)]
     pub param_arrays: Vec<ParamArray>,
@@ -295,7 +298,7 @@ pub struct NovaManifest {
 }
 
 /// `[build]`: how `nova build` makes each format.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BuildSection {
     /// The backend of each format: `backends = { vst3 = "native", au = "native",
@@ -305,6 +308,9 @@ pub struct BuildSection {
     /// The C runtime Windows builds link: `"static"` (the default) or `"dll"`.
     #[serde(default)]
     pub windows_runtime: crate::WindowsRuntime,
+    /// The oldest macOS the plugin runs on (`"12.0"`), 11 or later.
+    #[serde(default)]
+    pub macos_minimum: Option<String>,
 }
 
 /// plugin.toml `[plugin]`: what the plugin is and how hosts list it.
@@ -367,6 +373,10 @@ pub struct PluginSection {
     /// with `@2x` before `.png`, at twice the size, is used for Retina screens when present.
     #[serde(default)]
     pub vst3_snapshot: Option<String>,
+    /// `icon`: the standalone app's icon, a square PNG next to plugin.toml, at least 256
+    /// pixels a side (1024 is best).
+    #[serde(default)]
+    pub icon: Option<String>,
     /// Formats built for development only (not installed by release bundles).
     #[serde(default)]
     pub development_only: Vec<PluginFormat>,
@@ -374,6 +384,10 @@ pub struct PluginSection {
     /// effects; set false so smoke tests never trigger a microphone permission prompt.
     #[serde(default)]
     pub standalone_audio_input: Option<bool>,
+    /// `ship_standalone`: `nova bundle` ships each plugin's standalone app with the plugins,
+    /// signed and in the installer. Default false.
+    #[serde(default)]
+    pub ship_standalone: bool,
 }
 
 fn default_formats() -> Vec<PluginFormat> {
