@@ -213,6 +213,8 @@ apps() {{
     echo "installed the apps in $apps_dir"
   else
     echo "removed $apps_dir"
+    # The vendor's folder too, once nothing else of the vendor's is in it.
+    rmdir "$(dirname "$apps_dir")" 2>/dev/null || true
   fi
 }}
 desktop_entry() {{
@@ -439,6 +441,7 @@ mod tests {
         assert!(text.contains(&exec), "{exec} missing from\n{text}");
         run(&["--uninstall"]);
         assert!(!installed.exists() && !entry.exists());
+        assert!(!home.join(".local/lib/Freqlab").exists(), "the empty vendor folder");
         fs::remove_dir_all(&root).unwrap();
     }
 }
