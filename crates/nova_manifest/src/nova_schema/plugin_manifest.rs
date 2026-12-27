@@ -202,6 +202,7 @@ impl NovaManifest {
                 aax_audiosuite: plugin.aax_audiosuite.unwrap_or(true),
                 aax_page_table: plugin.aax_page_table.clone(),
                 vst3_snapshot: plugin.vst3_snapshot.clone(),
+                icon: plugin.icon.clone(),
                 midi_output: self.midi_output(),
                 midi_input: self.midi_input(),
                 output_params: self.params.iter().any(|param| param.readonly),

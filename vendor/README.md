@@ -156,6 +156,7 @@ set).
 | `CMakeLists.txt` | The generated entry source declares `get_clap_entry()` as returning the address of `clap_entry` as an integer | It is how `nova_clap_adapter` exports it; called through a struct-returning prototype it was undefined behaviour |
 | `CMakeLists.txt` | macOS release builds export only the entry points hosts look up, plus `clap_entry` (`-exported_symbols_list` per format) | Every Rust and C++ symbol was exported, so two plugins in one host could bind each other's code |
 | `CMakeLists.txt` | AAX page tables (`CLAP_WRAPPER_BUILDER_PRODUCT_<N>_AAX_PAGE_TABLE`) are copied into the bundle's `Resources` | Where Pro Tools looks for `AAX_eResourceType_PageTable` |
+| `CMakeLists.txt` | Windows links the compiled resource files Nova writes (`CLAP_WRAPPER_BUILDER_WINDOWS_RESOURCE`, `CLAP_WRAPPER_BUILDER_PRODUCT_<N>_WINDOWS_RESOURCE`) into the plugin binaries and the standalone apps | Version information in each binary, and the app's icon |
 
 ### Dropped for upstream's own fix
 

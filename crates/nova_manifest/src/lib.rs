@@ -310,6 +310,8 @@ pub struct PluginProduct {
     /// The editor's picture for VST3 hosts (plugin.toml `vst3_snapshot`), a PNG next to
     /// plugin.toml.
     pub vst3_snapshot: Option<String>,
+    /// The standalone app's icon (plugin.toml `icon`), a square PNG next to plugin.toml.
+    pub icon: Option<String>,
     /// The plugin sends notes or MIDI (plugin.toml `[midi] output`).
     pub midi_output: bool,
     /// The plugin takes notes or MIDI (plugin.toml `[midi] input`).

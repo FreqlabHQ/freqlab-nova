@@ -17,6 +17,7 @@ use crate::commands::build::host_helper::embed_host_helper;
 use crate::commands::build::macos_bundle::{MacBundle, set_loader_relative_id};
 use crate::commands::build::resources::embed_resources;
 use crate::commands::build::rust_library::{RustPluginBuild, native_cargo_command};
+use crate::commands::build::windows_resource::{Binary, link_args};
 use crate::commands::build::{copy_windows_pdb_to, finish_release_binaries};
 use crate::commands::codesign::{Signer, sign_bundle};
 use crate::commands::plist::Dict;
@@ -40,7 +41,9 @@ pub(crate) fn build_native_aax(ctx: &BuildContext, profile: BuildProfile) -> Res
         return Err("AAX on Windows is x64 only (NOVA_WINDOWS_ARCH=x64)".into());
     }
     let sdk = aax_sdk_root(ctx)?;
-    run(&mut cargo_command(ctx, profile, &sdk, None))?;
+    let mut command = cargo_command(ctx, profile, &sdk, None);
+    command.args(link_args(ctx, Binary::Plugins)?);
+    run(&mut command)?;
     let library = RustPluginBuild::Default.dynamic_library(ctx, profile);
     ensure_exists(&library, "AAX plug-in library")?;
     ensure_exported(ctx.platform, &library, "ACFRegisterPlugin", "AAX")?;

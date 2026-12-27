@@ -72,18 +72,21 @@ impl NovaManifest {
         for (key, file) in [
             ("plugin.aax_page_table", &self.plugin.aax_page_table),
             ("plugin.vst3_snapshot", &self.plugin.vst3_snapshot),
+            ("plugin.icon", &self.plugin.icon),
         ] {
             if let Some(file) = file {
                 crate::file_name::check(key, file)?;
             }
         }
-        if let Some(file) = &self.plugin.vst3_snapshot
-            && !file.to_ascii_lowercase().ends_with(".png")
-        {
-            return Err(invalid(
-                "plugin.vst3_snapshot",
-                format_args!("{file:?} must be a PNG"),
-            ));
+        for (key, file) in [
+            ("plugin.vst3_snapshot", &self.plugin.vst3_snapshot),
+            ("plugin.icon", &self.plugin.icon),
+        ] {
+            if let Some(file) = file
+                && !file.to_ascii_lowercase().ends_with(".png")
+            {
+                return Err(invalid(key, format_args!("{file:?} must be a PNG")));
+            }
         }
         Ok(())
     }

@@ -3,6 +3,7 @@
 use std::env;
 use std::ffi::OsString;
 
+use super::windows_resource::{Binary, resource_file};
 use super::wrapper::WrapperBuild;
 use crate::Result;
 use crate::commands::cmake::on_off;
@@ -138,6 +139,40 @@ pub(super) fn add_wrapper_product_args(
             WrapperBuild::Plugins { au: false, .. } => {}
         }
     }
+    add_windows_resources(ctx, args, build)
+}
+
+/// Windows: the compiled resources each binary links ([`super::windows_resource`]), the plugins'
+/// version information or each app's with its icon.
+fn add_windows_resources(
+    ctx: &BuildContext,
+    args: &mut Vec<OsString>,
+    build: WrapperBuild,
+) -> Result<()> {
+    // Forward slashes: CMake reads a backslash in a path as an escape.
+    let cmake_path = |path: std::path::PathBuf| path.to_string_lossy().replace('\\', "/");
+    match build {
+        WrapperBuild::Standalone => {
+            for (index, plugin) in ctx.metadata.plugins.iter().enumerate() {
+                if let Some(file) = resource_file(ctx, Binary::App(plugin))? {
+                    push_cmake_text(
+                        args,
+                        &format!("CLAP_WRAPPER_BUILDER_PRODUCT_{index}_WINDOWS_RESOURCE"),
+                        &cmake_path(file),
+                    )?;
+                }
+            }
+        }
+        WrapperBuild::Plugins { .. } | WrapperBuild::Aax => {
+            if let Some(file) = resource_file(ctx, Binary::Plugins)? {
+                push_cmake_text(
+                    args,
+                    "CLAP_WRAPPER_BUILDER_WINDOWS_RESOURCE",
+                    &cmake_path(file),
+                )?;
+            }
+        }
+    }
     Ok(())
 }
 
@@ -168,5 +203,43 @@ mod tests {
                 assert_eq!(error.kinds(), [crate::ErrorKind::Manifest]);
             }
         }
+    }
+
+    #[test]
+    fn windows_builds_link_the_plugins_resources_and_each_apps_own() {
+        let root = std::env::temp_dir().join(format!("nova-cmake-res-{}", std::process::id()));
+        let ctx = BuildContext::for_tests(&root, Platform::Windows);
+        let values = |build| {
+            let mut args = Vec::new();
+            add_wrapper_product_args(&ctx, &mut args, build).unwrap();
+            args.iter()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .filter(|arg| arg.contains("WINDOWS_RESOURCE="))
+                .collect::<Vec<_>>()
+        };
+        let app = values(WrapperBuild::Standalone);
+        assert_eq!(app.len(), 1);
+        assert!(app[0].starts_with("-DCLAP_WRAPPER_BUILDER_PRODUCT_0_WINDOWS_RESOURCE="));
+        let plugins = values(WrapperBuild::Aax);
+        assert!(plugins[0].starts_with("-DCLAP_WRAPPER_BUILDER_WINDOWS_RESOURCE="));
+        for arg in app.iter().chain(&plugins) {
+            let path = arg.split_once('=').unwrap().1;
+            assert!(path.ends_with(".res") && !path.contains('\\'), "{path}");
+            assert!(std::path::Path::new(path).is_file(), "{path}");
+        }
+        // Different contents, different files.
+        assert_ne!(
+            app[0].split_once('=').unwrap().1,
+            plugins[0].split_once('=').unwrap().1
+        );
+        let mac = BuildContext::for_tests(&root, Platform::Macos);
+        let mut args = Vec::new();
+        add_wrapper_product_args(&mac, &mut args, WrapperBuild::Standalone).unwrap();
+        assert!(
+            !args
+                .iter()
+                .any(|arg| arg.to_string_lossy().contains("WINDOWS_RESOURCE"))
+        );
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -119,12 +119,19 @@ fn install_script(
     if !extras.apps.is_empty() {
         entries.push_str("  apps\n");
     }
+    let last = |path: &Path| {
+        path.file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    };
     for app in &extras.apps {
         entries.push_str(&format!(
-            "  desktop_entry {} {} {}\n",
-            shell_quote(&app.path.file_name().unwrap_or_default().to_string_lossy()),
+            "  desktop_entry {} {} {} {}\n",
+            shell_quote(&last(&app.path)),
             shell_quote(&app.plugin_id),
             shell_quote(&app.name),
+            shell_quote(&app.icon.as_deref().map(last).unwrap_or_default()),
         ));
     }
     if extras.presets.vst3.is_some() {
@@ -224,7 +231,12 @@ desktop_entry() {{
     # Exec quotes the path: a backslash, quote, backquote or dollar sign in it gets a
     # backslash before it, and every backslash is then doubled once more.
     program=$(printf '%s' "$apps_dir/$1" | sed -e 's/\\/\\\\\\\\/g' -e 's/["`$]/\\\\&/g')
-    printf '[Desktop Entry]\nType=Application\nName=%s\nExec="%s"\nCategories=AudioVideo;Audio;\nTerminal=false\n' "$3" "$program" > "$entry"
+    printf '[Desktop Entry]\nType=Application\nName=%s\nExec="%s"\n' "$3" "$program" > "$entry"
+    # The icon beside the program, its backslashes doubled.
+    if [ -n "$4" ]; then
+      printf 'Icon=%s\n' "$(printf '%s' "$apps_dir/$4" | sed -e 's/\\/\\\\/g')" >> "$entry"
+    fi
+    printf 'Categories=AudioVideo;Audio;\nTerminal=false\n' >> "$entry"
   else
     rm -f "$entry"
   fi
@@ -365,6 +377,7 @@ mod tests {
             helper: None,
             resources: None,
             audio_input: true,
+            icon: None,
         }
     }
 
@@ -382,7 +395,7 @@ mod tests {
         assert!(script.contains("  apps_dir=\"${HOME:?}/.local/lib\"/'Freqlab/Nova Gain'\n"));
         assert!(
             script.contains(
-                "  apps\n  desktop_entry 'Nova Gain Standalone' 'com.freqlab.gain' 'Nova Gain Standalone'\n"
+                "  apps\n  desktop_entry 'Nova Gain Standalone' 'com.freqlab.gain' 'Nova Gain Standalone' ''\n"
             ),
             "{script}"
         );
@@ -402,8 +415,11 @@ mod tests {
         fs::create_dir_all(&home).unwrap();
         fs::write(bundle.join("apps/Gain Standalone"), "#!/bin/sh\n").unwrap();
         fs::write(bundle.join("apps/Gain Standalone Resources/ir.wav"), "ir").unwrap();
+        fs::write(bundle.join("apps/Gain Standalone.png"), "png").unwrap();
+        let mut app = app("Gain Standalone");
+        app.icon = Some(bundle.join("apps/Gain Standalone.png"));
         let extras = Extras {
-            apps: vec![app("Gain Standalone")],
+            apps: vec![app],
             ..Extras::default()
         };
         let script = bundle.join("install.sh");
@@ -439,6 +455,9 @@ mod tests {
                 .replace('$', "\\\\$")
         );
         assert!(text.contains(&exec), "{exec} missing from\n{text}");
+        let icon = format!("Icon={}\n", installed.join("Gain Standalone.png").display());
+        assert!(text.contains(&icon), "{icon} missing from\n{text}");
+        assert!(text.ends_with("Terminal=false\n"), "{text}");
         run(&["--uninstall"]);
         assert!(!installed.exists() && !entry.exists());
         assert!(

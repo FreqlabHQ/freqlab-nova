@@ -228,6 +228,11 @@ pub(crate) fn build_rust_plugin(
     // clap-wrapper links the static library directly rather than loading the CLAP bundle.
     let static_library = build.static_library(ctx, profile);
     print_native_libraries(ctx, &mut command, &static_library)?;
+    // After the `--` print_native_libraries adds; the static library ignores it.
+    command.args(super::windows_resource::link_args(
+        ctx,
+        super::windows_resource::Binary::Plugins,
+    )?);
     run(&mut command)?;
 
     ensure_exists(

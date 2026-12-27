@@ -1,6 +1,7 @@
 //! The build steps behind `nova build`.
 
 mod aax_native;
+mod app_icon;
 mod au_native;
 mod auv3_native;
 mod binaries;
@@ -21,9 +22,11 @@ mod standalone_native;
 mod tools;
 mod universal_native;
 mod vst3_native;
+mod windows_resource;
 mod wrapper;
 
 pub(super) use aax_native::build_native_aax;
+pub(crate) use app_icon::icon_path;
 pub(super) use au_native::build_native_au;
 pub(super) use auv3_native::build_native_auv3;
 pub(crate) use binaries::{copy_windows_pdb, copy_windows_pdb_to, finish_release_binaries};

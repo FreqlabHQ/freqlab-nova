@@ -887,8 +887,7 @@ mod tests {
             generated
                 .contains("format_in: 0x00000001, format_out: 0x00000001, plugin_id: 0x5774474D }")
         );
-        // 5.1 (AAX_STEM_FORMAT(6, 6)) with CLAP->AAX maps (AAX is L C R Ls Rs LFE), handed
-        // out through get_stem_channel_map.
+        // 5.1 (AAX_STEM_FORMAT(6, 6)), its CLAP->AAX maps (L C R Ls Rs LFE) in the table.
         assert!(
             generated.contains("static PLUGIN_0_AAX_STEM_2_MAP_IN: [u8; 6] = [0, 2, 1, 5, 3, 4];")
         );
@@ -977,6 +976,7 @@ mod tests {
                 aax_audiosuite: true,
                 aax_page_table: None,
                 vst3_snapshot: None,
+                icon: None,
                 midi_output: false,
                 midi_input: false,
                 output_params: false,

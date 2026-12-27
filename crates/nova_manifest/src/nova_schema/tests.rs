@@ -714,6 +714,8 @@ fn names_that_become_file_names_are_checked_when_plugin_toml_is_read() {
         ("vst3_snapshot", "..", "\".\" or \"..\""),
         ("vst3_snapshot", "shots/editor.png", "path separator"),
         ("vst3_snapshot", "editor.jpg", "PNG"),
+        ("icon", "art/icon.png", "path separator"),
+        ("icon", "icon.icns", "PNG"),
     ] {
         let text = MINIMAL.replace("[ids]", &format!("{key} = {file:?}\n\n[ids]"));
         let error = NovaManifest::parse(&text).unwrap_err().to_string();
@@ -724,6 +726,12 @@ fn names_that_become_file_names_are_checked_when_plugin_toml_is_read() {
     }
     let text = MINIMAL.replace("[ids]", "vst3_snapshot = \"Editor.PNG\"\n\n[ids]");
     assert!(NovaManifest::parse(&text).is_ok());
+    let text = MINIMAL.replace("[ids]", "icon = \"Icon.png\"\n\n[ids]");
+    let manifest = NovaManifest::parse(&text)
+        .unwrap()
+        .to_plugin_manifest()
+        .unwrap();
+    assert_eq!(manifest.plugins[0].icon.as_deref(), Some("Icon.png"));
 }
 
 /// The same check guards a [`PluginManifest`] that didn't come from plugin.toml.

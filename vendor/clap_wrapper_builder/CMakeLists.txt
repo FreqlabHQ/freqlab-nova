@@ -47,6 +47,10 @@ project(clap_wrapper_builder)
 #     CLAP_WRAPPER_BUILDER_PRODUCT_<N>_AUV2_TYPE
 #     CLAP_WRAPPER_BUILDER_PRODUCT_<N>_AUV2_SUBTYPE
 #                                           Product AUv2 type/subtype codes.
+#     CLAP_WRAPPER_BUILDER_PRODUCT_<N>_WINDOWS_RESOURCE
+#                                           A compiled resource file (.res)
+#                                           linked into the standalone app.
+#     CLAP_WRAPPER_BUILDER_WINDOWS_RESOURCE  One linked into each plugin binary.
 #
 #   Format toggles
 #     CLAP_WRAPPER_BUILDER_BUILD_VST3        Default ON.
@@ -336,6 +340,25 @@ if(CLAP_WRAPPER_BUILDER_BUILD_STANDALONE)
     endforeach()
 else()
     make_clapfirst_plugins(${CLAPFIRST_COMMON_ARGS})
+endif()
+
+# [Freqlab Nova] Windows binaries carry version information, and each standalone app its
+# icon: Nova writes them as compiled resource files (.res), which the linker takes as an
+# input like an object file.
+set(CLAP_WRAPPER_BUILDER_WINDOWS_RESOURCE "" CACHE FILEPATH "Compiled resources linked into each Windows plugin binary")
+if(MSVC)
+    foreach(FORMAT_TARGET ${PLUGIN_NAME_SAFE}_clap ${PLUGIN_NAME_SAFE}_vst3 ${PLUGIN_NAME_SAFE}_aax)
+        if(TARGET ${FORMAT_TARGET} AND CLAP_WRAPPER_BUILDER_WINDOWS_RESOURCE)
+            target_link_libraries(${FORMAT_TARGET} PRIVATE "${CLAP_WRAPPER_BUILDER_WINDOWS_RESOURCE}")
+        endif()
+    endforeach()
+    foreach(PRODUCT_INDEX RANGE 0 ${PRODUCT_LAST_INDEX})
+        clap_wrapper_builder_product_value(${PRODUCT_INDEX} "WINDOWS_RESOURCE" PRODUCT_WINDOWS_RESOURCE)
+        set(STANDALONE_TARGET "${PLUGIN_NAME_SAFE}_product_${PRODUCT_INDEX}_standalone")
+        if(TARGET ${STANDALONE_TARGET} AND PRODUCT_WINDOWS_RESOURCE)
+            target_link_libraries(${STANDALONE_TARGET} PRIVATE "${PRODUCT_WINDOWS_RESOURCE}")
+        endif()
+    endforeach()
 endif()
 
 # [Freqlab Nova] Export only the entry points hosts look up, plus clap_entry, which the

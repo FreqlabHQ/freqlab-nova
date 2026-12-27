@@ -467,6 +467,7 @@ mod tests {
                 helper: None,
                 resources: Some(apps.join("Nova Gain Standalone Resources")),
                 audio_input: true,
+                icon: None,
             }],
             ..Extras::default()
         };

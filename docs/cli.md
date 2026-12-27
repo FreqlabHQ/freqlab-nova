@@ -169,9 +169,12 @@ macOS an app with `standalone_audio_input` is signed with the audio-input entitl
 it can hear its input under the hardened runtime. The installer puts the apps in
 `/Applications` on macOS, and under Program Files with a Start menu entry on Windows. On
 Linux, `install.sh` puts them in `~/.local/lib/<vendor>/<name>`, or
-`/opt/<vendor>/<name>` with `--system`, with an entry in the applications menu.
+`/opt/<vendor>/<name>` with `--system`, with an entry in the applications menu. Each
+app shows plugin.toml's `icon`.
 
-Each format is made universal by the backend that builds it, native or wrapper.
+Each format is made universal by the backend that builds it, native or wrapper. On
+Windows, every binary carries version information: the name, vendor, version and
+copyright, shown in Explorer's Properties > Details.
 
 A Windows installer needs `iscc` on `PATH`, and the WebView2 bootstrapper if the plugin
 has a web editor. If either is missing, `bundle` fails.

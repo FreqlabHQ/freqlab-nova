@@ -426,6 +426,7 @@ fn build_wrapper_target_in_dir(
                     &super::standalone_native::bundle_identifier(plugin),
                 )?;
                 if ctx.platform == Platform::Macos {
+                    super::app_icon::add_to_mac_app(ctx, plugin, &artifact)?;
                     // Signed like the plugin bundles, for Gatekeeper and the loader.
                     sign_bundle(&artifact, Signer::AdHoc)?;
                 }

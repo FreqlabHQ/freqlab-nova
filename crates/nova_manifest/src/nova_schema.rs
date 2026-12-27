@@ -373,6 +373,10 @@ pub struct PluginSection {
     /// with `@2x` before `.png`, at twice the size, is used for Retina screens when present.
     #[serde(default)]
     pub vst3_snapshot: Option<String>,
+    /// `icon`: the standalone app's icon, a square PNG next to plugin.toml, at least 256
+    /// pixels a side (1024 is best).
+    #[serde(default)]
+    pub icon: Option<String>,
     /// Formats built for development only (not installed by release bundles).
     #[serde(default)]
     pub development_only: Vec<PluginFormat>,

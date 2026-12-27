@@ -147,6 +147,8 @@ pub(crate) struct StagedApp {
     pub(crate) resources: Option<PathBuf>,
     /// Whether the app opens the audio input (plugin.toml `standalone_audio_input`).
     pub(crate) audio_input: bool,
+    /// Linux: the icon beside the program, `<Name>.png`, which its desktop entry names.
+    pub(crate) icon: Option<PathBuf>,
 }
 
 /// What an installer places besides the plugins.
@@ -473,6 +475,15 @@ fn stage_apps(ctx: &BuildContext, dir: &Path) -> Result<Vec<StagedApp>> {
             .into());
         }
         let (path, helper, resources) = stage_copy(ctx, &source, &into)?;
+        // macOS and Windows apps carry their icon inside.
+        let icon = match super::build::icon_path(ctx, plugin)? {
+            Some(icon) if ctx.platform == Platform::Linux => {
+                let staged = into.join(format!("{}.png", plugin.standalone_name));
+                fs::copy(icon, &staged)?;
+                Some(staged)
+            }
+            _ => None,
+        };
         apps.push(StagedApp {
             name: plugin.standalone_name.clone(),
             plugin_id: plugin.plugin_id.clone(),
@@ -480,6 +491,7 @@ fn stage_apps(ctx: &BuildContext, dir: &Path) -> Result<Vec<StagedApp>> {
             helper,
             resources,
             audio_input: plugin.standalone_audio_input,
+            icon,
         });
     }
     Ok(apps)

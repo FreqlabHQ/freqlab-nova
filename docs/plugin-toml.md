@@ -48,6 +48,7 @@ instead.
 | `vst3_snapshot` | none | A PNG of the editor next to plugin.toml, shown in Cubase's plug-in manager. A file with `@2x` before `.png` is used as the high-resolution version |
 | `development_only` | `[]` | Formats to build during development but leave out of release bundles |
 | `standalone_audio_input` | `true` for effects | Whether the standalone app opens the audio input (on macOS, this asks for microphone access) |
+| `icon` | none | The standalone app's icon: a square PNG next to plugin.toml, at least 256 pixels a side (1024 is best). Nova makes the macOS `.icns`, the Windows program icon and the Linux menu icon from it. macOS 26 shows an icon that isn't a rounded square on a grey tile: draw it in Apple's shape, an 824-pixel rounded square in the middle of the 1024 |
 | `ship_standalone` | `false` | Whether `nova bundle` ships each plugin's standalone app with the plugins: signed, and installed by the installer (see [cli.md](cli.md#bundle)) |
 
 The `name` can't contain `/`, `\`, `<`, `>`, `:`, `"`, `|`, `?`, `*` or control

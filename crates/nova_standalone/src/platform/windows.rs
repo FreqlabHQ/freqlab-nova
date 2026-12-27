@@ -244,7 +244,14 @@ fn register_class(
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(procedure),
             hInstance: instance.into(),
-            hIcon: LoadIconW(None, IDI_APPLICATION).unwrap_or_default(),
+            // The program's own icon, resource 1, which `nova build` writes from
+            // plugin.toml's `icon`; else the system's.
+            hIcon: LoadIconW(
+                Some(instance.into()),
+                PCWSTR(std::ptr::without_provenance(1)),
+            )
+            .or_else(|_| LoadIconW(None, IDI_APPLICATION))
+            .unwrap_or_default(),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
             // The system colour index plus one, as WNDCLASS takes it.
             hbrBackground: HBRUSH((COLOR_WINDOW.0 + 1) as _),

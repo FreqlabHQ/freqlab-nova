@@ -15,6 +15,7 @@ use crate::commands::build::macos_bundle::{MacBundle, set_loader_relative_id};
 use crate::commands::build::moduleinfo::{Compatibility, compatibility};
 use crate::commands::build::resources::embed_resources;
 use crate::commands::build::rust_library::{RustPluginBuild, native_cargo_command};
+use crate::commands::build::windows_resource::{Binary, link_args};
 use crate::commands::build::{copy_windows_pdb_to, finish_release_binaries};
 use crate::commands::codesign::{Signer, sign_bundle};
 use crate::commands::plist::Dict;
@@ -30,7 +31,9 @@ use crate::targets::{Platform, WindowsArch};
 const FORMAT_CFG: &str = "nova_format_vst3";
 
 pub(crate) fn build_native_vst3(ctx: &BuildContext, profile: BuildProfile) -> Result<()> {
-    run(&mut cargo_command(ctx, profile, None))?;
+    let mut command = cargo_command(ctx, profile, None);
+    command.args(link_args(ctx, Binary::Plugins)?);
+    run(&mut command)?;
     let library = RustPluginBuild::Default.dynamic_library(ctx, profile);
     ensure_exists(&library, "VST3 plugin library")?;
     ensure_exported(ctx.platform, &library, "GetPluginFactory", "VST3")?;

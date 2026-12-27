@@ -6,17 +6,20 @@
 //! `NOVA_STANDALONE_PLUGIN_ID` and `NOVA_STANDALONE_AUDIO_INPUT`.
 //!
 //! macOS gets an `.app` with an `Info.plist` written here (no xib, no CMake), Windows an
-//! `.exe`, Linux a binary, in `nova/standalone/<profile>/native/`.
+//! `.exe` with its version and icon resources, Linux a binary, in
+//! `nova/standalone/<profile>/native/`.
 
 use std::fs;
 
 use crate::Result;
+use crate::commands::build::app_icon::add_to_mac_app;
 use crate::commands::build::finish_release_binaries;
 use crate::commands::build::host_helper::embed_host_helper;
 use crate::commands::build::macos_bundle::MacBundle;
 use crate::commands::build::resources::embed_resources;
 use crate::commands::build::rust_library::native_cargo_command;
 use crate::commands::build::standalone_products;
+use crate::commands::build::windows_resource::{Binary, link_args};
 use crate::commands::build::wrapper::standalone_asio_requested;
 use crate::commands::codesign::{Signer, sign_bundle};
 use crate::commands::plist::Dict;
@@ -63,7 +66,9 @@ pub(super) fn build_app(
     plugin: &PluginProductMetadata,
     artifact: &std::path::Path,
 ) -> Result<()> {
-    run(&mut cargo_command(ctx, profile, plugin, None))?;
+    let mut command = cargo_command(ctx, profile, plugin, None);
+    command.args(link_args(ctx, Binary::App(plugin))?);
+    run(&mut command)?;
     let executable = ctx.cargo_profile_dir(profile).join(program_name(ctx));
     ensure_exists(&executable, "standalone executable")?;
 
@@ -78,6 +83,7 @@ pub(super) fn build_app(
                 pkg_info: "APPL????",
             }
             .write(&executable)?;
+            add_to_mac_app(ctx, plugin, artifact)?;
         }
         Platform::Windows | Platform::Linux => {
             fs::copy(&executable, artifact)?;

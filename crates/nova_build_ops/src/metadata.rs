@@ -65,6 +65,8 @@ pub(crate) struct PluginProductMetadata {
     pub(crate) aax_page_table: Option<String>,
     /// The editor's picture for VST3 hosts, next to plugin.toml (`vst3_snapshot`).
     pub(crate) vst3_snapshot: Option<String>,
+    /// The standalone app's icon, next to plugin.toml (`icon`).
+    pub(crate) icon: Option<String>,
     /// Whether the editor is a web page (`[ui] option` is `dom` or an `r3f` one), which
     /// WebKit shows.
     pub(crate) web_editor: bool,
@@ -259,6 +261,7 @@ impl PluginMetadata {
                         description: plugin.description.unwrap_or_else(|| description.clone()),
                         aax_page_table: plugin.aax_page_table,
                         vst3_snapshot: plugin.vst3_snapshot,
+                        icon: plugin.icon,
                         // Read from each plugin's `[ui]` by `read_discovered`.
                         web_editor: false,
                     })
@@ -409,6 +412,7 @@ pub(crate) mod tests {
                 description: "A test plugin".to_string(),
                 aax_page_table: None,
                 vst3_snapshot: None,
+                icon: None,
                 web_editor: true,
             }],
         }

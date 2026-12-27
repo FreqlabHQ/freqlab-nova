@@ -88,6 +88,10 @@ without notice. This is what the repository holds.
   native backends' do: `<id>.vst3`, `<id>.component`, `<id>.aax`, and `<id>.standalone`
   for the app. They were `org.wrapper.<name>…`, which two vendors' plugins of one name
   would share.
+- `icon` in plugin.toml gives the standalone app an icon, from one square PNG: the macOS
+  `.icns`, the Windows program's icon, and the Linux menu entry's.
+- Every Windows binary Nova builds carries version information (product, company,
+  version and copyright, in Explorer's Properties > Details), with both backends.
 - Needs Rust 1.101 or later. `nova new` pins a project to the Rust release Nova pins, in
   the project's `rust-toolchain.toml`.
 
