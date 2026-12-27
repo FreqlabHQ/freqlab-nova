@@ -3,10 +3,10 @@
 
 use nova_build_ops::targets::{PluginFormat, Target};
 use nova_build_ops::{BuildConfig, BuildContext, BundleReport, WrapperTarget};
-use nova_manifest::Backend;
 use nova_cli::errors::{CliError, CliResult, ErrorCode, classify};
 use nova_cli::export::ExportReport;
 use nova_cli::tasks;
+use nova_manifest::Backend;
 use serde::Serialize;
 
 use super::packages::PluginPackage;

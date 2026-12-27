@@ -441,7 +441,10 @@ mod tests {
         assert!(text.contains(&exec), "{exec} missing from\n{text}");
         run(&["--uninstall"]);
         assert!(!installed.exists() && !entry.exists());
-        assert!(!home.join(".local/lib/Freqlab").exists(), "the empty vendor folder");
+        assert!(
+            !home.join(".local/lib/Freqlab").exists(),
+            "the empty vendor folder"
+        );
         fs::remove_dir_all(&root).unwrap();
     }
 }
