@@ -92,6 +92,10 @@ without notice. This is what the repository holds.
   `.icns`, the Windows program's icon, and the Linux menu entry's.
 - Every Windows binary Nova builds carries version information (product, company,
   version and copyright, in Explorer's Properties > Details), with both backends.
+- `nova bundle --symbols` keeps the release binaries' debug symbols (`.dSYM`, `.debug` or
+  `.pdb`) in a folder beside the bundle, which the installers leave out.
+- `nova bundle`'s universal CLAP on macOS is stripped like every other release binary.
+  It shipped with its local symbol table.
 - Needs Rust 1.101 or later. `nova new` pins a project to the Rust release Nova pins, in
   the project's `rust-toolchain.toml`.
 

@@ -99,10 +99,12 @@ fn universal(
     if output.ends_with(".dylib") {
         set_loader_relative_id(ctx, &binary)?;
     }
+    // Symbols and the strip before the helper goes in, as in a single-architecture build:
+    // the helper's symbols would otherwise replace the plugin's.
+    finish_release_binaries(ctx, BuildProfile::Release, bundle)?;
     if ctx.hosts_plugins() {
         embed_universal_host_helper(ctx, bundle)?;
     }
-    finish_release_binaries(ctx, BuildProfile::Release, bundle)?;
     // The new binary invalidated the build's ad-hoc signature.
     sign_bundle(bundle, Signer::AdHoc)
 }

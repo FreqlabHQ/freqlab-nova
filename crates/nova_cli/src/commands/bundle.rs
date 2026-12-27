@@ -27,6 +27,7 @@ pub(crate) fn bundle(
     native: bool,
     installer: bool,
     export: &[String],
+    symbols: bool,
 ) -> CliResult<Bundled> {
     if !export.is_empty() {
         // Checked before the build, so a typo doesn't cost a release build.
@@ -38,11 +39,13 @@ pub(crate) fn bundle(
     let plugin = PluginPackage::select(config, package)?;
     tasks::run(
         config,
-        tasks::Command::Build(tasks::BuildArgs::release_all(&plugin.package)),
+        tasks::Command::Build(tasks::BuildArgs::release_all(&plugin.package, symbols)),
     )
     .map_err(|error| classify(ErrorCode::BuildFailed, error))?;
+    // With the symbols, so the universal builds write them too.
     let ctx = BuildContext::new(config, &plugin.package)
-        .map_err(|error| classify(ErrorCode::Internal, error))?;
+        .map_err(|error| classify(ErrorCode::Internal, error))?
+        .with_symbols(symbols);
     let universal = cfg!(target_os = "macos") && !native;
     if universal {
         build_universal(&ctx)?;
@@ -65,6 +68,9 @@ pub(crate) fn bundle(
     )
     .map_err(|error| classify(ErrorCode::BuildFailed, error))?;
     let mut summary = format!("bundle in {}", report.dir.display());
+    if let Some(symbols) = &report.symbols {
+        summary = format!("{summary}; symbols in {}", symbols.display());
+    }
     if let Some(exported) = &mut export {
         // Reported where the files now are: the bundle's `presets/`.
         let presets = report.dir.join("presets");

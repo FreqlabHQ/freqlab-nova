@@ -65,6 +65,10 @@ pub struct BundleReport {
     /// plugin.toml `[resources] shared`, staged as `content/`, which the installer places
     /// in the system's shared data folder under `<vendor>/<name>`; `None` without one.
     pub content: Option<PathBuf>,
+    /// `nova bundle --symbols`: the folder beside the bundle folder holding the release
+    /// binaries' symbols (`.dSYM`, `.debug`, `.pdb`), which no installer or archive ships;
+    /// `None` without.
+    pub symbols: Option<PathBuf>,
 }
 
 /// One format's staged bundle.
@@ -255,6 +259,10 @@ pub fn make_universal_clap(ctx: &BuildContext) -> Result<()> {
         .args(&slices)
         .arg("-output")
         .arg(&binary))?;
+    // As the single-architecture CLAP is finished: its install name, then its symbols and
+    // the strip, before the helper goes in.
+    super::build::macos_bundle::set_loader_relative_id(ctx, &binary)?;
+    super::build::finish_release_binaries(ctx, BuildProfile::Release, &bundle)?;
     if ctx.hosts_plugins() {
         super::build::embed_universal_host_helper(ctx, &bundle)?;
     }
@@ -321,11 +329,14 @@ pub fn bundle_package(
         candidates.push((PluginFormat::Au, ctx.au_bundle(BuildProfile::Release)));
     }
     let mut staged = Vec::new();
+    // The release builds staged, whose symbols are beside them.
+    let mut sources = Vec::new();
     for (format, source) in candidates {
         if !ctx.metadata.publicly_distributes_format(format) || !source.exists() {
             continue;
         }
         let (path, helper, resources) = stage_copy(ctx, &source, &plugins)?;
+        sources.push(source);
         staged.push(Staged {
             format,
             path,
@@ -362,6 +373,15 @@ pub fn bundle_package(
     }
 
     let apps = stage_apps(ctx, &dir)?;
+    if ctx.ships_standalone() {
+        sources.extend(
+            ctx.metadata
+                .plugins
+                .iter()
+                .map(|plugin| ctx.standalone_artifact_for(BuildProfile::Release, plugin)),
+        );
+    }
+    let symbols = stage_symbols(&bundles_dir, &dir, ctx.symbols.then_some(&sources[..]))?;
     let mut bundled_apps = Vec::new();
     for app in &apps {
         bundled_apps.push(BundledFormat {
@@ -419,9 +439,59 @@ pub fn bundle_package(
         installer,
         installer_presets,
         content: extras.content.map(|(staged, _)| staged),
+        symbols,
     };
     fs::write(dir.join("bundle.json"), serde_json::to_vec_pretty(&report)?)?;
     Ok(report)
+}
+
+/// `nova bundle --symbols`: copies the symbols the release build wrote beside each of
+/// `sources` (`<name>.dSYM` on macOS, `<name>.debug` on Linux, `<stem>.pdb` on Windows)
+/// into `<bundle folder>-symbols`, beside the bundle folder so that no installer or archive
+/// ships them. Without `sources`, only removes an earlier run's folder.
+fn stage_symbols(
+    bundles_dir: &Path,
+    dir: &Path,
+    sources: Option<&[PathBuf]>,
+) -> Result<Option<PathBuf>> {
+    let mut name = dir
+        .file_name()
+        .ok_or("the bundle folder has no name")?
+        .to_os_string();
+    name.push("-symbols");
+    let into = bundles_dir.join(name);
+    remove_inside(bundles_dir, &into)?;
+    let Some(sources) = sources else {
+        return Ok(None);
+    };
+    fs::create_dir_all(&into)?;
+    let mut copied = 0;
+    for source in sources {
+        let (Some(folder), Some(name)) = (source.parent(), source.file_name()) else {
+            continue;
+        };
+        let beside = |extension: &str| {
+            let mut file = name.to_os_string();
+            file.push(extension);
+            folder.join(file)
+        };
+        for symbols in [
+            beside(".dSYM"),
+            beside(".debug"),
+            source.with_extension("pdb"),
+        ] {
+            if let Some(file) = symbols.file_name()
+                && symbols.exists()
+            {
+                copy_path(&symbols, &into.join(file))?;
+                copied += 1;
+            }
+        }
+    }
+    if copied == 0 {
+        return Err("--symbols: the release build wrote no symbols beside its bundles".into());
+    }
+    Ok(Some(into))
 }
 
 /// Copies `source`, a release build's bundle or single file, into the folder `into`,
@@ -522,6 +592,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn symbols_are_gathered_beside_the_bundle_folder_and_an_earlier_runs_removed() {
+        let root = std::env::temp_dir().join(format!("nova-symbols-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let built = root.join("built");
+        let bundles = root.join("bundle");
+        let dir = bundles.join("gain-1.0.0");
+        fs::create_dir_all(built.join("Gain.vst3.dSYM/Contents")).unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(built.join("Gain.vst3.dSYM/Contents/Info.plist"), "").unwrap();
+        fs::write(built.join("Gain.clap.debug"), "").unwrap();
+        fs::write(built.join("Gain.pdb"), "").unwrap();
+        let sources = [built.join("Gain.vst3"), built.join("Gain.clap")];
+
+        let folder = stage_symbols(&bundles, &dir, Some(&sources))
+            .unwrap()
+            .unwrap();
+        assert_eq!(folder, bundles.join("gain-1.0.0-symbols"));
+        let mut names: Vec<_> = fs::read_dir(&folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["Gain.clap.debug", "Gain.pdb", "Gain.vst3.dSYM"]);
+        assert!(folder.join("Gain.vst3.dSYM/Contents/Info.plist").is_file());
+
+        assert_eq!(stage_symbols(&bundles, &dir, None).unwrap(), None);
+        assert!(!folder.exists());
+        let error = stage_symbols(&bundles, &dir, Some(&[root.join("none.clap")])).unwrap_err();
+        assert!(error.to_string().contains("no symbols"), "{error}");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn the_report_keeps_the_shape_agents_read() {
         let report = BundleReport {
             package: "nova_gain".into(),
@@ -547,6 +650,7 @@ mod tests {
             },
             installer_presets: Vec::new(),
             content: None,
+            symbols: None,
         };
         assert_eq!(
             serde_json::to_value(&report).unwrap(),
@@ -572,6 +676,7 @@ mod tests {
                 "installer": { "skipped": "--no-installer" },
                 "installer_presets": [],
                 "content": null,
+                "symbols": null,
             })
         );
         let windows = InstallerReport::Windows {

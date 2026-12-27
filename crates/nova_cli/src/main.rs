@@ -139,6 +139,10 @@ enum NovaCommand {
         /// vst3, au, reaper, ableton, nks or all, comma-separated).
         #[arg(long, value_name = "KINDS", value_delimiter = ',')]
         export: Vec<String>,
+        /// Also keep the release binaries' debug symbols for crash reports (.dSYM, .debug or
+        /// .pdb), in a folder beside the bundle that the installer leaves out.
+        #[arg(long)]
+        symbols: bool,
     },
     /// DAW files from plugin.toml's pages and the factory presets: .vstpreset (MediaBay),
     /// .aupreset, REAPER FX chains, Ableton Racks (from Live-saved templates) and an
@@ -683,12 +687,14 @@ fn run(cli: &Cli) -> CliResult<Value> {
             native,
             no_installer,
             export,
+            symbols,
         } => done(commands::bundle::bundle(
             &task_config(&start)?,
             package.name(),
             *native,
             !*no_installer,
             export,
+            *symbols,
         )?),
         NovaCommand::Export {
             kinds,
