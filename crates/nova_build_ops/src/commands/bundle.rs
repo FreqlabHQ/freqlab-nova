@@ -153,6 +153,8 @@ pub(crate) struct StagedApp {
     pub(crate) audio_input: bool,
     /// Linux: the icon beside the program, `<Name>.png`, which its desktop entry names.
     pub(crate) icon: Option<PathBuf>,
+    /// macOS: plugin.toml `[build] macos_entitlements`, which its signature adds.
+    pub(crate) entitlements: Vec<String>,
 }
 
 /// What an installer places besides the plugins.
@@ -562,6 +564,7 @@ fn stage_apps(ctx: &BuildContext, dir: &Path) -> Result<Vec<StagedApp>> {
             resources,
             audio_input: plugin.standalone_audio_input,
             icon,
+            entitlements: ctx.metadata.macos.entitlements.clone(),
         });
     }
     Ok(apps)

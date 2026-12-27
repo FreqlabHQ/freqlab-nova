@@ -82,7 +82,8 @@ pub(crate) fn sign_staged(
 }
 
 /// Signs one staged standalone app for `platform` and says how, for the report. On macOS
-/// an app that opens the audio input is signed with the entitlement for it.
+/// an app that opens the audio input is signed with the entitlement for it, and every app
+/// with plugin.toml's `macos_entitlements`.
 pub(crate) fn sign_app(
     platform: Platform,
     app: &StagedApp,
@@ -91,11 +92,26 @@ pub(crate) fn sign_app(
     match platform {
         Platform::Macos => match credentials.sign_identity.as_deref() {
             Some(identity) => {
-                sign_macos_app(&app.path, Signer::DeveloperId(identity), app.audio_input)?;
-                Ok(if app.audio_input {
-                    "signed, with the audio-input entitlement".into()
-                } else {
+                sign_macos_app(
+                    &app.path,
+                    Signer::DeveloperId(identity),
+                    app.audio_input,
+                    &app.entitlements,
+                )?;
+                let mut entitlements: Vec<&str> = app
+                    .audio_input
+                    .then_some("com.apple.security.device.audio-input")
+                    .into_iter()
+                    .collect();
+                for key in &app.entitlements {
+                    if !entitlements.contains(&key.as_str()) {
+                        entitlements.push(key);
+                    }
+                }
+                Ok(if entitlements.is_empty() {
                     "signed".into()
+                } else {
+                    format!("signed, with entitlements {}", entitlements.join(", "))
                 })
             }
             // The build already ad-hoc signed it.

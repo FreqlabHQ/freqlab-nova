@@ -24,6 +24,8 @@ nova_codegen = { workspace = true }
 nova_workflow = { workspace = true }
 # Reads the standalone app's icon and writes the sizes each system shows.
 png = "0.18"
+# Reads plugin.toml's macos_info_plist and merges it into the bundles' Info.plist.
+plist = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 # Stops a timed-out validator together with the programs it started.

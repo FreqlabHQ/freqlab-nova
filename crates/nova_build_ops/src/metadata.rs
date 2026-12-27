@@ -23,8 +23,9 @@ pub(crate) struct PluginMetadata {
     pub(crate) plugins: Vec<PluginProductMetadata>,
     /// plugin.toml `[resources]`: the folders of files the plugins ship.
     pub(crate) resources: nova_manifest::ResourcesSection,
-    /// plugin.toml `[build] macos_minimum`; [`Self::macos_minimum`] applies the fallbacks.
-    pub(crate) macos_minimum: Option<String>,
+    /// plugin.toml `[build]`'s macOS settings; [`Self::macos_minimum`] applies the
+    /// minimum's fallbacks.
+    pub(crate) macos: nova_manifest::MacosBuild,
     /// plugin.toml `[plugin] ship_standalone`: `nova bundle` ships the standalone apps.
     pub(crate) ship_standalone: bool,
 }
@@ -80,7 +81,8 @@ impl PluginMetadata {
     /// bundle's `LSMinimumSystemVersion` states: plugin.toml `[build] macos_minimum`, else
     /// `MACOSX_DEPLOYMENT_TARGET`, else Nova's default.
     pub(crate) fn macos_minimum(&self) -> String {
-        self.macos_minimum
+        self.macos
+            .minimum
             .clone()
             .unwrap_or_else(crate::settings::macos_deployment_target)
     }
@@ -232,7 +234,7 @@ impl PluginMetadata {
             backends: manifest.backends,
             windows_runtime: manifest.windows_runtime,
             resources: manifest.resources,
-            macos_minimum: manifest.macos_minimum,
+            macos: manifest.macos,
             ship_standalone: manifest.ship_standalone,
             plugins: manifest
                 .plugins
@@ -392,7 +394,7 @@ pub(crate) mod tests {
             backends: nova_manifest::Backends::default(),
             windows_runtime: nova_manifest::WindowsRuntime::default(),
             resources: nova_manifest::ResourcesSection::default(),
-            macos_minimum: None,
+            macos: nova_manifest::MacosBuild::default(),
             ship_standalone: false,
             plugins: vec![PluginProductMetadata {
                 plugin_id: "com.example.test-plugin".to_string(),

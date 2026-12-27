@@ -13,7 +13,6 @@ use std::fs;
 
 use crate::Result;
 use crate::commands::build::app_icon::add_to_mac_app;
-use crate::commands::build::finish_release_binaries;
 use crate::commands::build::host_helper::embed_host_helper;
 use crate::commands::build::macos_bundle::MacBundle;
 use crate::commands::build::resources::embed_resources;
@@ -21,6 +20,7 @@ use crate::commands::build::rust_library::native_cargo_command;
 use crate::commands::build::standalone_products;
 use crate::commands::build::windows_resource::{Binary, link_args};
 use crate::commands::build::wrapper::standalone_asio_requested;
+use crate::commands::build::{copy_windows_pdb_to, finish_release_binaries};
 use crate::commands::codesign::{Signer, sign_bundle};
 use crate::commands::plist::Dict;
 use crate::context::BuildContext;
@@ -82,11 +82,14 @@ pub(super) fn build_app(
                 info: info_plist(&ctx.metadata, plugin),
                 pkg_info: "APPL????",
             }
-            .write(&executable)?;
+            .write(ctx, &executable)?;
             add_to_mac_app(ctx, plugin, artifact)?;
         }
         Platform::Windows | Platform::Linux => {
             fs::copy(&executable, artifact)?;
+            // `--symbols`: the program's PDB, at once, since the library's has the same
+            // name in cargo's folder.
+            copy_windows_pdb_to(ctx, profile, &artifact.with_extension("pdb"))?;
         }
     }
     finish_release_binaries(ctx, profile, artifact)?;

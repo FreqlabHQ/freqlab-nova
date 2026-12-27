@@ -438,7 +438,8 @@ fn build_wrapper_target_in_dir(
 }
 
 /// Writes `bundle_id` and the plugin's minimum macOS into the Info.plist CMake gave
-/// `bundle`, as the native backends write them into theirs. clap-wrapper's own IDs are
+/// `bundle`, with plugin.toml's `macos_info_plist`, as the native backends write them
+/// into theirs. clap-wrapper's own IDs are
 /// `org.wrapper.<name>…`, which two vendors' plugins of one name would share; macOS keys
 /// an app's microphone permission to its ID.
 fn state_identity(ctx: &BuildContext, bundle: &Path, bundle_id: &str) -> Result<()> {
@@ -453,7 +454,7 @@ fn state_identity(ctx: &BuildContext, bundle: &Path, bundle_id: &str) -> Result<
             .arg(value)
             .arg(&plist))?;
     }
-    Ok(())
+    super::macos_bundle::merge_info_plist(ctx, bundle)
 }
 
 /// A format a configured [`WrapperBuild`] builds.
@@ -538,7 +539,7 @@ mod tests {
         )
         .unwrap();
         let mut ctx = BuildContext::for_tests(&root, Platform::Macos);
-        ctx.metadata.macos_minimum = Some("13.5".into());
+        ctx.metadata.macos.minimum = Some("13.5".into());
 
         state_identity(&ctx, &bundle, "com.example.gain.vst3").unwrap();
         let text = fs::read_to_string(&plist).unwrap();

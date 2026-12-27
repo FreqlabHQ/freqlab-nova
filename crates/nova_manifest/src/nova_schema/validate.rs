@@ -29,6 +29,28 @@ impl NovaManifest {
         if let Some(version) = &self.build.macos_minimum {
             check_macos_version("build.macos_minimum", version)?;
         }
+        if let Some(file) = &self.build.macos_info_plist {
+            crate::file_name::check("build.macos_info_plist", file)?;
+            if !file.to_ascii_lowercase().ends_with(".plist") {
+                return Err(invalid(
+                    "build.macos_info_plist",
+                    format_args!("{file:?} must be a .plist file"),
+                ));
+            }
+        }
+        for entitlement in &self.build.macos_entitlements {
+            // Reverse-DNS keys: `com.apple.security.device.camera`.
+            let key = !entitlement.is_empty()
+                && entitlement
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+            if !key {
+                return Err(invalid(
+                    "build.macos_entitlements",
+                    format_args!("{entitlement:?} isn't an entitlement key"),
+                ));
+            }
+        }
         if self.state.version == 0 {
             return Err(invalid("state.version", "starts at 1"));
         }

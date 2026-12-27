@@ -311,6 +311,12 @@ pub struct BuildSection {
     /// The oldest macOS the plugin runs on (`"12.0"`), 11 or later.
     #[serde(default)]
     pub macos_minimum: Option<String>,
+    /// A plist next to plugin.toml whose keys go into every macOS bundle's `Info.plist`.
+    #[serde(default)]
+    pub macos_info_plist: Option<String>,
+    /// Entitlements added to the standalone app's signature on macOS.
+    #[serde(default)]
+    pub macos_entitlements: Vec<String>,
 }
 
 /// plugin.toml `[plugin]`: what the plugin is and how hosts list it.
@@ -373,8 +379,7 @@ pub struct PluginSection {
     /// with `@2x` before `.png`, at twice the size, is used for Retina screens when present.
     #[serde(default)]
     pub vst3_snapshot: Option<String>,
-    /// `icon`: the standalone app's icon, a square PNG next to plugin.toml, at least 256
-    /// pixels a side (1024 is best).
+    /// `icon`: the standalone app's icon, a square PNG next to plugin.toml (256 px or more).
     #[serde(default)]
     pub icon: Option<String>,
     /// Formats built for development only (not installed by release bundles).

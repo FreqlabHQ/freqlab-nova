@@ -78,10 +78,16 @@ pub(crate) fn sign_nested(bundle: &Path, signer: Signer<'_>) -> Result<()> {
 
 /// Signs the app at `app` and the code in it. With `audio_input`, a Developer ID
 /// signature carries the entitlement without which the hardened runtime gives the app
-/// silence from every input, microphone permission or not.
-pub(crate) fn sign_app(app: &Path, signer: Signer<'_>, audio_input: bool) -> Result<()> {
+/// silence from every input, microphone permission or not, and `more` (plugin.toml
+/// `[build] macos_entitlements`) besides.
+pub(crate) fn sign_app(
+    app: &Path,
+    signer: Signer<'_>,
+    audio_input: bool,
+    more: &[String],
+) -> Result<()> {
     sign_nested(app, signer)?;
-    let entitlements = app_entitlements(signer, audio_input)
+    let entitlements = app_entitlements(signer, audio_input, more)
         .map(|entitlements| Entitlements::write("app", entitlements))
         .transpose()?;
     sign(
@@ -93,11 +99,22 @@ pub(crate) fn sign_app(app: &Path, signer: Signer<'_>, audio_input: bool) -> Res
 
 /// The entitlements an app's own signature carries: only a hardened-runtime signature
 /// needs any.
-fn app_entitlements(signer: Signer<'_>, audio_input: bool) -> Option<Dict> {
+fn app_entitlements(signer: Signer<'_>, audio_input: bool, more: &[String]) -> Option<Dict> {
+    const AUDIO_INPUT: &str = "com.apple.security.device.audio-input";
+    let keys: Vec<&str> = audio_input
+        .then_some(AUDIO_INPUT)
+        .into_iter()
+        .chain(
+            more.iter()
+                .map(String::as_str)
+                .filter(|key| *key != AUDIO_INPUT),
+        )
+        .collect();
     match signer {
-        Signer::DeveloperId(_) if audio_input => {
-            Some(Dict::new().bool("com.apple.security.device.audio-input", true))
-        }
+        Signer::DeveloperId(_) if !keys.is_empty() => Some(
+            keys.into_iter()
+                .fold(Dict::new(), |dict, key| dict.bool(key.to_string(), true)),
+        ),
         _ => None,
     }
 }
@@ -230,14 +247,27 @@ mod tests {
     #[test]
     fn only_a_developer_id_signature_of_an_app_that_listens_carries_the_audio_input_entitlement() {
         let identity = Signer::DeveloperId("Developer ID Application: Example (TEAM)");
-        let listening = app_entitlements(identity, true).unwrap().to_document();
+        let listening = app_entitlements(identity, true, &[]).unwrap().to_document();
         assert!(
             listening.contains("<key>com.apple.security.device.audio-input</key>")
                 && listening.contains("<true/>"),
             "{listening}"
         );
-        assert!(app_entitlements(identity, false).is_none());
-        assert!(app_entitlements(Signer::AdHoc, true).is_none());
+        assert!(app_entitlements(identity, false, &[]).is_none());
+        assert!(app_entitlements(Signer::AdHoc, true, &[]).is_none());
+
+        // plugin.toml's own, each once.
+        let more = [
+            "com.apple.security.device.camera".to_string(),
+            "com.apple.security.device.audio-input".to_string(),
+        ];
+        let document = app_entitlements(identity, true, &more)
+            .unwrap()
+            .to_document();
+        assert!(document.contains("<key>com.apple.security.device.camera</key>"));
+        assert_eq!(document.matches("audio-input").count(), 1, "{document}");
+        assert!(app_entitlements(identity, false, &more[..1]).is_some());
+        assert!(app_entitlements(Signer::AdHoc, false, &more).is_none());
     }
 
     fn arguments(command: &Command) -> Vec<String> {

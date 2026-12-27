@@ -954,7 +954,7 @@ mod tests {
             ],
             backends: nova_manifest::Backends::default(),
             windows_runtime: nova_manifest::WindowsRuntime::default(),
-            macos_minimum: None,
+            macos: nova_manifest::MacosBuild::default(),
             ship_standalone: false,
             plugins: vec![nova_manifest::PluginProduct {
                 plugin_id: "com.your-company.example-gain".into(),

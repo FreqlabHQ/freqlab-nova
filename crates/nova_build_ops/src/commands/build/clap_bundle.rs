@@ -42,7 +42,7 @@ pub fn package_clap(ctx: &BuildContext, profile: BuildProfile) -> Result<()> {
                 info: info_plist(&ctx.metadata),
                 pkg_info: "BNDL????",
             }
-            .write(&ctx.dynamic_library(profile))?;
+            .write(ctx, &ctx.dynamic_library(profile))?;
             set_loader_relative_id(ctx, &binary)?;
             finish_release_binaries(ctx, profile, &bundle)?;
             embed_host_helper(ctx, profile, &bundle)?;

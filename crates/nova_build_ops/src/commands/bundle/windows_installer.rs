@@ -468,6 +468,7 @@ mod tests {
                 resources: Some(apps.join("Nova Gain Standalone Resources")),
                 audio_input: true,
                 icon: None,
+                entitlements: Vec::new(),
             }],
             ..Extras::default()
         };

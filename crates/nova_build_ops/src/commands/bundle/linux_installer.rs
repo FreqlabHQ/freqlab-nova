@@ -378,6 +378,7 @@ mod tests {
             resources: None,
             audio_input: true,
             icon: None,
+            entitlements: Vec::new(),
         }
     }
 

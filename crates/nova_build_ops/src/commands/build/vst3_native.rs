@@ -51,7 +51,7 @@ pub(crate) fn build_native_vst3(ctx: &BuildContext, profile: BuildProfile) -> Re
                 info: info_plist(&ctx.metadata),
                 pkg_info: "BNDL????",
             }
-            .write(&library)?;
+            .write(ctx, &library)?;
             set_loader_relative_id(ctx, &binary)?;
         }
         Platform::Windows | Platform::Linux => {

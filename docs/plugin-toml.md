@@ -414,6 +414,8 @@ look there, since they carry no paths from the machine that built them.
 | `backends` | `"wrapper"` for each | Which backend builds each format: `"native"` (Nova's own, no CMake or C++) or `"wrapper"` (clap-wrapper around the CLAP build). The keys are `vst3`, `au`, `standalone`, `aax` and `auv3`. `auv3` is always `"native"` |
 | `windows_runtime` | `"static"` | The C runtime Windows builds link, the same for the Rust code, any C++ and the wrapper formats. `"static"` puts it in the plugin, so users install nothing. `"dll"` uses the Visual C++ runtime DLLs, which users then need installed; choose it only to link a prebuilt library built against them |
 | `macos_minimum` | `"12.0"` | The oldest macOS the plugin runs on, 11 or later. Every macOS build is compiled for it, and every bundle's `Info.plist` states it as `LSMinimumSystemVersion`. Without it, `MACOSX_DEPLOYMENT_TARGET` is used if set. Current Xcode refuses anything below 12.0 for the wrapper formats |
+| `macos_info_plist` | none | A plist file next to plugin.toml whose keys are added to every macOS bundle's `Info.plist` (the plugins and the standalone app, not the AUv3), replacing any of the same name. Use it for a build number (`CFBundleVersion`), the usage texts of the permissions an app asks for (`NSCameraUsageDescription`, `NSBluetoothAlwaysUsageDescription`, `NSLocalNetworkUsageDescription`...), or the microphone text Nova writes. Keys Nova sets from plugin.toml, such as `CFBundleIdentifier`, are refused |
+| `macos_entitlements` | `[]` | Entitlements the standalone app's Developer ID signature adds, each set to true, for what the hardened runtime otherwise blocks: `"com.apple.security.device.camera"`, `"com.apple.security.device.bluetooth"`, `"com.apple.security.automation.apple-events"`... The audio-input one is added for you when the app opens an input |
 
 ```toml
 [build]
@@ -423,7 +425,7 @@ backends = { vst3 = "native", au = "native", standalone = "native" }
 `--backend vst3=native` overrides this for one run of `nova build`, `install`, `validate`
 or `launch` (see [cli.md](cli.md#build-flags)). Both backends register the same IDs, so
 install only one build of each format. Plugins in one `[bundle]` must use the same
-backends, `windows_runtime` and `macos_minimum`.
+backends, `windows_runtime` and macOS settings.
 
 ## Factory presets
 

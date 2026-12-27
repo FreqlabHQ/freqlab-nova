@@ -2991,6 +2991,7 @@ dependencies = [
  "nova_log",
  "nova_manifest",
  "nova_workflow",
+ "plist",
  "png",
  "serde",
  "serde_json",

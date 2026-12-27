@@ -60,7 +60,7 @@ pub(crate) fn build_native_aax(ctx: &BuildContext, profile: BuildProfile) -> Res
             info: info_plist(&ctx.metadata),
             pkg_info: &format!("{PACKAGE_TYPE}{CREATOR}"),
         }
-        .write(&library)?;
+        .write(ctx, &library)?;
         set_loader_relative_id(ctx, &binary)?;
     } else {
         let binary = contents
