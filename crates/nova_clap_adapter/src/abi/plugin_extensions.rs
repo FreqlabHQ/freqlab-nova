@@ -36,9 +36,9 @@ use clap_sys::ext::timer_support::CLAP_EXT_TIMER_SUPPORT;
 use clap_sys::ext::track_info::{CLAP_EXT_TRACK_INFO, CLAP_EXT_TRACK_INFO_COMPAT};
 use clap_sys::ext::voice_info::CLAP_EXT_VOICE_INFO;
 
-use crate::clap_wrapper_h::CLAP_PLUGIN_AS_VST3;
 #[cfg(target_os = "macos")]
-use crate::clap_wrapper_h::WRAC_AU_HOST_IDENTIFIER;
+use crate::clap_wrapper_h::AU_HOST_IDENTIFIER_EXTENSION;
+use crate::clap_wrapper_h::CLAP_PLUGIN_AS_VST3;
 
 use super::{
     PluginRuntime, audio_ports, audio_ports_activation_extension, audio_ports_config_extension,
@@ -80,7 +80,7 @@ const EXTENSIONS: &[PluginExtension] = &[
     // before `plugin.init`.
     #[cfg(target_os = "macos")]
     PluginExtension {
-        ids: &[WRAC_AU_HOST_IDENTIFIER],
+        ids: &[AU_HOST_IDENTIFIER_EXTENSION],
         availability: Availability::Always,
         vtable: vtable(&super::identity_extension::AU_HOST_IDENTIFIER_EXTENSION),
     },
