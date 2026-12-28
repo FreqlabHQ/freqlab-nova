@@ -90,11 +90,15 @@ pub fn uninstall_plugin_target(
         } else {
             found.missing += 1;
         }
-        // A one-file CLAP's resources, beside it.
+        // A one-file CLAP's resources and plugin-hosting helper, beside it.
         if target == PluginTarget::Clap && ctx.platform != Platform::Macos {
             let resources = artifact_resources(&path)?;
             if resources.is_dir() {
                 uninstall_artifact(&folder, &resources, dry_run)?;
+            }
+            let helper = artifact_helper(ctx, &path)?;
+            if helper.is_file() {
+                uninstall_artifact(&folder, &helper, dry_run)?;
             }
         }
     }

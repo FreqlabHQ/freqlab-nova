@@ -418,7 +418,7 @@ mod tests {
         for name in [
             "Rack.vst3",
             "Rack.clap",
-            "nova-plugin-scanner.exe",
+            "Rack Plugin Scanner.exe",
             "Rack.aaxplugin",
         ] {
             assert!(is_windows_code(Path::new(name)), "{name}");

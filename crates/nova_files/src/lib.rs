@@ -7,7 +7,8 @@
 //! process may be replacing: on Windows, opening a file at the moment it is replaced can
 //! be refused, and they try again.
 //!
-//! [`resources_beside`] names the folder a one-file plugin's resources ship in.
+//! [`resources_beside`] names the folder a one-file plugin's resources ship in, and
+//! [`helper_beside`] its plugin-hosting helper.
 //!
 //! [`PrivateTempDir`] is a folder of the process's own in the temp folder, for files it
 //! shares with the processes it starts.
@@ -33,7 +34,7 @@ use std::time::Duration;
 mod resources_beside;
 mod temp_dir;
 
-pub use resources_beside::resources_beside;
+pub use resources_beside::{helper_beside, resources_beside};
 pub use temp_dir::PrivateTempDir;
 
 /// Writes `bytes` to `path` through an [`AtomicFile`].
