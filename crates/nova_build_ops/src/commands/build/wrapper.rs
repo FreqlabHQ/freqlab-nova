@@ -41,6 +41,12 @@ pub(crate) use macos_universal::{
     embed_universal_host_helper, universal_cargo_root, verify_universal_binary,
 };
 
+/// clap_wrapper_builder's `CLAP_WRAPPER_BUILDER_TARGET_NAME`, the prefix of its CMake
+/// target names. The same short name for every plugin and build, since each has a build
+/// tree of its own: MSBuild puts a target's name twice in some of its paths, so a package
+/// name there could push them past Windows' 260-character limit.
+const TARGET_NAME: &str = "nova";
+
 /// One clap-wrapper CMake configuration, with a build tree of its own.
 #[derive(Debug, Clone, Copy)]
 pub enum WrapperBuild {
@@ -58,24 +64,13 @@ pub enum WrapperBuild {
 }
 
 impl WrapperBuild {
-    /// Its build tree's name ([`BuildContext::cmake_dir`]) and its CMake targets' prefix.
+    /// Its build tree's name ([`BuildContext::cmake_dir`]).
     pub fn purpose(self) -> &'static str {
         match self {
             Self::Plugins { .. } => "wrap-plugins",
             Self::Aax => "wrap-aax",
             Self::Standalone => "standalone",
         }
-    }
-
-    fn target_name_base(self, ctx: &BuildContext) -> String {
-        // clap_wrapper_builder derives its CMake target names from this value
-        // (`CLAP_WRAPPER_BUILDER_TARGET_NAME`), so the configure and each target build
-        // take it from here.
-        format!(
-            "{}_{}",
-            ctx.metadata.package_name,
-            self.purpose().replace('-', "_")
-        )
     }
 
     fn rust_build(self) -> RustPluginBuild {
@@ -177,10 +172,7 @@ fn configure_wrapper_with_options(
     )?;
     push_cmake_arg(
         &mut args,
-        format!(
-            "-DCLAP_WRAPPER_BUILDER_TARGET_NAME={}",
-            build.target_name_base(ctx)
-        ),
+        format!("-DCLAP_WRAPPER_BUILDER_TARGET_NAME={TARGET_NAME}"),
     );
     push_cmake_arg(
         &mut args,
@@ -306,6 +298,17 @@ fn configure_wrapper_with_options(
         push_cmake_arg(&mut args, "-A");
         push_cmake_arg(&mut args, platform);
     }
+    if ctx.platform == Platform::Windows {
+        // Hashed intermediate folders (CMake 4.2 and later; older versions ignore it), so
+        // a project folder deep in the user's profile still builds under MAX_PATH.
+        push_cmake_arg(&mut args, "-DCMAKE_INTERMEDIATE_DIR_STRATEGY=SHORT");
+        // `--symbols`: the binaries are linked with a PDB, staged beside each.
+        let symbols = ctx.symbols && profile == BuildProfile::Release;
+        push_cmake_arg(
+            &mut args,
+            format!("-DCLAP_WRAPPER_BUILDER_WINDOWS_SYMBOLS={}", on_off(symbols)),
+        );
+    }
 
     if cmake_configure_is_current(&build_dir, &args, &ctx.wrapper_dir)? {
         return Ok(TaskOutcome::skipped(format!(
@@ -339,7 +342,6 @@ pub(crate) fn build_wrapper_target(
     build_wrapper_target_in_dir(
         ctx,
         profile,
-        build,
         target,
         standalone_plugin_id,
         build.purpose(),
@@ -350,7 +352,6 @@ pub(crate) fn build_wrapper_target(
 fn build_wrapper_target_in_dir(
     ctx: &BuildContext,
     profile: BuildProfile,
-    build: WrapperBuild,
     target: WrapperTarget,
     standalone_plugin_id: Option<&str>,
     purpose: &str,
@@ -372,7 +373,7 @@ fn build_wrapper_target_in_dir(
     // The IDs the native backends give the same bundles.
     let id = &ctx.metadata.bundle_identifier;
     let build_dir = ctx.cmake_dir(purpose, profile);
-    for cmake_target in cmake_wrapper_targets(ctx, build, target, standalone_plugin_id)? {
+    for cmake_target in cmake_wrapper_targets(ctx, target, standalone_plugin_id)? {
         crate::commands::cmake::build_target(
             ctx,
             &build_dir,
@@ -472,18 +473,16 @@ pub enum WrapperTarget {
 
 fn cmake_wrapper_targets(
     ctx: &BuildContext,
-    build: WrapperBuild,
     target: WrapperTarget,
     standalone_plugin_id: Option<&str>,
 ) -> Result<Vec<String>> {
-    let base = build.target_name_base(ctx);
     Ok(match target {
-        WrapperTarget::Vst3 => vec![format!("{base}_vst3")],
-        WrapperTarget::Aax => vec![format!("{base}_aax")],
-        WrapperTarget::Au => vec![format!("{base}_auv2")],
+        WrapperTarget::Vst3 => vec![format!("{TARGET_NAME}_vst3")],
+        WrapperTarget::Aax => vec![format!("{TARGET_NAME}_aax")],
+        WrapperTarget::Au => vec![format!("{TARGET_NAME}_auv2")],
         WrapperTarget::Standalone => standalone_products(ctx, standalone_plugin_id)?
             .iter()
-            .map(|(index, _)| format!("{base}_product_{index}_standalone"))
+            .map(|(index, _)| format!("{TARGET_NAME}_product_{index}_standalone"))
             .collect::<Vec<_>>(),
     })
 }
@@ -569,5 +568,18 @@ mod tests {
         assert_eq!(standalone_asio_arg(Platform::Windows, Some("0")), None);
         assert_eq!(standalone_asio_arg(Platform::Windows, None), None);
         assert_eq!(standalone_asio_arg(Platform::Macos, Some("1")), None);
+    }
+
+    #[test]
+    fn cmake_target_names_are_short_whatever_the_package() {
+        let mut ctx = BuildContext::for_tests(Path::new("project"), Platform::Windows);
+        ctx.metadata.package_name = "a_rather_long_plugin_package_name".into();
+        let targets = |target| cmake_wrapper_targets(&ctx, target, None).unwrap();
+        assert_eq!(targets(WrapperTarget::Vst3), ["nova_vst3"]);
+        assert_eq!(targets(WrapperTarget::Aax), ["nova_aax"]);
+        assert_eq!(
+            targets(WrapperTarget::Standalone),
+            ["nova_product_0_standalone"]
+        );
     }
 }

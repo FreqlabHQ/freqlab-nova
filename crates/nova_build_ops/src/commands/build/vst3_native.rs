@@ -78,7 +78,7 @@ pub(crate) fn build_native_vst3(ctx: &BuildContext, profile: BuildProfile) -> Re
     embed_host_helper(ctx, profile, &bundle)?;
     embed_resources(ctx, &bundle)?;
     if ctx.platform == Platform::Windows {
-        copy_windows_pdb_to(ctx, profile, &bundle.with_extension("pdb"))?;
+        copy_windows_pdb_to(ctx, profile, &bundle)?;
     }
     if ctx.platform == Platform::Macos {
         sign_bundle(&bundle, Signer::AdHoc)?;

@@ -51,6 +51,9 @@ project(clap_wrapper_builder)
 #                                           A compiled resource file (.res)
 #                                           linked into the standalone app.
 #     CLAP_WRAPPER_BUILDER_WINDOWS_RESOURCE  One linked into each plugin binary.
+#     CLAP_WRAPPER_BUILDER_WINDOWS_SYMBOLS   ON: MSVC release binaries are linked
+#                                            with a PDB, staged beside each as
+#                                            `<file name>.pdb`. Default OFF.
 #
 #   Format toggles
 #     CLAP_WRAPPER_BUILDER_BUILD_VST3        Default ON.
@@ -144,6 +147,16 @@ if(CLAP_WRAPPER_BUILDER_PRODUCT_COUNT LESS 1)
     message(FATAL_ERROR "CLAP_WRAPPER_BUILDER_PRODUCT_COUNT must be at least 1")
 endif()
 math(EXPR PRODUCT_LAST_INDEX "${CLAP_WRAPPER_BUILDER_PRODUCT_COUNT} - 1")
+
+# [Freqlab Nova] Release binaries with a PDB for crash reports, still optimized as a release
+# build is (/DEBUG turns /OPT:REF and /OPT:ICF off unless asked for). /Z7 keeps the debug
+# information in each object, so parallel compiles share no compiler PDB. Set before the
+# subproject, so its targets and the SDKs' get it too.
+option(CLAP_WRAPPER_BUILDER_WINDOWS_SYMBOLS "Link MSVC release binaries with a PDB" OFF)
+if(MSVC AND CLAP_WRAPPER_BUILDER_WINDOWS_SYMBOLS)
+    add_compile_options("$<$<AND:$<COMPILE_LANGUAGE:C,CXX>,$<CONFIG:Release>>:/Z7>")
+    add_link_options("$<$<CONFIG:Release>:/DEBUG;/OPT:REF;/OPT:ICF>")
+endif()
 
 # Add the clap-wrapper subproject
 add_subdirectory(clap-wrapper)
@@ -567,5 +580,34 @@ if(CLAP_WRAPPER_BUILDER_STAGE_DIR)
                 VERBATIM
             )
         endif()
+    endforeach()
+endif()
+
+# [Freqlab Nova] Each staged Windows binary's PDB beside it, named after it, for
+# CLAP_WRAPPER_BUILDER_WINDOWS_SYMBOLS. A bundle's PDB is written outside it: the linker's
+# default, beside the binary, would put it in the bundle and so in the installer.
+if(MSVC AND CLAP_WRAPPER_BUILDER_WINDOWS_SYMBOLS AND CLAP_WRAPPER_BUILDER_STAGE_DIR)
+    foreach(FORMAT vst3 aax)
+        set(FORMAT_TARGET ${PLUGIN_NAME_SAFE}_${FORMAT})
+        if(TARGET ${FORMAT_TARGET})
+            if(FORMAT STREQUAL "aax")
+                set(STAGED_NAME "${PLUGIN_NAME}.aaxplugin")
+            else()
+                set(STAGED_NAME "${PLUGIN_NAME}.vst3")
+            endif()
+            set_target_properties(${FORMAT_TARGET} PROPERTIES
+                PDB_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/symbols/${FORMAT}")
+            add_custom_command(TARGET ${FORMAT_TARGET} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_PDB_FILE:${FORMAT_TARGET}>" "${CLAP_WRAPPER_BUILDER_STAGE_DIR}/${STAGED_NAME}.pdb"
+                VERBATIM
+            )
+        endif()
+    endforeach()
+    foreach(STANDALONE_TARGET IN LISTS STANDALONE_TARGETS)
+        get_target_property(PRODUCT_STANDALONE_OUTPUT_NAME ${STANDALONE_TARGET} OUTPUT_NAME)
+        add_custom_command(TARGET ${STANDALONE_TARGET} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_PDB_FILE:${STANDALONE_TARGET}>" "${CLAP_WRAPPER_BUILDER_STAGE_DIR}/${PRODUCT_STANDALONE_OUTPUT_NAME}.exe.pdb"
+            VERBATIM
+        )
     endforeach()
 endif()

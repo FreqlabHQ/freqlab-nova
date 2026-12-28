@@ -7,8 +7,9 @@
 //! - Linux: `strip --strip-unneeded`; with `--symbols`, `<bundle>.debug` from
 //!   `objcopy --only-keep-debug`, linked to the binary with `--add-gnu-debuglink`.
 //! - Windows: MSVC binaries carry no symbols to strip (they are in the PDB the linker
-//!   writes beside them in the build tree); `--symbols` copies the plugin library's PDB
-//!   next to the CLAP.
+//!   writes beside them in the build tree); `--symbols` copies each binary's PDB beside
+//!   it as `<file name>.pdb` (`Nova Gain.clap.pdb`, `Nova Gain.vst3.pdb`), so binaries
+//!   built from one crate don't share a name.
 //!
 //! Debug builds are left alone. Runs before code signing, which the strip would break.
 
@@ -115,18 +116,15 @@ fn lists_symbol(nm: &str, platform: Platform, symbol: &str) -> bool {
 
 /// Windows `--symbols`: the plugin library's PDB beside the CLAP.
 pub(crate) fn copy_windows_pdb(ctx: &BuildContext, profile: BuildProfile) -> Result<()> {
-    copy_windows_pdb_to(
-        ctx,
-        profile,
-        &ctx.clap_bundle(profile).with_extension("pdb"),
-    )
+    copy_windows_pdb_to(ctx, profile, &ctx.clap_bundle(profile))
 }
 
-/// `--symbols` on Windows: the plugin library's PDB, copied to `destination`.
+/// `--symbols` on Windows: the PDB of the plugin crate's last build, copied beside
+/// `binary` (a file or a bundle) as `<file name>.pdb`.
 pub(crate) fn copy_windows_pdb_to(
     ctx: &BuildContext,
     profile: BuildProfile,
-    destination: &Path,
+    binary: &Path,
 ) -> Result<()> {
     if ctx.platform != Platform::Windows || profile != BuildProfile::Release || !ctx.symbols {
         return Ok(());
@@ -138,7 +136,12 @@ pub(crate) fn copy_windows_pdb_to(
     if !pdb.is_file() {
         return Err(format!("--symbols: no PDB at {}", pdb.display()).into());
     }
-    copy_path(&pdb, destination)
+    let mut name = binary
+        .file_name()
+        .ok_or_else(|| format!("--symbols: {} has no file name", binary.display()))?
+        .to_os_string();
+    name.push(".pdb");
+    copy_path(&pdb, &binary.with_file_name(name))
 }
 
 /// Where the symbols of `executable` (inside `artifact`) go: beside the artifact, named

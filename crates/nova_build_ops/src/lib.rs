@@ -16,6 +16,7 @@ use nova_workflow::TaskId;
 mod commands;
 mod console;
 mod context;
+mod dependencies;
 mod error;
 mod metadata;
 mod paths;
@@ -105,17 +106,11 @@ pub struct WorkspacePackage {
     pub manifest_path: PathBuf,
     /// The folder holding `src-plugin` and `src-gui`.
     pub plugin_root: PathBuf,
-    /// Whether the plugin hosts plugins (it depends on nova_plugin_host, directly or through
-    /// nova_host_kit), so its bundles carry the helper that scans and runs them.
-    pub hosts_plugins: bool,
     /// The crate the plugin reaches Nova's runtime through, whose features the build turns
     /// on for the standalone and AAX builds: `nova_plugin`, or the `nova` facade.
     pub runtime_crate: String,
-    /// Whether the plugin opens sockets (it depends on nova_osc), which a sandboxed host
-    /// must be told about.
-    pub opens_sockets: bool,
-    /// The Linux editor helper's manifest (`nova_webview_helper`, beside the `nova_webview`
-    /// the plugin depends on), when the plugin has a WebView editor.
+    /// The Linux editor helper's manifest (`nova_webview_helper`, beside the workspace's
+    /// `nova_webview`). A build uses it for a plugin that depends on `nova_webview`.
     pub editor_helper_manifest: Option<PathBuf>,
 }
 

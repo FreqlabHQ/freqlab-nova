@@ -89,7 +89,7 @@ pub(super) fn build_app(
             fs::copy(&executable, artifact)?;
             // `--symbols`: the program's PDB, at once, since the library's has the same
             // name in cargo's folder.
-            copy_windows_pdb_to(ctx, profile, &artifact.with_extension("pdb"))?;
+            copy_windows_pdb_to(ctx, profile, artifact)?;
         }
     }
     finish_release_binaries(ctx, profile, artifact)?;
@@ -107,6 +107,21 @@ pub(crate) fn program_name(ctx: &BuildContext) -> String {
         .executable_name(&ctx.metadata.package_name.replace('-', "_"))
 }
 
+/// The runtime feature the app is built with: `standalone`, or `standalone-asio` with
+/// `NOVA_STANDALONE_ASIO`. ASIO is opt-in, as for the wrapper standalone: shipping it
+/// needs Steinberg's licence.
+pub(crate) fn runtime_feature(ctx: &BuildContext) -> String {
+    let asio = standalone_asio_requested(
+        ctx.platform,
+        std::env::var("NOVA_STANDALONE_ASIO").ok().as_deref(),
+    );
+    ctx.runtime_feature(if asio {
+        "standalone-asio"
+    } else {
+        "standalone"
+    })
+}
+
 /// `plugin`'s app's `cargo rustc`, for this machine or for one `slice` of a universal
 /// build ([`native_cargo_command`]).
 pub(crate) fn cargo_command(
@@ -116,18 +131,9 @@ pub(crate) fn cargo_command(
     slice: Option<(&std::path::Path, &str)>,
 ) -> std::process::Command {
     let mut command = native_cargo_command(ctx, profile, "bin", slice);
-    // ASIO is opt-in, as for the wrapper standalone: shipping it needs Steinberg's licence.
-    let asio = standalone_asio_requested(
-        ctx.platform,
-        std::env::var("NOVA_STANDALONE_ASIO").ok().as_deref(),
-    );
     command
         .arg("--features")
-        .arg(ctx.runtime_feature(if asio {
-            "standalone-asio"
-        } else {
-            "standalone"
-        }))
+        .arg(runtime_feature(ctx))
         .env("NOVA_STANDALONE_PLUGIN_ID", &plugin.plugin_id)
         .env(
             "NOVA_STANDALONE_AUDIO_INPUT",

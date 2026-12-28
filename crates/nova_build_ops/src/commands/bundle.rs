@@ -401,7 +401,8 @@ pub fn bundle_package(
     let notices = notices::write_notices(
         ctx,
         universal,
-        &notices::wrapped_formats(ctx, &bundled),
+        &bundled,
+        !apps.is_empty(),
         &dir.join("THIRD_PARTY_NOTICES.txt"),
     )?;
     for license in ["LICENSE", "NOTICE"] {
@@ -448,9 +449,13 @@ pub fn bundle_package(
 }
 
 /// `nova bundle --symbols`: copies the symbols the release build wrote beside each of
-/// `sources` (`<name>.dSYM` on macOS, `<name>.debug` on Linux, `<stem>.pdb` on Windows)
+/// `sources` (`<name>.dSYM` on macOS, `<name>.debug` on Linux, `<name>.pdb` on Windows)
 /// into `<bundle folder>-symbols`, beside the bundle folder so that no installer or archive
 /// ships them. Without `sources`, only removes an earlier run's folder.
+///
+/// # Errors
+///
+/// A source has no symbols beside it (its build kept none), or copying fails.
 fn stage_symbols(
     bundles_dir: &Path,
     dir: &Path,
@@ -467,31 +472,31 @@ fn stage_symbols(
         return Ok(None);
     };
     fs::create_dir_all(&into)?;
-    let mut copied = 0;
+    let mut without = Vec::new();
     for source in sources {
         let (Some(folder), Some(name)) = (source.parent(), source.file_name()) else {
             continue;
         };
-        let beside = |extension: &str| {
+        let mut found = false;
+        for extension in [".dSYM", ".debug", ".pdb"] {
             let mut file = name.to_os_string();
             file.push(extension);
-            folder.join(file)
-        };
-        for symbols in [
-            beside(".dSYM"),
-            beside(".debug"),
-            source.with_extension("pdb"),
-        ] {
-            if let Some(file) = symbols.file_name()
-                && symbols.exists()
-            {
+            let symbols = folder.join(&file);
+            if symbols.exists() {
                 copy_path(&symbols, &into.join(file))?;
-                copied += 1;
+                found = true;
             }
         }
+        if !found {
+            without.push(name.to_string_lossy().into_owned());
+        }
     }
-    if copied == 0 {
-        return Err("--symbols: the release build wrote no symbols beside its bundles".into());
+    if !without.is_empty() {
+        return Err(format!(
+            "--symbols: the release build kept no symbols for {}",
+            without.join(", ")
+        )
+        .into());
     }
     Ok(Some(into))
 }
@@ -605,8 +610,12 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(built.join("Gain.vst3.dSYM/Contents/Info.plist"), "").unwrap();
         fs::write(built.join("Gain.clap.debug"), "").unwrap();
-        fs::write(built.join("Gain.pdb"), "").unwrap();
-        let sources = [built.join("Gain.vst3"), built.join("Gain.clap")];
+        fs::write(built.join("Gain Standalone.exe.pdb"), "").unwrap();
+        let sources = [
+            built.join("Gain.vst3"),
+            built.join("Gain.clap"),
+            built.join("Gain Standalone.exe"),
+        ];
 
         let folder = stage_symbols(&bundles, &dir, Some(&sources))
             .unwrap()
@@ -617,13 +626,29 @@ mod tests {
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
             .collect();
         names.sort();
-        assert_eq!(names, ["Gain.clap.debug", "Gain.pdb", "Gain.vst3.dSYM"]);
+        assert_eq!(
+            names,
+            [
+                "Gain Standalone.exe.pdb",
+                "Gain.clap.debug",
+                "Gain.vst3.dSYM"
+            ]
+        );
         assert!(folder.join("Gain.vst3.dSYM/Contents/Info.plist").is_file());
 
         assert_eq!(stage_symbols(&bundles, &dir, None).unwrap(), None);
         assert!(!folder.exists());
-        let error = stage_symbols(&bundles, &dir, Some(&[root.join("none.clap")])).unwrap_err();
-        assert!(error.to_string().contains("no symbols"), "{error}");
+        // One binary without symbols fails the run, named, though the others have theirs.
+        let error = stage_symbols(
+            &bundles,
+            &dir,
+            Some(&[built.join("Gain.clap"), root.join("None.vst3")]),
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().ends_with("no symbols for None.vst3"),
+            "{error}"
+        );
         fs::remove_dir_all(&root).unwrap();
     }
 

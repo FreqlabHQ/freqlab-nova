@@ -7,7 +7,7 @@ This guide takes you from a fresh checkout to a plugin running in your DAW.
 - Rust, at the version in `rust-toolchain.toml`. rustup installs it, along with the
   `wasm32-unknown-unknown` target that `nova web` uses.
 - Node 22.12 or newer, and pnpm 10.
-- CMake 3.15 or newer and a C++ toolchain: Xcode or its Command Line Tools on macOS,
+- CMake 3.21 or newer and a C++ toolchain: Xcode or its Command Line Tools on macOS,
   Visual Studio 2022 with the C++ build tools on Windows. CLAP builds don't need them.
 - For AAX only: your own AAX SDK, set with `NOVA_AAX_SDK` in the environment or the
   project's `.env`.

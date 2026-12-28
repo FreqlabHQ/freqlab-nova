@@ -46,6 +46,7 @@ pub(crate) use resources::{artifact_resources, copy_followed};
 pub use rust_library::RustPluginBuild;
 pub(super) use rust_library::build_rust_plugin;
 pub(super) use standalone_native::build_native_standalone;
+pub(crate) use standalone_native::runtime_feature as standalone_runtime_feature;
 pub use tools::{installed_rust_targets, tool_command};
 pub use universal_native::make_universal_native;
 pub(super) use vst3_native::build_native_vst3;

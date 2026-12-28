@@ -212,7 +212,7 @@ fn build_and_verify_wrappers(
         WrapperBuild::Aax => matches!(target, WrapperTarget::Aax),
         WrapperBuild::Standalone => matches!(target, WrapperTarget::Standalone),
     }) {
-        build_wrapper_target_in_dir(ctx, profile, build, target, None, &purpose, helper)?;
+        build_wrapper_target_in_dir(ctx, profile, target, None, &purpose, helper)?;
         let bundles = match target {
             WrapperTarget::Vst3 => vec![ctx.vst3_bundle(profile)],
             WrapperTarget::Au => vec![ctx.au_bundle(profile)],
