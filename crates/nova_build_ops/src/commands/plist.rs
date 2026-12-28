@@ -14,28 +14,31 @@ pub(crate) enum Value {
 
 /// A property list dictionary, written in the order its keys were added.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct Dict(Vec<(&'static str, Value)>);
+pub(crate) struct Dict(Vec<(Key, Value)>);
+
+/// A key: a literal, or text from plugin.toml.
+type Key = std::borrow::Cow<'static, str>;
 
 impl Dict {
     pub(crate) fn new() -> Self {
         Self::default()
     }
 
-    pub(crate) fn string(self, key: &'static str, value: impl Into<String>) -> Self {
+    pub(crate) fn string(self, key: impl Into<Key>, value: impl Into<String>) -> Self {
         self.value(key, Value::String(value.into()))
     }
 
-    pub(crate) fn integer(self, key: &'static str, value: u64) -> Self {
+    pub(crate) fn integer(self, key: impl Into<Key>, value: u64) -> Self {
         self.value(key, Value::Integer(value))
     }
 
-    pub(crate) fn bool(self, key: &'static str, value: bool) -> Self {
+    pub(crate) fn bool(self, key: impl Into<Key>, value: bool) -> Self {
         self.value(key, Value::Bool(value))
     }
 
     pub(crate) fn strings<S: Into<String>>(
         self,
-        key: &'static str,
+        key: impl Into<Key>,
         values: impl IntoIterator<Item = S>,
     ) -> Self {
         let values = values
@@ -45,21 +48,25 @@ impl Dict {
         self.value(key, Value::Array(values))
     }
 
-    pub(crate) fn integers(self, key: &'static str, values: impl IntoIterator<Item = u64>) -> Self {
+    pub(crate) fn integers(
+        self,
+        key: impl Into<Key>,
+        values: impl IntoIterator<Item = u64>,
+    ) -> Self {
         self.value(
             key,
             Value::Array(values.into_iter().map(Value::Integer).collect()),
         )
     }
 
-    pub(crate) fn dicts(self, key: &'static str, values: impl IntoIterator<Item = Dict>) -> Self {
+    pub(crate) fn dicts(self, key: impl Into<Key>, values: impl IntoIterator<Item = Dict>) -> Self {
         self.value(
             key,
             Value::Array(values.into_iter().map(Value::Dict).collect()),
         )
     }
 
-    pub(crate) fn dict(self, key: &'static str, value: Dict) -> Self {
+    pub(crate) fn dict(self, key: impl Into<Key>, value: Dict) -> Self {
         self.value(key, Value::Dict(value))
     }
 
@@ -68,8 +75,8 @@ impl Dict {
         if condition { add(self) } else { self }
     }
 
-    fn value(mut self, key: &'static str, value: Value) -> Self {
-        self.0.push((key, value));
+    fn value(mut self, key: impl Into<Key>, value: Value) -> Self {
+        self.0.push((key.into(), value));
         self
     }
 

@@ -201,8 +201,8 @@ pass `--out`.
 ### Environment
 
 These are read from the environment. The project's `.env` file is only read for
-`NOVA_AAX_SDK`, `AAX_SDK_ROOT`, `AAX_VALIDATOR_DSH_ARCHIVE` and
-`AAX_VALIDATOR_TIMEOUT_SECS`.
+`NOVA_AAX_SDK`, `AAX_SDK_ROOT`, `AAX_VALIDATOR_DSH_ARCHIVE`,
+`AAX_VALIDATOR_TIMEOUT_SECS` and the four install folders.
 
 | Variable | Meaning |
 | --- | --- |
@@ -213,6 +213,7 @@ These are read from the environment. The project's `.env` file is only read for
 | `NOVA_AAX_SDK`, `AAX_SDK_ROOT` | The AAX SDK |
 | `AAX_VALIDATOR_DSH_ARCHIVE` | The AAX Validator, for `validate` |
 | `AAX_VALIDATOR_TIMEOUT_SECS` | How long `validate` waits for the AAX Validator |
+| `NOVA_CLAP_DIR`, `NOVA_VST3_DIR`, `NOVA_AU_DIR`, `NOVA_AAX_DIR` | Where `install` puts that format when `--scope` isn't given, in place of the system's plug-in folder; `uninstall` looks there too. A relative path is from the project root |
 | `NOVA_STANDALONE_ASIO` | `1` adds ASIO to the Windows standalone app |
 | `NOVA_HOT_RELOAD` | `0` turns off DSP hot reload |
 | `NOVA_WEBVIEW2_BOOTSTRAPPER` | For `bundle` on Windows with a web editor: the path to a local copy of the WebView2 bootstrapper, or `skip` to leave it out. By default it's downloaded |

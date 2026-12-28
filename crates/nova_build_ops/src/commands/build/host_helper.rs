@@ -5,7 +5,9 @@
 //!
 //! - A bundle (every macOS format, and the VST3 everywhere): `Contents/Helpers`, signed on
 //!   macOS with the rest of the bundle's code (`codesign::sign_bundle`).
-//! - A single-file artifact (the CLAP on Windows and Linux): beside it.
+//! - A single-file artifact (the CLAP and the standalone app on Windows and Linux): beside
+//!   it, named after it (`Rack Plugin Scanner.exe` beside `Rack.clap`), so plugins sharing
+//!   a plug-in folder each keep their own.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -29,7 +31,7 @@ pub(crate) const HELPER_BINARY: &str = "nova-plugin-scanner";
 /// The features of [`HOSTING_CRATE`] the helper is built with.
 const HELPER_FEATURES: &str = "vst3";
 
-/// The helper's file name; nova_host_kit's `HELPER_NAME` is the same.
+/// The helper's file name in a bundle; nova_host_kit's `HELPER_NAME` is the same.
 fn helper_file_name(platform: Platform) -> String {
     match platform {
         Platform::Windows => format!("{HELPER_BINARY}.exe"),
@@ -108,19 +110,25 @@ pub(crate) fn embed_helper(ctx: &BuildContext, helper: &Path, artifact: &Path) -
 
 /// Where the helper is for `artifact`.
 pub(crate) fn artifact_helper(ctx: &BuildContext, artifact: &Path) -> Result<PathBuf> {
-    helper_destination(artifact, &helper_file_name(ctx.platform))
+    helper_destination(artifact, ctx.platform)
 }
 
-/// Where the helper named `name` goes for `artifact`: `Contents/Helpers` of a bundle,
-/// beside a single file.
-fn helper_destination(artifact: &Path, name: &str) -> Result<PathBuf> {
+/// Where the helper goes for `artifact`: `Contents/Helpers` of a bundle, beside a single
+/// file under a name of its own ([`nova_files::helper_beside`]).
+fn helper_destination(artifact: &Path, platform: Platform) -> Result<PathBuf> {
     if artifact.is_dir() {
-        return Ok(artifact.join("Contents").join("Helpers").join(name));
+        return Ok(artifact
+            .join("Contents")
+            .join("Helpers")
+            .join(helper_file_name(platform)));
     }
-    let folder = artifact
-        .parent()
-        .ok_or_else(|| format!("{} has no folder", artifact.display()))?;
-    Ok(folder.join(name))
+    let extension = if platform == Platform::Windows {
+        ".exe"
+    } else {
+        ""
+    };
+    nova_files::helper_beside(artifact, extension)
+        .ok_or_else(|| format!("{} has no file name", artifact.display()).into())
 }
 
 #[cfg(test)]
@@ -128,7 +136,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_helper_goes_in_a_bundle_and_beside_a_single_file() {
+    fn the_helper_goes_in_a_bundle_and_beside_a_single_file_named_after_it() {
         let root = std::env::temp_dir().join(format!("nova-host-helper-{}", std::process::id()));
         let bundle = root.join("Rack.vst3");
         fs::create_dir_all(bundle.join("Contents")).unwrap();
@@ -136,12 +144,16 @@ mod tests {
         fs::write(&library, b"").unwrap();
 
         assert_eq!(
-            helper_destination(&bundle, "nova-plugin-scanner").unwrap(),
+            helper_destination(&bundle, Platform::Macos).unwrap(),
             bundle.join("Contents/Helpers/nova-plugin-scanner")
         );
         assert_eq!(
-            helper_destination(&library, "nova-plugin-scanner.exe").unwrap(),
-            root.join("nova-plugin-scanner.exe")
+            helper_destination(&library, Platform::Windows).unwrap(),
+            root.join("Rack Plugin Scanner.exe")
+        );
+        assert_eq!(
+            helper_destination(&library, Platform::Linux).unwrap(),
+            root.join("Rack Plugin Scanner")
         );
         fs::remove_dir_all(&root).unwrap();
     }

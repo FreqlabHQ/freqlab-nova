@@ -16,19 +16,24 @@ mod accounts;
 #[cfg(unix)]
 use accounts::{SystemAccounts, group_is_owners_alone};
 
-/// The helper's file name.
+/// The helper's file name in a bundle's `Contents/Helpers`. Beside a plugin that is one
+/// file it is named after that file instead ([`nova_files::helper_beside`]).
 pub const HELPER_NAME: &str = if cfg!(windows) {
     "nova-plugin-scanner.exe"
 } else {
     "nova-plugin-scanner"
 };
 
+/// The extension of an executable's file name here.
+const EXECUTABLE_EXTENSION: &str = if cfg!(windows) { ".exe" } else { "" };
+
 /// Names the helper to use, before any other place is looked at.
 pub const HELPER_ENV: &str = "NOVA_HOST_HELPER";
 
 /// Where a helper could be, in the order they are tried: `$NOVA_HOST_HELPER`; inside the
 /// bundle `binary` is in (`Contents/Helpers`, `Contents/MacOS`, `Contents/Resources`), or
-/// next to `binary` when it isn't in a bundle; and, only with `dev` (debug builds), the
+/// next to `binary` when it isn't in a bundle, named after it (`Rack Plugin Scanner.exe`
+/// beside `Rack.clap`); and, only with `dev` (debug builds), the
 /// `target/release` and `target/debug` folders of the workspace this crate was built in.
 /// A release build never looks at build-machine paths: on a user's machine whoever can
 /// write there would choose the program the plugin runs.
@@ -42,8 +47,8 @@ pub fn helper_candidates(binary: Option<&Path>, env: Option<PathBuf>, dev: bool)
             for folder in ["Helpers", "MacOS", "Resources"] {
                 candidates.push(contents.join(folder).join(HELPER_NAME));
             }
-        } else if let Some(folder) = binary.parent() {
-            candidates.push(folder.join(HELPER_NAME));
+        } else if let Some(helper) = nova_files::helper_beside(binary, EXECUTABLE_EXTENSION) {
+            candidates.push(helper);
         }
     }
     // Debug builds only, so a release binary doesn't even hold the build machine's path.
@@ -211,7 +216,7 @@ impl std::fmt::Display for HelperError {
         match self {
             Self::Missing => write!(
                 f,
-                "no {HELPER_NAME} in the plugin's bundle: `nova build` puts it in Contents/Helpers (beside a single-file plugin); otherwise build it with `cargo build -p nova_plugin_host --features vst3 --bin nova-plugin-scanner`, put it there, or set {HELPER_ENV}"
+                "no {HELPER_NAME} in the plugin's bundle: `nova build` puts it in Contents/Helpers (beside a single-file plugin, as `<name> Plugin Scanner`); otherwise build it with `cargo build -p nova_plugin_host --features vst3 --bin nova-plugin-scanner`, put it there, or set {HELPER_ENV}"
             ),
             Self::Untrusted(refused) => {
                 for (index, helper) in refused.iter().enumerate() {
@@ -377,9 +382,10 @@ mod tests {
     }
 
     #[test]
-    fn a_plain_file_looks_beside_itself() {
-        let candidates = helper_candidates(Some(Path::new("/opt/rack.so")), None, false);
-        assert_eq!(candidates, vec![Path::new("/opt").join(HELPER_NAME)]);
+    fn a_plain_file_looks_beside_itself_for_a_helper_named_after_it() {
+        let candidates = helper_candidates(Some(Path::new("/opt/Rack.clap")), None, false);
+        let name = format!("Rack Plugin Scanner{EXECUTABLE_EXTENSION}");
+        assert_eq!(candidates, vec![Path::new("/opt").join(name)]);
     }
 
     #[cfg(unix)]

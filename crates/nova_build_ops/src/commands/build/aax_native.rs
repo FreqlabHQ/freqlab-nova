@@ -60,7 +60,7 @@ pub(crate) fn build_native_aax(ctx: &BuildContext, profile: BuildProfile) -> Res
             info: info_plist(&ctx.metadata),
             pkg_info: &format!("{PACKAGE_TYPE}{CREATOR}"),
         }
-        .write(&library)?;
+        .write(ctx, &library)?;
         set_loader_relative_id(ctx, &binary)?;
     } else {
         let binary = contents
@@ -76,7 +76,7 @@ pub(crate) fn build_native_aax(ctx: &BuildContext, profile: BuildProfile) -> Res
     embed_host_helper(ctx, profile, &bundle)?;
     embed_resources(ctx, &bundle)?;
     if ctx.platform == Platform::Windows {
-        copy_windows_pdb_to(ctx, profile, &bundle.with_extension("pdb"))?;
+        copy_windows_pdb_to(ctx, profile, &bundle)?;
     }
     if ctx.platform == Platform::Macos {
         // Ad hoc, for Pro Tools Developer on this machine; release builds are PACE-wrapped

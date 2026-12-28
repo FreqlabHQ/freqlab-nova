@@ -6,6 +6,7 @@ use std::{
 use cargo_metadata::MetadataCommand;
 
 use crate::BuildProfile;
+use crate::dependencies::Dependencies;
 use crate::metadata::{PluginMetadata, PluginProductMetadata};
 use crate::targets::Auv3Platform;
 use crate::targets::Platform;
@@ -95,6 +96,16 @@ impl BuildContext {
             .map(PathBuf::from)
             .unwrap_or_else(|| config.wrapper_dir.clone());
         let metadata = PluginMetadata::read_discovered(&package.manifest_path)?;
+        let dependencies = Dependencies::resolve(
+            &package.manifest_path,
+            &package.package_name,
+            &[],
+            &windows_arch
+                .rust_target()
+                .map(str::to_owned)
+                .into_iter()
+                .collect::<Vec<_>>(),
+        )?;
 
         let vst3_backend = metadata.backends.vst3;
         let au_backend = metadata.backends.au;
@@ -118,9 +129,11 @@ impl BuildContext {
             au_backend,
             standalone_backend,
             aax_backend,
-            hosts_plugins: package.hosts_plugins,
-            editor_helper_manifest: package.editor_helper_manifest,
-            opens_sockets: package.opens_sockets,
+            hosts_plugins: dependencies.contains(crate::commands::HOSTING_CRATE),
+            editor_helper_manifest: package
+                .editor_helper_manifest
+                .filter(|_| dependencies.contains(WEBVIEW_CRATE)),
+            opens_sockets: dependencies.contains(SOCKETS_CRATE),
             runtime_crate: package.runtime_crate,
             auv3_platform: Auv3Platform::Macos,
         })
@@ -485,7 +498,7 @@ pub(crate) fn available_packages_at_root(root: &std::path::Path) -> Result<Vec<W
         .exec()?;
 
     let mut packages = Vec::new();
-    let hosting_crate = crate::commands::HOSTING_CRATE;
+    let editor_helper = editor_helper_manifest(&metadata);
     for package in metadata.workspace_packages() {
         let manifest_path = package.manifest_path.clone().into_std_path_buf();
         let Some((package_dir, plugin_root)) = plugin_layout_from_manifest(&manifest_path)? else {
@@ -507,10 +520,8 @@ pub(crate) fn available_packages_at_root(root: &std::path::Path) -> Result<Vec<W
             artifact_namespace,
             manifest_path,
             plugin_root,
-            hosts_plugins: depends_on(&metadata, &package.id, hosting_crate),
-            opens_sockets: depends_on(&metadata, &package.id, SOCKETS_CRATE),
             runtime_crate: runtime_crate(package).to_string(),
-            editor_helper_manifest: editor_helper_manifest(&metadata, &package.id),
+            editor_helper_manifest: editor_helper.clone(),
         });
     }
     packages.sort_by(|a, b| a.package_name.cmp(&b.package_name));
@@ -532,16 +543,14 @@ fn runtime_crate(package: &cargo_metadata::Package) -> &'static str {
     }
 }
 
-/// The Linux editor helper's manifest, when `package` has a WebView editor (it depends on
-/// `nova_webview`): the helper's crate is `nova_webview`'s sibling in the Nova checkout.
-fn editor_helper_manifest(
-    metadata: &cargo_metadata::Metadata,
-    package: &cargo_metadata::PackageId,
-) -> Option<PathBuf> {
-    let webview = normal_dependencies(metadata, package)
-        .into_iter()
-        .find(|id| metadata[id].name.as_str() == "nova_webview")?;
-    let manifest = metadata[&webview]
+/// The Linux editor helper's manifest, when the workspace has `nova_webview`: the
+/// helper's crate is its sibling in the Nova checkout.
+fn editor_helper_manifest(metadata: &cargo_metadata::Metadata) -> Option<PathBuf> {
+    let webview = metadata
+        .packages
+        .iter()
+        .find(|package| package.name.as_str() == WEBVIEW_CRATE)?;
+    let manifest = webview
         .manifest_path
         .parent()?
         .parent()?
@@ -553,54 +562,10 @@ fn editor_helper_manifest(
 
 /// The crate a plugin opens sockets through (OSC over UDP).
 const SOCKETS_CRATE: &str = "nova_osc";
+/// The crate of the WebView editor, which on Linux runs in the editor helper.
+const WEBVIEW_CRATE: &str = "nova_webview";
 const RUNTIME_CRATE: &str = "nova_plugin";
 const FACADE_CRATE: &str = "nova";
-
-/// Whether `package` depends on the crate named `name`, directly or not, as a normal
-/// dependency (not only to build or test).
-fn depends_on(
-    metadata: &cargo_metadata::Metadata,
-    package: &cargo_metadata::PackageId,
-    name: &str,
-) -> bool {
-    normal_dependencies(metadata, package)
-        .iter()
-        .any(|id| metadata[id].name.as_str() == name)
-}
-
-/// Every package `package` depends on, directly or not, as a normal dependency (not only to
-/// build or test); `package` itself left out. Empty without a resolve graph.
-pub(crate) fn normal_dependencies(
-    metadata: &cargo_metadata::Metadata,
-    package: &cargo_metadata::PackageId,
-) -> std::collections::BTreeSet<cargo_metadata::PackageId> {
-    let mut seen = std::collections::BTreeSet::new();
-    let Some(resolve) = &metadata.resolve else {
-        return seen;
-    };
-    let nodes: std::collections::HashMap<_, _> =
-        resolve.nodes.iter().map(|node| (&node.id, node)).collect();
-    let mut pending = vec![package.clone()];
-    while let Some(id) = pending.pop() {
-        if !seen.insert(id.clone()) {
-            continue;
-        }
-        let Some(node) = nodes.get(&id) else {
-            continue;
-        };
-        for dependency in &node.deps {
-            let normal = dependency
-                .dep_kinds
-                .iter()
-                .any(|kind| kind.kind == cargo_metadata::DependencyKind::Normal);
-            if normal {
-                pending.push(dependency.pkg.clone());
-            }
-        }
-    }
-    seen.remove(package);
-    seen
-}
 
 fn plugin_layout_from_manifest(
     manifest_path: &std::path::Path,

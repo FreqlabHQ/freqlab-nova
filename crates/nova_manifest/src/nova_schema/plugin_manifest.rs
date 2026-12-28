@@ -155,7 +155,11 @@ impl NovaManifest {
                 .collect(),
             backends: self.build.backends,
             windows_runtime: self.build.windows_runtime,
-            macos_minimum: self.build.macos_minimum.clone(),
+            macos: crate::MacosBuild {
+                minimum: self.build.macos_minimum.clone(),
+                info_plist: self.build.macos_info_plist.clone(),
+                entitlements: self.build.macos_entitlements.clone(),
+            },
             ship_standalone: plugin.ship_standalone,
             plugins: vec![PluginProduct {
                 plugin_id: plugin.id.clone(),

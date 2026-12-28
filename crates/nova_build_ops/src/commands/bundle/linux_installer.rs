@@ -79,8 +79,8 @@ fn comment_text(text: &str) -> String {
 
 /// The installer script: copies each plugin to the user's folders (`~/.clap`, `~/.vst3`),
 /// or with `--system` to `/usr/lib/clap` and `/usr/lib/vst3`; `--uninstall` removes them.
-/// The helper of a plugin that hosts plugins goes beside its CLAP and stays on uninstall,
-/// since other plugins in the folder may run it. With `vst3_presets`, the files under
+/// The helper of a plugin that hosts plugins goes beside its CLAP, under a name of its own,
+/// and goes on uninstall with it. With `vst3_presets`, the files under
 /// `presets/vst3` go to `~/.vst3/presets` (or `/usr/share/vst3/presets`) file by file, and
 /// uninstalling removes those files only: presets the user saved beside them stay. A
 /// CLAP's bundled resources go beside it. The shared content (`content`, its
@@ -188,6 +188,8 @@ each() {{
 helper() {{
   if [ "$action" = install ]; then
     cp "$here/plugins/$1" "$2/$1"
+  else
+    rm -f "$2/$1"
   fi
 }}
 presets() {{
@@ -287,9 +289,9 @@ mod tests {
     #[test]
     fn a_hosting_plugins_helper_is_installed_beside_its_clap() {
         let mut clap = staged(PluginFormat::Clap, "/b/plugins/Rack.clap");
-        clap.helper = Some(PathBuf::from("/b/plugins/nova-plugin-scanner"));
+        clap.helper = Some(PathBuf::from("/b/plugins/Rack Plugin Scanner"));
         let script = install_script("Rack", "1.0.0", "Freqlab", &[clap], &Extras::default());
-        assert!(script.contains("  helper 'nova-plugin-scanner' \"$clap_dir\"\n"));
+        assert!(script.contains("  helper 'Rack Plugin Scanner' \"$clap_dir\"\n"));
     }
 
     #[test]
@@ -378,6 +380,7 @@ mod tests {
             resources: None,
             audio_input: true,
             icon: None,
+            entitlements: Vec::new(),
         }
     }
 

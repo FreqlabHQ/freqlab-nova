@@ -47,7 +47,7 @@ pub(crate) fn build_native_au(ctx: &BuildContext, profile: BuildProfile) -> Resu
         info: info_plist(&ctx.metadata, ctx.needs_network_client()),
         pkg_info: "BNDL????",
     }
-    .write(&library)?;
+    .write(ctx, &library)?;
     set_loader_relative_id(ctx, &binary)?;
     finish_release_binaries(ctx, profile, &bundle)?;
     embed_host_helper(ctx, profile, &bundle)?;

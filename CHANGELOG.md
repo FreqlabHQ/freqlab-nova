@@ -98,6 +98,11 @@ without notice. This is what the repository holds.
   It shipped with its local symbol table.
 - `nova doctor` checks the Nova checkout too: that it is the release `nova` was built
   from, and that its SDK submodules are there.
+- `[build] macos_info_plist` in plugin.toml adds a plist's keys to every macOS bundle's
+  `Info.plist`: a build number, permission texts, URL schemes. `[build] macos_entitlements`
+  adds entitlements to the standalone app's Developer ID signature.
+- `NOVA_CLAP_DIR`, `NOVA_VST3_DIR`, `NOVA_AU_DIR` and `NOVA_AAX_DIR` (environment or
+  `.env`) send `nova install` to a folder of your own for that format.
 - Needs Rust 1.101 or later. `nova new` pins a project to the Rust release Nova pins, in
   the project's `rust-toolchain.toml`.
 

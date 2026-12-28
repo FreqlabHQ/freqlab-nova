@@ -157,6 +157,7 @@ set).
 | `CMakeLists.txt` | macOS release builds export only the entry points hosts look up, plus `clap_entry` (`-exported_symbols_list` per format) | Every Rust and C++ symbol was exported, so two plugins in one host could bind each other's code |
 | `CMakeLists.txt` | AAX page tables (`CLAP_WRAPPER_BUILDER_PRODUCT_<N>_AAX_PAGE_TABLE`) are copied into the bundle's `Resources` | Where Pro Tools looks for `AAX_eResourceType_PageTable` |
 | `CMakeLists.txt` | Windows links the compiled resource files Nova writes (`CLAP_WRAPPER_BUILDER_WINDOWS_RESOURCE`, `CLAP_WRAPPER_BUILDER_PRODUCT_<N>_WINDOWS_RESOURCE`) into the plugin binaries and the standalone apps | Version information in each binary, and the app's icon |
+| `CMakeLists.txt` | `CLAP_WRAPPER_BUILDER_WINDOWS_SYMBOLS`: MSVC release binaries are linked with a PDB (`/Z7`, `/DEBUG` with `/OPT:REF` and `/OPT:ICF`), staged beside each as `<file name>.pdb` | `nova bundle --symbols` keeps the symbols of the wrapper-built VST3, AAX and standalone apps for crash reports |
 
 ### Dropped for upstream's own fix
 

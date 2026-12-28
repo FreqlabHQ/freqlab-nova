@@ -10,8 +10,10 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::Result;
+use crate::commands::build::standalone_runtime_feature;
 use crate::console::print_detail;
 use crate::context::BuildContext;
+use crate::dependencies::Dependencies;
 use crate::paths::files_in;
 use crate::targets::{MACOS_UNIVERSAL_TARGETS, Platform, PluginFormat};
 
@@ -106,7 +108,7 @@ fn bundled_sdks(wrapped: &[PluginFormat]) -> Vec<&'static Sdk> {
 }
 
 /// The bundled formats `ctx` builds with the wrapper.
-pub(super) fn wrapped_formats(ctx: &BuildContext, formats: &[PluginFormat]) -> Vec<PluginFormat> {
+fn wrapped_formats(ctx: &BuildContext, formats: &[PluginFormat]) -> Vec<PluginFormat> {
     let wrapper = nova_manifest::Backend::Wrapper;
     formats
         .iter()
@@ -120,15 +122,31 @@ pub(super) fn wrapped_formats(ctx: &BuildContext, formats: &[PluginFormat]) -> V
         .collect()
 }
 
-/// Writes the notices to `path`, for a bundle whose `wrapped` formats the wrapper built. A
-/// dependency or SDK without a licence file is still listed, and named in the report and
-/// on the console, so a gap is never silent.
+/// The cargo features the bundle's builds turn on, beyond the plugin's defaults: the
+/// native standalone app's, when the bundle ships `apps`, and the native AAX's.
+fn build_features(ctx: &BuildContext, apps: bool, formats: &[PluginFormat]) -> Vec<String> {
+    let native = nova_manifest::Backend::Native;
+    let mut features = ctx.cargo_features.clone();
+    if apps && ctx.standalone_backend == native {
+        features.push(standalone_runtime_feature(ctx));
+    }
+    if formats.contains(&PluginFormat::Aax) && ctx.aax_backend == native {
+        features.push(ctx.runtime_feature("aax"));
+    }
+    features
+}
+
+/// Writes the notices to `path`, for a bundle of `formats`, and of each plugin's standalone
+/// app with `apps`. A dependency or SDK without a licence file is still listed, and named
+/// in the report and on the console, so a gap is never silent.
 pub(super) fn write_notices(
     ctx: &BuildContext,
     universal: bool,
-    wrapped: &[PluginFormat],
+    formats: &[PluginFormat],
+    apps: bool,
     path: &Path,
 ) -> Result<NoticesReport> {
+    let wrapped = wrapped_formats(ctx, formats);
     let mut missing = Vec::new();
     let mut out = format!(
         "THIRD-PARTY NOTICES\n\n{} {} includes the software below. Each part is used under the license that follows its name.\n",
@@ -138,7 +156,7 @@ pub(super) fn write_notices(
     // Vendored C and C++ SDKs, built into the VST3, AU and AAX wrappers.
     let mut sdk_count = 0;
     out.push_str("\n\n==================== SDKs ====================\n");
-    for sdk in bundled_sdks(wrapped) {
+    for sdk in bundled_sdks(&wrapped) {
         let name = sdk.name;
         match fs::read_to_string(ctx.wrapper_dir.join(sdk.licence)) {
             Ok(text) => {
@@ -167,60 +185,56 @@ pub(super) fn write_notices(
         ));
     }
 
-    // Rust: the plugin's normal (not dev or build) dependency graph, for the targets the
-    // bundle was built for (a macOS build carries no Windows crates).
-    let mut command = cargo_metadata::MetadataCommand::new();
-    command.manifest_path(ctx.plugin_manifest());
-    command.other_options(
-        bundle_targets(ctx, universal)
-            .into_iter()
-            .flat_map(|target| ["--filter-platform".to_string(), target])
-            .collect::<Vec<_>>(),
-    );
-    let metadata = command.exec()?;
-    if metadata.resolve.is_none() {
-        return Err("cargo metadata has no resolve graph".into());
-    }
-    let packages: BTreeMap<_, _> = metadata
-        .packages
-        .iter()
-        .map(|p| (p.id.clone(), p))
-        .collect();
-    let root = metadata
-        .packages
-        .iter()
-        .find(|package| package.name.as_str() == ctx.package_name)
-        .map(|package| package.id.clone())
-        .ok_or("plugin package not in cargo metadata")?;
-    let seen = crate::context::normal_dependencies(&metadata, &root);
+    // Rust: the crates the plugin's builds link (not its dev or build dependencies), for
+    // the targets the bundle was built for (a macOS build carries no Windows crates).
+    let dependencies = Dependencies::resolve(
+        &ctx.plugin_manifest(),
+        &ctx.package_name,
+        &build_features(ctx, apps, formats),
+        &bundle_targets(ctx, universal),
+    )?;
+    let metadata = cargo_metadata::MetadataCommand::new()
+        .manifest_path(ctx.plugin_manifest())
+        .exec()?;
     out.push_str("\n\n==================== Rust crates ====================\n");
     let mut crate_count = 0;
-    for id in &seen {
-        let Some(package) = packages.get(id) else {
-            continue;
-        };
-        crate_count += 1;
-        let license = package
-            .license
-            .clone()
-            .unwrap_or_else(|| "see license file".into());
-        out.push_str(&format!(
-            "\n---- {} {} ({license}) ----\n",
-            package.name, package.version
-        ));
-        if let Some(repository) = &package.repository {
-            out.push_str(&format!("{repository}\n"));
+    for (name, version) in dependencies.iter() {
+        // Known by name and version: one from two sources (crates.io and a git checkout)
+        // is listed for each.
+        let packages: Vec<_> = metadata
+            .packages
+            .iter()
+            .filter(|package| {
+                package.name.as_str() == name && package.version.to_string() == version
+            })
+            .collect();
+        if packages.is_empty() {
+            missing.push(format!("crate {name} {version} (not in cargo metadata)"));
         }
-        let dir = package
-            .manifest_path
-            .parent()
-            .map(|dir| dir.as_std_path().to_path_buf());
-        let texts = dir.map(|dir| license_texts(&dir)).unwrap_or_default();
-        if texts.is_empty() {
-            missing.push(format!("crate {} {}", package.name, package.version));
-        }
-        for text in texts {
-            out.push_str(&format!("\n{}\n", text.trim()));
+        for package in packages {
+            crate_count += 1;
+            let license = package
+                .license
+                .clone()
+                .unwrap_or_else(|| "see license file".into());
+            out.push_str(&format!(
+                "\n---- {} {} ({license}) ----\n",
+                package.name, package.version
+            ));
+            if let Some(repository) = &package.repository {
+                out.push_str(&format!("{repository}\n"));
+            }
+            let dir = package
+                .manifest_path
+                .parent()
+                .map(|dir| dir.as_std_path().to_path_buf());
+            let texts = dir.map(|dir| license_texts(&dir)).unwrap_or_default();
+            if texts.is_empty() {
+                missing.push(format!("crate {} {}", package.name, package.version));
+            }
+            for text in texts {
+                out.push_str(&format!("\n{}\n", text.trim()));
+            }
         }
     }
 
@@ -383,6 +397,23 @@ mod tests {
             ]
         );
         assert_eq!(names(&[PluginFormat::Aax]), ["clap-wrapper", "CLAP"]);
+    }
+
+    #[test]
+    fn the_crates_listed_include_the_native_app_and_aax_builds_features() {
+        let mut ctx = BuildContext::for_tests(Path::new("project"), Platform::Macos);
+        let formats = [PluginFormat::Clap, PluginFormat::Aax];
+        assert!(
+            build_features(&ctx, true, &formats).is_empty(),
+            "wrapper builds"
+        );
+
+        ctx.standalone_backend = nova_manifest::Backend::Native;
+        ctx.aax_backend = nova_manifest::Backend::Native;
+        let standalone = standalone_runtime_feature(&ctx);
+        let aax = ctx.runtime_feature("aax");
+        assert_eq!(build_features(&ctx, true, &formats), [standalone, aax]);
+        assert!(build_features(&ctx, false, &[PluginFormat::Clap]).is_empty());
     }
 
     #[test]

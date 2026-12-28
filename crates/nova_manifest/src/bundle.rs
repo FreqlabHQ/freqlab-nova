@@ -292,7 +292,7 @@ impl CrateManifest {
     /// [`Error::Invalid`] when a plugin's metadata can't be built
     /// ([`NovaManifest::to_plugin_manifest`]; the error names the member's file), when a
     /// bundle's plugins differ in vendor, formats, `development_only`, `ship_standalone`,
-    /// `[build] backends`, `windows_runtime` or `macos_minimum`, AU manufacturer or AAX
+    /// `[build] backends`, `windows_runtime` or macOS settings, AU manufacturer or AAX
     /// manufacturer, when the bundle has no plugins, or when the combined metadata fails
     /// [`PluginManifest::validate`] (two plugins sharing an ID, name, AU subtype or VST3
     /// component ID).
@@ -354,11 +354,11 @@ impl CrateManifest {
                     &manifest.windows_runtime,
                 ));
             }
-            if manifest.macos_minimum != combined.macos_minimum {
+            if manifest.macos != combined.macos {
                 return Err(shared(
-                    "build.macos_minimum",
-                    &combined.macos_minimum,
-                    &manifest.macos_minimum,
+                    "build.macos_minimum, macos_info_plist and macos_entitlements",
+                    &combined.macos,
+                    &manifest.macos,
                 ));
             }
             if manifest.ship_standalone != combined.ship_standalone {

@@ -94,9 +94,8 @@ pub struct PluginManifest {
     /// plugin.toml `[build] windows_runtime`: the C runtime Windows builds link; the plugins
     /// of a bundle agree on it.
     pub windows_runtime: WindowsRuntime,
-    /// plugin.toml `[build] macos_minimum`: the oldest macOS the bundles run on; the plugins
-    /// of a bundle agree on it. `None`: the build's default.
-    pub macos_minimum: Option<String>,
+    /// plugin.toml `[build]`'s macOS settings; the plugins of a bundle agree on them.
+    pub macos: MacosBuild,
     /// plugin.toml `[plugin] ship_standalone`: release bundles carry each plugin's standalone
     /// app; the plugins of a bundle agree on it.
     pub ship_standalone: bool,
@@ -105,6 +104,19 @@ pub struct PluginManifest {
     /// plugin.toml `[resources]`: the folders of files the plugins ship, from the crate's own
     /// plugin.toml (a bundle's, not its members').
     pub resources: ResourcesSection,
+}
+
+/// plugin.toml `[build]`'s macOS settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MacosBuild {
+    /// `macos_minimum`: the oldest macOS the bundles run on. `None`: the build's default.
+    pub minimum: Option<String>,
+    /// `macos_info_plist`: a plist next to plugin.toml whose top-level keys are added to
+    /// every bundle's `Info.plist`, or replace the ones there.
+    pub info_plist: Option<String>,
+    /// `macos_entitlements`: the entitlements the standalone app's Developer ID signature
+    /// adds, each `true`.
+    pub entitlements: Vec<String>,
 }
 
 /// What builds a format: Nova's own Rust backend, or clap-wrapper around the CLAP build.
