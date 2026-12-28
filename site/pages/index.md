@@ -35,7 +35,6 @@ features:
 <div class="nova-home-status">
 
 **0.1.0, the first release.** Validators and automated tests run on macOS, Windows and
-Linux. It hasn't been tried in a DAW yet, the API may change in later 0.x releases, and AAX
-is a preview.
+Linux, but it hasn't been tried in a DAW yet. AAX is a preview.
 
 </div>
