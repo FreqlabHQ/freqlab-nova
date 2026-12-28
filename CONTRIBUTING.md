@@ -1,20 +1,15 @@
 # Contributing
 
-Freqlab Nova is developed in the open, but **outside pull requests are not accepted**.
-Pull requests from people outside the project will be closed without review.
-
-You're welcome to:
-
-- read, fork and use the code under the terms of the MIT or Apache-2.0 license, and
-- open an issue to report a bug, if issues are enabled on the repository.
+Nova doesn't accept outside pull requests; they're closed without review. You can use and
+fork the code under MIT or Apache-2.0, and report bugs in issues.
 
 ## Checks
 
-`cargo xtask ci` runs the checks CI runs on a push: formatting, the file-length limit (no
-Rust, C, C++ or Objective-C source over 1,000 lines, unless its crate's `quality.toml`
-says why), the minimum Rust version, unused dependencies, clippy, tests, rustdoc, the
-feature and WebAssembly builds, plugin hosting without VST3, and the UI packages'
-typecheck, lint, formatting and unit tests. Run it before every commit.
+`cargo xtask ci` runs the checks CI runs on a push: formatting, the file-length limit, the
+minimum Rust version, unused dependencies, clippy, tests, rustdoc, the feature and
+WebAssembly builds, plugin hosting without VST3, and the UI packages' typecheck, lint,
+formatting and unit tests. Run it before every commit. No Rust, C, C++ or Objective-C
+source may pass 1,000 lines unless its crate's `quality.toml` says why.
 
 ```sh
 cargo xtask ci                          # every step
@@ -38,12 +33,12 @@ tested and documented without being added to a list. Tests in `xtask` fail if th
 workflow and the steps disagree, if a crate has no row in ARCHITECTURE.md, if the API page
 and the public crates differ, or if a file in `docs/` is not a site page.
 
-Three steps depend on the machine: `clippy-asio` runs on Windows only; `clippy-windows`
-(elsewhere) checks what compiles for `x86_64-pc-windows-msvc` without a Windows C++
-compiler, once `rustup target add x86_64-pc-windows-msvc` has installed the target; and
-`docs-rs` documents the crates with `[package.metadata.docs.rs]` the way docs.rs would
-(nightly, `--cfg docsrs`), once `rustup toolchain install nightly` has. The `machete` step
-needs `cargo install cargo-machete@0.9.2 --locked`.
+Three steps depend on the machine. `clippy-asio` runs on Windows only. `clippy-windows`
+checks, from another OS, what compiles for `x86_64-pc-windows-msvc`; it needs
+`rustup target add x86_64-pc-windows-msvc`. `docs-rs` documents the crates with
+`[package.metadata.docs.rs]` as docs.rs would (nightly, `--cfg docsrs`); it needs
+`rustup toolchain install nightly`. The `machete` step needs
+`cargo install cargo-machete@0.9.2 --locked`.
 
 CI also builds every plugin and runs the format validators, the browser tests, Miri, loom
 and `cargo deny`. Those aren't part of `cargo xtask ci`; the workflow file has the
@@ -79,9 +74,9 @@ manifest names has its version in `[workspace.dependencies]`.
 
 Every public item has a doc comment (`missing_docs`) saying what it does or guarantees:
 the thread it runs on, whether it is real-time safe, units and ranges. A public function
-that returns a `Result` says when it fails in an `# Errors` section, one that can panic
-says when in `# Panics` (`clippy::missing_errors_doc`, `clippy::missing_panics_doc`), and
-every public type implements `Debug` (`missing_debug_implementations`): derived, or
+that returns a `Result` says when it fails in an `# Errors` section, and one that can
+panic says when in `# Panics` (`clippy::missing_errors_doc`, `clippy::missing_panics_doc`).
+Every public type implements `Debug` (`missing_debug_implementations`): derived, or
 written by hand with `finish_non_exhaustive` where a field is a raw pointer, a closure, a
 large buffer or a secret, which it leaves out.
 
@@ -91,18 +86,15 @@ for the module (`browser-transport.test.ts`) and type-checked with it.
 
 ## Public API
 
-- **Errors are `#[non_exhaustive]`**, always.
-- **An enum plugin code matches, or one that will gain members, is `#[non_exhaustive]`.**
+- Error types are `#[non_exhaustive]`.
+- An enum plugin code matches, or one that will gain members, is `#[non_exhaustive]`.
   One that Nova's own backends translate (`ParamKind`, the event enums, `NoteExpression`)
   stays exhaustive, so a new variant fails each backend's build until it is handled, as
   does a set that is closed by definition (a direction, a byte order).
-- **Structs that plugin or generated code builds with a literal stay exhaustive**
+- Structs that plugin or generated code builds with a literal stay exhaustive
   (`PluginInfo`, `ParamSpec`, `Transport`); ones Nova builds and hands over
   (`DspContext`, `ProcessContext`) are `#[non_exhaustive]` with a constructor.
-- **Every public type has `Debug`**: derived, or written by hand with a few telling
-  fields and `finish_non_exhaustive()` when a field has none or would print a block of
-  samples.
-- **A default trait method that ignores its arguments** names them and discards them
+- A default trait method that ignores its arguments names them and discards them
   with `let _ = (a, b);`, so the documentation shows the names an implementor will use.
 
 ## Never commit

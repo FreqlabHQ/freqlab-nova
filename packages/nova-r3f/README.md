@@ -7,12 +7,12 @@ dependencies.
 import { NovaCanvas, useSignalTexture } from "@freqlab/nova-r3f";
 ```
 
-- `NovaCanvas` is a canvas that stops drawing while the host hides the editor, follows
-  the saved quality mode (full, reduced, still), draws reduced on a software renderer and
-  shows a fallback while the WebGL context is lost. It draws on demand: when something
-  new arrives (a parameter, a changed signal frame, a message, input), and while a scene
-  calls `invalidate()` from `useFrame` because it is still moving. `redraw="always"` (or
-  the editor's `frameloop: "always"`) draws every display frame.
+- `NovaCanvas` is a canvas that stops drawing while the host hides the editor and follows
+  the saved quality mode (full, reduced or still). On a software renderer it draws
+  reduced, and while the WebGL context is lost it shows a fallback.
+- It draws on demand: when something new arrives (a parameter, a changed signal frame, a
+  message, input), and while a scene still moving calls `invalidate()` from `useFrame`.
+  `redraw="always"`, or the editor's `frameloop: "always"`, draws every display frame.
 - `useSignalTexture` and `useSignalUniform` put a signal's latest frame where a shader
   reads it, without rendering React.
 

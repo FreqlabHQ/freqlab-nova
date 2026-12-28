@@ -28,7 +28,7 @@ fn process(&mut self, block: &mut Block<'_>) {
 }
 ```
 
-And add a control to the editor:
+Add a control to the editor:
 
 ```tsx
 <Knob param="cutoff" />
@@ -68,7 +68,7 @@ impl Dsp for Delay {
 
 Return `None` to fall back to Nova's own text, such as "250 ms".
 
-## A level meter
+## Add a level meter
 
 Add a signal, then draw it in the editor:
 
@@ -86,7 +86,7 @@ The plugin only measures while the editor shows the meter. For a meter the host 
 such as gain reduction, use a read-only parameter: set `readonly = true` in plugin.toml
 and call `block.set_output(p::REDUCTION, db)` in `process`.
 
-## A spectrum
+## Draw a spectrum
 
 An `fft` signal gives you a spectrum to draw:
 
@@ -104,7 +104,7 @@ useSignalFrame("output.spectrum", (spectrum) => {
 });
 ```
 
-## A sidechain input
+## Add a sidechain input
 
 Declare an input bus, then read it in `process`:
 
@@ -130,7 +130,7 @@ for frame in 0..block.len() {
 Buses are numbered in the order you declare them. `aux_input` returns `None` when the host
 has switched the bus off. `examples/ducker` is a complete sidechain plugin.
 
-## Oversampled distortion
+## Oversample a distortion
 
 Oversampling adds latency. Report it to the host from `Dsp::latency`, and delay the dry
 signal to match:
@@ -160,7 +160,7 @@ if let Some(samples) = block.channel_mut(0) {
 fn latency(&self) -> u32 { self.latency }
 ```
 
-## A tempo-synced delay
+## Sync a delay to tempo
 
 Get the delay time from the host's tempo, with a fallback for when there isn't one:
 
@@ -191,7 +191,7 @@ for event in block.events() {
 block.send_note(Event::note_on(0, 60, 0.8));    // needs `[midi] output = true`
 ```
 
-## A polyphonic synth
+## Build a polyphonic synth
 
 Make the plugin an instrument, and add a `notes` signal for the editor's keyboard:
 
@@ -238,7 +238,7 @@ Mono, legato, unison and glide are settings on the same `Polyphony`, such as
 create it with `Polyphony::new(voices).with_mpe(Mpe::default())`. `examples/synth` is a
 complete instrument.
 
-## Presets
+## Add presets
 
 Factory presets are JSON files in `src-plugin/presets/`, with parameter values by key.
 Users save their own from the editor:
@@ -346,7 +346,7 @@ useBytes("scope", (bytes) => drawScope(bytes));
 Messages of each kind arrive in order, but floats and bytes aren't ordered with each
 other.
 
-## MIDI learn
+## Add MIDI learn
 
 Set `learn = true` in `[midi]` and users can assign a MIDI controller to any parameter.
 The editor starts learning with `client.learnMidi(key)`, and mappings are saved with the
@@ -360,7 +360,7 @@ const [learning, setLearning] = useState<string | null>(null); // a parameter ke
 useMidiInput(([status, controller]) => {
   if (learning && (status & 0xf0) === 0xb0) {
     nova.setEditorState({ [`cc${controller}`]: learning }); // saved with the session
-    nova.sendMessage("learn", [controller]); // and told to the DSP
+    nova.sendMessage("learn", [controller]); // tell the DSP
     setLearning(null);
   }
 });

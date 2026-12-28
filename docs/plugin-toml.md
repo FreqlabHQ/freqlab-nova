@@ -48,12 +48,15 @@ instead.
 | `vst3_snapshot` | none | A PNG of the editor next to plugin.toml, shown in Cubase's plug-in manager. A file with `@2x` before `.png` is used as the high-resolution version |
 | `development_only` | `[]` | Formats to build during development but leave out of release bundles |
 | `standalone_audio_input` | `true` for effects | Whether the standalone app opens the audio input (on macOS, this asks for microphone access) |
-| `icon` | none | The standalone app's icon: a square PNG next to plugin.toml, at least 256 pixels a side (1024 is best). Nova makes the macOS `.icns`, the Windows program icon and the Linux menu icon from it. macOS 26 shows an icon that isn't a rounded square on a grey tile: draw it in Apple's shape, an 824-pixel rounded square in the middle of the 1024 |
+| `icon` | none | The standalone app's icon: a square PNG next to plugin.toml, at least 256 pixels a side (1024 is best). Nova makes the macOS `.icns`, the Windows program icon and the Linux menu icon from it |
 | `ship_standalone` | `false` | Whether `nova bundle` ships each plugin's standalone app with the plugins: signed, and installed by the installer (see [cli.md](cli.md#bundle)) |
 
 The `name` can't contain `/`, `\`, `<`, `>`, `:`, `"`, `|`, `?`, `*` or control
 characters, can't start or end with a space or dot, and can't be a Windows device name
 such as `CON` or `NUL`.
+
+macOS 26 puts any app icon that isn't a rounded square on a grey tile. Draw it in Apple's
+shape, an 824-pixel rounded square centred in the 1024.
 
 The AU type follows `kind`: `aumu` for instruments, `aumi` for note effects and `aufx` for
 effects. An effect with `[midi] input = true` becomes `aumf`, since Logic only sends MIDI
@@ -104,8 +107,12 @@ meaning, range or unit changes, or when your plugin data changes shape.
 | `keyboard` | `"host"` | Where key presses go by default: `"host"`, `"editor"` or `"js"` |
 | `allowed_origins` | `[]` | `http(s)://` origins the page may fetch from or navigate to, besides its own bundle |
 | `network` | none | Lets the editor reach the network. See below |
-| `background` | none | A `"#rrggbb"` colour painted before the page draws, so the editor doesn't flash white. Use your UI's background colour. New projects' `src-gui/index.html` also shows a small loading indicator until the editor's first render; restyle or delete it there |
+| `background` | none | A `"#rrggbb"` colour painted before the page draws, so the editor doesn't flash white. Use your UI's background colour |
 | `keep_alive` | `false` | Keep the web editor's page running, hidden, after the host closes it, so it reopens instantly with its state. Costs the page's memory for as long as the plugin is loaded. macOS only |
+
+`nova new` writes the `option` it was given (`--ui`, `dom` by default). A new project's
+`src-gui/index.html` shows a small loading indicator until the editor's first render;
+restyle or delete it there.
 
 With `keyboard = "host"`, keys go to the host unless the page claims them (a text field,
 for example). `"editor"` keeps every key except Space while the editor has focus. `"js"`
@@ -393,8 +400,8 @@ sample library. `nova bundle` puts it in the installer, which places it in
 | Windows | `%PROGRAMDATA%` |
 | Linux | `~/.local/share`, or with `install.sh --system`, `/usr/share` |
 
-`<name>` is `[plugin] name`, or `[bundle] name` for a bundle. Using shared content
-requires a vendor that can be a folder name.
+`<name>` is `[plugin] name`, or `[bundle] name` for a bundle. Shared content needs a
+`vendor` that is a valid folder name.
 
 The plugin finds both through `nova_generated::RESOURCES`:
 
@@ -414,8 +421,8 @@ look there, since they carry no paths from the machine that built them.
 | `backends` | `"wrapper"` for each | Which backend builds each format: `"native"` (Nova's own, no CMake or C++) or `"wrapper"` (clap-wrapper around the CLAP build). The keys are `vst3`, `au`, `standalone`, `aax` and `auv3`. `auv3` is always `"native"` |
 | `windows_runtime` | `"static"` | The C runtime Windows builds link, the same for the Rust code, any C++ and the wrapper formats. `"static"` puts it in the plugin, so users install nothing. `"dll"` uses the Visual C++ runtime DLLs, which users then need installed; choose it only to link a prebuilt library built against them |
 | `macos_minimum` | `"12.0"` | The oldest macOS the plugin runs on, 11 or later. Every macOS build is compiled for it, and every bundle's `Info.plist` states it as `LSMinimumSystemVersion`. Without it, `MACOSX_DEPLOYMENT_TARGET` is used if set. Current Xcode refuses anything below 12.0 for the wrapper formats |
-| `macos_info_plist` | none | A plist file next to plugin.toml whose keys are added to every macOS bundle's `Info.plist` (the plugins and the standalone app, not the AUv3), replacing any of the same name. Use it for a build number (`CFBundleVersion`), the usage texts of the permissions an app asks for (`NSCameraUsageDescription`, `NSBluetoothAlwaysUsageDescription`, `NSLocalNetworkUsageDescription`...), or the microphone text Nova writes. Keys Nova sets from plugin.toml, such as `CFBundleIdentifier`, are refused |
-| `macos_entitlements` | `[]` | Entitlements the standalone app's Developer ID signature adds, each set to true, for what the hardened runtime otherwise blocks: `"com.apple.security.device.camera"`, `"com.apple.security.device.bluetooth"`, `"com.apple.security.automation.apple-events"`... The audio-input one is added for you when the app opens an input |
+| `macos_info_plist` | none | A plist file next to plugin.toml whose keys are added to every macOS bundle's `Info.plist` (the plugins and the standalone app, not the AUv3), replacing any of the same name. Use it for a build number (`CFBundleVersion`), the usage texts of the permissions an app asks for (`NSCameraUsageDescription`, `NSBluetoothAlwaysUsageDescription`, `NSLocalNetworkUsageDescription` and so on), or the microphone text Nova writes. Keys Nova sets from plugin.toml, such as `CFBundleIdentifier`, are refused |
+| `macos_entitlements` | `[]` | Entitlements the standalone app's Developer ID signature adds, each set to true, for what the hardened runtime otherwise blocks: `"com.apple.security.device.camera"`, `"com.apple.security.device.bluetooth"`, `"com.apple.security.automation.apple-events"` and so on. The audio-input one is added for you when the app opens an input |
 
 ```toml
 [build]
@@ -476,8 +483,7 @@ copyright = "Copyright 2026 You"
 
 Each directory holds an ordinary `plugin.toml`, a `params.lock` and a `presets/` folder.
 `[resources]` goes in this file, not in the plugins' own: they share one library and its
-files.
-Editor bindings go to `src-gui/src/nova.<name>.generated.ts`.
+files. Editor bindings go to `src-gui/src/nova.<name>.generated.ts`.
 
 The plugins must share `[plugin] vendor`, `formats` and `development_only`, and `[ids]
 au_manufacturer` and `aax_manufacturer`. Their plugin IDs, AU subtypes, VST3 component

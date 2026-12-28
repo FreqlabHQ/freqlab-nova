@@ -1,14 +1,22 @@
 # Setup
 
-This guide takes you from a fresh checkout to a plugin running in your DAW.
-
 ## Requirements
 
 - Rust, at the version in `rust-toolchain.toml`. rustup installs it, along with the
   `wasm32-unknown-unknown` target that `nova web` uses.
 - Node 22.12 or newer, and pnpm 10.
 - CMake 3.21 or newer and a C++ toolchain: Xcode or its Command Line Tools on macOS,
-  Visual Studio 2022 with the C++ build tools on Windows. CLAP builds don't need them.
+  Visual Studio 2022 with the C++ build tools on Windows, GCC or Clang on Linux. CLAP
+  builds don't need them.
+- On Linux (beta), the development packages for GTK 3, WebKitGTK 4.1, X11 and the audio
+  APIs. On Debian or Ubuntu:
+
+  ```sh
+  sudo apt install build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev \
+    libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libx11-dev libx11-xcb-dev libxcb1-dev \
+    libxkbcommon-dev libxdo-dev libasound2-dev libjack-jackd2-dev libpipewire-0.3-dev \
+    libgtkmm-3.0-dev
+  ```
 - For AAX only (a preview in 0.1): your own AAX SDK, set with `NOVA_AAX_SDK` in the
   environment or the project's `.env`.
 - For `nova validate`: clap-validator and pluginval. On macOS, auval is built in and the
