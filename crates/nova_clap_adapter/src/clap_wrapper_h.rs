@@ -244,11 +244,11 @@ unsafe impl Sync for ClapPluginAaxPageTable {}
 // SAFETY: as for the `Sync` impl above: the same pointers and the same immutability.
 unsafe impl Send for ClapPluginAaxPageTable {}
 
-// `wrac.h`
+// `clapwrapper/wrac.h` in the vendored clap-wrapper
 
 /// The factory through which the wrapper tells the plugin library which thread is the
 /// host's main thread.
-pub(crate) const WRAC_PLUGIN_MAIN_THREAD_HOOK: &CStr =
+pub(crate) const PLUGIN_MAIN_THREAD_HOOK_FACTORY: &CStr =
     c"com.novonotes.wrac.plugin-main-thread-hook/0";
 
 /// `wrac_plugin_main_thread_hook_t`.
@@ -260,7 +260,7 @@ pub(crate) struct PluginMainThreadHook {
 
 /// The plugin extension the AU wrapper hands the host's identifier to.
 #[cfg(any(target_os = "macos", test))]
-pub(crate) const WRAC_AU_HOST_IDENTIFIER: &CStr = c"com.novonotes.wrac.au-host-identifier/1";
+pub(crate) const AU_HOST_IDENTIFIER_EXTENSION: &CStr = c"com.novonotes.wrac.au-host-identifier/1";
 
 /// `wrac_au_host_identifier_t`: `set(plugin, host_name)` passes a borrowed CFString (null
 /// to clear), which must be copied before returning.
@@ -367,8 +367,11 @@ mod tests {
             ("CLAP_PLUGIN_AAX_METERS", CLAP_PLUGIN_AAX_METERS),
             ("CLAP_PLUGIN_AAX_AUDIOSUITE", CLAP_PLUGIN_AAX_AUDIOSUITE),
             ("CLAP_PLUGIN_AAX_PAGE_TABLE", CLAP_PLUGIN_AAX_PAGE_TABLE),
-            ("WRAC_PLUGIN_MAIN_THREAD_HOOK", WRAC_PLUGIN_MAIN_THREAD_HOOK),
-            ("WRAC_AU_HOST_IDENTIFIER", WRAC_AU_HOST_IDENTIFIER),
+            (
+                "WRAC_PLUGIN_MAIN_THREAD_HOOK",
+                PLUGIN_MAIN_THREAD_HOOK_FACTORY,
+            ),
+            ("WRAC_AU_HOST_IDENTIFIER", AU_HOST_IDENTIFIER_EXTENSION),
             (
                 "CLAP_WRAPPER_HOST_INFORMATION",
                 CLAP_WRAPPER_HOST_INFORMATION,

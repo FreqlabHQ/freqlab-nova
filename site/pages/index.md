@@ -34,8 +34,7 @@ features:
 
 <div class="nova-home-status">
 
-**Early, experimental work, not ready for production.** Validators and automated tests run
-on macOS, and on Linux in containers; Windows only builds in CI. Nothing has been tried in
-a DAW.
+**0.1.0, the first release.** Validators and automated tests run on macOS, Windows and
+Linux, but it hasn't been tried in a DAW yet. AAX is a preview.
 
 </div>

@@ -31,7 +31,7 @@ use super::{
     plugin_reset, plugin_start_processing, plugin_stop_processing,
 };
 #[cfg(target_os = "macos")]
-use crate::clap_wrapper_h::{AuHostIdentifier, WRAC_AU_HOST_IDENTIFIER};
+use crate::clap_wrapper_h::{AU_HOST_IDENTIFIER_EXTENSION, AuHostIdentifier};
 use crate::clap_wrapper_h::{CLAP_PLUGIN_AS_VST3, ClapPluginAsVst3};
 use crate::entry::EntryRegistration;
 use crate::nova_h::{AUTOMATION_READ, AUTOMATION_WRITE, PLUGIN_AUTOMATION_STATE};
@@ -83,7 +83,7 @@ fn au_identifier_extension_copies_host_owned_strings_per_instance() {
     let instance = au_instance();
     let other = au_instance();
     let plugin = handle(&instance);
-    let identifier = extension::<AuHostIdentifier>(&instance, WRAC_AU_HOST_IDENTIFIER)
+    let identifier = extension::<AuHostIdentifier>(&instance, AU_HOST_IDENTIFIER_EXTENSION)
         .expect("offered before init");
     // SAFETY: a NUL-terminated UTF-8 literal and the default allocator.
     let name = unsafe {
@@ -201,7 +201,7 @@ fn extensions_are_withheld_until_init() {
     assert!(extension::<clap_plugin_latency>(&instance, CLAP_EXT_LATENCY).is_none());
     // The AU wrapper reports its host identifier at exactly this moment.
     #[cfg(target_os = "macos")]
-    assert!(extension::<AuHostIdentifier>(&instance, WRAC_AU_HOST_IDENTIFIER,).is_some());
+    assert!(extension::<AuHostIdentifier>(&instance, AU_HOST_IDENTIFIER_EXTENSION,).is_some());
     // SAFETY: the instance's own plugin.
     assert!(unsafe { plugin_init(handle(&instance)) });
     assert!(extension::<clap_plugin_params>(&instance, CLAP_EXT_PARAMS).is_some());

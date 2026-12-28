@@ -1,14 +1,14 @@
 # Architecture
 
-A map of the repository: the layers, every crate, and the rules the code keeps. This is
-the one list of crates. [docs/modules.md](docs/modules.md) says what to depend on.
+The repository's layers, its crates and the rules the code follows. Every crate is listed
+here; [docs/modules.md](docs/modules.md) says which to depend on.
 
 ## The layers
 
 ```text
 plugin crate            plugin.toml, a `Dsp` implementation, optionally an editor
       │
-nova                    the facade: the one crate a project depends on, all features
+nova                    the facade a project depends on; its features turn on the rest
       │
 nova_plugin             the authoring API and the processor
       │
@@ -18,20 +18,20 @@ format backends         nova_clap_adapter, nova_vst3, nova_auv2, nova_auv3, nova
                         nova_standalone: each drives the core as one plugin format
 ```
 
-- **Primitives** depend only on each other and work without the plugin runtime.
+- Primitives depend only on each other and work without the plugin runtime.
   `nova_sync`, `nova_params`, `nova_midi`, `nova_alloc_check`, `nova_files` and `nova_ipc`
   depend on no other Nova crate; `nova_dsp` and `nova_osc` use `nova_sync`, `nova_signal`
   uses `nova_params` and `nova_sync`, and `nova_audio_io` uses `nova_dsp`, `nova_sync` and
   `nova_files`.
-- **Editors** run in `nova_gui_host`. `nova_webview_editor` is the WebView editor; a
+- Editors run in `nova_gui_host`. `nova_webview_editor` is the WebView editor; a
   plugin's own native view uses the host alone. The TypeScript side is
   [the packages](#the-packages).
-- **Hosting** is separate from the plugin runtime: `nova_plugin_host` loads CLAP, VST3 and
+- Hosting is separate from the plugin runtime: `nova_plugin_host` loads CLAP, VST3 and
   AU plugins, `nova_graph` connects processors, and `nova_host_kit` builds on both. A
   plugin that hosts other plugins links them (`examples/rack`, `examples/dev-rack`).
   `nova_graph` knows nothing of the plugin runtime: a plugin's DSP becomes a node through
   `nova_plugin`'s `graph` feature.
-- **Build and tools** never link into a plugin: `nova_manifest` and `nova_codegen` read
+- Build and tools never link into a plugin: `nova_manifest` and `nova_codegen` read
   `plugin.toml` and generate bindings, `nova_build_ops` builds, bundles and validates,
   `nova_cli` is the `nova` command, and `xtask` runs the same tasks on this repository.
 
@@ -46,8 +46,8 @@ Primitives:
 | Crate | Role |
 | --- | --- |
 | `nova_sync` | Lock-free queues and hand-offs between the audio thread and the rest |
-| `nova_files` | Whole-file writes (a file is written beside its target and renamed over it) and private temp folders |
-| `nova_ipc` | Unix: framed messages, shared memory and a wait and wake across processes, under out-of-process hosting and the Linux editor helper |
+| `nova_files` | Whole-file writes (a file is written beside its target and renamed over it), private temp folders, and the names of what ships beside a one-file plugin |
+| `nova_ipc` | Unix: framed messages, shared memory and a wait and wake across processes, used by out-of-process hosting and the Linux editor helper |
 | `nova_params` | Parameter specs, tapers, formatting, the lock-free store, versioned state |
 | `nova_midi` | MIDI 1.0 and 2.0, UMP, MIDI-CI, MIDI files, MPE |
 | `nova_dsp` | Filters, delays, oscillators, dynamics, FFT, oversampling, convolution, SIMD |
@@ -55,7 +55,7 @@ Primitives:
 | `nova_signal` | DSP-to-editor signal taps and their transports |
 | `nova_audio_io` | Audio file decoding and encoding, resampling, a sampler |
 | `nova_alloc_check` | The debug-build allocator that aborts on allocation in real-time code |
-| `nova_speakers` | Speaker positions and ambisonic formats, and their VST3 speaker arrangements and AU channel layouts: one table for the plugin backends and the plugin host |
+| `nova_speakers` | Speaker positions and ambisonic formats, and their VST3 speaker arrangements and AU channel layouts. The plugin backends and the plugin host share this table |
 
 Plugin runtime:
 
@@ -89,7 +89,7 @@ Editors:
 | `nova_webview` | The WebView layer: the backend trait, the wry backend, the embedded asset server |
 | `nova_webview_helper` | Linux: the process the WebView runs in, talking to the plugin over `nova_ipc` |
 | `vendor/wxp`, `vendor/wry`, `vendor/host_window` | The patched upstreams the WebView layer builds on |
-| `vendor/run_loop`, `vendor/run_loop_timer`, `vendor/run_loop_test_utils` | The main-thread run loop (driven by the host's on Linux) |
+| `vendor/run_loop`, `vendor/run_loop_timer`, `vendor/run_loop_test_utils` | The main-thread run loop (on Linux, driven by the host's run loop) |
 
 Hosting:
 
@@ -165,4 +165,4 @@ The editor's TypeScript side. Each is a directory of `packages/` and the package
 - **Parameter IDs are permanent.** `params.lock` records every key's host ID, and codegen
   fails before it would reuse one.
 - **Vendored code stays close to upstream.** Nova's changes are marked `[Freqlab Nova]`
-  and listed; they are not submitted upstream.
+  and listed in `vendor/README.md`.

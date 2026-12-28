@@ -1,33 +1,40 @@
 # nova_clap_adapter
 
-The CLAP backend of Nova's format-neutral plugin core: it drives the `nova_plugin_api` traits from the CLAP ABI, translating CLAP's events, flags and layouts into the core's types. Audio buffers pass through untranslated, since the core's `AudioPortBuffer` has CLAP's layout.
+The CLAP backend of Nova's format-neutral plugin core. It drives the `nova_plugin_api`
+traits from the CLAP ABI, translating CLAP's events, flags and layouts into the core's
+types. Audio buffers pass through untranslated, since the core's `AudioPortBuffer` has
+CLAP's layout.
 
-By default the VST3, AU v2, AAX and standalone builds wrap this CLAP plugin with `clap-wrapper`. Each of those formats also has a native backend that drives `nova_plugin_api` directly.
+By default the VST3, AU v2, AAX and standalone builds wrap this CLAP plugin with
+`clap-wrapper`. Each of those formats also has a native backend that drives
+`nova_plugin_api` directly.
 
 ## Thread model
 
-The CLAP headers say which thread may call each function (`[main-thread]`, `[audio-thread]`, `[thread-safe]`). A native CLAP host keeps to them. Behind `clap-wrapper`, a VST3, AU or AAX host may not: a `[main-thread]` query can arrive on a render or worker thread, and lifecycle calls can overlap processing.
+The CLAP headers say which thread may call each function (`[main-thread]`,
+`[audio-thread]`, `[thread-safe]`). A native CLAP host keeps to them. Behind
+`clap-wrapper`, a VST3, AU or AAX host may not: a `[main-thread]` query can arrive on a
+render or worker thread, and lifecycle calls can overlap processing.
 
-The adapter answers correctly either way, without exposing `unsafe` to plugin code:
+Either way, the adapter keeps `unsafe` out of plugin code and:
 
-- Every callback runs inside a panic guard, so nothing unwinds into the host.
-- Queries read capabilities frozen at `plugin.init` and take no lock.
-- Lifecycle calls and processing take turns through the instance's own guards.
-- Each departure from the CLAP contract that the adapter works around is a named entry in `quirks`.
+- runs every callback inside a panic guard, so nothing unwinds into the host;
+- answers queries from capabilities frozen at `plugin.init`, without a lock;
+- makes lifecycle calls and processing take turns through the instance's own guards.
 
-## Public API
+## Exports
 
 `export_clap_entry!` exports the CLAP entry point. A plugin implements the traits of
-`nova_plugin_api` and uses its types; this crate owns the ABI callbacks, registration storage,
-and concrete host proxy implementations.
+`nova_plugin_api` and uses its types; this crate owns the ABI callbacks, registration
+storage and the host proxies. This API is internal to Nova and changes between releases.
 
 ## Internal boundaries
 
 - `abi`: CLAP callbacks that call the plugin's implementations. Every plugin extension
-  `get_extension` can return is one entry in the table in `abi/plugin_extensions.rs`, with its
-  stable and draft IDs and when it is offered.
-- `host_proxy`: private concrete proxies the plugin calls CLAP host callbacks through. Each
-  host extension is a lazily queried, cached `HostExtension<T>`, and every proxy of an instance
+  `get_extension` can return is one entry in the table in `abi/plugin_extensions.rs`, with
+  its stable and draft IDs and when it is offered.
+- `host_proxy`: the proxies the plugin calls CLAP host callbacks through. Each host
+  extension is a lazily queried, cached `HostExtension<T>`, and every proxy of an instance
   shares its `HostGate`.
 - `convert`: the CLAP encodings of the core's flag sets and ambisonic formats.
 - `clap_wrapper_h`, `nova_h`: the Rust mirrors of clap-wrapper's headers and of Nova's
@@ -37,16 +44,24 @@ and concrete host proxy implementations.
 
 ## Instance lifecycle
 
-`clap.plugin-factory.create_plugin` creates only the CLAP ABI shell. The plugin's own instance is built at `plugin.init`, where CLAP and clap-wrapper initialize the plugin-facing lifecycle. Capability objects such as ports, parameters, state, GUI, latency, and tail are frozen during `plugin.init` so later host callbacks can answer without taking the plugin's lifecycle lock.
+`clap.plugin-factory.create_plugin` creates only the CLAP ABI shell. The plugin's own
+instance is built at `plugin.init`, where CLAP and clap-wrapper initialize the plugin. Its
+capabilities (ports, parameters, state, GUI, latency and tail) are frozen there, so later
+host callbacks can answer without taking the plugin's lifecycle lock.
 
-Calls that arrive before capability freeze do not wait for initialization to complete. They return `null`/`false`/`0` or do nothing, as the callback's signature allows. Host extension proxies the plugin holds also remain inert until capability freeze is complete, preventing init-time host callbacks from observing half-initialized plugin capabilities.
+A call that arrives before then doesn't wait. It returns `null`, `false` or `0`, or does
+nothing, as its signature allows. The host extension proxies the plugin holds also do
+nothing until `plugin.init` has frozen the capabilities, so a host callback made during
+init never sees a half-built plugin.
 
-Teardown callbacks wait instead: `deactivate` and `destroy` wait for in-flight processing access to finish so the adapter can reclaim processors before the host releases the instance, and `destroy` closes the host gate, waiting for any host call a plugin thread has in flight. After it, a proxy call does nothing.
+Teardown waits instead. `deactivate` and `destroy` wait for processing in flight to finish,
+so the adapter can reclaim the processors before the host releases the instance, and
+`destroy` closes the host gate, waiting for any host call a plugin thread has in flight.
+After it, a proxy call does nothing.
 
 ## Limitations
 
-The API is Nova's internal contract and changes without backwards-compatibility shims.
-
-- `configurable-audio-ports` and `audio-ports-config`: layouts change only while inactive
-- Host callback proxies are thin wrappers and do not marshal calls to a different thread
-- Output events go straight to the host's list (sample-accurate ordering is the plugin's responsibility)
+- Layouts (`configurable-audio-ports`, `audio-ports-config`) change only while the plugin
+  is inactive.
+- Host proxies don't move calls to another thread.
+- Output events go straight to the host's list; the plugin keeps them in sample order.

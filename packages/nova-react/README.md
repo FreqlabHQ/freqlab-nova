@@ -24,8 +24,8 @@ void mountNovaEditor({ bindings, App, production: import.meta.env.PROD });
   `useEditorState(key)` and `useData(key)` for one key of the saved state.
 - Signals never render React. Draw them in a frame callback: `useSignalFrame`,
   `useSignalEnvelope`, `useAnimationFrame`, or the `Meter` and `Scope` controls. The
-  frame loop sleeps while nothing moves: a `useAnimationFrame` callback returns `true`
-  while it still has motion to show; `mountNovaEditor({ frameloop: "always" })` runs it
+  frame loop sleeps while nothing moves. A `useAnimationFrame` callback returns `true`
+  while it still has motion to show, and `mountNovaEditor({ frameloop: "always" })` redraws
   every frame.
 - Every edit is a gesture (begin, set, end), so a host records one automation move.
   `useParamDrag` gives a custom control the same pointer, wheel and key handling as the

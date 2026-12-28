@@ -1,7 +1,7 @@
 # The `nova` command
 
-`nova` creates, runs, builds, validates and packages Nova plugins. It shares its build
-tasks with `cargo xtask` and works on any Nova project.
+`nova` creates, runs, builds, validates and packages Nova plugins. It runs the same build
+tasks as `cargo xtask`.
 
 ## Install
 
@@ -60,14 +60,14 @@ Projects with `--ui native` or `--ui none` have no `src-gui/` or pnpm workspace,
 | `codegen` | Regenerate `params.lock` and the editor bindings from plugin.toml |
 | `launch` | Build and run the standalone app |
 | `clean` | Remove build outputs |
-| `check` | Regenerate bindings, run `cargo test` and typecheck the editor. The quick loop; no validators |
+| `check` | Regenerate bindings, run `cargo test` and typecheck the editor. Doesn't run the validators |
 | `inspect` | Show the plugin as Nova reads plugin.toml: parameter IDs, ranges, defaults, groups, signals, buses, layouts and presets |
 | `record` | Record signals and parameter changes from a running debug build (see [recording](#recording-and-replay)) |
 | `render` | Render audio through the built CLAP plugin, offline (see [render](#render)) |
 | `export <kind>...` | Write DAW preset files from the factory presets and remote pages (see [export](#export)) |
 | `bundle` | Make release bundles and an installer (see [bundle](#bundle)) |
 | `web` | Build a static web page that runs the plugin in a browser (see [web](#web)) |
-| `doctor` | Check that this machine has the tools Nova needs, and that the Nova checkout is this `nova`'s release with its SDK submodules and packages, with a fix for each one missing |
+| `doctor` | Check this machine's tools and the Nova checkout (its release, SDK submodules and packages), and print a fix for anything missing |
 | `errors` | List the error codes |
 
 Every command takes `--json` (see [JSON output](#json-output-and-error-codes)) and
@@ -173,7 +173,7 @@ Linux, `install.sh` puts them in `~/.local/lib/<vendor>/<name>`, or
 `/opt/<vendor>/<name>` with `--system`, with an entry in the applications menu. Each
 app shows plugin.toml's `icon`.
 
-Each format is made universal by the backend that builds it, native or wrapper. On
+On macOS, the backend that builds each format, native or wrapper, makes it universal. On
 Windows, every binary carries version information: the name, vendor, version and
 copyright, shown in Explorer's Properties > Details.
 

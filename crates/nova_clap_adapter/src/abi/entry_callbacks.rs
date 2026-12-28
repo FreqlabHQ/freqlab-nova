@@ -18,7 +18,7 @@ use crate::clap_wrapper_h::{
     CLAP_PLUGIN_FACTORY_INFO_AUV2, CLAP_PLUGIN_FACTORY_INFO_VST3, CLAP_PLUGIN_FACTORY_INFO_VST3_V1,
     ClapPluginFactoryAaxExtensions, ClapPluginFactoryAsAax, ClapPluginFactoryAsAuv2,
     ClapPluginFactoryAsVst3, ClapPluginInfoAsAax, ClapPluginInfoAsAuv2, ClapPluginInfoAsVst3,
-    PluginMainThreadHook, WRAC_PLUGIN_MAIN_THREAD_HOOK,
+    PLUGIN_MAIN_THREAD_HOOK_FACTORY, PluginMainThreadHook,
 };
 use crate::entry::EntryRegistration;
 use crate::factory::{
@@ -102,7 +102,7 @@ pub(crate) unsafe fn entry_get_factory(
                 .preset_factory
                 .get_or_init(|| crate::abi::PresetFactoryState::new(registration))
                 .factory_ptr()
-        } else if factory_id == WRAC_PLUGIN_MAIN_THREAD_HOOK {
+        } else if factory_id == PLUGIN_MAIN_THREAD_HOOK_FACTORY {
             storage.main_thread_hook.vtable_ptr()
         } else if factory_id == CLAP_PLUGIN_FACTORY_INFO_AUV2
             && any_plugin(|plugin| plugin.auv2.is_some())

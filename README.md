@@ -2,8 +2,8 @@
 
 A framework for building audio plugins with Rust DSP and web editors.
 
-**Status: preview.** Nothing has been released and the API may change without notice. It
-isn't ready for production.
+**Status: 0.1.0, the first release.** The API may change in later 0.x releases. AAX is a
+preview.
 
 You describe the plugin in a `plugin.toml`, write the DSP in Rust and, if you want one, an
 editor in React. Nova generates the parameter code for both sides and builds CLAP, VST3,
@@ -15,8 +15,9 @@ Nova runs on macOS and Windows. Linux (X11) support is in beta. LV2 isn't suppor
 ## Make a plugin
 
 ```sh
-cargo install --path crates/nova_cli
-nova new my-plugin --kind effect --ui dom --vendor "Your Company"
+git clone --branch v0.1.0 --recurse-submodules https://github.com/FreqlabHQ/freqlab-nova
+cd freqlab-nova && pnpm install && cargo install --path crates/nova_cli --locked
+cd .. && nova new my-plugin --kind effect --ui dom --vendor "Your Company"
 cd my-plugin && nova validate
 ```
 

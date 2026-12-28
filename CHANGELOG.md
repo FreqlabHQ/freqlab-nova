@@ -6,8 +6,10 @@ Notable changes to Freqlab Nova, in the format of
 
 ## [Unreleased]
 
-Nothing has been released: every crate is `0.1.0`, unpublished, and its API may change
-without notice. This is what the repository holds.
+## [0.1.0] - 2026-12-28
+
+The first release. The crates aren't on crates.io: build from a checkout of the `v0.1.0`
+tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a preview.
 
 ### Added
 
@@ -106,4 +108,5 @@ without notice. This is what the repository holds.
 - Needs Rust 1.101 or later. `nova new` pins a project to the Rust release Nova pins, in
   the project's `rust-toolchain.toml`.
 
-[Unreleased]: https://github.com/FreqlabHQ/freqlab-nova/commits/main
+[Unreleased]: https://github.com/FreqlabHQ/freqlab-nova/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/FreqlabHQ/freqlab-nova/releases/tag/v0.1.0
