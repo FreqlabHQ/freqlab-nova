@@ -944,16 +944,28 @@ fn the_macos_build_settings_name_a_plist_and_entitlement_keys() {
     .to_plugin_manifest()
     .unwrap();
     assert_eq!(manifest.macos.info_plist.as_deref(), Some("Extra.plist"));
-    assert_eq!(manifest.macos.entitlements, ["com.apple.security.device.camera"]);
+    assert_eq!(
+        manifest.macos.entitlements,
+        ["com.apple.security.device.camera"]
+    );
     assert_eq!(manifest.macos.minimum, None);
 
     for (build, why) in [
-        ("macos_info_plist = \"plists/Extra.plist\"", "path separator"),
+        (
+            "macos_info_plist = \"plists/Extra.plist\"",
+            "path separator",
+        ),
         ("macos_info_plist = \"Extra.xml\"", ".plist"),
         ("macos_entitlements = [\"\"]", "entitlement key"),
-        ("macos_entitlements = [\"com.apple.camera <true/>\"]", "entitlement key"),
+        (
+            "macos_entitlements = [\"com.apple.camera <true/>\"]",
+            "entitlement key",
+        ),
     ] {
         let error = with(build).unwrap_err().to_string();
-        assert!(error.contains("build.macos_") && error.contains(why), "{build}: {error}");
+        assert!(
+            error.contains("build.macos_") && error.contains(why),
+            "{build}: {error}"
+        );
     }
 }
