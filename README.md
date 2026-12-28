@@ -2,8 +2,8 @@
 
 A framework for building audio plugins with Rust DSP and web editors.
 
-**Status: preview.** Nothing has been released and the API may change without notice. It
-isn't ready for production.
+**Status: 0.1.0, the first release.** The API may change in later 0.x releases. AAX is a
+preview.
 
 You describe the plugin in a `plugin.toml`, write the DSP in Rust and, if you want one, an
 editor in React. Nova generates the parameter code for both sides and builds CLAP, VST3,
