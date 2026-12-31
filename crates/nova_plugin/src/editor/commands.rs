@@ -123,6 +123,10 @@ impl EditorSession {
     /// Whether the user chose `path` in a dialog, or it's a preset file directly in the
     /// user preset folder.
     fn may_use(&self, path: &std::path::Path) -> bool {
+        // Before anything touches the file system: a network share isn't reached out to.
+        if !crate::paths::is_local_absolute(path) {
+            return false;
+        }
         if self.chosen_paths.borrow().contains(path) {
             return true;
         }

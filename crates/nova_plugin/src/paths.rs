@@ -199,22 +199,9 @@ fn module_path(_address: usize) -> Option<PathBuf> {
 /// When `path` isn't absolute, isn't on a local disk (Windows), doesn't exist, or the file
 /// manager couldn't be started.
 pub fn reveal(path: &Path) -> Result<(), String> {
-    if !path.is_absolute() {
+    if !is_local_absolute(path) {
         return Err(format!(
-            "{}: only an absolute path can be shown",
-            path.display()
-        ));
-    }
-    #[cfg(windows)]
-    if let Some(std::path::Component::Prefix(prefix)) = path.components().next()
-        && !matches!(
-            prefix.kind(),
-            std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)
-        )
-    {
-        // A network share would be reached out to just to show it.
-        return Err(format!(
-            "{}: only a path on a local disk can be shown",
+            "{}: only an absolute path on a local disk can be shown",
             path.display()
         ));
     }
@@ -230,15 +217,19 @@ pub fn reveal(path: &Path) -> Result<(), String> {
     };
     #[cfg(windows)]
     let command = {
+        use std::os::windows::process::CommandExt as _;
         // By full path, so a program of that name beside the host can't run instead.
         let system = std::env::var_os("SystemRoot").ok_or("no SystemRoot to find Explorer in")?;
         let mut command = std::process::Command::new(Path::new(&system).join("explorer.exe"));
+        // Explorer reads its own command line: the path quoted, so a comma in it isn't
+        // taken for the next switch (Windows paths can't hold a quote), and without the
+        // `\\?\` prefix a canonical path has, which Explorer doesn't take.
+        let shown = path.to_string_lossy();
+        let shown = shown.strip_prefix(r"\\?\").unwrap_or(&shown);
         if metadata.is_dir() {
-            command.arg(path);
+            command.raw_arg(format!("\"{shown}\""));
         } else {
-            let mut select = std::ffi::OsString::from("/select,");
-            select.push(path);
-            command.arg(select);
+            command.raw_arg(format!("/select,\"{shown}\""));
         }
         command
     };
@@ -254,6 +245,22 @@ pub fn reveal(path: &Path) -> Result<(), String> {
     }
     #[cfg(any(target_os = "macos", windows))]
     run_and_reap(command)
+}
+
+/// Whether `path` is absolute and, on Windows, on a local disk: one that can be looked at
+/// without reaching out to a network share. Check it before touching the file system for a
+/// path the editor gave.
+pub(crate) fn is_local_absolute(path: &Path) -> bool {
+    #[cfg(windows)]
+    if let Some(std::path::Component::Prefix(prefix)) = path.components().next()
+        && !matches!(
+            prefix.kind(),
+            std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)
+        )
+    {
+        return false;
+    }
+    path.is_absolute()
 }
 
 /// Starts `program` with `argument` in the background of a shell that exits at once, and
