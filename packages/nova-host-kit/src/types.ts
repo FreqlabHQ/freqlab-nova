@@ -69,9 +69,22 @@ export type ScanProgress = {
   done: number;
   /** Files to scan. */
   total: number;
+  /** The file scanned last. */
   current: string | null;
+  /** The files being scanned now, longest first. */
+  scanning: ScanningFile[];
+  /** The scan was stopped: it is ending, or it ended before scanning every file. */
+  stopped: boolean;
   /** Why the last scan couldn't run at all (no helper, unwritable cache). */
   error: string | null;
+};
+
+/** A file being scanned, while a scan runs. */
+export type ScanningFile = {
+  /** The plugin file or bundle. */
+  path: string;
+  /** How long it has taken so far, in seconds. */
+  seconds: number;
 };
 
 /** A file whose scan failed. */

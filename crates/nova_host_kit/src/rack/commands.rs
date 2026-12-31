@@ -6,6 +6,8 @@
 //! | `rack.status` | | the slot's `state` (`empty`, `live`, `reloading`, `standby`, `placeholder`), `standby` (why), `offer`, `bound`, the hosted plugin, placeholder, crash, error, watch, pinned, autoFollow, bypass, latency, editor and scan state; `adapted` (the hosted plugin's buses differ from the rack's, so the routing converts) and `notes` (notes went through since the last status) |
 //! | `rack.catalog.query` | `query?` (a `CatalogQuery`; everything without one) | `{ entries, vendors, failures, progress, sources }`: every source's matching entries |
 //! | `rack.catalog.rescan` | `full?`, `retry?` (paths) | `{ ok }` |
+//! | `rack.catalog.stop` | | `{ ok }`: stops the running scan, keeping what it found |
+//! | `rack.catalog.skip` | `path` | `{ ok }`: skips a file in the running scan, blocking it until retried |
 //! | `rack.catalog.favourite` | `identifier`, `favourite` | `{ ok }` |
 //! | `rack.load` | `identifier`, `source?` | `{ ok }` or an error |
 //! | `rack.reload` / `rack.unload` | | `{ ok }` |
@@ -60,6 +62,8 @@ pub const COMMANDS: &[&str] = &[
     "rack.status",
     "rack.catalog.query",
     "rack.catalog.rescan",
+    "rack.catalog.stop",
+    "rack.catalog.skip",
     "rack.catalog.favourite",
     "rack.load",
     "rack.reload",
@@ -256,6 +260,15 @@ fn dispatch(main: &mut Main, shared: &Shared, name: &str, args: &Value) -> Resul
             let full: bool = optional(args, "full")?.unwrap_or(false);
             let retry: Vec<PathBuf> = optional(args, "retry")?.unwrap_or_default();
             main.installed.catalog_mut().rescan(full, &retry);
+            Ok(ok())
+        }
+        "rack.catalog.stop" => {
+            main.installed.catalog().stop_scan();
+            Ok(ok())
+        }
+        "rack.catalog.skip" => {
+            let path: PathBuf = arg(args, "path")?;
+            main.installed.catalog().skip(&path);
             Ok(ok())
         }
         "rack.catalog.favourite" => {

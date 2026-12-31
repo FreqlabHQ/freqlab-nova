@@ -55,6 +55,11 @@ pub enum ScanError {
         /// The time limit it overran, in milliseconds.
         millis: u64,
     },
+    /// The user skipped the file while it was being scanned, and its scanner process was
+    /// killed. The file is blocked until the user retries it.
+    Skipped,
+    /// The scan was stopped before the file finished. It is scanned again next time.
+    Stopped,
     /// The scanner process couldn't be started, or answered something unreadable.
     Scanner {
         /// What went wrong with the scanner process.
@@ -68,10 +73,13 @@ pub enum ScanError {
 }
 
 impl ScanError {
-    /// Whether the file took the scanner down or hung it: such files are blocked from
-    /// automatic rescans.
+    /// Whether the file took the scanner down, hung it, or was skipped: such files are
+    /// blocked from automatic rescans.
     pub fn is_fatal(&self) -> bool {
-        matches!(self, Self::Crashed { .. } | Self::TimedOut { .. })
+        matches!(
+            self,
+            Self::Crashed { .. } | Self::TimedOut { .. } | Self::Skipped
+        )
     }
 }
 
@@ -112,6 +120,8 @@ impl fmt::Display for ScanError {
             Self::TimedOut { millis } => {
                 write!(f, "scanning took longer than {millis} ms and was stopped")
             }
+            Self::Skipped => f.write_str("skipped while it was being scanned"),
+            Self::Stopped => f.write_str("the scan was stopped before it finished"),
             Self::Scanner { message } => write!(f, "scanner process: {message}"),
             Self::Io { message } => f.write_str(message),
         }

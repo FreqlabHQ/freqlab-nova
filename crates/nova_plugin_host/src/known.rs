@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::description::{Category, PluginDescription, modified_time};
 use crate::error::{CrashInfo, ScanError};
-use crate::scan::{OutOfProcessScanner, Scanner};
+use crate::scan::{OutOfProcessScanner, ScanControl, Scanner};
 
 /// The cache format version [`KnownPluginList::save`] writes.
 const CACHE_VERSION: u32 = 1;
@@ -337,6 +337,20 @@ impl KnownPluginList {
         scanner: &OutOfProcessScanner,
         paths: &[PathBuf],
         jobs: usize,
+        progress: impl FnMut(&Path, usize, usize),
+    ) -> ScanReport {
+        self.scan_parallel_with(scanner, paths, jobs, &ScanControl::new(), progress)
+    }
+
+    /// As [`scan_parallel`](Self::scan_parallel), stopped or skipping files through
+    /// `control` from another thread. A skipped file is blocked like one that hung; after a
+    /// stop, the files not finished stay as they were, to be scanned next time.
+    pub fn scan_parallel_with(
+        &mut self,
+        scanner: &OutOfProcessScanner,
+        paths: &[PathBuf],
+        jobs: usize,
+        control: &ScanControl,
         mut progress: impl FnMut(&Path, usize, usize),
     ) -> ScanReport {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -357,10 +371,13 @@ impl KnownPluginList {
             for _ in 0..jobs.clamp(1, todo.len().max(1)) {
                 let (sender, next, todo) = (sender.clone(), &next, &todo);
                 scope.spawn(move || {
-                    loop {
+                    while !control.is_stopped() {
                         let index = next.fetch_add(1, Ordering::Relaxed);
                         let Some(file) = todo.get(index) else { break };
-                        if sender.send((index, scanner.scan(file))).is_err() {
+                        if sender
+                            .send((index, scanner.scan_with(file, control)))
+                            .is_err()
+                        {
                             break;
                         }
                     }
@@ -375,6 +392,9 @@ impl KnownPluginList {
         results.sort_unstable_by_key(|&(index, _)| index);
         for (index, result) in results {
             let file = &todo[index];
+            if matches!(result, Err(ScanError::Stopped)) {
+                continue;
+            }
             report.scanned.push(file.clone());
             match self.record(file, result) {
                 Ok(_) => report

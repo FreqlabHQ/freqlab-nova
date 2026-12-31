@@ -78,6 +78,7 @@ export type {
   RackInfo,
   RackStatus,
   ScanProgress,
+  ScanningFile,
   SlotState,
   SourceOffer,
   StandbyReason,

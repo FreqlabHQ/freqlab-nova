@@ -31,6 +31,12 @@ export type RackClient = {
    * (`full`) every file again. Files in `retry` are unblocked first; a scan already
    * running is left to finish. */
   rescan(full?: boolean, retry?: string[]): Promise<void>;
+  /** Stops the running scan, keeping what it found; the files it didn't finish are
+   * scanned next time. */
+  stopScan(): Promise<void>;
+  /** Skips a file in the running scan: its scanner process is killed, and the file is
+   * blocked until it is retried. */
+  skipScan(path: string): Promise<void>;
   /** Adds a plugin to the favourites, or removes it. */
   setFavourite(identifier: string, favourite: boolean): Promise<void>;
   /** Loads a plugin and swaps it in; with `source`, only that source may resolve it. */
@@ -111,6 +117,8 @@ export function createRackClient(invoke: Invoke): RackClient {
     status: () => call("rack.status"),
     catalog: (query) => call("rack.catalog.query", { query }),
     rescan: (full = false, retry = []) => done("rack.catalog.rescan", { full, retry }),
+    stopScan: () => done("rack.catalog.stop"),
+    skipScan: (path) => done("rack.catalog.skip", { path }),
     setFavourite: (identifier, favourite) => done("rack.catalog.favourite", { identifier, favourite }),
     load: (identifier, source) => done("rack.load", { identifier, source: source ?? null }),
     reload: () => done("rack.reload"),

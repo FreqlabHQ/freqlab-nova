@@ -2,9 +2,12 @@
 //! child process: a plugin that crashes or hangs while being scanned takes down the child,
 //! and the host records the file as bad.
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use nova_files::PrivateTempDir;
@@ -219,6 +222,70 @@ pub(crate) const STDERR_EXCERPT: usize = 2000;
 /// A host waits this long for one file by default.
 pub const DEFAULT_SCAN_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Stops a scan or skips files in it from another thread, and tells which files are being
+/// scanned now. One for each scan ([`KnownPluginList::scan_parallel_with`](crate::KnownPluginList::scan_parallel_with)).
+#[derive(Debug, Default)]
+pub struct ScanControl {
+    stopped: AtomicBool,
+    skipped: Mutex<HashSet<PathBuf>>,
+    scanning: Mutex<Vec<(PathBuf, Instant)>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl ScanControl {
+    /// A scan neither stopped nor skipping anything.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Stops the scan: no file starts after this, and the files being scanned are given
+    /// up ([`ScanError::Stopped`]), to be scanned next time.
+    pub fn stop(&self) {
+        self.stopped.store(true, Ordering::Release);
+    }
+
+    /// Whether [`stop`](Self::stop) was called.
+    pub fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
+    }
+
+    /// Skips `path`: its scanner process is killed if it is being scanned, or it isn't
+    /// started if it hasn't been yet ([`ScanError::Skipped`]).
+    pub fn skip(&self, path: &Path) {
+        lock(&self.skipped).insert(path.to_path_buf());
+    }
+
+    /// The files being scanned now, each with how long it has taken so far, longest first.
+    pub fn scanning(&self) -> Vec<(PathBuf, Duration)> {
+        lock(&self.scanning)
+            .iter()
+            .map(|(path, started)| (path.clone(), started.elapsed()))
+            .collect()
+    }
+
+    /// Why `path` mustn't be scanned on, if it mustn't.
+    fn interruption(&self, path: &Path) -> Option<ScanError> {
+        if self.is_stopped() {
+            Some(ScanError::Stopped)
+        } else if lock(&self.skipped).contains(path) {
+            Some(ScanError::Skipped)
+        } else {
+            None
+        }
+    }
+
+    fn begin(&self, path: &Path) {
+        lock(&self.scanning).push((path.to_path_buf(), Instant::now()));
+    }
+
+    fn end(&self, path: &Path) {
+        lock(&self.scanning).retain(|(scanning, _)| scanning != path);
+    }
+}
+
 impl OutOfProcessScanner {
     /// Runs `program` (which must call [`helper_main`]) for each file.
     pub fn new(program: impl Into<PathBuf>) -> Self {
@@ -263,12 +330,38 @@ impl OutOfProcessScanner {
 impl Scanner for OutOfProcessScanner {
     fn scan(&self, path: &Path) -> Result<Vec<PluginDescription>, ScanError> {
         let dir = PrivateTempDir::new(SCAN_DIR_PREFIX)?;
-        self.run_child(path, dir.path())
+        self.run_child(path, dir.path(), None)
     }
 }
 
 impl OutOfProcessScanner {
-    fn run_child(&self, path: &Path, dir: &Path) -> Result<Vec<PluginDescription>, ScanError> {
+    /// As [`Scanner::scan`], killing the scanner process if `control` stops the scan or
+    /// skips the file meanwhile.
+    ///
+    /// # Errors
+    ///
+    /// As [`Scanner::scan`], and [`ScanError::Stopped`] or [`ScanError::Skipped`].
+    pub fn scan_with(
+        &self,
+        path: &Path,
+        control: &ScanControl,
+    ) -> Result<Vec<PluginDescription>, ScanError> {
+        if let Some(error) = control.interruption(path) {
+            return Err(error);
+        }
+        let dir = PrivateTempDir::new(SCAN_DIR_PREFIX)?;
+        control.begin(path);
+        let result = self.run_child(path, dir.path(), Some(control));
+        control.end(path);
+        result
+    }
+
+    fn run_child(
+        &self,
+        path: &Path,
+        dir: &Path,
+        control: Option<&ScanControl>,
+    ) -> Result<Vec<PluginDescription>, ScanError> {
         let out = dir.join("result.json");
         let stderr_path = dir.join("stderr.txt");
         let stderr = std::fs::File::create_new(&stderr_path)?;
@@ -298,6 +391,10 @@ impl OutOfProcessScanner {
                 return Err(ScanError::TimedOut {
                     millis: millis(self.timeout),
                 });
+            }
+            if let Some(error) = control.and_then(|control| control.interruption(path)) {
+                kill_and_reap(&mut child);
+                return Err(error);
             }
             std::thread::sleep(Duration::from_millis(10));
         };

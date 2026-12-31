@@ -5,7 +5,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef,
 
 import { useCatalog, useRack, useRackStatus } from "./context";
 import { useRowWindow } from "./rows";
-import type { CatalogEntry, CatalogQuery, Kind, LayoutClass } from "./types";
+import type { CatalogEntry, CatalogQuery, Kind, LayoutClass, ScanProgress } from "./types";
 
 const FORMATS = ["CLAP", "VST3", "AU", "AUv3"];
 const KINDS: [Kind, string][] = [
@@ -310,29 +310,94 @@ export function LoadButton({
 
 const EVERYTHING: CatalogQuery = {};
 
-/** Scan progress, failures (blocked files with a retry) and a rescan button. */
+/** A plugin file's name without its folders. */
+function fileName(path: string): string {
+  return path.split(/[\\/]/).pop() ?? path;
+}
+
+/** A file taking at least this long shows how long it has taken. */
+const SLOW_SCAN_SECONDS = 5;
+
+/** A running scan: a progress bar, Stop, and the files being scanned, each with Skip. */
+function RunningScan({ scan }: { scan: ScanProgress }) {
+  const { run } = useRack();
+  const counted = scan.total > 0;
+  return (
+    <div className="nhk-scan-running">
+      <div className="nhk-scan-line">
+        <progress
+          className="nhk-progress"
+          aria-label="Scan progress"
+          max={counted ? scan.total : undefined}
+          value={counted ? scan.done : undefined}
+        />
+        <span role="status">
+          {scan.stopped ? "Stopping…" : counted ? `Scanning ${scan.done} of ${scan.total}` : "Looking for plugins…"}
+        </span>
+        <button
+          type="button"
+          className="nhk-button"
+          disabled={scan.stopped}
+          title="Keep what was found; the rest is scanned next time"
+          onClick={() => void run((client) => client.stopScan())}
+        >
+          Stop
+        </button>
+      </div>
+      {scan.scanning.length && !scan.stopped ? (
+        <ul className="nhk-scanning" aria-label="Being scanned">
+          {scan.scanning.map((file) => (
+            <li key={file.path}>
+              <span className="nhk-path" title={file.path}>
+                {fileName(file.path)}
+              </span>
+              {file.seconds >= SLOW_SCAN_SECONDS ? (
+                <span className="nhk-muted">{Math.floor(file.seconds)} s</span>
+              ) : null}
+              <button
+                type="button"
+                className="nhk-button"
+                aria-label={`Skip ${fileName(file.path)}`}
+                title="Leave it out until you retry it"
+                onClick={() => void run((client) => client.skipScan(file.path))}
+              >
+                Skip
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+/** Scan progress (Stop, and Skip for each file being scanned), failures (blocked files
+ * with a retry) and rescan buttons. */
 export function ScanStatus() {
   const { run } = useRack();
   const scan = useRackStatus((status) => status?.scan);
   // The whole catalog, for its size and its failures. A browser showing the same query
   // beside this shares the request.
   const catalog = useCatalog(EVERYTHING);
+  const count = catalog?.entries.length ?? 0;
   return (
     <div className="nhk-scan">
       {scan?.running ? (
-        <span role="status">
-          Scanning {scan.done}/{scan.total}…
-        </span>
+        <RunningScan scan={scan} />
       ) : (
-        <span className="nhk-muted">{catalog?.entries.length ?? 0} plugins</span>
+        <>
+          <span className="nhk-muted">
+            {scan?.stopped ? `Scan stopped: ${count} plugins. Rescan to finish.` : `${count} plugins`}
+          </span>
+          <button type="button" className="nhk-button" onClick={() => void run((client) => client.rescan(false))}>
+            Rescan
+          </button>
+          <button type="button" className="nhk-button" onClick={() => void run((client) => client.rescan(true))}>
+            Full rescan
+          </button>
+        </>
       )}
       {scan?.error ? <span className="nhk-error">{scan.error}</span> : null}
-      <button type="button" className="nhk-button" onClick={() => void run((client) => client.rescan(false))}>
-        Rescan
-      </button>
-      <button type="button" className="nhk-button" onClick={() => void run((client) => client.rescan(true))}>
-        Full rescan
-      </button>
       {catalog?.failures.length ? (
         <details className="nhk-failures">
           <summary>{catalog.failures.length} failed</summary>

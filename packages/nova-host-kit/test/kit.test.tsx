@@ -17,6 +17,7 @@ import {
   RackProvider,
   RackSettings,
   type RackClient,
+  ScanStatus,
   statusLevel,
   useCatalog,
   withGain,
@@ -261,10 +262,51 @@ describe("the browser", () => {
     expect(within(browser).queryByText("AUDelay")).toBeNull();
   });
 
+  it("shows a running scan's progress, stops it, and skips a file being scanned", async () => {
+    const mock = createMockRackClient();
+    let scan = {
+      running: true,
+      done: 12,
+      total: 400,
+      current: null,
+      scanning: [
+        { path: "/Library/Audio/Plug-Ins/VST3/Slow Synth.vst3", seconds: 14.6 },
+        { path: "/Library/Audio/Plug-Ins/CLAP/Quick.clap", seconds: 0.4 },
+      ],
+      stopped: false,
+      error: null,
+    };
+    const client: RackClient = { ...mock, status: async () => ({ ...(await mock.status()), scan }) };
+    const stop = vi.spyOn(client, "stopScan");
+    const skip = vi.spyOn(client, "skipScan");
+    render(
+      <RackProvider client={client} pollMs={20}>
+        <ScanStatus />
+      </RackProvider>,
+    );
+    await screen.findByText("Scanning 12 of 400");
+    const bar = screen.getByRole<HTMLProgressElement>("progressbar", { name: "Scan progress" });
+    expect([bar.value, bar.max]).toEqual([12, 400]);
+    // Rescanning waits for this scan; a slow file says how long it has taken.
+    expect(screen.queryByRole("button", { name: "Rescan" })).toBeNull();
+    expect(screen.getByText("14 s")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Skip Slow Synth.vst3" }));
+    await waitFor(() => expect(skip).toHaveBeenCalledWith("/Library/Audio/Plug-Ins/VST3/Slow Synth.vst3"));
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(stop).toHaveBeenCalled());
+
+    scan = { ...scan, stopped: true };
+    await screen.findByText("Stopping…");
+    expect(screen.queryByRole("list", { name: "Being scanned" })).toBeNull();
+    scan = { ...scan, running: false, scanning: [] };
+    await screen.findByText(/^Scan stopped: \d+ plugins\. Rescan to finish\.$/);
+    expect(screen.getByRole("button", { name: "Rescan" })).toBeTruthy();
+  });
+
   it("shows a running scan's finds once a second, and its result when it ends", async () => {
     vi.useFakeTimers();
     const mock = createMockRackClient();
-    let scan = { running: true, done: 0, total: 400, current: null, error: null };
+    let scan = { running: true, done: 0, total: 400, current: null, scanning: [], stopped: false, error: null };
     const client: RackClient = {
       ...mock,
       status: async () => {

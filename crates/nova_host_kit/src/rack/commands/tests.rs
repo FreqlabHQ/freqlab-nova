@@ -83,6 +83,17 @@ fn an_argument_of_the_wrong_type_is_an_error_even_when_optional() {
     assert!(error("rack.catalog.query", json!({ "query": 5 })).starts_with("argument `query`"));
     assert!(error("rack.catalog.rescan", json!({ "full": "yes" })).starts_with("argument `full`"));
     assert!(error("rack.catalog.rescan", json!({ "retry": 1 })).starts_with("argument `retry`"));
+    assert!(error("rack.catalog.skip", json!({})).starts_with("argument `path`"));
+    // With no scan running there is nothing to stop or skip.
+    assert_eq!(
+        run_on(&shared, "rack.catalog.stop", json!({})),
+        Ok(json!({ "ok": true }))
+    );
+    let skip = json!({ "path": "/nowhere/Plugin.clap" });
+    assert_eq!(
+        run_on(&shared, "rack.catalog.skip", skip),
+        Ok(json!({ "ok": true }))
+    );
     let load = json!({ "identifier": "clap:com.example.none", "source": 7 });
     assert!(error("rack.load", load).starts_with("argument `source`"));
     assert!(error("rack.bypass", json!({})).starts_with("argument `on`"));

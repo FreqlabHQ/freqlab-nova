@@ -106,7 +106,7 @@ pub use processor::{ClapProcessor, ProcessStatus};
 #[cfg(unix)]
 pub use remote::{OnCrash, REMOTE_ARG, RemoteOptions, RemotePlugin, RemoteProcessor};
 pub use scan::{
-    DEFAULT_SCAN_TIMEOUT, InProcessScanner, OutOfProcessScanner, SCAN_ARG, Scanner, helper_main,
-    helper_main_from, scan_file,
+    DEFAULT_SCAN_TIMEOUT, InProcessScanner, OutOfProcessScanner, SCAN_ARG, ScanControl, Scanner,
+    helper_main, helper_main_from, scan_file,
 };
 pub use threads::{ThreadRule, ThreadViolation};

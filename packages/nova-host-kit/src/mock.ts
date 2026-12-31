@@ -97,7 +97,7 @@ export const demoCatalog: CatalogEntry[] = [
   }),
 ];
 
-const idle = { running: false, done: 0, total: 0, current: null, error: null };
+const idle = { running: false, done: 0, total: 0, current: null, scanning: [], stopped: false, error: null };
 
 function matches(entry: CatalogEntry, query: CatalogQuery): boolean {
   const searched = `${entry.name} ${entry.vendor} ${entry.id} ${entry.format}`.toLowerCase();
@@ -253,6 +253,9 @@ export function createMockRackClient(
       status = { ...status, scan: { ...idle, done: catalog.length, total: catalog.length } };
       return ok();
     },
+    // The mock's scans end as they start: there is never one to stop or skip in.
+    stopScan: ok,
+    skipScan: ok,
     setFavourite: (identifier, favourite) => {
       catalog = catalog.map((entry) => (entry.identifier === identifier ? { ...entry, favourite } : entry));
       return ok();

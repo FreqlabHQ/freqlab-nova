@@ -259,6 +259,41 @@ button:disabled {
   gap: 6px;
   align-items: center;
 }
+.nhk-scan-running {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.nhk-scan-line {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.nhk-progress {
+  width: 140px;
+  height: 6px;
+  accent-color: var(--nhk-accent);
+}
+.nhk-scanning {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.nhk-scanning li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+.nhk-scanning .nhk-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .nhk-filters {
   display: flex;
   flex-wrap: wrap;

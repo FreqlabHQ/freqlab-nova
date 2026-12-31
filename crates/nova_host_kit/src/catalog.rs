@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use nova_plugin_host::{
-    Category, KnownPluginList, OutOfProcessScanner, PluginDescription, PluginFormat,
+    Category, KnownPluginList, OutOfProcessScanner, PluginDescription, PluginFormat, ScanControl,
 };
 use serde::{Deserialize, Serialize};
 
@@ -322,10 +322,24 @@ pub struct ScanProgress {
     pub done: usize,
     /// Files to scan.
     pub total: usize,
-    /// The file being scanned now.
+    /// The file scanned last.
     pub current: Option<PathBuf>,
+    /// The files being scanned now, longest first.
+    pub scanning: Vec<ScanningFile>,
+    /// The scan was stopped: it is ending, or it ended before scanning every file.
+    pub stopped: bool,
     /// Why the last scan couldn't run at all (no helper, unwritable cache).
     pub error: Option<String>,
+}
+
+/// A file being scanned, while a scan runs.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanningFile {
+    /// The plugin file or bundle.
+    pub path: PathBuf,
+    /// How long it has taken so far, in seconds.
+    pub seconds: f64,
 }
 
 /// Where the catalog keeps its files and finds plugins.
@@ -360,6 +374,7 @@ impl CatalogConfig {
 
 struct ScanJob {
     thread: JoinHandle<KnownPluginList>,
+    control: Arc<ScanControl>,
 }
 
 /// The plugin list, the user's library, and a background rescan.
@@ -453,7 +468,36 @@ impl Catalog {
 
     /// The current or last scan's progress.
     pub fn progress(&self) -> ScanProgress {
-        lock(&self.progress).clone()
+        let mut progress = lock(&self.progress).clone();
+        if let Some(job) = &self.job {
+            progress.scanning = job
+                .control
+                .scanning()
+                .into_iter()
+                .map(|(path, taken)| ScanningFile {
+                    path,
+                    seconds: taken.as_secs_f64(),
+                })
+                .collect();
+            progress.stopped = job.control.is_stopped();
+        }
+        progress
+    }
+
+    /// Stops the running scan, keeping what it found. The files it didn't finish are
+    /// scanned next time.
+    pub fn stop_scan(&self) {
+        if let Some(job) = &self.job {
+            job.control.stop();
+        }
+    }
+
+    /// Skips `path` in the running scan: its scanner process is killed, and the file is
+    /// blocked until the user retries it.
+    pub fn skip(&self, path: &Path) {
+        if let Some(job) = &self.job {
+            job.control.skip(path);
+        }
     }
 
     /// Adds `identifier` to the favourites, or removes it, and saves the library (merged with
@@ -539,21 +583,29 @@ impl Catalog {
         let progress = self.progress.clone();
         let paths = self.config.search_paths.clone();
         let jobs = self.config.jobs.max(1);
+        let control = Arc::new(ScanControl::new());
+        let scan_control = control.clone();
         let thread = std::thread::Builder::new()
             .name("nova-plugin-scan".into())
             .spawn(move || {
                 let scanner = OutOfProcessScanner::new(helper);
-                list.scan_parallel(&scanner, &paths, jobs, |file, done, total| {
-                    let mut progress = lock(&progress);
-                    progress.done = done;
-                    progress.total = total;
-                    progress.current = Some(file.to_path_buf());
-                });
+                list.scan_parallel_with(
+                    &scanner,
+                    &paths,
+                    jobs,
+                    &scan_control,
+                    |file, done, total| {
+                        let mut progress = lock(&progress);
+                        progress.done = done;
+                        progress.total = total;
+                        progress.current = Some(file.to_path_buf());
+                    },
+                );
                 list.remove_missing();
                 list
             });
         match thread {
-            Ok(thread) => self.job = Some(ScanJob { thread }),
+            Ok(thread) => self.job = Some(ScanJob { thread, control }),
             Err(error) => {
                 *lock(&self.progress) = ScanProgress {
                     error: Some(format!("couldn't start the scan: {error}")),
@@ -579,6 +631,7 @@ impl Catalog {
         let mut progress = lock(&self.progress).clone();
         progress.running = false;
         progress.current = None;
+        progress.stopped = job.control.is_stopped();
         match job.thread.join() {
             Ok(list) => {
                 self.list = list;
