@@ -43,11 +43,16 @@ struct Editor {
     file_drops: Rc<Cell<bool>>,
     /// The files dragged out of the page now, by the drag that carries them.
     outgoing: Outgoing,
+    /// The mouse button held on the page now, which a drag out starts from.
+    pressed: Pressed,
 }
 
 /// A drag of files out of the page (`ToHelper::StartFileDrag`): its context and the files'
 /// URIs, which the drop asks for.
 type Outgoing = Rc<RefCell<Option<(gtk::gdk::DragContext, Vec<String>)>>>;
+
+/// The press of the mouse button held on the page, and the button, until it is let go.
+type Pressed = Rc<RefCell<Option<(gtk::gdk::Event, u32)>>>;
 
 /// Scheme requests waiting for the plugin's answer.
 #[derive(Default)]
@@ -105,6 +110,7 @@ pub(crate) fn open(open: OpenEditor, archive: Option<OwnedFd>) -> Result<(), Str
     let file_drops = Rc::new(Cell::new(false));
     refuse_external_drops(&webkit, &file_drops);
     let outgoing = serve_outgoing_drags(&webkit);
+    let pressed = track_presses(&webkit);
     route_keys(&webkit, &keyboard);
 
     let parent = match &open.window {
@@ -135,6 +141,7 @@ pub(crate) fn open(open: OpenEditor, archive: Option<OwnedFd>) -> Result<(), Str
             keyboard,
             file_drops,
             outgoing,
+            pressed,
         })
     });
     link::send(
@@ -343,8 +350,41 @@ fn serve_outgoing_drags(webkit: &webkit2gtk::WebView) -> Outgoing {
     outgoing
 }
 
+/// Keeps the press of the button held on the page, for a drag out to start from: GTK takes
+/// the drag's pointer and grab time from it.
+fn track_presses(webkit: &webkit2gtk::WebView) -> Pressed {
+    let pressed: Pressed = Rc::default();
+    webkit.connect_button_press_event({
+        let pressed = pressed.clone();
+        move |_, event| {
+            // Not the second and third of a double or triple click: the first press holds.
+            if event.event_type() == gtk::gdk::EventType::ButtonPress {
+                pressed.replace(Some(((**event).clone(), event.button())));
+            }
+            glib::Propagation::Proceed
+        }
+    });
+    webkit.connect_button_release_event({
+        let pressed = pressed.clone();
+        move |_, _| {
+            pressed.replace(None);
+            glib::Propagation::Proceed
+        }
+    });
+    pressed
+}
+
 /// Starts dragging `paths` out of the page, from the button held now.
-fn drag_files_out(webkit: &webkit2gtk::WebView, outgoing: &Outgoing, paths: &[String]) {
+fn drag_files_out(
+    webkit: &webkit2gtk::WebView,
+    outgoing: &Outgoing,
+    pressed: &Pressed,
+    paths: &[String],
+) {
+    let Some((press, button)) = pressed.borrow().clone() else {
+        log::warn!("the files couldn't be dragged out: no mouse button is held on the editor");
+        return;
+    };
     let uris: Vec<String> = paths
         .iter()
         .filter_map(|path| glib::filename_to_uri(path, None).ok())
@@ -355,9 +395,15 @@ fn drag_files_out(webkit: &webkit2gtk::WebView, outgoing: &Outgoing, paths: &[St
     }
     let targets = gtk::TargetList::new(&[]);
     targets.add_uri_targets(0);
-    // From the pointer as it is: the press that started it is the page's.
-    let context =
-        webkit.drag_begin_with_coordinates(&targets, gtk::gdk::DragAction::COPY, 1, None, -1, -1);
+    // From the pointer as it is now, with the press's device and time.
+    let context = webkit.drag_begin_with_coordinates(
+        &targets,
+        gtk::gdk::DragAction::COPY,
+        button as i32,
+        Some(&press),
+        -1,
+        -1,
+    );
     match context {
         Some(context) => {
             outgoing.replace(Some((context, uris)));
@@ -629,7 +675,12 @@ impl Editor {
                 Ok(())
             }
             ToHelper::StartFileDrag(paths) => {
-                drag_files_out(&self.webview.webview(), &self.outgoing, &paths);
+                drag_files_out(
+                    &self.webview.webview(),
+                    &self.outgoing,
+                    &self.pressed,
+                    &paths,
+                );
                 Ok(())
             }
         };
