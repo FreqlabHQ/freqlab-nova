@@ -189,23 +189,43 @@ fn module_path(_address: usize) -> Option<PathBuf> {
     None
 }
 
-/// Shows `path` in the system's file manager (Finder, Explorer, the desktop's): a folder
-/// opened, a file selected in its folder. For a plugin's "show presets folder" or "show the
-/// exported file". `[main-thread]`, or any thread but the audio thread.
+/// Shows `path` in the system's file manager (Finder, Explorer, the desktop's): selected in
+/// its folder on macOS, a folder opened or a file selected elsewhere. For a plugin's "show
+/// presets folder" or "show the exported file". Nothing is opened or run: an app bundle is
+/// selected, not launched. `[main-thread]`, or any thread but the audio thread.
 ///
 /// # Errors
 ///
-/// When `path` doesn't exist or the file manager couldn't be started.
+/// When `path` isn't absolute, isn't on a local disk (Windows), doesn't exist, or the file
+/// manager couldn't be started.
 pub fn reveal(path: &Path) -> Result<(), String> {
+    if !path.is_absolute() {
+        return Err(format!(
+            "{}: only an absolute path can be shown",
+            path.display()
+        ));
+    }
+    #[cfg(windows)]
+    if let Some(std::path::Component::Prefix(prefix)) = path.components().next()
+        && !matches!(
+            prefix.kind(),
+            std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)
+        )
+    {
+        // A network share would be reached out to just to show it.
+        return Err(format!(
+            "{}: only a path on a local disk can be shown",
+            path.display()
+        ));
+    }
     let metadata =
         std::fs::metadata(path).map_err(|error| format!("{}: {error}", path.display()))?;
     #[cfg(target_os = "macos")]
     let command = {
+        // `-R` for folders too: `open` on a folder that is a bundle (an app) would launch it.
+        let _ = metadata;
         let mut command = std::process::Command::new("/usr/bin/open");
-        if !metadata.is_dir() {
-            command.arg("-R");
-        }
-        command.arg(path);
+        command.arg("-R").arg(path);
         command
     };
     #[cfg(windows)]
@@ -256,9 +276,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn revealing_a_path_that_isnt_there_fails_before_starting_anything() {
-        let error = reveal(Path::new("/nova/no/such/folder")).unwrap_err();
-        assert!(error.contains("/nova/no/such/folder"), "{error}");
+    fn revealing_a_path_that_isnt_there_or_isnt_absolute_fails_before_starting_anything() {
+        let missing = std::env::temp_dir().join("nova-no-such-folder");
+        let error = reveal(&missing).unwrap_err();
+        assert!(error.contains("nova-no-such-folder"), "{error}");
+        let error = reveal(Path::new("presets")).unwrap_err();
+        assert!(error.contains("absolute"), "{error}");
     }
 
     #[test]
