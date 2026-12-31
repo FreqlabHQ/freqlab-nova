@@ -1135,6 +1135,7 @@ describe("calls to the main-thread side", () => {
     const client = connectBrowser(bindings, { signals: [] });
     await client.ready;
     await expect(client.callMain("activate")).rejects.toThrow(/no main-thread side/);
+    await expect(client.revealPath("/Users")).rejects.toThrow(/no file manager/);
     client.dispose();
   });
 });

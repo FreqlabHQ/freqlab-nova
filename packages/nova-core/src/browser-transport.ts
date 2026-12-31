@@ -299,6 +299,9 @@ export function createBrowserTransport(
       return midiMap();
     },
     "nova.midi.map": midiMap,
+    "nova.revealPath": () => {
+      throw new Error("no file manager in the browser preview: run the plugin in a host");
+    },
     "nova.openUrl": (args) => {
       const url = String(args.url);
       if (!/^(https?:|mailto:)/i.test(url)) throw new Error("only http(s) and mailto links can be opened");

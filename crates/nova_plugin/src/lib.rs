@@ -139,6 +139,8 @@ mod sample;
 mod shared;
 mod shared_resource;
 #[cfg(not(target_family = "wasm"))]
+pub mod threads;
+#[cfg(not(target_family = "wasm"))]
 mod user_presets;
 pub mod voices;
 pub mod web;

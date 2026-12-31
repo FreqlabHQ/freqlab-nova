@@ -189,9 +189,77 @@ fn module_path(_address: usize) -> Option<PathBuf> {
     None
 }
 
+/// Shows `path` in the system's file manager (Finder, Explorer, the desktop's): a folder
+/// opened, a file selected in its folder. For a plugin's "show presets folder" or "show the
+/// exported file". `[main-thread]`, or any thread but the audio thread.
+///
+/// # Errors
+///
+/// When `path` doesn't exist or the file manager couldn't be started.
+pub fn reveal(path: &Path) -> Result<(), String> {
+    let metadata =
+        std::fs::metadata(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    #[cfg(target_os = "macos")]
+    let command = {
+        let mut command = std::process::Command::new("/usr/bin/open");
+        if !metadata.is_dir() {
+            command.arg("-R");
+        }
+        command.arg(path);
+        command
+    };
+    #[cfg(windows)]
+    let command = {
+        // By full path, so a program of that name beside the host can't run instead.
+        let system = std::env::var_os("SystemRoot").ok_or("no SystemRoot to find Explorer in")?;
+        let mut command = std::process::Command::new(Path::new(&system).join("explorer.exe"));
+        if metadata.is_dir() {
+            command.arg(path);
+        } else {
+            let mut select = std::ffi::OsString::from("/select,");
+            select.push(path);
+            command.arg(select);
+        }
+        command
+    };
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let command = {
+        let folder = if metadata.is_dir() {
+            path
+        } else {
+            path.parent().unwrap_or(path)
+        };
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(folder);
+        command
+    };
+    run_and_reap(command)
+}
+
+/// Starts `command` and waits for it on a counted thread ([`crate::threads::spawn`]): a
+/// child nobody waits for stays in the host's process table until the host quits.
+fn run_and_reap(mut command: std::process::Command) -> Result<(), String> {
+    let mut child = command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|error| format!("couldn't start the file manager: {error}"))?;
+    if let Err(error) = crate::threads::spawn("nova-reveal", move || child.wait()) {
+        log::warn!("couldn't wait for the file manager's process: {error}");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn revealing_a_path_that_isnt_there_fails_before_starting_anything() {
+        let error = reveal(Path::new("/nova/no/such/folder")).unwrap_err();
+        assert!(error.contains("/nova/no/such/folder"), "{error}");
+    }
 
     #[test]
     fn user_folders_exist_and_the_plugin_folder_is_named_safely() {

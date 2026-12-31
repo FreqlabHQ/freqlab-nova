@@ -71,6 +71,8 @@ wxp = { workspace = true, optional = true }
 # (`--cfg nova_format_au`, set by `nova build`).
 [target.'cfg(target_os = "macos")'.dependencies]
 nova_auv2 = { workspace = true }
+# `keep_loaded` pins the library with `dlopen(RTLD_NODELETE)`, as on Linux.
+libc = { workspace = true }
 
 # The native AAX backend, exported instead of CLAP when the crate is built for AAX
 # (`--cfg nova_format_aax` with the `aax` feature, both set by `nova build`). Optional:

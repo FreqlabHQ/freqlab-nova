@@ -164,6 +164,11 @@ impl LiveThreads {
         live.count == 0
     }
 
+    /// Whether the library is about to be unloaded: a counted thread should return now.
+    pub(crate) fn is_unloading(&self) -> bool {
+        self.state.lock().unloading
+    }
+
     /// Sleeps for `duration`, or until the library is about to be unloaded. Returns true
     /// in that case: the calling thread should return now.
     #[cfg(debug_assertions)]

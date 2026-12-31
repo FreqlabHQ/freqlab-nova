@@ -439,7 +439,10 @@ useEvent<{ licensed: boolean }>("licence", (state) => show(state));
 ```
 
 `callMain` rejects with the plugin's error, and in the browser preview, which has no
-main-thread side. A native editor calls `EditorContext::call_main` and reads events with
+main-thread side. Start long work with `nova::plugin::threads::spawn` rather than
+`std::thread::spawn`: the plugin's library then waits for the thread before a host unloads
+it (up to `threads::UNLOAD_WAIT`). A thread that may run longer checks
+`threads::unloading()` and returns, or calls `threads::keep_loaded()` first. A native editor calls `EditorContext::call_main` and reads events with
 `drain_events`.
 
 ## Save what the plugin holds

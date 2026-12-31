@@ -83,7 +83,7 @@ impl<D: Dsp> NovaEntry<D> {
 
 /// How long `clap_entry.deinit` waits for background threads. Long, because the
 /// alternative (returning while one runs) lets the host unload running code.
-const DEINIT_WORKER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+pub(crate) const DEINIT_WORKER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The host is about to unload the library: wait for background workers still running a
 /// long `prepare_data` or `run_task` (their plugins are gone) and, in debug builds, for

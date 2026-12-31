@@ -23,7 +23,12 @@ Notable changes to Freqlab Nova, in the format of
   have `EditorContext::call_main` and `drain_events`.
 - The plugin's main-thread side writes plugin data (`MainContext::data`, `set_data`) and
   adds what it holds to each save (`MainThread::save`), such as captured audio, with
-  `data::bytes_value` and `bytes_from` for binary data. In `nova_plugin_api`, `current_names`, `current_pages`,
+  `data::bytes_value` and `bytes_from` for binary data.
+- `nova::plugin::threads`: `spawn` starts a thread the library waits for before a host
+  unloads it, as it waits for Nova's own; `unloading` says when to stop; `keep_loaded`
+  keeps the library loaded for a thread that may run longer.
+- `client.revealPath(path)` and `nova::plugin::paths::reveal` show a folder, or a file in
+  its folder, in Finder, Explorer or the desktop's file manager. In `nova_plugin_api`, `current_names`, `current_pages`,
   `HostNotePorts::note_names_changed` and `HostParams::remote_controls_changed`.
 
 ### Fixed

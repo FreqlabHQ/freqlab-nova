@@ -65,4 +65,4 @@ pub fn bytes_from(value: &serde_json::Value) -> Option<Vec<u8>> {
 #[cfg(not(target_family = "wasm"))]
 mod worker;
 #[cfg(not(target_family = "wasm"))]
-pub(crate) use worker::{DataQueue, Handoff, LIVE_THREADS, Worker, WorkerNext};
+pub(crate) use worker::{DataQueue, Handoff, LIVE_THREADS, LiveThreads, Worker, WorkerNext};
