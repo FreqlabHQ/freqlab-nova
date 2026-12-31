@@ -271,9 +271,10 @@ export type NovaClient<B extends GeneratedBindings = GeneratedBindings> = {
   saveFile(options?: FileDialogOptions): Promise<string | undefined>;
   /** Opens an http(s) or mailto link in the default browser or mail app. */
   openUrl(url: string): Promise<void>;
-  /** Shows a folder, or a file selected in its folder, in the system's file manager (the
-   * user preset folder from `listUserPresets`, an exported file). Rejects when the path
-   * doesn't exist, and in the browser preview. */
+  /** Shows a folder, or a file selected in its folder, in the system's file manager: a path
+   * the user chose in `openFile` or `saveFile` (an exported file), or one in the plugin's own
+   * folders (the user preset folder from `listUserPresets`, its data and log folders).
+   * Rejects for any other path, one that doesn't exist, and in the browser preview. */
   revealPath(path: string): Promise<void>;
   /**
    * Shows the host's own menu for a parameter (automation, MIDI learn...) at a point in

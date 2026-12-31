@@ -243,21 +243,43 @@ pub fn reveal(path: &Path) -> Result<(), String> {
         command
     };
     #[cfg(not(any(target_os = "macos", windows)))]
-    let command = {
+    {
         let folder = if metadata.is_dir() {
             path
         } else {
             path.parent().unwrap_or(path)
         };
-        let mut command = std::process::Command::new("xdg-open");
-        command.arg(folder);
-        command
-    };
+        // Not waited for: xdg-open may stay as long as the file manager it started.
+        return run_detached("xdg-open", folder.as_os_str());
+    }
+    #[cfg(any(target_os = "macos", windows))]
     run_and_reap(command)
 }
 
+/// Starts `program` with `argument` in the background of a shell that exits at once, and
+/// waits for the shell only. `xdg-open` can stay for as long as the program it started
+/// runs (its generic fallback runs it in the foreground), so nothing of this library waits
+/// for it: once the shell is gone it belongs to init, which reaps it.
+#[cfg(all(unix, any(test, not(target_os = "macos"))))]
+pub(crate) fn run_detached(program: &str, argument: &std::ffi::OsStr) -> Result<(), String> {
+    // The program and its argument are the script's parameters, never part of its text.
+    const SCRIPT: &str = r#"command -v "$1" >/dev/null || exit 127; "$1" "$2" >/dev/null 2>&1 &"#;
+    let status = std::process::Command::new("/bin/sh")
+        .args(["-c", SCRIPT, "sh", program])
+        .arg(argument)
+        .status()
+        .map_err(|error| error.to_string())?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{program} isn't installed"))
+    }
+}
+
 /// Starts `command` and waits for it on a counted thread ([`crate::threads::spawn`]): a
-/// child nobody waits for stays in the host's process table until the host quits.
+/// child nobody waits for stays in the host's process table until the host quits. For
+/// programs that return at once (`open`, `explorer`).
+#[cfg(any(target_os = "macos", windows))]
 fn run_and_reap(mut command: std::process::Command) -> Result<(), String> {
     let mut child = command
         .stdin(std::process::Stdio::null())

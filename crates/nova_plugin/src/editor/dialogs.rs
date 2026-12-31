@@ -204,7 +204,7 @@ pub(crate) fn open_url(url: &str) -> Result<(), String> {
         run_and_reap(command)
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    run_detached("xdg-open", url)
+    crate::paths::run_detached("xdg-open", url.as_ref())
 }
 
 /// Starts `command` and waits for it on a short-lived thread: a child nobody waits for
@@ -228,25 +228,6 @@ fn run_and_reap(mut command: std::process::Command) -> Result<(), String> {
     Ok(())
 }
 
-/// Starts `program` with `argument` in the background of a shell that exits at once, and
-/// waits for the shell only. `xdg-open` can stay for as long as the browser it started
-/// runs (its generic fallback runs the browser in the foreground), so nothing of this
-/// library waits for it: once the shell is gone it belongs to init, which reaps it.
-#[cfg(any(all(test, unix), not(any(target_os = "macos", target_os = "windows"))))]
-fn run_detached(program: &str, argument: &str) -> Result<(), String> {
-    // The program and its argument are the script's parameters, never part of its text.
-    const SCRIPT: &str = r#"command -v "$1" >/dev/null || exit 127; "$1" "$2" >/dev/null 2>&1 &"#;
-    let status = std::process::Command::new("/bin/sh")
-        .args(["-c", SCRIPT, "sh", program, argument])
-        .status()
-        .map_err(|error| error.to_string())?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("{program} isn't installed"))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::is_openable;
@@ -255,13 +236,13 @@ mod tests {
     #[test]
     fn a_detached_program_is_not_waited_for_and_a_missing_one_is_an_error() {
         let started = std::time::Instant::now();
-        assert_eq!(super::run_detached("sleep", "30"), Ok(()));
+        assert_eq!(crate::paths::run_detached("sleep", "30".as_ref()), Ok(()));
         assert!(
             started.elapsed() < std::time::Duration::from_secs(15),
             "returned while the program still runs"
         );
         assert_eq!(
-            super::run_detached("nova-no-such-program", "x"),
+            crate::paths::run_detached("nova-no-such-program", "x".as_ref()),
             Err("nova-no-such-program isn't installed".into())
         );
     }

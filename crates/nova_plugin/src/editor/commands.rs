@@ -29,7 +29,7 @@
 //! | `nova.dialog.open` | `options` (title, filters, multiple, directory, startDir) | `{ paths }` (empty when cancelled) |
 //! | `nova.dialog.save` | `options` (title, filters, fileName, startDir) | `{ path }` (null when cancelled) |
 //! | `nova.openUrl` | `url` (http, https or mailto) | `{ ok }`; opens the default browser or mail app |
-//! | `nova.revealPath` | `path` | `{ ok }`; shows a folder, or a file in its folder, in the file manager |
+//! | `nova.revealPath` | `path` | `{ ok }`; shows a folder, or a file in its folder, in the file manager: one the user chose in a dialog, or in the plugin's data, user preset or log folder |
 //! | `nova.webview.diagnostics` | | `{ report }`: the WebView runtime version, data folder and the Windows policies that affect it, as text for a support request (registered in `editor.rs`) |
 //! | `nova.param.contextMenu` | `id`, `x`, `y` (CSS px in the editor), `scale` | `{ shown }`; the host's own menu for the parameter (automation, MIDI learn) |
 //! | `nova.param.layout` | `controls`: `[[id, x, y, width, height], ...]` (CSS px in the editor), `scale` | `{ ok }`; where each parameter's control is, for VST3 `IParameterFinder` |
@@ -677,11 +677,7 @@ pub(crate) fn register(handler: &Rc<WxpCommandHandler>, deps: CommandDependencie
         super::dialogs::open_url(&url)?;
         Ok::<_, String>(json!({ "ok": true }))
     });
-    handler.register_sync("nova.revealPath", move |ctx| {
-        let path = ctx.arg::<String>("path").map_err(|e| e.to_string())?;
-        crate::paths::reveal(std::path::Path::new(&path))?;
-        Ok::<_, String>(json!({ "ok": true }))
-    });
+    reveal::register(handler, &session);
     {
         let session = session.clone();
         handler.register_sync("nova.param.contextMenu", move |ctx| {
@@ -953,6 +949,7 @@ fn track_json(shared: &crate::shared::Shared) -> Value {
 mod messages;
 mod midi;
 mod presets;
+mod reveal;
 
 #[cfg(test)]
 mod tests;
