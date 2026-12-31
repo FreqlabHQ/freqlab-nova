@@ -67,7 +67,7 @@
 //! | [`simd`] | Portable SIMD lane types, vectorized dot product, peak, min/max and sum of squares, four-channel biquad and state-variable filters |
 //! | [`fast`] | Lookup tables and fast tanh/sin/cos/tan/exp/exp2/ln_1p/sinh/cosh approximations with stated error bounds |
 //! | [`level`] | Decibels to gain and back, with a chosen floor that reads as silence |
-//! | [`pitch`] | MIDI notes to hertz and back; log-spaced frequencies for response curves |
+//! | [`pitch`] | MIDI notes to hertz and back; log-spaced frequencies for response curves; pitch detection (YIN); pitch shifting, exact (phase vocoder) or cheap and low-latency (delay line) |
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
