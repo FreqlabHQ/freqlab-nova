@@ -3,7 +3,7 @@
 use std::ffi::c_char;
 use std::sync::atomic::Ordering;
 
-use nova_plugin_api::NoteName;
+use nova_plugin_api::CurrentNoteName;
 
 use vst3::Steinberg::Vst::{
     BusDirection, IUnitInfoTrait, MediaType, ProgramListID, ProgramListInfo, String128, UnitID,
@@ -18,23 +18,27 @@ use crate::guard;
 use crate::text::copy_utf16;
 
 impl<S> ControllerObject<S> {
-    /// The key names program list `list` shows (plugin.toml `note_name`), best first, from
-    /// port 0, the event bus the program lists belong to. A MIDI channel's program-change
-    /// list shows the names for that channel or for every channel; any other list (or
-    /// none) shows every name, those for every channel first.
-    fn pitch_names(&self, list: ProgramListID) -> Vec<&'static NoteName> {
-        let Some(names) = self
-            .instance()
-            .and_then(|instance| instance.caps.note_name.as_ref().map(|names| names.names()))
-        else {
+    /// The key names program list `list` shows (plugin.toml `note_name`, or the names the
+    /// plugin works out from its state), best first, from port 0, the event bus the program
+    /// lists belong to. A MIDI channel's program-change list shows the names for that
+    /// channel or for every channel; any other list (or none) shows every name, those for
+    /// every channel first.
+    fn pitch_names(&self, list: ProgramListID) -> Vec<CurrentNoteName> {
+        let Some(names) = self.instance().and_then(|instance| {
+            instance
+                .caps
+                .note_name
+                .as_ref()
+                .map(|names| names.current_names())
+        }) else {
             return Vec::new();
         };
         let channel = self
             .table()
             .and_then(|table| table.midi_channel_of_list(list))
             .map(i16::from);
-        let mut names: Vec<&NoteName> = names
-            .iter()
+        let mut names: Vec<CurrentNoteName> = names
+            .into_iter()
             .filter(|name| (0..128).contains(&name.key) && (name.port == -1 || name.port == 0))
             .filter(|name| {
                 channel.is_none_or(|channel| name.channel == -1 || name.channel == channel)
@@ -168,7 +172,7 @@ impl<S> IUnitInfoTrait for ControllerObject<S> {
             let Some(name) = (unsafe { name.as_mut() }) else {
                 return kInvalidArgument;
             };
-            copy_utf16(found.name, name);
+            copy_utf16(&found.name, name);
             kResultTrue
         })
     }

@@ -119,8 +119,8 @@ own units: some hosts show the unit after the text.
 Note names and controller pages can follow state too: a sampler names its pads after
 their samples, a chain gives each effect a page. Set `NOTE_NAMES_FOLLOW_STATE` and return
 `KeyName`s from `note_names`, or set `REMOTE_PAGES_FOLLOW_STATE` and return `RemotePage`s
-from `remote_pages`. Nova asks for them when it asks for the names, and CLAP hosts show
-them.
+from `remote_pages`. Nova asks for them when it asks for the names. CLAP hosts show both,
+and VST3 hosts show the note names when the VST3 is built with the native backend.
 
 ## Add a level meter
 

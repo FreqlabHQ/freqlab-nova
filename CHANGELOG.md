@@ -15,8 +15,8 @@ Notable changes to Freqlab Nova, in the format of
   editor open; `MainContext::refresh_host_info` asks again.
 - `Dsp::note_names` and `Dsp::remote_pages`, with `NOTE_NAMES_FOLLOW_STATE` and
   `REMOTE_PAGES_FOLLOW_STATE`: note names (a sampler's pads named after their samples)
-  and controller pages that follow the plugin's state, for CLAP hosts, which are told
-  when they change. In `nova_plugin_api`, `current_names`, `current_pages`,
+  and controller pages that follow the plugin's state, for CLAP hosts (and, for note
+  names, VST3 hosts with the native VST3 backend), which are told when they change. In `nova_plugin_api`, `current_names`, `current_pages`,
   `HostNotePorts::note_names_changed` and `HostParams::remote_controls_changed`.
 
 ### Fixed

@@ -324,7 +324,7 @@ pub trait Dsp: Send + 'static {
     /// plugin's current `state`: a sampler's pads named after their samples. Called only
     /// with [`Dsp::NOTE_NAMES_FOLLOW_STATE`]; `None` uses plugin.toml's `[[note_name]]`.
     /// Asked again when [`Dsp::param_name`] is, and the host is told when the names change.
-    /// CLAP hosts show them.
+    /// CLAP hosts show them, and VST3 hosts with the native VST3 backend (drum maps).
     fn note_names(state: &ParamState<'_>) -> Option<Vec<KeyName>> {
         let _ = state;
         None

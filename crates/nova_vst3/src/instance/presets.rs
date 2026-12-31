@@ -161,6 +161,21 @@ impl Instance {
             unsafe { units.notifyProgramListChange(list, -1) };
         }
     }
+
+    /// The plugin's note names changed: every program list's pitch names
+    /// (`IUnitInfo::getProgramPitchName`) are read again. `[main-thread]`
+    pub(crate) fn note_names_changed(&self) {
+        let Some(units) = self
+            .handler()
+            .and_then(|handler| handler.cast::<vst3::Steinberg::Vst::IUnitHandler>())
+        else {
+            return;
+        };
+        for list in self.table().program_lists() {
+            // SAFETY: the host's live handler, on the UI thread; -1 is every program.
+            unsafe { units.notifyProgramListChange(list.id(), -1) };
+        }
+    }
 }
 
 #[cfg(test)]

@@ -118,6 +118,10 @@ impl HostNotePorts for HostProxy {
         // Event buses can only change while inactive, with the audio buses.
         log::info!("vst3: note_ports.rescan has no VST3 equivalent while the buses stand");
     }
+
+    fn note_names_changed(&self) {
+        self.with((), |instance| instance.note_names_changed());
+    }
 }
 
 impl HostLifecycle for HostProxy {
