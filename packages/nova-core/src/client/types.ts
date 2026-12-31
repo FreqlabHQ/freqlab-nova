@@ -287,8 +287,8 @@ export type NovaClient<B extends GeneratedBindings = GeneratedBindings> = {
   revealPath(path: string): Promise<void>;
   /**
    * Drags the files at `paths` out of the editor to other apps (a rendered sample onto a DAW's
-   * track). Call it while the mouse button is held: from a `pointermove` after the press, or a
-   * `dragstart` (prevent its default first). The paths are ones `revealPath` may show: files the
+   * track). Call it while the mouse button is held: from a `pointermove` after the press
+   * (the system's drag takes over from it), or a `dragstart` (prevent its default first). The paths are ones `revealPath` may show: files the
    * user chose or dropped, or the plugin's own (written into its data folder). Rejects for
    * others, without a held button, and in the browser preview.
    */

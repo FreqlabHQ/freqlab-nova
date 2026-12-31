@@ -436,19 +436,29 @@ navigate the editor away.
 
 A plugin that renders audio lets the user drag the result onto a track. It writes the
 file into its data folder (`nova::plugin::paths::plugin_data`), then the page starts the
-drag while the mouse button is held:
+drag once the pointer moves with the button held:
 
 ```tsx
 function Take({ path }: { path: string }) {
   const nova = useNova();
+  const press = useRef<{ x: number; y: number } | null>(null);
   return (
     <div
       className="take"
-      draggable
-      onDragStart={(event) => {
-        // The system's drag carries the file, not the page's.
-        event.preventDefault();
+      style={{ userSelect: "none", touchAction: "none" }}
+      onPointerDown={(event) => {
+        if (event.button === 0) press.current = { x: event.clientX, y: event.clientY };
+      }}
+      onPointerMove={(event) => {
+        const start = press.current;
+        if (!start || (event.buttons & 1) === 0) return;
+        if (Math.hypot(event.clientX - start.x, event.clientY - start.y) < 4) return;
+        press.current = null;
+        // The system's drag takes over from the press and carries the file.
         void nova.dragFiles([path]);
+      }}
+      onPointerUp={() => {
+        press.current = null;
       }}
     >
       Drag to your DAW
@@ -458,7 +468,9 @@ function Take({ path }: { path: string }) {
 ```
 
 `dragFiles` takes paths `revealPath` may show: files the user chose or dropped on the
-editor, and the plugin's own folders.
+editor, and the plugin's own folders. It rejects when no mouse button is held, and the
+drag runs beside the editor and the audio thread, which keep going until the drop. The
+gain example's Test tab drops files in, drags them back out and shows them.
 
 ## Call the main thread from the editor
 

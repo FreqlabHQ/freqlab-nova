@@ -3,6 +3,7 @@ import { Glyph, Knob, ParamPanel, usePluginInfo, useVersionLabel } from "@freqla
 import { Suspense, lazy, useState } from "react";
 
 import { Diagnostics } from "./components/Diagnostics";
+import { Files } from "./components/Files";
 
 // Code-split so three.js loads after the controls are usable.
 const Scene = lazy(() => import("./components/Scene"));
@@ -51,6 +52,7 @@ export function App() {
       {view === "test" && (
         <div className="nova-sheet">
           <Diagnostics />
+          <Files />
         </div>
       )}
       <footer className="nova-controls">

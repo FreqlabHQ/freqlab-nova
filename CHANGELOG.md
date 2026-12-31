@@ -16,7 +16,9 @@ Notable changes to Freqlab Nova, in the format of
 - `Dsp::note_names` and `Dsp::remote_pages`, with `NOTE_NAMES_FOLLOW_STATE` and
   `REMOTE_PAGES_FOLLOW_STATE`: note names (a sampler's pads named after their samples)
   and controller pages that follow the plugin's state, for CLAP hosts (and, for note
-  names, VST3 hosts with the native VST3 backend), which are told when they change.
+  names, VST3 hosts with the native VST3 backend), which are told when they change. In
+  `nova_plugin_api`, `current_names`, `current_pages`, `HostNotePorts::note_names_changed`
+  and `HostParams::remote_controls_changed`.
 - The editor calls the plugin's main-thread side (`client.callMain(name, args)`, answered
   by `MainThread::call`) and hears its events (`MainContext::emit`, `client.onEvent`):
   for work that mustn't run on the audio thread, such as licence checks. Native editors
@@ -32,7 +34,8 @@ Notable changes to Freqlab Nova, in the format of
   takes those with the extensions given, with their paths, where they landed and the
   element under them, while the page's own drag events show where a drag is.
 - `client.dragFiles(paths)` drags files out of the editor to other apps, such as a rendered
-  sample onto a DAW's track.
+  sample onto a DAW's track. The gain example's Test tab takes dropped files, drags them
+  back out and shows them in the file manager.
 - DSP building blocks: pitch detection (`PitchDetector`, YIN), pitch shifting
   (`SpectralPitchShifter`, an exact phase vocoder; `PitchShifter`, a cheap low-latency
   delay line), a vowel formant filter (`FormantFilter`), granular synthesis from live input
@@ -41,8 +44,7 @@ Notable changes to Freqlab Nova, in the format of
   the host's beat (`arp::Arpeggiator`).
 - `client.revealPath(path)` and `nova::plugin::paths::reveal` show a folder, or a file in
   its folder, in Finder, Explorer or the desktop's file manager. The editor may show a
-  path the user chose in a dialog, or one in the plugin's own folders. In `nova_plugin_api`, `current_names`, `current_pages`,
-  `HostNotePorts::note_names_changed` and `HostParams::remote_controls_changed`.
+  path the user chose in a dialog, or one in the plugin's own folders.
 
 ### Fixed
 

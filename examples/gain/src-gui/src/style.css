@@ -14,3 +14,23 @@
   width: 100%;
   height: 100%;
 }
+
+.file-row {
+  gap: 8px;
+}
+
+/* Pressed and moved to drag the file out: no text selection or scrolling on the way. */
+.file-handle {
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  font-family: var(--nova-mono);
+}
+
+.file-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
