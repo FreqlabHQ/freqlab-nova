@@ -51,7 +51,10 @@
 //! | [`wavetable`] | Mip-mapped, band-limited wavetable oscillator from a single cycle |
 //! | [`env`](mod@env) | ADSR envelope (per sample or applied to a buffer), peak/RMS envelope follower |
 //! | [`dynamics`] | Compressor gain computer, noise gate, lookahead limiter, soft clipping |
+//! | [`formant`] | Vowel formant filter morphing between A, E, I, O and U |
+//! | [`granular`] | Granular synthesis from live input (granular delay, freeze) or a loaded sample, with position, pitch and pan spreads |
 //! | [`modulation`] | Chorus/flanger and phaser |
+//! | [`modmatrix`] | A modulation matrix: sources to destinations by an amount, optionally scaled by another source |
 //! | [`reverb`] | Freeverb-style algorithmic reverb |
 //! | [`oversample`] | 2×, 4×, 8× and 16× oversampling: linear-phase FIR (windowed sinc or equiripple) or low-latency IIR halfbands, per-stage quality presets, integer latency, custom stages |
 //! | [`convolution`] | Non-uniformly partitioned FFT convolution (reverbs, cabinets), IR helpers, IR loading off the audio thread with a crossfaded swap |
@@ -84,12 +87,15 @@ pub mod fast;
 pub mod fft;
 pub mod filter;
 pub mod fir;
+pub mod formant;
+pub mod granular;
 pub mod interpolate;
 pub mod level;
 mod limits;
 pub mod load;
 pub mod math;
 pub mod mixer;
+pub mod modmatrix;
 pub mod modulation;
 pub mod osc;
 pub mod oversample;
