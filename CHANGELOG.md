@@ -64,6 +64,9 @@ Notable changes to Freqlab Nova, in the format of
 - A plugin reloaded with nothing changed no longer offers Changes.
 - When the hosted plugin's editor doesn't open, the rack says why in its editor area, with
   Try again. Open the editor used to do nothing.
+- Closing a Linux editor can't hold the host's GUI thread. The editor helper's threads get
+  a bounded time to end after its socket closes; the helper is then killed, and a thread
+  still busy in its own work is left to end with the plugin's library kept loaded.
 
 ## [0.1.0] - 2026-12-28
 

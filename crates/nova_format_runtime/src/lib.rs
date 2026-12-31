@@ -38,6 +38,7 @@ mod gestures;
 mod guard;
 mod handoff;
 mod latch;
+mod library;
 mod limits;
 #[cfg(target_vendor = "apple")]
 mod main_timer;
@@ -65,6 +66,7 @@ pub use gestures::OpenGestures;
 pub use guard::guard;
 pub use handoff::{ArcHandoff, Held};
 pub use latch::{FaultLatch, Outcome};
+pub use library::keep_library_loaded;
 pub use limits::{MAX_BLOCK_EVENTS, MAX_OPEN_GESTURES, MAX_STATE_BYTES, MAX_SYSEX_BYTES};
 #[cfg(target_vendor = "apple")]
 pub use main_timer::MainTimer;

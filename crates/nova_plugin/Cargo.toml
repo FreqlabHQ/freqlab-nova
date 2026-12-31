@@ -55,8 +55,8 @@ dirs = { workspace = true }
 # window and sizes), which a plugin can name on every native target.
 nova_gui_host = { workspace = true, optional = true }
 raw-window-handle = { workspace = true, optional = true }
-# The panic guard the C editor's host functions run in.
-nova_format_runtime = { workspace = true, optional = true }
+# The panic guard the C editor's host functions run in, and `threads::keep_loaded`.
+nova_format_runtime = { workspace = true }
 # The native standalone app, compiled only into a plugin built as one (the `standalone`
 # feature, which `nova build` turns on with `--cfg nova_format_standalone`).
 nova_standalone = { workspace = true, optional = true }
@@ -71,8 +71,6 @@ wxp = { workspace = true, optional = true }
 # (`--cfg nova_format_au`, set by `nova build`).
 [target.'cfg(target_os = "macos")'.dependencies]
 nova_auv2 = { workspace = true }
-# `keep_loaded` pins the library with `dlopen(RTLD_NODELETE)`, as on Linux.
-libc = { workspace = true }
 
 # The native AAX backend, exported instead of CLAP when the crate is built for AAX
 # (`--cfg nova_format_aax` with the `aax` feature, both set by `nova build`). Optional:
@@ -120,7 +118,7 @@ editor = ["dep:nova_webview_editor", "dep:nova_gui_host", "dep:wxp", "dep:novono
 # The plugin's own native editor, for `[ui] option = "native"`: `Dsp::editor` returns an
 # `Editor` that opens a child view in the host's window (AppKit, Win32; any toolkit that
 # takes a raw window handle). No WebView code is compiled.
-native-editor = ["dep:nova_gui_host", "dep:raw-window-handle", "dep:novonotes_run_loop", "dep:run_loop_timer", "dep:nova_format_runtime"]
+native-editor = ["dep:nova_gui_host", "dep:raw-window-handle", "dep:novonotes_run_loop", "dep:run_loop_timer"]
 # Decoding audio files (WAV, AIFF, FLAC, MP3, Ogg Vorbis, CAF, M4A) and resampling them,
 # for samplers and impulse responses, and writing the lossless formats:
 # `nova_plugin::audio_io`.

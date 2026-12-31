@@ -16,16 +16,20 @@ nova_sync = { workspace = true }
 parking_lot = { workspace = true }
 
 [target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))'.dependencies]
-# The host clock: `clock_gettime`.
+# The host clock: `clock_gettime`; on Linux, `keep_library_loaded`.
 libc = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # `system_library!`: libjack, libpipewire and libasound are opened at run time.
 libloading = { workspace = true }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# `keep_library_loaded`: `dladdr` and `dlopen(RTLD_NODELETE)`, as on Linux.
+libc = { workspace = true }
+
 [target.'cfg(windows)'.dependencies]
-# The host clock: the performance counter.
-windows-sys = { workspace = true, features = ["Win32_System_Performance"] }
+# The host clock: the performance counter; `keep_library_loaded`: `GetModuleHandleExW`.
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_Performance"] }
 
 [features]
 # `testing::FaultEntry`: a plugin that panics on request, for the backends' fault tests.
