@@ -195,6 +195,7 @@ export function createClient<B extends GeneratedBindings>(bindings: B, link: Cli
       case "midi":
       case "sysex":
       case "bytes":
+      case "events":
         messaging.receive(message);
         break;
       default:

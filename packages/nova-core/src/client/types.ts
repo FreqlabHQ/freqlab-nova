@@ -240,6 +240,17 @@ export type NovaClient<B extends GeneratedBindings = GeneratedBindings> = {
    * The bytes are the listener's to keep. */
   onBytes(name: string, listener: (bytes: Uint8Array) => void): () => void;
   /**
+   * Calls the plugin's main-thread side (`MainThread::call` in Rust) with `args` (any
+   * JSON) and resolves with its answer: work that mustn't run on the audio thread, such
+   * as activating a licence key or reading a file. Rejects with the plugin's error, when
+   * the plugin has no main-thread side, and in the browser preview.
+   */
+  callMain<T = unknown>(name: string, args?: unknown): Promise<T>;
+  /** Calls `listener` with each `name` event the plugin's main-thread side emits
+   * (`MainContext::emit`): a result that took a while, such as a licence check. Returns
+   * the unsubscribe function. */
+  onEvent<T = unknown>(name: string, listener: (value: T) => void): () => void;
+  /**
    * After the processor stopped (`fault`), asks the host to restart the plugin, which
    * builds a new processor: `fault` clears when it has. Resolves true when the plugin
    * asked; false while the processor runs, in the browser mode, or when the call failed.

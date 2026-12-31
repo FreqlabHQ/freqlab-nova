@@ -333,6 +333,30 @@ impl EditorContext {
         self.calls().drain_messages(message);
     }
 
+    /// Calls the plugin's main-thread side ([`MainThread::call`](crate::MainThread::call))
+    /// and returns its answer. `[main-thread]`, as every `EditorContext` call.
+    ///
+    /// # Errors
+    ///
+    /// The plugin's own, or when the plugin has no main-thread side.
+    pub fn call_main(
+        &self,
+        name: &str,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        self.shared().call_main(name, args)
+    }
+
+    /// The main-thread side's events ([`MainContext::emit`](crate::MainContext::emit)), in
+    /// order, as names and values. A native editor drains them in its
+    /// [`idle`](Editor::idle).
+    pub fn drain_events(&self, mut event: impl FnMut(&str, serde_json::Value)) {
+        let events: Vec<_> = self.shared().editor.main_events.lock().drain(..).collect();
+        for (name, value) in events {
+            event(&name, value);
+        }
+    }
+
     /// The plugin data (`DataMap`), saved with the session and handed to
     /// [`Dsp::prepare_data`](crate::Dsp::prepare_data).
     pub fn data(&self) -> DataMap {

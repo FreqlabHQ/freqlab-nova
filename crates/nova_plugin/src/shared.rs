@@ -249,6 +249,25 @@ impl Shared {
         });
     }
 
+    /// `[main-thread]` A call from the editor to `MainThread::call`.
+    #[cfg(any(feature = "editor", feature = "native-editor"))]
+    pub(crate) fn call_main(
+        &self,
+        name: &str,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let Some(mut guard) = self.main_thread.plugin.try_lock() else {
+            return Err(
+                "the plugin's main-thread side is busy: a call from inside its own callback?"
+                    .into(),
+            );
+        };
+        let Some(main) = guard.as_mut() else {
+            return Err("the plugin has no main-thread side (Dsp::main_thread)".into());
+        };
+        self.with_main_context(|context| main.call(name, args, context))
+    }
+
     /// `[main-thread]` Runs `f` with a [`MainContext`](crate::MainContext) over this plugin.
     pub(crate) fn with_main_context<R>(
         &self,
@@ -272,6 +291,7 @@ impl Shared {
             midi_map: &self.midi.map,
             midi_learn: self.info.midi_learn,
             host_info_stale: &self.host_info_stale,
+            events: &self.editor.main_events,
         };
         f(&mut context)
     }

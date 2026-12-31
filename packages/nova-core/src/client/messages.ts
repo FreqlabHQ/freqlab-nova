@@ -20,7 +20,7 @@ type PendingRequest = {
 };
 
 /** The pushes this module handles. */
-export type MessagePush = Extract<PushMessage, { type: "messages" | "midi" | "sysex" | "bytes" }>;
+export type MessagePush = Extract<PushMessage, { type: "messages" | "midi" | "sysex" | "bytes" | "events" }>;
 
 export type Messaging = {
   readonly api: Pick<
@@ -36,6 +36,8 @@ export type Messaging = {
     | "sendBytes"
     | "request"
     | "onBytes"
+    | "callMain"
+    | "onEvent"
   >;
   receive(push: MessagePush): void;
   /** Rejects the requests still waiting for an answer. */
@@ -69,6 +71,7 @@ export function createMessaging(runtime: FrontendRuntime, calls: PluginCalls): M
   const bytesListeners = new Map<number, Set<(bytes: Uint8Array) => void>>();
   const midiListeners = new Set<(message: MidiMessage) => void>();
   const sysexListeners = new Set<(bytes: number[]) => void>();
+  const eventListeners = new Map<string, Set<(value: unknown) => void>>();
   // Requests waiting for the DSP's answer, by id (never 0: that marks unsolicited messages).
   const pendingRequests = new Map<number, PendingRequest>();
   let nextRequestId = 0;
@@ -149,6 +152,19 @@ export function createMessaging(runtime: FrontendRuntime, calls: PluginCalls): M
       });
     },
     onBytes: (name, listener) => addTagged(bytesListeners, fnv1a32(name), listener),
+    async callMain<T>(name: string, args?: unknown) {
+      const answer = await runtime.invoke<{ result: T }>("nova.main.call", { name, args: args ?? null });
+      return answer.result;
+    },
+    onEvent<T>(name: string, listener: (value: T) => void) {
+      let forName = eventListeners.get(name);
+      if (!forName) eventListeners.set(name, (forName = new Set()));
+      const untyped = listener as (value: unknown) => void;
+      forName.add(untyped);
+      return () => {
+        forName.delete(untyped);
+      };
+    },
   };
 
   return {
@@ -177,6 +193,11 @@ export function createMessaging(runtime: FrontendRuntime, calls: PluginCalls): M
               continue;
             }
             for (const listener of [...(bytesListeners.get(tag) ?? [])]) listener(receivedBytes(payload));
+          }
+          break;
+        case "events":
+          for (const [name, value] of push.events) {
+            for (const listener of [...(eventListeners.get(name) ?? [])]) listener(value);
           }
           break;
       }

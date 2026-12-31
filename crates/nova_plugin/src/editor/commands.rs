@@ -24,6 +24,7 @@
 //! | `nova.midi.sysex` | `bytes`: one SysEx message (F0 … F7, at most 16 KiB) | `{ ok }`; to the DSP at the start of the next block (`Block::sysex`) |
 //! | `nova.message.send` | `tag` (u32), `values` (up to 8 numbers) | `{ ok }`; to `Dsp::message`; the DSP's `send_to_editor` (and the main thread's) arrives as `{ type: "messages" }` pushes |
 //! | `nova.message.sendBytes` | `tag` (u32), `id` (u32, 0 unless a request), `bytes` (base64, at most 64 KiB) | `{ ok }`; to `Dsp::message_bytes`; the answer to a request, and the DSP's `send_bytes_to_editor`, arrive as `{ type: "bytes", messages: [[tag, id, base64]] }` pushes |
+//! | `nova.main.call` | `name`, `args` (any JSON) | `{ result }`: `MainThread::call`'s answer, or its error; `MainContext::emit` arrives as `{ type: "events", events: [[name, value]] }` pushes |
 //! | `nova.cpuLoad.get` | | `{ load, overruns, active }`: the processing load (0..1, smoothed) and overrun count since activation |
 //! | `nova.dialog.open` | `options` (title, filters, multiple, directory, startDir) | `{ paths }` (empty when cancelled) |
 //! | `nova.dialog.save` | `options` (title, filters, fileName, startDir) | `{ path }` (null when cancelled) |
@@ -315,6 +316,14 @@ impl EditorSession {
         }
         if !messages.is_empty() {
             let _ = channel.send(json!({ "type": "messages", "messages": messages }));
+        }
+        let events: Vec<_> = self.shared.editor.main_events.lock().drain(..).collect();
+        if !events.is_empty() {
+            let events: Vec<_> = events
+                .into_iter()
+                .map(|(name, value)| json!([name, value]))
+                .collect();
+            let _ = channel.send(json!({ "type": "events", "events": events }));
         }
         let mut payloads = Vec::new();
         // From the first update on, the DSP can send binary messages (and answer

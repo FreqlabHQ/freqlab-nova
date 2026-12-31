@@ -71,6 +71,28 @@ pub trait MainThread: Send + 'static {
         let _ = (message, context);
     }
 
+    /// `[main-thread]` A call from the editor (`client.callMain(name, args)` in a web
+    /// editor, `EditorContext::call_main` in a native
+    /// one), answered with any JSON, or an error the call fails with. For what mustn't run
+    /// on the audio thread: activating a licence key, reading a file. Work that takes a
+    /// while belongs on a thread of the plugin's own: answer at once, and send the result
+    /// later with [`MainContext::emit`].
+    ///
+    /// # Errors
+    ///
+    /// The plugin's own, passed to the editor; the default answers no call.
+    fn call(
+        &mut self,
+        name: &str,
+        args: &serde_json::Value,
+        context: &mut MainContext<'_>,
+    ) -> Result<serde_json::Value, String> {
+        let _ = (args, context);
+        Err(format!(
+            "the plugin's main-thread side answers no call {name:?}"
+        ))
+    }
+
     /// `[main-thread]` Items the plugin adds to a host's context menu (VST3 hosts' menus
     /// for a parameter or the editor, CLAP's context menu). With `[midi] learn` on, Nova's
     /// own MIDI learn items for a parameter come first. Action IDs are the plugin's own,
@@ -109,6 +131,7 @@ pub struct MainContext<'a> {
     pub(crate) midi_map: &'a crate::midi_map::MidiMap,
     pub(crate) midi_learn: bool,
     pub(crate) host_info_stale: &'a std::sync::atomic::AtomicBool,
+    pub(crate) events: &'a parking_lot::Mutex<VecDeque<(String, serde_json::Value)>>,
 }
 
 impl std::fmt::Debug for MainContext<'_> {
@@ -171,6 +194,20 @@ impl MainContext<'_> {
             return false;
         }
         queue.push_back(message);
+        true
+    }
+
+    /// Sends `value` to the editor as a `name` event (`client.onEvent(name, ...)` in a web
+    /// editor, `EditorContext::drain_events` in a
+    /// native one) with its next update: a result [`MainThread::call`] couldn't answer at
+    /// once. Events wait for an editor to open. Returns false when the editor hasn't taken
+    /// the last [`MAIN_TO_EDITOR_CAPACITY`].
+    pub fn emit(&mut self, name: &str, value: serde_json::Value) -> bool {
+        let mut queue = self.events.lock();
+        if queue.len() >= MAIN_TO_EDITOR_CAPACITY {
+            return false;
+        }
+        queue.push_back((name.to_owned(), value));
         true
     }
 
@@ -261,3 +298,6 @@ impl MainContext<'_> {
         true
     }
 }
+
+#[cfg(all(test, any(feature = "editor", feature = "native-editor")))]
+mod tests;

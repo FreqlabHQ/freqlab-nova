@@ -401,6 +401,17 @@ export function useBytes(name: string, handler: (bytes: Uint8Array) => void): vo
   useEffect(() => client.onBytes(name, (bytes) => latest.current(bytes)), [client, name, latest]);
 }
 
+/**
+ * Calls `handler` with each `name` event the plugin's main-thread side emits
+ * (`MainContext::emit` in Rust): a result a `useNova().callMain(name, args)` call couldn't
+ * give at once, such as a licence check. The latest `handler` is used.
+ */
+export function useEvent<T = unknown>(name: string, handler: (value: T) => void): void {
+  const client = useNova();
+  const latest = useLatest(handler);
+  useEffect(() => client.onEvent<T>(name, (value) => latest.current(value)), [client, name, latest]);
+}
+
 const NO_LOAD: CpuLoad = { load: 0, overruns: 0, active: false };
 
 /**

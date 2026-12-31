@@ -1,5 +1,6 @@
 //! Messages between the editor and the DSP: `nova.message.send` (8 floats),
-//! `nova.message.sendBytes` (binary messages and requests) and `nova.cpuLoad.get`.
+//! `nova.message.sendBytes` (binary messages and requests) and `nova.cpuLoad.get`; and
+//! calls to the main-thread side, `nova.main.call`.
 
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
@@ -49,6 +50,15 @@ pub(super) fn register(handler: &Rc<WxpCommandHandler>, session: &Rc<EditorSessi
             }
             session.shared.host.lifecycle.request_process();
             Ok::<_, String>(json!({ "ok": true }))
+        });
+    }
+    {
+        let session = session.clone();
+        handler.register_sync("nova.main.call", move |ctx| {
+            let name = ctx.arg::<String>("name").map_err(|e| e.to_string())?;
+            let args = optional_arg::<serde_json::Value>(&ctx, "args")?.unwrap_or_default();
+            let result = session.shared.call_main(&name, &args)?;
+            Ok::<_, String>(json!({ "result": result }))
         });
     }
     {

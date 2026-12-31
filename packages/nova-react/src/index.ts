@@ -20,6 +20,7 @@ export {
   useAnimationFrame,
   useBypass,
   useBytes,
+  useEvent,
   useCpuLoad,
   useData,
   useEditorSize,

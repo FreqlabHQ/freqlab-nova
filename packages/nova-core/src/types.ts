@@ -165,6 +165,8 @@ export type PushMessage =
   /** Binary messages from the DSP: `[tag, id, bytes]`, `id` the request a message answers
    * (0 for the DSP's own `send_bytes_to_editor`); bytes as base64 (native) or raw. */
   | { type: "bytes"; messages: [number, number, string | Uint8Array | number[]][] }
+  /** Events from the plugin's main-thread side (`MainContext::emit`): `[name, value]`. */
+  | { type: "events"; events: [string, unknown][] }
   | { type: "track"; track: TrackInfo | null }
   | { type: "indications"; indications: Record<string, ParamIndication> }
   | { type: "modulation"; modulation: Record<string, number> }

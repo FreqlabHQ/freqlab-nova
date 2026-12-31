@@ -1089,6 +1089,56 @@ describe("binary messages and requests", () => {
   });
 });
 
+describe("calls to the main-thread side", () => {
+  it("resolve with the plugin's answer, reject with its error, and hear its events", async () => {
+    const browser = createBrowserTransport(bindings, { onBatch: () => {} });
+    let channel: { onmessage?: (message: unknown) => void } | undefined;
+    const calls: Record<string, unknown>[] = [];
+    const transport = {
+      ...browser,
+      async invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+        if (command === "nova.main.call") {
+          calls.push(args ?? {});
+          if (args?.name !== "activate") throw new Error(`no call ${String(args?.name)}`);
+          return { result: { accepted: true } } as T;
+        }
+        const result = await browser.invoke<T>(command, args);
+        if (command === "nova.params.subscribe") channel = args?.channel as typeof channel;
+        return result;
+      },
+    };
+    const client = connectNova(bindings, { signals: [], transport });
+    await client.ready;
+    expect(await client.callMain("activate", { key: "ABC" })).toEqual({ accepted: true });
+    await expect(client.callMain("refund")).rejects.toThrow(/no call refund/);
+    expect(calls).toEqual([
+      { name: "activate", args: { key: "ABC" } },
+      { name: "refund", args: null },
+    ]);
+
+    const heard: unknown[] = [];
+    const stop = client.onEvent("licence", (value) => heard.push(value));
+    channel?.onmessage?.({
+      type: "events",
+      events: [
+        ["licence", { licensed: true }],
+        ["other", 1],
+      ],
+    });
+    stop();
+    channel?.onmessage?.({ type: "events", events: [["licence", { licensed: false }]] });
+    expect(heard).toEqual([{ licensed: true }]);
+    client.dispose();
+  });
+
+  it("fail in the browser preview, which has no main-thread side", async () => {
+    const client = connectBrowser(bindings, { signals: [] });
+    await client.ready;
+    await expect(client.callMain("activate")).rejects.toThrow(/no main-thread side/);
+    client.dispose();
+  });
+});
+
 describe("the browser mode standing in for the plugin", () => {
   it("records a loaded or saved user preset by name, as the plugin does", async () => {
     const client = connectBrowser(bindings, { signals: [] });

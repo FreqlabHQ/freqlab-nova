@@ -28,6 +28,7 @@ import {
   useABCompare,
   useAnimationFrame,
   useBytes,
+  useEvent,
   useCpuLoad,
   useData,
   useEditorState,
@@ -608,6 +609,33 @@ describe("at the size of a real editor", () => {
     expect(result.current[1]?.value).toBe(0.5);
     expect(result.current.map((band) => band.set)).toEqual(before.map((band) => band.set));
     expect(result.current.map((band) => band.setPosition)).toEqual(before.map((band) => band.setPosition));
+    client.dispose();
+  });
+});
+
+describe("useEvent", () => {
+  it("hears the main-thread side's events by name until the component unmounts", async () => {
+    const client = connectBrowser(bindings, { signals: [] });
+    await client.ready;
+    const listeners = new Map<string, (value: unknown) => void>();
+    client.onEvent = (name, listener) => {
+      listeners.set(name, listener as (value: unknown) => void);
+      return () => listeners.delete(name);
+    };
+    const heard: unknown[] = [];
+    function Status() {
+      useEvent<{ licensed: boolean }>("licence", (state) => heard.push(state.licensed));
+      return null;
+    }
+    const view = render(
+      <NovaProvider client={client}>
+        <Status />
+      </NovaProvider>,
+    );
+    act(() => listeners.get("licence")?.({ licensed: true }));
+    expect(heard).toEqual([true]);
+    view.unmount();
+    expect(listeners.has("licence")).toBe(false);
     client.dispose();
   });
 });

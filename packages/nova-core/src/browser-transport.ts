@@ -284,6 +284,10 @@ export function createBrowserTransport(
     "nova.param.controlClick": () => ({ handled: false }),
     "nova.param.layout": () => ({ ok: true }),
     "nova.param.rename": () => ({ ok: true }),
+    // Nor the plugin's main-thread side.
+    "nova.main.call": () => {
+      throw new Error("no main-thread side in the browser preview: run the plugin in a host");
+    },
     "nova.midi.learn": (args) => {
       const { id } = specFor(args);
       if (args.on !== false) learning = id;

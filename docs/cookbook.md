@@ -400,6 +400,48 @@ useBytes("scope", (bytes) => drawScope(bytes));
 Messages of each kind arrive in order, but floats and bytes aren't ordered with each
 other.
 
+## Call the main thread from the editor
+
+Work that mustn't run on the audio thread, such as activating a licence key or reading a
+file, goes to the plugin's main-thread side. The editor calls it with any JSON and gets
+its answer; a result that takes a while comes back as an event:
+
+```rust
+struct Licence { checked: Arc<AtomicU8> }
+
+impl MainThread for Licence {
+    fn call(&mut self, name: &str, args: &Value, _: &mut MainContext<'_>) -> Result<Value, String> {
+        match name {
+            "activate" => {
+                let key = args["key"].as_str().ok_or("no key")?.to_owned();
+                let checked = self.checked.clone();
+                // Off the host's UI thread; the result arrives at the next idle.
+                std::thread::spawn(move || checked.store(check_online(&key), Ordering::Release));
+                Ok(json!({ "checking": true }))
+            }
+            _ => Err(format!("no call {name}")),
+        }
+    }
+
+    fn idle(&mut self, context: &mut MainContext<'_>) {
+        match self.checked.swap(0, Ordering::AcqRel) {
+            0 => {}
+            result => _ = context.emit("licence", json!({ "licensed": result == 1 })),
+        }
+    }
+}
+```
+
+```tsx
+const nova = useNova();
+await nova.callMain("activate", { key });
+useEvent<{ licensed: boolean }>("licence", (state) => show(state));
+```
+
+`callMain` rejects with the plugin's error, and in the browser preview, which has no
+main-thread side. A native editor calls `EditorContext::call_main` and reads events with
+`drain_events`.
+
 ## Add MIDI learn
 
 Set `learn = true` in `[midi]` and users can assign a MIDI controller to any parameter.
