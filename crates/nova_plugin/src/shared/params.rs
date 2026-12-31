@@ -11,6 +11,16 @@ use super::Shared;
 
 pub(crate) struct ParamsExtension(pub(crate) Arc<Shared>);
 
+/// Stores `new` in `current` and says whether it differed.
+fn replace_if_changed<T: PartialEq>(current: &parking_lot::Mutex<T>, new: T) -> bool {
+    let mut current = current.lock();
+    if *current == new {
+        return false;
+    }
+    *current = new;
+    true
+}
+
 impl Shared {
     /// `[main-thread]` Every parameter's name from `Dsp::param_name`, by index.
     pub(crate) fn computed_param_names(&self) -> Vec<Option<String>> {
@@ -21,22 +31,79 @@ impl Shared {
         })
     }
 
-    /// `[main-thread]` Asks `Dsp::param_name` for every name again and, when one changed,
-    /// tells the host to read the names and the values' text again.
-    pub(crate) fn refresh_param_names(&self) {
-        self.names_stale
+    /// `[main-thread]` The note names hosts show: `Dsp::note_names`' (with
+    /// `NOTE_NAMES_FOLLOW_STATE`), else plugin.toml's. Keys past 127 and channels past 15
+    /// are left out.
+    pub(crate) fn computed_note_names(&self) -> Vec<nova_plugin_api::CurrentNoteName> {
+        let from_state = self
+            .constants
+            .note_names
+            .and_then(|names| self.with_param_state(names));
+        let Some(names) = from_state else {
+            return self.info.note_names.iter().map(Into::into).collect();
+        };
+        names
+            .into_iter()
+            .filter(|name| name.key <= 127 && name.channel.is_none_or(|channel| channel <= 15))
+            .map(|name| nova_plugin_api::CurrentNoteName {
+                name: name.name,
+                port: -1,
+                key: i16::from(name.key),
+                channel: name.channel.map_or(-1, i16::from),
+            })
+            .collect()
+    }
+
+    /// `[main-thread]` The controller pages hosts show: `Dsp::remote_pages`' (with
+    /// `REMOTE_PAGES_FOLLOW_STATE`), else plugin.toml's. An index that isn't a
+    /// parameter's leaves its slot empty.
+    pub(crate) fn computed_remote_pages(&self) -> Vec<nova_plugin_api::CurrentRemoteControlsPage> {
+        use nova_plugin_api::RemoteControlsPage;
+        let from_state = self
+            .constants
+            .remote_pages
+            .and_then(|pages| self.with_param_state(pages));
+        let Some(pages) = from_state else {
+            return self.info.remote_pages.iter().map(Into::into).collect();
+        };
+        pages
+            .into_iter()
+            .map(|page| {
+                let mut params = [RemoteControlsPage::EMPTY_SLOT; 8];
+                for (slot, index) in params.iter_mut().zip(&page.params) {
+                    if let Some(spec) = index.and_then(|index| self.info.params.get(index)) {
+                        *slot = spec.id;
+                    }
+                }
+                nova_plugin_api::CurrentRemoteControlsPage {
+                    section: page.section,
+                    id: page.id,
+                    name: page.name,
+                    params,
+                }
+            })
+            .collect()
+    }
+
+    /// `[main-thread]` Asks the plugin for its parameter names, note names and controller
+    /// pages again, and tells the host about each that changed: the names and the values'
+    /// text to read again, the note names, the pages.
+    pub(crate) fn refresh_host_info(&self) {
+        self.host_info_stale
             .store(false, std::sync::atomic::Ordering::Release);
-        let names = self.computed_param_names();
-        {
-            let mut current = self.param_names.lock();
-            if *current == names {
-                return;
-            }
-            *current = names;
+        if replace_if_changed(&self.param_names, self.computed_param_names()) {
+            self.gestures.host_params.rescan(
+                nova_plugin_api::ParamRescanFlags::INFO | nova_plugin_api::ParamRescanFlags::TEXT,
+            );
         }
-        self.gestures.host_params.rescan(
-            nova_plugin_api::ParamRescanFlags::INFO | nova_plugin_api::ParamRescanFlags::TEXT,
-        );
+        if replace_if_changed(&self.note_names, self.computed_note_names())
+            && let Some(note_ports) = &self.host.note_ports
+        {
+            note_ports.note_names_changed();
+        }
+        if replace_if_changed(&self.remote_pages, self.computed_remote_pages()) {
+            self.gestures.host_params.remote_controls_changed();
+        }
     }
 
     /// The name parameter `index` shows instead of plugin.toml's: the editor's

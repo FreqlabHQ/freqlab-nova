@@ -324,7 +324,8 @@ on. A mapped controller doesn't reach the DSP as MIDI.
 
 ## `[[note_name]]`
 
-Names for keys that hosts show, such as a drum map.
+Names for keys that hosts show, such as a drum map. Names that follow the plugin's state,
+such as pads named after their samples, come from `Dsp::note_names` instead.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -336,7 +337,9 @@ Names for keys that hosts show, such as a drum map.
 
 Pages of up to eight controls, for hardware controllers and DAW macros: CLAP remote
 controls (Bitwig, REAPER), the native VST3 build's parameter order (Ableton Live, Push),
-Ableton Rack macros and NKS.
+Ableton Rack macros and NKS. Pages that follow the plugin's state, one per effect in a
+chain say, come from `Dsp::remote_pages`; CLAP hosts get those, and the other uses keep
+the pages listed here.
 
 | Key | Default | Meaning |
 | --- | --- | --- |

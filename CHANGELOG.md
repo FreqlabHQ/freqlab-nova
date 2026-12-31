@@ -8,14 +8,22 @@ Notable changes to Freqlab Nova, in the format of
 
 ### Added
 
-- `Dsp::param_name` and `Dsp::param_text` name a parameter and format its value from the
-  plugin's current state (`ParamState`: every parameter's value and the plugin data), for
-  controls whose meaning follows other state, such as a chain slot's. Nova tells the host
-  when a name changes, with or without the editor open; `MainContext::refresh_param_names`
-  asks again.
+- `Dsp::param_name`, `Dsp::param_text` and `Dsp::param_parse` name a parameter, format its
+  value and read typed text back from the plugin's current state (`ParamState`: every
+  parameter's value and the plugin data), for controls whose meaning follows other state,
+  such as a chain slot's. Nova tells the host when a name changes, with or without the
+  editor open; `MainContext::refresh_host_info` asks again.
+- `Dsp::note_names` and `Dsp::remote_pages`, with `NOTE_NAMES_FOLLOW_STATE` and
+  `REMOTE_PAGES_FOLLOW_STATE`: note names (a sampler's pads named after their samples)
+  and controller pages that follow the plugin's state, for CLAP hosts, which are told
+  when they change. In `nova_plugin_api`, `current_names`, `current_pages`,
+  `HostNotePorts::note_names_changed` and `HostParams::remote_controls_changed`.
 
 ### Fixed
 
+- Plugins built with the wrapper's VST3 tell the host about renamed parameters after a
+  state load returns, not during it: Ableton Live ignores a rename sent from inside
+  `setState`, as Nova's native VST3 backend already allowed for.
 - The rack's plugin browser scans when it opens, for plugins installed or updated since
   its last scan. On a machine never scanned it listed only Audio Units until Rescan was
   pressed.

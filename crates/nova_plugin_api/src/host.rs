@@ -90,6 +90,12 @@ pub trait HostParams: Send + Sync {
     ///
     /// [`PluginMidiMappingExtension`]: crate::PluginMidiMappingExtension
     fn midi_mappings_changed(&self) {}
+
+    /// The plugin's remote-control pages
+    /// ([`PluginRemoteControlsExtension::current_pages`](crate::PluginRemoteControlsExtension::current_pages))
+    /// changed: the host reads them again (CLAP remote-controls `changed`). Formats without
+    /// remote-control pages ignore it. `[main-thread]`
+    fn remote_controls_changed(&self) {}
 }
 
 /// Requests host-side project state notifications.
@@ -132,6 +138,12 @@ pub trait HostNotePorts: Send + Sync {
 
     /// The host must re-read what `flags` names. `[main-thread]`
     fn rescan(&self, _flags: NotePortsRescanFlags) {}
+
+    /// The plugin's note names
+    /// ([`PluginNoteNameExtension::current_names`](crate::PluginNoteNameExtension::current_names))
+    /// changed: the host reads them again (CLAP note-name `changed`). Formats without note
+    /// names ignore it. `[main-thread]`
+    fn note_names_changed(&self) {}
 }
 
 /// Lifecycle requests. Every one may be made from any thread, the audio thread included

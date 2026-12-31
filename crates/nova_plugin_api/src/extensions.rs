@@ -26,10 +26,10 @@ pub use gui::{
     PluginGuiQueryExtension,
 };
 pub use host_info::{
-    HostAutomationState, Keyswitch, NoteName, PluginAutomationStateExtension,
-    PluginKeyswitchExtension, PluginNoteNameExtension, PluginRemoteControlsExtension,
-    PluginSurroundExtension, PluginTrackInfoExtension, RemoteControlsPage, TrackInfo,
-    TrackLocation,
+    CurrentNoteName, CurrentRemoteControlsPage, HostAutomationState, Keyswitch, NoteName,
+    PluginAutomationStateExtension, PluginKeyswitchExtension, PluginNoteNameExtension,
+    PluginRemoteControlsExtension, PluginSurroundExtension, PluginTrackInfoExtension,
+    RemoteControlsPage, TrackInfo, TrackLocation,
 };
 pub use latency::PluginLatencyExtension;
 pub use midi::{MidiController, MidiMapping, PluginMidiLearnExtension, PluginMidiMappingExtension};

@@ -42,6 +42,7 @@ impl EditorTestHost {
             lifecycle: host.clone(),
             gui: None,
             audio_ports: None,
+            note_ports: None,
             fault: Arc::default(),
         };
         let shared = Shared::new(info, handles, PluginConstants::inert());

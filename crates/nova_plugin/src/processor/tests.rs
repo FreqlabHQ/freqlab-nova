@@ -213,6 +213,7 @@ fn every_task_result_reaches_the_dsp_through_the_worker() {
             lifecycle: Arc::new(NoHost),
             gui: None,
             audio_ports: None,
+            note_ports: None,
             #[cfg(any(feature = "editor", feature = "native-editor"))]
             fault: Arc::default(),
         },

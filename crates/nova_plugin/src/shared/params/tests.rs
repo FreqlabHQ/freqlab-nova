@@ -9,17 +9,28 @@ use nova_plugin_api::{ParamRescanFlags, PluginParamsQuery};
 use crate::data::DataMap;
 use crate::shared::{HostHandles, ParamsExtension, PluginConstants, Shared};
 
-/// Records the host's rescans and main-thread callback requests.
+/// Records the host's rescans, main-thread callback requests, and news of note names and
+/// controller pages.
 #[derive(Default)]
 struct Host {
     rescans: Mutex<Vec<ParamRescanFlags>>,
     callbacks: AtomicUsize,
+    note_names_changed: AtomicUsize,
+    pages_changed: AtomicUsize,
 }
 
 impl nova_plugin_api::HostParams for Host {
     fn request_flush(&self) {}
     fn rescan(&self, flags: ParamRescanFlags) {
         self.rescans.lock().unwrap().push(flags);
+    }
+    fn remote_controls_changed(&self) {
+        self.pages_changed.fetch_add(1, Ordering::Relaxed);
+    }
+}
+impl nova_plugin_api::HostNotePorts for Host {
+    fn note_names_changed(&self) {
+        self.note_names_changed.fetch_add(1, Ordering::Relaxed);
     }
 }
 impl nova_plugin_api::HostState for Host {
@@ -55,6 +66,7 @@ fn slot_plugin(host: &Arc<Host>) -> Arc<Shared> {
             lifecycle: host.clone(),
             gui: None,
             audio_ports: None,
+            note_ports: None,
             #[cfg(any(feature = "editor", feature = "native-editor"))]
             fault: Arc::default(),
         },
@@ -66,6 +78,10 @@ fn slot_plugin(host: &Arc<Host>) -> Arc<Shared> {
             text: |index, plain, state| {
                 (index == 0 && effect(state) == Some("Delay"))
                     .then(|| format!("{:.0} ms", plain * 250.0))
+            },
+            parse: |index, text, state| {
+                let ms = text.strip_suffix(" ms")?.parse::<f64>().ok()?;
+                (index == 0 && effect(state) == Some("Delay")).then_some(ms / 250.0)
             },
             ..PluginConstants::inert()
         },
@@ -125,6 +141,7 @@ fn the_first_names_are_there_before_any_host_asks() {
             lifecycle: host.clone(),
             gui: None,
             audio_ports: None,
+            note_ports: None,
             #[cfg(any(feature = "editor", feature = "native-editor"))]
             fault: Arc::default(),
         },
@@ -135,14 +152,18 @@ fn the_first_names_are_there_before_any_host_asks() {
 }
 
 #[test]
-fn a_values_text_follows_the_plugin_data() {
+fn a_values_text_and_typed_text_follow_the_plugin_data() {
     let shared = slot_plugin(&Arc::new(Host::default()));
     let params = ParamsExtension(shared.clone());
     let spec = shared.info.params[0];
     let text = || params.value_to_text(spec.id, spec.to_host(2.0)).unwrap();
     assert_ne!(text(), "500 ms", "Nova's text with no effect");
+    let typed = |text: &str| params.text_to_value(spec.id, text).ok();
+    assert_eq!(typed("500 ms"), None, "not a delay yet");
     shared.set_data(data("Delay"), true);
     assert_eq!(text(), "500 ms");
+    // What it shows, typed back in.
+    assert_eq!(typed("500 ms"), Some(spec.to_host(2.0)));
 }
 
 #[cfg(any(feature = "editor", feature = "native-editor"))]
@@ -153,9 +174,126 @@ fn editor_edits_ask_for_one_main_thread_callback_to_refresh_the_names() {
     shared.set_param_from_editor(0, 0.5);
     shared.set_param_from_editor(0, 0.7);
     assert_eq!(host.callbacks.load(Ordering::Relaxed), 1);
-    assert!(shared.names_stale.load(Ordering::Acquire));
-    shared.refresh_param_names();
-    assert!(!shared.names_stale.load(Ordering::Acquire));
+    assert!(shared.host_info_stale.load(Ordering::Acquire));
+    shared.refresh_host_info();
+    assert!(!shared.host_info_stale.load(Ordering::Acquire));
     shared.set_param_from_editor(0, 0.9);
     assert_eq!(host.callbacks.load(Ordering::Relaxed), 2);
+}
+
+/// A sampler: its pads (keys 36 up) named after the samples the plugin data lists, and one
+/// controller page per pad, holding the plugin's one parameter.
+fn sampler(host: &Arc<Host>) -> Arc<Shared> {
+    fn pads<'a>(state: &crate::ParamState<'a>) -> Vec<&'a str> {
+        state
+            .data()
+            .get("pads")
+            .and_then(|pads| pads.as_array())
+            .map(|pads| pads.iter().filter_map(|pad| pad.as_str()).collect())
+            .unwrap_or_default()
+    }
+    Shared::new(
+        &crate::offline::tests::INFO,
+        HostHandles {
+            params: host.clone(),
+            state: host.clone(),
+            lifecycle: host.clone(),
+            gui: None,
+            audio_ports: None,
+            note_ports: Some(host.clone()),
+            #[cfg(any(feature = "editor", feature = "native-editor"))]
+            fault: Arc::default(),
+        },
+        PluginConstants {
+            note_names: Some(|state| {
+                let names = pads(state)
+                    .into_iter()
+                    .zip(36..)
+                    .map(|(pad, key)| crate::KeyName::new(key, pad));
+                // A key past 127 is left out.
+                Some(names.chain([crate::KeyName::new(200, "Lost")]).collect())
+            }),
+            remote_pages: Some(|state| {
+                let pages = pads(state)
+                    .into_iter()
+                    .zip(1..)
+                    .map(|(pad, id)| crate::RemotePage {
+                        id,
+                        section: "Pads".into(),
+                        name: pad.into(),
+                        params: vec![Some(0), None, Some(99)],
+                    });
+                Some(pages.collect())
+            }),
+            ..PluginConstants::inert()
+        },
+    )
+}
+
+fn pads(names: &[&str]) -> DataMap {
+    DataMap::from_iter([("pads".to_string(), serde_json::json!(names))])
+}
+
+#[test]
+fn note_names_follow_the_plugin_data_and_the_host_hears_when_they_change() {
+    use nova_plugin_api::PluginNoteNameExtension;
+    let host = Arc::new(Host::default());
+    let shared = sampler(&host);
+    let names = crate::shared::NoteNameExtension(shared.clone());
+    assert!(names.current_names().is_empty());
+    shared.set_data(pads(&["Kick", "Snare"]), true);
+    let current = names.current_names();
+    assert_eq!(
+        current
+            .iter()
+            .map(|name| (name.key, name.channel, name.name.as_str()))
+            .collect::<Vec<_>>(),
+        [(36, -1, "Kick"), (37, -1, "Snare")]
+    );
+    assert_eq!(host.note_names_changed.load(Ordering::Relaxed), 1);
+    shared.set_data(pads(&["Kick", "Snare"]), true);
+    assert_eq!(
+        host.note_names_changed.load(Ordering::Relaxed),
+        1,
+        "unchanged"
+    );
+}
+
+#[test]
+fn controller_pages_follow_the_plugin_data_and_the_host_hears_when_they_change() {
+    use nova_plugin_api::{PluginRemoteControlsExtension, RemoteControlsPage};
+    let host = Arc::new(Host::default());
+    let shared = sampler(&host);
+    let pages = crate::shared::RemoteControlsExtension(shared.clone());
+    shared.set_data(pads(&["Kick"]), true);
+    let current = pages.current_pages();
+    assert_eq!(current.len(), 1);
+    assert_eq!(
+        (current[0].section.as_str(), current[0].name.as_str()),
+        ("Pads", "Kick")
+    );
+    // The parameter's host ID, then empty slots: no parameter 99.
+    let gain = shared.info.params[0].id;
+    assert_eq!(
+        current[0].params[..3],
+        [
+            gain,
+            RemoteControlsPage::EMPTY_SLOT,
+            RemoteControlsPage::EMPTY_SLOT
+        ]
+    );
+    assert_eq!(host.pages_changed.load(Ordering::Relaxed), 1);
+    shared.set_data(pads(&["Kick"]), true);
+    assert_eq!(host.pages_changed.load(Ordering::Relaxed), 1, "unchanged");
+}
+
+#[test]
+fn without_names_that_follow_state_the_lists_are_plugin_tomls_and_never_change() {
+    let host = Arc::new(Host::default());
+    let shared = slot_plugin(&host);
+    shared.set_data(data("Delay"), true);
+    assert!(shared.note_names.lock().is_empty());
+    assert!(shared.remote_pages.lock().is_empty());
+    assert_eq!(host.note_names_changed.load(Ordering::Relaxed), 0);
+    assert_eq!(host.pages_changed.load(Ordering::Relaxed), 0);
 }

@@ -198,20 +198,30 @@ impl nova_plugin_api::PluginTrackInfoExtension for TrackInfoExtension {
 }
 
 /// CLAP remote-controls pages from plugin.toml.
-pub(crate) struct RemoteControlsExtension(pub(crate) &'static PluginInfo);
+pub(crate) struct RemoteControlsExtension(pub(crate) Arc<Shared>);
 
 impl nova_plugin_api::PluginRemoteControlsExtension for RemoteControlsExtension {
     fn pages(&self) -> &'static [nova_plugin_api::RemoteControlsPage] {
-        self.0.remote_pages
+        self.0.info.remote_pages
+    }
+
+    /// The pages the host was last told of (`Shared::refresh_host_info`).
+    fn current_pages(&self) -> Vec<nova_plugin_api::CurrentRemoteControlsPage> {
+        self.0.remote_pages.lock().clone()
     }
 }
 
-/// CLAP note-name from plugin.toml.
-pub(crate) struct NoteNameExtension(pub(crate) &'static PluginInfo);
+/// CLAP note-name: plugin.toml's, or `Dsp::note_names`'.
+pub(crate) struct NoteNameExtension(pub(crate) Arc<Shared>);
 
 impl nova_plugin_api::PluginNoteNameExtension for NoteNameExtension {
     fn names(&self) -> &'static [nova_plugin_api::NoteName] {
-        self.0.note_names
+        self.0.info.note_names
+    }
+
+    /// The names the host was last told of (`Shared::refresh_host_info`).
+    fn current_names(&self) -> Vec<nova_plugin_api::CurrentNoteName> {
+        self.0.note_names.lock().clone()
     }
 }
 

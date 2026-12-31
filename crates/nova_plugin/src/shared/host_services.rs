@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 #[cfg(any(feature = "editor", feature = "native-editor"))]
 use nova_plugin_api::ProcessorFault;
 use nova_plugin_api::{
-    AudioWorkgroup, HostAudioPorts, HostGui, HostLifecycle, HostParams, HostState, ParamIndication,
-    TrackInfo,
+    AudioWorkgroup, HostAudioPorts, HostGui, HostLifecycle, HostNotePorts, HostParams, HostState,
+    ParamIndication, TrackInfo,
 };
 use parking_lot::Mutex;
 use try_lock::TryLock;
@@ -27,6 +27,8 @@ pub(crate) struct HostHandles {
     pub(crate) gui: Option<Arc<dyn HostGui>>,
     /// For the rescan after a plugin-chosen bus set.
     pub(crate) audio_ports: Option<Arc<dyn HostAudioPorts>>,
+    /// For note names that follow the plugin's state (`Dsp::note_names`).
+    pub(crate) note_ports: Option<Arc<dyn HostNotePorts>>,
     /// The backend's record of a processor panic, for the editor.
     #[cfg(any(feature = "editor", feature = "native-editor"))]
     pub(crate) fault: Arc<ProcessorFault>,
@@ -37,6 +39,7 @@ pub(crate) struct HostServices {
     pub(crate) lifecycle: Arc<dyn HostLifecycle>,
     pub(crate) gui: Option<Arc<dyn HostGui>>,
     pub(crate) audio_ports: Option<Arc<dyn HostAudioPorts>>,
+    pub(crate) note_ports: Option<Arc<dyn HostNotePorts>>,
     /// Whether the processor panicked and the backend outputs silence until it is
     /// rebuilt, as the backend's fault latch records it: for the editor's banner.
     #[cfg(any(feature = "editor", feature = "native-editor"))]
@@ -78,6 +81,7 @@ impl HostServices {
             lifecycle: handles.lifecycle,
             gui: handles.gui,
             audio_ports: handles.audio_ports,
+            note_ports: handles.note_ports,
             #[cfg(any(feature = "editor", feature = "native-editor"))]
             fault: handles.fault,
             restart_requested: AtomicBool::new(false),

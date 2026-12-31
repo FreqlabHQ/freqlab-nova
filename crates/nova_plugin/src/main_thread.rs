@@ -108,7 +108,7 @@ pub struct MainContext<'a> {
     pub(crate) track: Option<crate::TrackInfo>,
     pub(crate) midi_map: &'a crate::midi_map::MidiMap,
     pub(crate) midi_learn: bool,
-    pub(crate) names_stale: &'a std::sync::atomic::AtomicBool,
+    pub(crate) host_info_stale: &'a std::sync::atomic::AtomicBool,
 }
 
 impl std::fmt::Debug for MainContext<'_> {
@@ -154,11 +154,11 @@ impl MainContext<'_> {
         sent
     }
 
-    /// Asks [`Dsp::param_name`](crate::Dsp::param_name) for the parameters' names again
-    /// after this callback, telling the host if one changed: for a name that follows a
-    /// parameter the host automates.
-    pub fn refresh_param_names(&mut self) {
-        self.names_stale
+    /// Asks the plugin for its parameter names ([`Dsp::param_name`](crate::Dsp::param_name)),
+    /// note names and controller pages again after this callback, telling the host about
+    /// any that changed: for ones that follow a parameter the host automates.
+    pub fn refresh_host_info(&mut self) {
+        self.host_info_stale
             .store(true, std::sync::atomic::Ordering::Release);
     }
 

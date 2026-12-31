@@ -1,6 +1,9 @@
 use std::sync::Arc;
 
 use clap_sys::ext::params::{CLAP_EXT_PARAMS, clap_host_params};
+use clap_sys::ext::remote_controls::{
+    CLAP_EXT_REMOTE_CONTROLS, CLAP_EXT_REMOTE_CONTROLS_COMPAT, clap_host_remote_controls,
+};
 
 use super::{ClapHostExtension, Holdback, HostExtension, HostGate, HostPtr};
 use crate::convert::{PARAM_CLEAR_FLAGS, PARAM_RESCAN_FLAGS};
@@ -11,8 +14,16 @@ unsafe impl ClapHostExtension for clap_host_params {
     const IDS: &'static [&'static std::ffi::CStr] = &[CLAP_EXT_PARAMS];
 }
 
+// SAFETY: `clap.remote-controls/2` and its draft name are published as a
+// `clap_host_remote_controls`, the same layout.
+unsafe impl ClapHostExtension for clap_host_remote_controls {
+    const IDS: &'static [&'static std::ffi::CStr] =
+        &[CLAP_EXT_REMOTE_CONTROLS, CLAP_EXT_REMOTE_CONTROLS_COMPAT];
+}
+
 pub(crate) struct HostParamsProxy {
     params: HostExtension<clap_host_params>,
+    remote_controls: HostExtension<clap_host_remote_controls>,
     /// Rescans held while a preset loads.
     held_rescans: Holdback,
 }
@@ -20,7 +31,8 @@ pub(crate) struct HostParamsProxy {
 impl HostParamsProxy {
     pub(crate) fn new(host: HostPtr, gate: Arc<HostGate>) -> Self {
         Self {
-            params: HostExtension::new(host, gate),
+            params: HostExtension::new(host, gate.clone()),
+            remote_controls: HostExtension::new(host, gate),
             held_rescans: Holdback::new(),
         }
     }
@@ -69,6 +81,13 @@ impl HostParams for HostParamsProxy {
             let flags = PARAM_RESCAN_FLAGS.to_clap(flags.bits());
             // SAFETY: `[main-thread]`, as `HostParams::rescan` and `rescan_values` require.
             unsafe { rescan(self.params.host(), flags) };
+        }
+    }
+
+    fn remote_controls_changed(&self) {
+        if let Some(changed) = self.remote_controls.callback("changed", |r| r.changed) {
+            // SAFETY: `[main-thread]`, as `HostParams::remote_controls_changed` requires.
+            unsafe { changed(self.remote_controls.host()) };
         }
     }
 
@@ -174,5 +193,51 @@ mod tests {
 
         proxy.request_flush();
         assert_eq!(FLUSHES.load(Ordering::SeqCst), 1, "no call after destroy");
+    }
+
+    static PAGES_CHANGED: AtomicU32 = AtomicU32::new(0);
+
+    unsafe extern "C" fn pages_changed(_host: *const clap_host) {
+        PAGES_CHANGED.fetch_add(1, Ordering::SeqCst);
+    }
+
+    static HOST_REMOTE_CONTROLS: clap_host_remote_controls = clap_host_remote_controls {
+        changed: Some(pages_changed),
+        suggest_page: None,
+    };
+
+    /// A host that knows remote controls only by the draft's ID.
+    unsafe extern "C" fn get_draft_remote_controls(
+        _host: *const clap_host,
+        id: *const c_char,
+    ) -> *const c_void {
+        // SAFETY: the proxy passes a NUL-terminated extension ID.
+        if unsafe { CStr::from_ptr(id) } == CLAP_EXT_REMOTE_CONTROLS_COMPAT {
+            (&raw const HOST_REMOTE_CONTROLS).cast()
+        } else {
+            std::ptr::null()
+        }
+    }
+
+    #[test]
+    fn changed_pages_reach_a_host_that_knows_remote_controls_by_the_drafts_id() {
+        let host = clap_host {
+            clap_version: CLAP_VERSION,
+            host_data: std::ptr::null_mut(),
+            name: c"Test Host".as_ptr(),
+            vendor: c"".as_ptr(),
+            url: c"".as_ptr(),
+            version: c"".as_ptr(),
+            get_extension: Some(get_draft_remote_controls),
+            request_restart: None,
+            request_process: None,
+            request_callback: None,
+        };
+        let gate = HostGate::new();
+        // SAFETY: `host` outlives the proxy.
+        let proxy = HostParamsProxy::new(unsafe { HostPtr::new(&raw const host) }, gate.clone());
+        gate.open();
+        proxy.remote_controls_changed();
+        assert_eq!(PAGES_CHANGED.load(Ordering::SeqCst), 1);
     }
 }

@@ -75,11 +75,15 @@ pub(crate) struct Shared {
     /// plugin.toml's, by parameter index. For mode-dependent controls.
     pub(crate) name_overrides: Mutex<Vec<Option<String>>>,
     /// The names `Dsp::param_name` gave at the last refresh, by parameter index: what the
-    /// host was last told (see `refresh_param_names`).
+    /// host was last told (see `refresh_host_info`).
     pub(crate) param_names: Mutex<Vec<Option<String>>>,
-    /// The editor set a parameter since the names were last refreshed: refresh them at the
-    /// next main-thread callback.
-    pub(crate) names_stale: std::sync::atomic::AtomicBool,
+    /// The note names (`Dsp::note_names`, or plugin.toml's) the host was last told.
+    pub(crate) note_names: Mutex<Vec<nova_plugin_api::CurrentNoteName>>,
+    /// The controller pages (`Dsp::remote_pages`, or plugin.toml's) the host was last told.
+    pub(crate) remote_pages: Mutex<Vec<nova_plugin_api::CurrentRemoteControlsPage>>,
+    /// The editor set a parameter, or the main-thread side asked, since the names and
+    /// pages were last refreshed: refresh them at the next main-thread callback.
+    pub(crate) host_info_stale: std::sync::atomic::AtomicBool,
     pub(crate) sources: Arc<SignalSources>,
     pub(crate) input_tap: Arc<SignalTap>,
     pub(crate) output_tap: Arc<SignalTap>,
@@ -128,7 +132,7 @@ impl Shared {
         self.params.clear_dirty(index);
         self.gestures.value(spec.id, spec.to_host(applied));
         // A name may follow this parameter (`Dsp::param_name`): ask again on the main thread.
-        if !self.names_stale.swap(true, Ordering::AcqRel) {
+        if !self.host_info_stale.swap(true, Ordering::AcqRel) {
             self.host.lifecycle.request_callback();
         }
         applied
@@ -152,8 +156,9 @@ impl Shared {
     pub(crate) fn parse_param(&self, index: usize, text: &str) -> Option<f64> {
         let spec = &self.info.params[index];
         if spec.custom_text
-            && let Some(plain) =
-                (self.constants.parse)(index, text).filter(|value| value.is_finite())
+            && let Some(plain) = self
+                .with_param_state(|state| (self.constants.parse)(index, text, state))
+                .filter(|value| value.is_finite())
         {
             return Some(spec.clamp(plain));
         }
@@ -183,7 +188,9 @@ impl Shared {
             state_generation: nova_sync::SeqCounter::new(),
             name_overrides: Mutex::new(vec![None; info.params.len()]),
             param_names: Mutex::new(Vec::new()),
-            names_stale: std::sync::atomic::AtomicBool::new(false),
+            note_names: Mutex::new(Vec::new()),
+            remote_pages: Mutex::new(Vec::new()),
+            host_info_stale: std::sync::atomic::AtomicBool::new(false),
             sources,
             input_tap,
             output_tap,
@@ -198,8 +205,10 @@ impl Shared {
             recorder_started: AtomicBool::new(false),
             weak_self: weak_self.clone(),
         });
-        // The first names, before any host asks for them.
+        // The first names and pages, before any host asks for them.
         *shared.param_names.lock() = shared.computed_param_names();
+        *shared.note_names.lock() = shared.computed_note_names();
+        *shared.remote_pages.lock() = shared.computed_remote_pages();
         shared
     }
 
@@ -217,6 +226,7 @@ impl Shared {
             lifecycle,
             gui: None,
             audio_ports: None,
+            note_ports: None,
             #[cfg(any(feature = "editor", feature = "native-editor"))]
             fault: Arc::default(),
         };
@@ -261,7 +271,7 @@ impl Shared {
             track: self.host.track.lock().clone(),
             midi_map: &self.midi.map,
             midi_learn: self.info.midi_learn,
-            names_stale: &self.names_stale,
+            host_info_stale: &self.host_info_stale,
         };
         f(&mut context)
     }
@@ -347,7 +357,7 @@ impl Shared {
             self.pipeline.data_generation.fetch_add(1, Ordering::AcqRel);
         }
         self.publish_data();
-        self.refresh_param_names();
+        self.refresh_host_info();
     }
 
     /// `[main-thread]` Prepares the current data for the active processor, if there is one

@@ -666,6 +666,7 @@ mod tests {
             lifecycle: Arc::new(NoHost),
             gui: Some(menu.clone()),
             audio_ports: None,
+            note_ports: None,
             fault: Arc::default(),
         };
         let shared = Shared::new(

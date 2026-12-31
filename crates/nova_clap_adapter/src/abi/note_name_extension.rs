@@ -11,22 +11,22 @@ pub(super) static NOTE_NAME: clap_plugin_note_name = clap_plugin_note_name {
     get: Some(note_name_get),
 };
 
-/// The plugin's note names, for `callback`; none before `plugin.init`.
+/// The plugin's note names as they are now, for `callback`; none before `plugin.init`.
 ///
 /// # Safety
 ///
 /// As [`PluginInstanceState::from_plugin`].
-unsafe fn note_names<'a>(
+unsafe fn note_names(
     plugin: *const clap_plugin,
     callback: &str,
-) -> &'a [nova_plugin_api::NoteName] {
+) -> Vec<nova_plugin_api::CurrentNoteName> {
     // SAFETY: guaranteed by the caller.
     unsafe {
         PluginInstanceState::extension(plugin, callback, Via::MainThread, |runtime| {
             runtime.note_name.as_ref()
         })
     }
-    .map_or(&[], |(_, extension)| extension.names())
+    .map_or_else(Vec::new, |(_, extension)| extension.current_names())
 }
 
 unsafe extern "C" fn note_name_count(plugin: *const clap_plugin) -> u32 {
@@ -51,7 +51,7 @@ unsafe extern "C" fn note_name_get(
             log::warn!("note_name.get: null output pointer");
             return false;
         };
-        fill_c_char_array(&mut target.name, source.name);
+        fill_c_char_array(&mut target.name, &source.name);
         target.port = source.port;
         target.key = source.key;
         target.channel = source.channel;

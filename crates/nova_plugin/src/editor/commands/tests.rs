@@ -152,12 +152,13 @@ fn custom_text_hooks_serve_hosts_and_the_editor() {
             lifecycle: Arc::new(NoHost),
             gui: None,
             audio_ports: None,
+            note_ports: None,
             fault: Arc::default(),
         },
         crate::shared::PluginConstants {
             // "x2.00" style text, and "half" read back as 0.5; anything else falls back.
             text: |index, plain, _| (index == 0).then(|| format!("x{plain:.2}")),
-            parse: |_, text| (text == "half").then_some(0.5),
+            parse: |_, text, _| (text == "half").then_some(0.5),
             ..crate::shared::PluginConstants::inert()
         },
     );
@@ -183,6 +184,7 @@ fn custom_text_hooks_serve_hosts_and_the_editor() {
             lifecycle: Arc::new(NoHost),
             gui: None,
             audio_ports: None,
+            note_ports: None,
             fault: Arc::default(),
         },
         crate::shared::PluginConstants {

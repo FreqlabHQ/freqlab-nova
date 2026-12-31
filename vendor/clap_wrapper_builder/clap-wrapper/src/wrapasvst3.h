@@ -569,6 +569,9 @@ class ClapAsVst3 : public Steinberg::Vst::SingleComponentEffect,
   // (setActive(), the idle tick's work). \see requestHostRestart()
   std::atomic<int32> _deferredRestartFlags{0};
   std::atomic<int32> _restartsDeferred{0};
+  // [Freqlab Nova] setState() is running: a title change the plugin asks for meanwhile
+  // waits for the next idle tick. \see param_rescan()
+  bool _inSetState{false};
   struct DeferRestarts
   {
     std::atomic<int32> &depth;

@@ -112,7 +112,15 @@ Nova asks for the names again when the plugin data changes, a session or preset 
 included, and after the editor sets a parameter. It tells the host when a name changed,
 so hosts show the new names whether the editor is open or not. A name that follows a
 parameter the host automates changes the next time Nova asks; call
-`context.refresh_param_names()` in your `MainThread` to ask sooner.
+`context.refresh_host_info()` in your `MainThread` to ask sooner. `param_parse` reads
+typed text back the same way. Leave `unit` empty on a parameter whose text carries its
+own units: some hosts show the unit after the text.
+
+Note names and controller pages can follow state too: a sampler names its pads after
+their samples, a chain gives each effect a page. Set `NOTE_NAMES_FOLLOW_STATE` and return
+`KeyName`s from `note_names`, or set `REMOTE_PAGES_FOLLOW_STATE` and return `RemotePage`s
+from `remote_pages`. Nova asks for them when it asks for the names, and CLAP hosts show
+them.
 
 ## Add a level meter
 

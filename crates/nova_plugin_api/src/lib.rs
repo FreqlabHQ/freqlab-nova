@@ -91,10 +91,10 @@ pub use events::{
     TransportFlags, UnknownEvent,
 };
 pub use extensions::{
-    AudioPortsConfig, ContextMenuItem, ContextMenuTarget, HostAutomationState, Keyswitch,
-    MidiController, MidiMapping, NoteName, ParamAutomation, ParamIndication,
-    PluginAudioPortsActivationExtension, PluginAudioPortsConfigExtension,
-    PluginAudioPortsExtension, PluginAutomationStateExtension,
+    AudioPortsConfig, ContextMenuItem, ContextMenuTarget, CurrentNoteName,
+    CurrentRemoteControlsPage, HostAutomationState, Keyswitch, MidiController, MidiMapping,
+    NoteName, ParamAutomation, ParamIndication, PluginAudioPortsActivationExtension,
+    PluginAudioPortsConfigExtension, PluginAudioPortsExtension, PluginAutomationStateExtension,
     PluginConfigurableAudioPortsExtension, PluginContextMenuExtension,
     PluginGuiApiSupportExtension, PluginGuiExtension, PluginGuiMainThreadExtension,
     PluginGuiQueryExtension, PluginKeyswitchExtension, PluginLatencyExtension,

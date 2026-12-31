@@ -214,6 +214,7 @@ impl<D: Dsp> NovaInstance<D> {
                 lifecycle: context.host_lifecycle.clone(),
                 gui: Some(context.host_gui.clone()),
                 audio_ports: Some(context.host_audio_ports.clone()),
+                note_ports: Some(context.host_note_ports.clone()),
                 #[cfg(any(feature = "editor", feature = "native-editor"))]
                 fault: context.processor_fault.clone(),
             },
@@ -347,8 +348,8 @@ impl<D: Dsp> PluginInstance for NovaInstance<D> {
         self.shared.host.send_transport_requests();
         self.shared.run_main_thread();
         // After the main-thread side, which may have asked for it.
-        if self.shared.names_stale.load(Ordering::Acquire) {
-            self.shared.refresh_param_names();
+        if self.shared.host_info_stale.load(Ordering::Acquire) {
+            self.shared.refresh_host_info();
         }
         self.shared.apply_ci_property_set();
         self.shared.save_midi_map_changes();
@@ -499,8 +500,9 @@ impl<D: Dsp> PluginInstance for NovaInstance<D> {
     }
 
     fn remote_controls(&self) -> Option<Arc<dyn nova_plugin_api::PluginRemoteControlsExtension>> {
-        (!self.shared.info.remote_pages.is_empty()).then(|| {
-            Arc::new(crate::shared::RemoteControlsExtension(self.shared.info))
+        let follows_state = self.shared.constants.remote_pages.is_some();
+        (follows_state || !self.shared.info.remote_pages.is_empty()).then(|| {
+            Arc::new(crate::shared::RemoteControlsExtension(self.shared.clone()))
                 as Arc<dyn nova_plugin_api::PluginRemoteControlsExtension>
         })
     }
@@ -543,8 +545,9 @@ impl<D: Dsp> PluginInstance for NovaInstance<D> {
     }
 
     fn note_name(&self) -> Option<Arc<dyn nova_plugin_api::PluginNoteNameExtension>> {
-        (!self.shared.info.note_names.is_empty()).then(|| {
-            Arc::new(crate::shared::NoteNameExtension(self.shared.info))
+        let follows_state = self.shared.constants.note_names.is_some();
+        (follows_state || !self.shared.info.note_names.is_empty()).then(|| {
+            Arc::new(crate::shared::NoteNameExtension(self.shared.clone()))
                 as Arc<dyn nova_plugin_api::PluginNoteNameExtension>
         })
     }

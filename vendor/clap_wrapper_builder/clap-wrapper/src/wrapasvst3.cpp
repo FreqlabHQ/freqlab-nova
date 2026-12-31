@@ -376,8 +376,11 @@ tresult PLUGIN_API ClapAsVst3::setState(IBStream *state)
   // a plugin may request a value rescan from within load(), which syncs the values for us
   _paramValuesSyncedDuringLoad = false;
 
+  // [Freqlab Nova] \see param_rescan()
+  _inSetState = true;
   auto result =
       (_plugin->load(CLAPVST3StreamAdapter(state)) ? Steinberg::kResultOk : Steinberg::kResultFalse);
+  _inSetState = false;
 
   // if the state was loaded correctly, values must be updated
   if (result == kResultOk && !_paramValuesSyncedDuringLoad)
@@ -2059,6 +2062,21 @@ void ClapAsVst3::param_rescan(clap_param_rescan_flags flags)
         applyShortTitle(p, info);  // [Freqlab Nova]
       }
     }
+  }
+
+  // [Freqlab Nova] Ableton Live ignores kParamTitlesChanged sent from inside setState(): a
+  // plugin whose parameter names follow its state would keep the names Live read before the
+  // project loaded. The titles (with the values) go from the next idle tick, after setState()
+  // has returned; the rest goes now. Nova's own VST3 backend does the same
+  // (nova_vst3 quirks::titles_wait_for_the_state_load). Source: Steinberg forum,
+  // "restartComponent kParamTitlesChanged during session recall" (2025); not verified in
+  // Live.
+  if (_inSetState && (vstflags & Vst::RestartFlags::kParamTitlesChanged))
+  {
+    _deferredRestartFlags.fetch_or(Vst::RestartFlags::kParamTitlesChanged |
+                                   Vst::RestartFlags::kParamValuesChanged);
+    vstflags &= ~Vst::RestartFlags::kParamTitlesChanged;
+    if (vstflags == 0) return;
   }
 
   // a plugin can request a rescan from within state load(), which a host may

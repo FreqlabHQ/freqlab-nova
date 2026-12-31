@@ -75,10 +75,43 @@ impl RemoteControlsPage {
     pub const EMPTY_SLOT: u32 = u32::MAX;
 }
 
+/// A [`RemoteControlsPage`] as it is now, for a plugin whose pages follow its state
+/// ([`PluginRemoteControlsExtension::current_pages`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CurrentRemoteControlsPage {
+    /// The section hosts group pages under ("Slot 3").
+    pub section: String,
+    /// The page's stable ID, unique within the plugin.
+    pub id: u32,
+    /// The page's name as controllers show it ("Delay").
+    pub name: String,
+    /// Parameter IDs; [`RemoteControlsPage::EMPTY_SLOT`] where the page has no control.
+    pub params: [u32; 8],
+}
+
+impl From<&RemoteControlsPage> for CurrentRemoteControlsPage {
+    fn from(page: &RemoteControlsPage) -> Self {
+        Self {
+            section: page.section.to_owned(),
+            id: page.id,
+            name: page.name.to_owned(),
+            params: page.params,
+        }
+    }
+}
+
 /// Pages of parameters for hardware controllers.
 pub trait PluginRemoteControlsExtension: Send + Sync + 'static {
     /// Every page, in display order. `[main-thread]`
     fn pages(&self) -> &'static [RemoteControlsPage];
+
+    /// The pages as they are now: [`pages`](Self::pages), unless the plugin's pages follow
+    /// its state. Hosts read these; the plugin says when they change through
+    /// [`HostParams::remote_controls_changed`](crate::HostParams::remote_controls_changed).
+    /// `[main-thread]`
+    fn current_pages(&self) -> Vec<CurrentRemoteControlsPage> {
+        self.pages().iter().map(Into::into).collect()
+    }
 }
 
 /// Where each channel of a surround or ambisonic port goes. Positions are numbered as
@@ -132,4 +165,38 @@ pub trait PluginKeyswitchExtension: Send + Sync + 'static {
 pub trait PluginNoteNameExtension: Send + Sync + 'static {
     /// Every named key. `[main-thread]`
     fn names(&self) -> &'static [NoteName];
+
+    /// The names as they are now: [`names`](Self::names), unless the plugin's names follow
+    /// its state (a sampler's pads named after their samples). Hosts read these; the plugin
+    /// says when they change through
+    /// [`HostNotePorts::note_names_changed`](crate::HostNotePorts::note_names_changed).
+    /// `[main-thread]`
+    fn current_names(&self) -> Vec<CurrentNoteName> {
+        self.names().iter().map(Into::into).collect()
+    }
+}
+
+/// A [`NoteName`] as it is now, for a plugin whose names follow its state
+/// ([`PluginNoteNameExtension::current_names`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CurrentNoteName {
+    /// The text shown for the key ("Kick").
+    pub name: String,
+    /// Index of the note port the name applies to, or -1 for every port.
+    pub port: i16,
+    /// 0..=127.
+    pub key: i16,
+    /// MIDI channel 0..=15, or -1 for every channel.
+    pub channel: i16,
+}
+
+impl From<&NoteName> for CurrentNoteName {
+    fn from(name: &NoteName) -> Self {
+        Self {
+            name: name.name.to_owned(),
+            port: name.port,
+            key: name.key,
+            channel: name.channel,
+        }
+    }
 }
