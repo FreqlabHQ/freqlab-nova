@@ -445,6 +445,58 @@ it (up to `threads::UNLOAD_WAIT`). A thread that may run longer checks
 `threads::unloading()` and returns, or calls `threads::keep_loaded()` first. A native editor calls `EditorContext::call_main` and reads events with
 `drain_events`.
 
+## Run long work with progress
+
+An analysis, a render or a download runs as a `threads::Job`: it reports its progress,
+can be cancelled, and hands back its result. The main-thread side starts it when the
+editor asks, and sends its progress on:
+
+```rust
+use nova::plugin::threads::Job;
+
+impl MainThread for Analyser {
+    fn call(&mut self, name: &str, _: &Value, _: &mut MainContext<'_>) -> Result<Value, String> {
+        match name {
+            "analyse" => {
+                let take = self.take.clone();
+                let job = Job::start("analyse", move |control| {
+                    let mut notes = Vec::new();
+                    for (index, chunk) in take.chunks(4096).enumerate() {
+                        if control.is_cancelled() {
+                            return None;
+                        }
+                        notes.extend(detect_notes(chunk));
+                        control.set_progress(index as f32 * 4096.0 / take.len() as f32);
+                    }
+                    Some(notes)
+                });
+                self.job = Some(job.map_err(|error| error.to_string())?);
+                Ok(Value::Null)
+            }
+            "cancel" => {
+                self.job.as_ref().map(Job::cancel);
+                Ok(Value::Null)
+            }
+            _ => Err(format!("no call {name}")),
+        }
+    }
+
+    fn idle(&mut self, context: &mut MainContext<'_>) {
+        let Some(job) = &mut self.job else { return };
+        if !job.is_finished() {
+            context.emit("progress", json!(job.progress()));
+        } else if let Some(Ok(Some(notes))) = job.take_result() {
+            context.emit("notes", json!(notes));
+            self.job = None;
+        }
+    }
+}
+```
+
+The editor calls `callMain("analyse")`, shows `useEvent("progress", ...)`, and calls
+`callMain("cancel")` to stop it. The work stops by itself when the host is about to unload
+the plugin, and the library waits for it first.
+
 ## Save what the plugin holds
 
 The plugin data the editor edits is saved with the session. State the plugin keeps

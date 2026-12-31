@@ -48,6 +48,111 @@ pub fn unloading() -> bool {
     LIVE_THREADS.is_unloading()
 }
 
+/// Long work on a thread of its own (an analysis, a render, a download) that reports its
+/// progress and can be cancelled: the plugin's main-thread side starts one from
+/// [`MainThread::call`](crate::MainThread::call), reads [`progress`](Self::progress) in
+/// [`MainThread::idle`](crate::MainThread::idle) and [`emit`](crate::MainContext::emit)s
+/// it to the editor, and takes the result when [`is_finished`](Self::is_finished). Started
+/// with [`spawn`], so the library waits for it before an unload. Dropping it cancels it.
+#[derive(Debug)]
+pub struct Job<T> {
+    control: JobControl,
+    thread: Option<std::thread::JoinHandle<T>>,
+}
+
+/// What the work of a [`Job`] reports to, and asks whether to stop.
+#[derive(Debug, Clone)]
+pub struct JobControl(std::sync::Arc<JobState>);
+
+#[derive(Debug, Default)]
+struct JobState {
+    /// The progress, 0 to 1, as `f32` bits.
+    progress: std::sync::atomic::AtomicU32,
+    cancelled: std::sync::atomic::AtomicBool,
+}
+
+impl JobControl {
+    /// Reports how far the work is, 0 to 1 (clamped).
+    pub fn set_progress(&self, progress: f32) {
+        let progress = if progress.is_nan() {
+            0.0
+        } else {
+            progress.clamp(0.0, 1.0)
+        };
+        self.0
+            .progress
+            .store(progress.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether the work should stop now: the job was cancelled, or the library is about to
+    /// be unloaded. Ask often, and return when it's true.
+    pub fn is_cancelled(&self) -> bool {
+        self.0.cancelled.load(std::sync::atomic::Ordering::Relaxed) || unloading()
+    }
+}
+
+impl<T: Send + 'static> Job<T> {
+    /// Starts `work` on a thread named `name`.
+    ///
+    /// # Errors
+    ///
+    /// When the system can't start the thread.
+    pub fn start(
+        name: &str,
+        work: impl FnOnce(&JobControl) -> T + Send + 'static,
+    ) -> std::io::Result<Self> {
+        let control = JobControl(std::sync::Arc::default());
+        let worker = control.clone();
+        let thread = spawn(name, move || work(&worker))?;
+        Ok(Self {
+            control,
+            thread: Some(thread),
+        })
+    }
+
+    /// The progress the work last reported, 0 to 1.
+    pub fn progress(&self) -> f32 {
+        f32::from_bits(
+            self.control
+                .0
+                .progress
+                .load(std::sync::atomic::Ordering::Relaxed),
+        )
+    }
+
+    /// Asks the work to stop ([`JobControl::is_cancelled`]); it stops when it next asks.
+    pub fn cancel(&self) {
+        self.control
+            .0
+            .cancelled
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether the work has returned (or panicked): [`take_result`](Self::take_result)
+    /// then doesn't wait.
+    pub fn is_finished(&self) -> bool {
+        self.thread
+            .as_ref()
+            .is_none_or(std::thread::JoinHandle::is_finished)
+    }
+
+    /// The work's result, waiting for it if it hasn't finished; `None` once taken. `Err`
+    /// holds a panic's payload.
+    pub fn take_result(&mut self) -> Option<std::thread::Result<T>> {
+        self.thread.take().map(std::thread::JoinHandle::join)
+    }
+}
+
+impl<T> Drop for Job<T> {
+    fn drop(&mut self) {
+        // Not waited for: the library waits for the thread before an unload.
+        self.control
+            .0
+            .cancelled
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// Keeps the plugin's library loaded until the host quits, for a thread that may run
 /// longer than the wait before an unload ([`UNLOAD_WAIT`]). Call it before starting the
 /// thread; calls after the first do nothing. Returns false when the system refused, which
@@ -131,6 +236,57 @@ mod tests {
         finish.send(()).unwrap();
         assert_eq!(thread.join().unwrap(), 7);
         assert!(THREADS.wait(Duration::from_millis(50)));
+    }
+
+    #[test]
+    fn a_job_reports_progress_stops_when_cancelled_and_hands_over_its_result() {
+        let (step, steps) = mpsc::channel::<()>();
+        let mut job = Job::start("nova-test-job", move |control| {
+            let mut done = 0;
+            // Each step is taken only once it arrives, and the cancel is looked at then.
+            while steps.recv().is_ok() && !control.is_cancelled() {
+                done += 1;
+                control.set_progress(done as f32 / 4.0);
+            }
+            done
+        })
+        .unwrap();
+        step.send(()).unwrap();
+        step.send(()).unwrap();
+        while job.progress() < 0.5 {
+            std::thread::yield_now();
+        }
+        job.cancel();
+        // The next step finds the job cancelled.
+        step.send(()).unwrap();
+        assert_eq!(job.take_result().map(Result::unwrap), Some(2));
+        assert!(job.is_finished());
+        assert!(job.take_result().is_none(), "taken once");
+    }
+
+    #[test]
+    fn a_jobs_progress_stays_between_0_and_1() {
+        let control = JobControl(std::sync::Arc::default());
+        control.set_progress(7.0);
+        assert_eq!(
+            f32::from_bits(
+                control
+                    .0
+                    .progress
+                    .load(std::sync::atomic::Ordering::Relaxed)
+            ),
+            1.0
+        );
+        control.set_progress(f32::NAN);
+        assert_eq!(
+            f32::from_bits(
+                control
+                    .0
+                    .progress
+                    .load(std::sync::atomic::Ordering::Relaxed)
+            ),
+            0.0
+        );
     }
 
     #[test]
