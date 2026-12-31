@@ -55,7 +55,7 @@
 //! | [`granular`] | Granular synthesis from live input (granular delay, freeze) or a loaded sample, with position, pitch and pan spreads |
 //! | [`modulation`] | Chorus/flanger and phaser |
 //! | [`modmatrix`] | A modulation matrix: sources to destinations by an amount, optionally scaled by another source |
-//! | [`reverb`] | Freeverb-style algorithmic reverb |
+//! | [`reverb`] | Freeverb-style algorithmic reverb, and a feedback delay network reverb set by decay time |
 //! | [`oversample`] | 2×, 4×, 8× and 16× oversampling: linear-phase FIR (windowed sinc or equiripple) or low-latency IIR halfbands, per-stage quality presets, integer latency, custom stages |
 //! | [`convolution`] | Non-uniformly partitioned FFT convolution (reverbs, cabinets), IR helpers, IR loading off the audio thread with a crossfaded swap |
 //! | [`mixer`] | Dry/wet mixer with latency compensation |
@@ -124,19 +124,22 @@ pub use filter::{
     OnePole, Svf, SvfMode,
 };
 pub use fir::{Fir, FirLength};
+pub use formant::FormantFilter;
+pub use granular::Granulator;
 pub use interpolate::{Interpolation, Loop, SamplePlayer, Sinc};
 pub use limits::clamp;
 pub use load::LoadMeasurer;
 pub use mixer::{DryWetMixer, MixCurve};
+pub use modmatrix::{ModMatrix, Route};
 pub use modulation::{Chorus, Phaser};
 pub use osc::{FnOscillator, Lfo, LfoShape, Noise, Oscillator, Phase, Waveform};
 pub use oversample::{
     HalfBand, Oversampler, OversamplerOptions, OversamplingFilter, OversamplingQuality, StageDesign,
 };
 pub use pan::{PanRule, Panner};
-pub use pitch::log_frequencies;
+pub use pitch::{Pitch, PitchDetector, PitchShifter, SpectralPitchShifter, log_frequencies};
 pub use resample::{FixedRate, Interpolator, Resampler};
-pub use reverb::Reverb;
+pub use reverb::{FdnReverb, Reverb};
 pub use simd::{Biquad4, Svf4};
 pub use wavetable::{Wavetable, WavetableOscillator};
 pub use window::Window;
