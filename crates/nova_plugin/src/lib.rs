@@ -159,8 +159,8 @@ pub use nova_plugin_api::{ContextMenuItem, ContextMenuTarget};
 pub use payload::{MAX_PAYLOAD_BYTES, Reply};
 pub use plugin_dsp::{
     Block, ChoiceParam, Chord, CurveKind, DEFAULT_EVENT_CAPACITY, Dsp, DspContext, FrameRate,
-    Message, NoteEnd, NoteModifier, PitchSet, PluginFormat, SYSEX_POOL_BYTES, Tail, Timecode,
-    Transport, message_tag,
+    Message, NoteEnd, NoteModifier, ParamState, PitchSet, PluginFormat, SYSEX_POOL_BYTES, Tail,
+    Timecode, Transport, message_tag,
 };
 
 #[cfg(not(target_family = "wasm"))]

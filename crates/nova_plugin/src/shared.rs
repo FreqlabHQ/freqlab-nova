@@ -74,6 +74,12 @@ pub(crate) struct Shared {
     /// Display names set at runtime (`nova.param.rename`), shown to the host instead of
     /// plugin.toml's, by parameter index. For mode-dependent controls.
     pub(crate) name_overrides: Mutex<Vec<Option<String>>>,
+    /// The names `Dsp::param_name` gave at the last refresh, by parameter index: what the
+    /// host was last told (see `refresh_param_names`).
+    pub(crate) param_names: Mutex<Vec<Option<String>>>,
+    /// The editor set a parameter since the names were last refreshed: refresh them at the
+    /// next main-thread callback.
+    pub(crate) names_stale: std::sync::atomic::AtomicBool,
     pub(crate) sources: Arc<SignalSources>,
     pub(crate) input_tap: Arc<SignalTap>,
     pub(crate) output_tap: Arc<SignalTap>,
@@ -97,11 +103,19 @@ impl Shared {
     pub(crate) fn format_param(&self, index: usize, plain: f64) -> String {
         let spec = &self.info.params[index];
         if spec.custom_text
-            && let Some(text) = (self.constants.format)(index, plain)
+            && let Some(text) =
+                self.with_param_state(|state| (self.constants.text)(index, plain, state))
         {
             return text;
         }
         format_value(spec, plain)
+    }
+
+    /// `[any-thread]` Runs `f` over the current parameter values and plugin data. Holds
+    /// the data's lock meanwhile: not from inside another borrow of the data.
+    pub(crate) fn with_param_state<R>(&self, f: impl FnOnce(&crate::ParamState<'_>) -> R) -> R {
+        let data = self.pipeline.data.lock();
+        f(&crate::ParamState::new(&self.params, &data))
     }
 
     /// `[any-thread]` Sets a parameter from the editor (web or native), inside the
@@ -113,6 +127,10 @@ impl Shared {
         let applied = self.params.set_at(index, plain);
         self.params.clear_dirty(index);
         self.gestures.value(spec.id, spec.to_host(applied));
+        // A name may follow this parameter (`Dsp::param_name`): ask again on the main thread.
+        if !self.names_stale.swap(true, Ordering::AcqRel) {
+            self.host.lifecycle.request_callback();
+        }
         applied
     }
 
@@ -154,7 +172,7 @@ impl Shared {
             ("output".to_string(), output_tap.clone()),
         ]));
         let (host, host_params) = HostServices::new(host, info.params.len());
-        Arc::new_cyclic(|weak_self| Self {
+        let shared = Arc::new_cyclic(|weak_self| Self {
             info,
             constants,
             params: ParamStore::new(info.params),
@@ -164,6 +182,8 @@ impl Shared {
             ),
             state_generation: nova_sync::SeqCounter::new(),
             name_overrides: Mutex::new(vec![None; info.params.len()]),
+            param_names: Mutex::new(Vec::new()),
+            names_stale: std::sync::atomic::AtomicBool::new(false),
             sources,
             input_tap,
             output_tap,
@@ -177,7 +197,10 @@ impl Shared {
             #[cfg(debug_assertions)]
             recorder_started: AtomicBool::new(false),
             weak_self: weak_self.clone(),
-        })
+        });
+        // The first names, before any host asks for them.
+        *shared.param_names.lock() = shared.computed_param_names();
+        shared
     }
 
     /// A plugin with no hooks, for tests.
@@ -238,6 +261,7 @@ impl Shared {
             track: self.host.track.lock().clone(),
             midi_map: &self.midi.map,
             midi_learn: self.info.midi_learn,
+            names_stale: &self.names_stale,
         };
         f(&mut context)
     }
@@ -323,6 +347,7 @@ impl Shared {
             self.pipeline.data_generation.fetch_add(1, Ordering::AcqRel);
         }
         self.publish_data();
+        self.refresh_param_names();
     }
 
     /// `[main-thread]` Prepares the current data for the active processor, if there is one

@@ -108,6 +108,7 @@ pub struct MainContext<'a> {
     pub(crate) track: Option<crate::TrackInfo>,
     pub(crate) midi_map: &'a crate::midi_map::MidiMap,
     pub(crate) midi_learn: bool,
+    pub(crate) names_stale: &'a std::sync::atomic::AtomicBool,
 }
 
 impl std::fmt::Debug for MainContext<'_> {
@@ -151,6 +152,14 @@ impl MainContext<'_> {
             (self.wake)();
         }
         sent
+    }
+
+    /// Asks [`Dsp::param_name`](crate::Dsp::param_name) for the parameters' names again
+    /// after this callback, telling the host if one changed: for a name that follows a
+    /// parameter the host automates.
+    pub fn refresh_param_names(&mut self) {
+        self.names_stale
+            .store(true, std::sync::atomic::Ordering::Release);
     }
 
     /// Sends a message to the editor, as [`Block::send_to_editor`](crate::Block::send_to_editor)

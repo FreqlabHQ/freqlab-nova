@@ -156,7 +156,7 @@ fn custom_text_hooks_serve_hosts_and_the_editor() {
         },
         crate::shared::PluginConstants {
             // "x2.00" style text, and "half" read back as 0.5; anything else falls back.
-            format: |index, plain| (index == 0).then(|| format!("x{plain:.2}")),
+            text: |index, plain, _| (index == 0).then(|| format!("x{plain:.2}")),
             parse: |_, text| (text == "half").then_some(0.5),
             ..crate::shared::PluginConstants::inert()
         },
@@ -186,7 +186,7 @@ fn custom_text_hooks_serve_hosts_and_the_editor() {
             fault: Arc::default(),
         },
         crate::shared::PluginConstants {
-            format: |_, _| Some("hook".into()),
+            text: |_, _, _| Some("hook".into()),
             ..crate::shared::PluginConstants::inert()
         },
     );

@@ -346,6 +346,10 @@ impl<D: Dsp> PluginInstance for NovaInstance<D> {
         }
         self.shared.host.send_transport_requests();
         self.shared.run_main_thread();
+        // After the main-thread side, which may have asked for it.
+        if self.shared.names_stale.load(Ordering::Acquire) {
+            self.shared.refresh_param_names();
+        }
         self.shared.apply_ci_property_set();
         self.shared.save_midi_map_changes();
         self.apply_bus_config_request();

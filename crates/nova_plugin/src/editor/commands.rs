@@ -38,7 +38,7 @@
 //! | `nova.presets.user.load` | `path` | `{ name }`; a `.novapreset` file (migrated like a session) |
 //! | `nova.presets.user.delete` | `path` | `{ ok }`; only files in the user preset folder |
 //! | `nova.state.export` | | `{ state }`; the whole state chunk (A/B, copy) |
-//! | `nova.param.rename` | `id`, `name` (`null` restores) | `{ ok }`; the name hosts show (mode-dependent controls) |
+//! | `nova.param.rename` | `id`, `name` (`null` restores) | `{ ok }`; the name hosts show (mode-dependent controls), ahead of `Dsp::param_name`'s |
 //! | `nova.state.import` | `state` | `{ ok }`; loads it as a preset (bypass and editor state stay) |
 //! | `nova.data.set` | `patch` (object; `null` values delete keys) | `{ ok }`; plugin data, saved with the session and passed to `Dsp::prepare_data` |
 //! | `nova.keyboard.mode` | `mode` (`host`, `editor` or `js`), `textFocused` | `{ mode }`; saved with the session |

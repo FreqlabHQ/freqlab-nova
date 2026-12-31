@@ -95,7 +95,8 @@ pub use nova_plugin::{
 pub mod prelude {
     pub use nova_plugin::{
         Block, DataMap, Dsp, DspContext, Event, EventKind, MainContext, MainThread, Message,
-        PluginFormat, Precision, Ramp, Sample, Smoother, Tail, Transport, db_to_gain, message_tag,
+        ParamState, PluginFormat, Precision, Ramp, Sample, Smoother, Tail, Transport, db_to_gain,
+        message_tag,
     };
 
     #[cfg(all(feature = "native-editor", not(target_family = "wasm")))]

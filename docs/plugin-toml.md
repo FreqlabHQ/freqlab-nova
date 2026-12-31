@@ -149,7 +149,7 @@ you, so don't declare one.
 | `curve` | none | Float only. `[position, value]` points the travel maps through, from `[0, min]` to `[1, max]`, both rising. Use it instead of `taper`, `skew` and `center`. 2 to 128 points |
 | `host_id` | hash of `key` | Set the host ID yourself (up to `0x7fffffff`), for a plugin moved to Nova from elsewhere. Set it in your first Nova release; IDs never change after that |
 | `vst3_old_ids` | none | This parameter's IDs in the plugins listed in `[ids] vst3_replaces`, so VST3 hosts move old automation here. Prefer `host_id` |
-| `custom_text` | `false` | Your plugin formats and parses the value text, in `Dsp::format_param` and `Dsp::parse_param` |
+| `custom_text` | `false` | Your plugin formats and parses the value text, in `Dsp::format_param` and `Dsp::parse_param`, or `Dsp::param_text` for text that follows other parameters or the plugin data |
 | `precision` | `2` | Decimal places in the value text |
 | `choices` | `[]` | Choice only, at least two. Generates an enum, such as `nova_generated::choice::FilterMode` |
 | `labels` | `{}` | Text for exact values, such as `{ "-60" = "-inf", "0" = "Unity" }` |

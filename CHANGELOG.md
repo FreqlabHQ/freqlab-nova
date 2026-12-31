@@ -6,6 +6,14 @@ Notable changes to Freqlab Nova, in the format of
 
 ## [Unreleased]
 
+### Added
+
+- `Dsp::param_name` and `Dsp::param_text` name a parameter and format its value from the
+  plugin's current state (`ParamState`: every parameter's value and the plugin data), for
+  controls whose meaning follows other state, such as a chain slot's. Nova tells the host
+  when a name changes, with or without the editor open; `MainContext::refresh_param_names`
+  asks again.
+
 ### Fixed
 
 - The rack's plugin browser scans when it opens, for plugins installed or updated since

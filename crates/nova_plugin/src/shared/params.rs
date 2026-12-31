@@ -11,6 +11,42 @@ use super::Shared;
 
 pub(crate) struct ParamsExtension(pub(crate) Arc<Shared>);
 
+impl Shared {
+    /// `[main-thread]` Every parameter's name from `Dsp::param_name`, by index.
+    pub(crate) fn computed_param_names(&self) -> Vec<Option<String>> {
+        self.with_param_state(|state| {
+            (0..self.info.params.len())
+                .map(|index| (self.constants.name)(index, state))
+                .collect()
+        })
+    }
+
+    /// `[main-thread]` Asks `Dsp::param_name` for every name again and, when one changed,
+    /// tells the host to read the names and the values' text again.
+    pub(crate) fn refresh_param_names(&self) {
+        self.names_stale
+            .store(false, std::sync::atomic::Ordering::Release);
+        let names = self.computed_param_names();
+        {
+            let mut current = self.param_names.lock();
+            if *current == names {
+                return;
+            }
+            *current = names;
+        }
+        self.gestures.host_params.rescan(
+            nova_plugin_api::ParamRescanFlags::INFO | nova_plugin_api::ParamRescanFlags::TEXT,
+        );
+    }
+
+    /// The name parameter `index` shows instead of plugin.toml's: the editor's
+    /// (`nova.param.rename`), else `Dsp::param_name`'s.
+    fn runtime_name(&self, index: usize) -> Option<String> {
+        let renamed = self.name_overrides.lock().get(index).cloned().flatten();
+        renamed.or_else(|| self.param_names.lock().get(index).cloned().flatten())
+    }
+}
+
 fn param_flags(spec: &nova_params::ParamSpec) -> ParamFlags {
     ParamFlags {
         is_stepped: spec.is_stepped(),
@@ -51,11 +87,7 @@ impl PluginParamsQuery for ParamsExtension {
         let (min, max) = spec.host_range();
         let name = self
             .0
-            .name_overrides
-            .lock()
-            .get(index as usize)
-            .cloned()
-            .flatten()
+            .runtime_name(index as usize)
             .unwrap_or_else(|| spec.name.to_string());
         Some(ParamInfo {
             id: spec.id,
@@ -154,11 +186,12 @@ impl PluginParamsQuery for ParamsExtension {
     }
 
     /// plugin.toml's `short_name` or the name itself, whichever is longest and fits. A
-    /// parameter renamed at run time (`nova.param.rename`) offers only its new name.
+    /// parameter renamed at run time (`nova.param.rename` or `Dsp::param_name`) offers only
+    /// its new name.
     fn short_name(&self, param_id: u32, max_chars: usize) -> Option<String> {
         let index = self.0.params.index_of(param_id)?;
         let spec = &self.0.info.params[index];
-        let renamed = self.0.name_overrides.lock().get(index).cloned().flatten();
+        let renamed = self.0.runtime_name(index);
         let fits = |name: &str| !name.is_empty() && name.chars().count() <= max_chars;
         match renamed {
             Some(name) => fits(&name).then_some(name),
@@ -246,3 +279,6 @@ pub(crate) fn apply_host_param(
         shared.params.set_at(index, spec.from_host(host_value)),
     ))
 }
+
+#[cfg(test)]
+mod tests;

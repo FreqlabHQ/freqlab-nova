@@ -2,7 +2,7 @@
 //! functions and constants, known before the first instance exists.
 
 use crate::data::{Data, DataMap};
-use crate::plugin_dsp::{Dsp, Message, ResponseCurveFn};
+use crate::plugin_dsp::{Dsp, Message, ParamState, ResponseCurveFn};
 
 pub(crate) struct PluginConstants {
     /// `Dsp::prepare_data`.
@@ -12,9 +12,11 @@ pub(crate) struct PluginConstants {
     /// `Dsp::migrate_state`, for sessions and user preset files.
     pub(crate) migrate:
         fn(u32, &mut serde_json::Value) -> Result<(), nova_params::state::MigrationError>,
-    /// `Dsp::format_param` and `Dsp::parse_param`, for `custom_text` parameters.
-    pub(crate) format: fn(usize, f64) -> Option<String>,
+    /// `Dsp::param_text` and `Dsp::parse_param`, for `custom_text` parameters.
+    pub(crate) text: fn(usize, f64, &ParamState<'_>) -> Option<String>,
     pub(crate) parse: fn(usize, &str) -> Option<f64>,
+    /// `Dsp::param_name`.
+    pub(crate) name: fn(usize, &ParamState<'_>) -> Option<String>,
     /// `Dsp::response_curve`.
     pub(crate) response_curve: ResponseCurveFn,
     /// The precision of `Dsp::Sample`: f64 DSPs offer the host 64-bit buffers.
@@ -33,8 +35,9 @@ impl PluginConstants {
             prepare: D::prepare_data,
             run_task: D::run_task,
             migrate: D::migrate_state,
-            format: D::format_param,
+            text: D::param_text,
             parse: D::parse_param,
+            name: D::param_name,
             response_curve: D::response_curve,
             precision: <D::Sample as crate::Sample>::PRECISION,
             hard_realtime: D::HARD_REALTIME,
@@ -50,8 +53,9 @@ impl PluginConstants {
             prepare: |_, _| None,
             run_task: |_, _| None,
             migrate: |_, _| Ok(()),
-            format: |_, _| None,
+            text: |_, _, _| None,
             parse: |_, _| None,
+            name: |_, _| None,
             response_curve: |_, _, _, _| false,
             precision: crate::Precision::F32,
             hard_realtime: false,

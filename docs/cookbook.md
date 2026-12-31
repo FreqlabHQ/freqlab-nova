@@ -68,6 +68,52 @@ impl Dsp for Delay {
 
 Return `None` to fall back to Nova's own text, such as "250 ms".
 
+## Name controls after what they control
+
+When a control's meaning follows other state, such as the effect in a chain slot, name it
+and format its text from that state. `param_name` and `param_text` see every parameter's
+value and the plugin data:
+
+```toml
+[[param]]
+key = "slot_amount"
+name = "Slot {n} Amount"
+range = [0.0, 1.0]
+count = 16
+custom_text = true
+```
+
+```rust
+impl Dsp for Chain {
+    // ...
+    fn param_name(index: usize, state: &ParamState<'_>) -> Option<String> {
+        let slot = p::SLOT_AMOUNT.iter().position(|&each| each == index)?;
+        let effect = slot_effect(state, slot)?;
+        Some(format!("Slot {} {effect} Amount", slot + 1))
+    }
+
+    fn param_text(index: usize, plain: f64, state: &ParamState<'_>) -> Option<String> {
+        let slot = p::SLOT_AMOUNT.iter().position(|&each| each == index)?;
+        match slot_effect(state, slot)? {
+            "delay" => Some(format!("{:.0} ms", plain * 2000.0)),
+            _ => None,
+        }
+    }
+}
+
+/// The effect the editor put in `slot`, from plugin data like
+/// `{ "slots": ["delay", "drive"] }`.
+fn slot_effect<'a>(state: &ParamState<'a>, slot: usize) -> Option<&'a str> {
+    state.data().get("slots")?.get(slot)?.as_str()
+}
+```
+
+Nova asks for the names again when the plugin data changes, a session or preset load
+included, and after the editor sets a parameter. It tells the host when a name changed,
+so hosts show the new names whether the editor is open or not. A name that follows a
+parameter the host automates changes the next time Nova asks; call
+`context.refresh_param_names()` in your `MainThread` to ask sooner.
+
 ## Add a level meter
 
 Add a signal, then draw it in the editor:

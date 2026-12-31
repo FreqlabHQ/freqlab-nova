@@ -11,6 +11,7 @@ use crate::data::{Data, DataMap};
 mod block;
 mod message;
 mod output;
+mod param_state;
 mod plugin_format;
 mod transport;
 
@@ -21,6 +22,7 @@ pub(crate) use output::BlockOutput;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use output::{CiItem, ParamOutput, takes_notes};
 pub use output::{DEFAULT_EVENT_CAPACITY, NoteEnd, SYSEX_POOL_BYTES};
+pub use param_state::ParamState;
 pub use plugin_format::PluginFormat;
 pub use transport::{Chord, FrameRate, NoteModifier, PitchSet, Timecode, Transport};
 
@@ -277,6 +279,29 @@ pub trait Dsp: Send + 'static {
     /// the parameter's range.
     fn parse_param(index: usize, text: &str) -> Option<f64> {
         let _ = (index, text);
+        None
+    }
+
+    /// `[any-thread]` As [`Dsp::format_param`], with the plugin's current `state`: text
+    /// that depends on other parameters or on the plugin data, such as a slot's control
+    /// shown in the units of the effect in that slot. For `custom_text` parameters; `None`
+    /// uses Nova's text. The default calls [`Dsp::format_param`].
+    fn param_text(index: usize, plain: f64, state: &ParamState<'_>) -> Option<String> {
+        let _ = state;
+        Self::format_param(index, plain)
+    }
+
+    /// `[main-thread]` The name hosts show for parameter `index` (`param_index::*`), from
+    /// the plugin's current `state`: "FX 3 Delay Time" for a slot whose controls follow the
+    /// effect in it. `None` keeps plugin.toml's name. Nova asks again after the plugin data
+    /// changes (a session or preset load included), after the editor sets a parameter, and
+    /// when the main-thread side asks
+    /// ([`MainContext::refresh_param_names`](crate::MainContext::refresh_param_names)),
+    /// and tells the host when a name changed, so the editor needn't be open. A name that
+    /// follows a parameter the host automates changes at the next of these. A name the
+    /// editor gives with `nova.param.rename` comes first.
+    fn param_name(index: usize, state: &ParamState<'_>) -> Option<String> {
+        let _ = (index, state);
         None
     }
 
