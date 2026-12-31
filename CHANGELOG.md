@@ -6,6 +6,18 @@ Notable changes to Freqlab Nova, in the format of
 
 ## [Unreleased]
 
+### Fixed
+
+- The rack's plugin browser scans when it opens, for plugins installed or updated since
+  its last scan. On a machine never scanned it listed only Audio Units until Rescan was
+  pressed.
+- The rack's plugin browser opens on the rack's kind: instruments in an instrument rack,
+  effects in an effect rack, MIDI effects in a MIDI effect rack. The filter can be turned
+  off.
+- A plugin reloaded with nothing changed no longer offers Changes.
+- When the hosted plugin's editor doesn't open, the rack says why in its editor area, with
+  Try again. Open the editor used to do nothing.
+
 ## [0.1.0] - 2026-12-28
 
 The first release. The crates aren't on crates.io: build from a checkout of the `v0.1.0`

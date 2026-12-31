@@ -1,5 +1,6 @@
 // The plugin browser, as parts a product arranges itself (a storefront keeps the list and
 // the load button and puts its own details beside them) or as one `<PluginBrowser>`.
+import { reportFailure } from "@freqlab/nova-core";
 import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useCatalog, useRack, useRackStatus } from "./context";
@@ -370,8 +371,19 @@ function useSettled<T>(value: T, ms: number): T {
   return settled;
 }
 
-/** The whole browser: search, filters, list, details and the load button. */
+/** The whole browser: search, filters, list, details and the load button. Opening it scans
+ * for plugins installed or updated since the last scan, or for every plugin on a machine
+ * never scanned, where it would list only the Audio Units the system knows. */
 export function PluginBrowser({ onLoaded, initialQuery = {} }: { onLoaded?: () => void; initialQuery?: CatalogQuery }) {
+  const { client, refresh } = useRack();
+  useEffect(() => {
+    // Not `run`, which reloads every panel's data after an action: the list reloads when
+    // the scan ends. Refreshing the status shows the scan running at once.
+    client
+      .rescan(false)
+      .then(refresh)
+      .catch((error: unknown) => reportFailure("rack.catalog.rescan", error));
+  }, [client, refresh]);
   const [query, setQuery] = useState<CatalogQuery>(initialQuery);
   const [selected, setSelected] = useState<CatalogEntry | null>(null);
   // Typing asks the plugin once the text settles, not on every key. No text and the text

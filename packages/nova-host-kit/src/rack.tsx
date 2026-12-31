@@ -417,12 +417,18 @@ export function EditorArea() {
   const slot = useRackStatus(
     useShallow((status) =>
       status
-        ? { crash: status.crash, lastGood: status.lastGood, placeholder: status.placeholder, plugin: status.plugin }
+        ? {
+            crash: status.crash,
+            lastGood: status.lastGood,
+            placeholder: status.placeholder,
+            plugin: status.plugin,
+            editorError: status.editor?.error ?? null,
+          }
         : null,
     ),
   );
   if (!slot) return null;
-  const { crash, lastGood, placeholder, plugin } = slot;
+  const { crash, lastGood, placeholder, plugin, editorError } = slot;
   if (crash) {
     return (
       <div className="nhk-area nhk-area-error" role="alert">
@@ -506,6 +512,22 @@ export function EditorArea() {
       </div>
     );
   }
+  if (editorError && plugin.editor === "closed") {
+    return (
+      <div className="nhk-area nhk-area-error" role="alert">
+        <h2>{plugin.name}'s editor didn't open</h2>
+        <p>{editorError}</p>
+        <p className="nhk-muted">The plugin is still running; only its editor is missing.</p>
+        <button
+          type="button"
+          className="nhk-button nhk-primary"
+          onClick={() => void run((client) => client.openEditor())}
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
   return (
     <div className="nhk-area">
       <button type="button" className="nhk-button" onClick={() => void run((client) => client.openEditor())}>
@@ -534,6 +556,7 @@ export function RackApp({
   badge?: ReactNode;
 }) {
   const { client } = useRack();
+  const kind = useRackInfo()?.kind;
   const [drawer, setDrawer] = useState<DrawerName | null>(null);
   const covered = drawer !== null;
   useEffect(() => {
@@ -541,7 +564,9 @@ export function RackApp({
   }, [client, covered]);
   const close = useCallback(() => setDrawer(null), []);
   const content: Record<DrawerName, ReactNode> = {
-    browser: <PluginBrowser onLoaded={close} />,
+    // An instrument rack's browser opens on instruments, an effect rack's on effects; the
+    // filter can be turned off.
+    browser: <PluginBrowser onLoaded={close} initialQuery={kind ? { kinds: [kind] } : {}} />,
     changes: <BuildChanges />,
     routing: <RoutingMatrix />,
     macros: <MacroMapper />,

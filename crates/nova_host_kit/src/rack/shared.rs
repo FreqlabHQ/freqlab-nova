@@ -667,9 +667,17 @@ impl Main {
                 self.changes = None;
                 if let Some((profile, mapping)) = before {
                     let after = self.slot.profile();
-                    self.changes = profile.zip(after).map(|(old, new)| {
-                        ChangeSummary::between(&old, &new, wanted.hint, self.slot.state_outcome())
-                    });
+                    self.changes = profile
+                        .zip(after)
+                        .map(|(old, new)| {
+                            ChangeSummary::between(
+                                &old,
+                                &new,
+                                wanted.hint,
+                                self.slot.state_outcome(),
+                            )
+                        })
+                        .filter(|summary| !summary.is_same_build());
                     if self.slot.last_good().is_some() {
                         self.last_good_macros = Some(mapping);
                     }

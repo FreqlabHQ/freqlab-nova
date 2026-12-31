@@ -218,6 +218,7 @@ mod mac {
         child: Option<(Size, ResizeHints)>,
         /// Where the floating editor was last put.
         floating_at: Option<(f64, f64)>,
+        /// Why the hosted editor didn't open, shown in the editor area.
         error: Option<String>,
         /// The GUI thread's run loop, held while the WebView lives (dropped after it:
         /// fields drop in order).
@@ -368,17 +369,13 @@ mod mac {
                         self.child = Some((size, plugin.resize_hints()));
                         self.fit_window(shared);
                     }
-                    Err(error) => {
-                        self.error = Some(format!("the plugin's editor didn't open: {error}"))
-                    }
+                    Err(error) => self.error = Some(error.to_string()),
                 }
             } else if self.visible {
                 let title = format!("{} — {}", plugin.name(), shared.spec.name);
                 match plugin.open_floating_editor(&title) {
                     Ok(_) => self.follow_floating(slot, true),
-                    Err(error) => {
-                        self.error = Some(format!("the plugin's editor didn't open: {error}"))
-                    }
+                    Err(error) => self.error = Some(error.to_string()),
                 }
             }
             self.relayout();

@@ -146,6 +146,12 @@ describe("the browser", () => {
     renderRack(client);
     fireEvent.click(await screen.findByRole("button", { name: /No plugin/ }));
     const browser = await screen.findByRole("dialog", { name: "Plugins" });
+    // An effect rack's browser opens on effects.
+    const effects = within(browser).getByRole("button", { name: "Effects" });
+    expect(effects.getAttribute("aria-pressed")).toBe("true");
+    await within(browser).findByText("AUDelay");
+    expect(within(browser).queryByText("Surge XT")).toBeNull();
+    fireEvent.click(effects);
     await within(browser).findByText("Surge XT");
     fireEvent.input(within(browser).getByRole("searchbox", { name: "Search plugins" }), {
       target: { value: "gain vst3" },
@@ -172,7 +178,7 @@ describe("the browser", () => {
   });
 
   it("works from the keyboard: one Tab stop, arrows pick, Enter loads", async () => {
-    const client = createMockRackClient();
+    const client = createMockRackClient({ kind: "instrument" });
     renderRack(client);
     fireEvent.click(await screen.findByRole("button", { name: /No plugin/ }));
     const browser = await screen.findByRole("dialog", { name: "Plugins" });
@@ -201,7 +207,7 @@ describe("the browser", () => {
   });
 
   it("Space picks the focused row without loading it", async () => {
-    const client = createMockRackClient();
+    const client = createMockRackClient({ kind: "instrument" });
     const load = vi.spyOn(client, "load");
     renderRack(client);
     fireEvent.click(await screen.findByRole("button", { name: /No plugin/ }));
@@ -214,6 +220,9 @@ describe("the browser", () => {
 
   it("asks for the catalog once for the list and the scan status, and once the search settles", async () => {
     const client = createMockRackClient();
+    // The scan the browser starts, which ends with the catalog asked for again, has its
+    // own test.
+    vi.spyOn(client, "rescan").mockResolvedValue();
     const catalog = vi.spyOn(client, "catalog");
     render(
       <RackProvider client={client} pollMs={1000}>
@@ -229,6 +238,27 @@ describe("the browser", () => {
     await waitFor(() => expect(screen.getAllByRole("option", { name: /Gain/ }).length).toBeGreaterThan(0));
     await waitFor(() => expect(screen.queryByText("Surge XT")).toBeNull());
     expect(catalog.mock.calls.map(([query]) => query.text)).toEqual([undefined, "gain"]);
+  });
+
+  it("scans for plugins installed since the last scan when it opens", async () => {
+    const client = createMockRackClient();
+    const rescan = vi.spyOn(client, "rescan");
+    render(
+      <RackProvider client={client} pollMs={1000}>
+        <PluginBrowser />
+      </RackProvider>,
+    );
+    await screen.findByText("Surge XT");
+    expect(rescan).toHaveBeenCalledWith(false);
+  });
+
+  it("opens on instruments in an instrument rack", async () => {
+    renderRack(createMockRackClient({ kind: "instrument" }));
+    fireEvent.click(await screen.findByRole("button", { name: /No plugin/ }));
+    const browser = await screen.findByRole("dialog", { name: "Plugins" });
+    expect(within(browser).getByRole("button", { name: "Instruments" }).getAttribute("aria-pressed")).toBe("true");
+    await within(browser).findByText("Surge XT");
+    expect(within(browser).queryByText("AUDelay")).toBeNull();
   });
 
   it("shows a running scan's finds once a second, and its result when it ends", async () => {
@@ -574,6 +604,28 @@ describe("the rack", () => {
     fireEvent.click(within(changes).getByRole("button", { name: "Roll back to build 1" }));
     await waitFor(() => expect(rollback).toHaveBeenCalled());
     await waitFor(() => expect(screen.queryByRole("button", { name: "Changes" })).toBeNull());
+  });
+
+  it("says why the hosted editor didn't open, and tries again", async () => {
+    const mock = createMockRackClient();
+    await mock.load("clap:com.freqlab.nova-gain");
+    const client: RackClient = {
+      ...mock,
+      status: async () => {
+        const status = await mock.status();
+        return {
+          ...status,
+          plugin: status.plugin && { ...status.plugin, hasEditor: true, editor: "closed" },
+          editor: status.editor && { ...status.editor, error: "the host window has no view to embed in" },
+        };
+      },
+    };
+    const open = vi.spyOn(client, "openEditor");
+    renderRack(client);
+    await screen.findByRole("heading", { name: "Nova Gain's editor didn't open" });
+    expect(screen.getByText("the host window has no view to embed in")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(open).toHaveBeenCalled());
   });
 
   it("names channels and judges the status light", () => {
