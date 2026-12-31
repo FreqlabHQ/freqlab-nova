@@ -442,6 +442,34 @@ useEvent<{ licensed: boolean }>("licence", (state) => show(state));
 main-thread side. A native editor calls `EditorContext::call_main` and reads events with
 `drain_events`.
 
+## Save what the plugin holds
+
+The plugin data the editor edits is saved with the session. State the plugin keeps
+itself, such as audio it captured or edits held in memory, goes in from its main-thread
+side: `MainContext::set_data` changes the plugin data at any time, and `MainThread::save`
+adds to each save as it happens.
+
+```rust
+impl MainThread for Recorder {
+    fn message(&mut self, message: Message, context: &mut MainContext<'_>) {
+        // The DSP says a take finished; its samples are in a buffer the two share.
+        if message.tag == message_tag("take-done") {
+            let mut data = context.data();
+            data.insert("takes".into(), json!(self.takes.len()));
+            context.set_data(data);
+        }
+    }
+
+    fn save(&mut self, data: &mut DataMap, _: &mut MainContext<'_>) {
+        data.insert("audio".into(), nova::plugin::data::bytes_value(&self.take_as_wav()));
+    }
+}
+```
+
+What `save` adds goes into the saved state only. A state load hands it back as the
+plugin data, to `Dsp::prepare_data` (decode it with `data::bytes_from`) and the editor.
+Set `Dsp::COMPRESS_STATE` for a state that carries much audio.
+
 ## Add MIDI learn
 
 Set `learn = true` in `[midi]` and users can assign a MIDI controller to any parameter.

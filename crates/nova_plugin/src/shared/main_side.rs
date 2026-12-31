@@ -20,6 +20,9 @@ pub(crate) struct MainSide {
     /// callbacks, one at a time (`callback_pending` until `on_main_thread` runs).
     pub(crate) idle_wanted: AtomicBool,
     pub(crate) callback_pending: AtomicBool,
+    /// Plugin data the main-thread side set (`MainContext::set_data`), applied when its
+    /// callback returns.
+    pub(crate) pending_data: Mutex<Option<crate::DataMap>>,
 }
 
 impl MainSide {
@@ -29,6 +32,7 @@ impl MainSide {
             from_dsp: nova_sync::SpscRing::new(FROM_DSP_CAPACITY),
             idle_wanted: AtomicBool::new(false),
             callback_pending: AtomicBool::new(false),
+            pending_data: Mutex::new(None),
         }
     }
 }

@@ -20,7 +20,10 @@ Notable changes to Freqlab Nova, in the format of
 - The editor calls the plugin's main-thread side (`client.callMain(name, args)`, answered
   by `MainThread::call`) and hears its events (`MainContext::emit`, `client.onEvent`):
   for work that mustn't run on the audio thread, such as licence checks. Native editors
-  have `EditorContext::call_main` and `drain_events`. In `nova_plugin_api`, `current_names`, `current_pages`,
+  have `EditorContext::call_main` and `drain_events`.
+- The plugin's main-thread side writes plugin data (`MainContext::data`, `set_data`) and
+  adds what it holds to each save (`MainThread::save`), such as captured audio, with
+  `data::bytes_value` and `bytes_from` for binary data. In `nova_plugin_api`, `current_names`, `current_pages`,
   `HostNotePorts::note_names_changed` and `HostParams::remote_controls_changed`.
 
 ### Fixed

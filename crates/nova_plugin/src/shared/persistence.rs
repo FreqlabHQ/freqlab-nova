@@ -185,8 +185,27 @@ impl Shared {
             self.info.id,
             self.info.state_version,
             editor,
-            serde_json::Value::Object(self.pipeline.data.lock().clone()),
+            serde_json::Value::Object(self.data_to_save()),
         )
+    }
+
+    /// `[main-thread]` The plugin data, with what the main-thread side adds as the state is
+    /// saved (`MainThread::save`).
+    fn data_to_save(&self) -> DataMap {
+        let mut data = self.pipeline.data.lock().clone();
+        let Some(mut guard) = self.main_thread.plugin.try_lock() else {
+            // A save from inside the main-thread side's own callback: what it holds can't
+            // be asked for, so the plugin data alone is saved.
+            log::warn!(
+                "{}: saved from inside the main-thread side's callback; MainThread::save skipped",
+                self.info.id
+            );
+            return data;
+        };
+        if let Some(main) = guard.as_mut() {
+            self.with_main_context(|context| main.save(&mut data, context));
+        }
+        data
     }
 
     /// `[main-thread]` A MIDI map a learn or a forget changed goes into the session (the

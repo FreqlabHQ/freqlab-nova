@@ -93,6 +93,17 @@ pub trait MainThread: Send + 'static {
         ))
     }
 
+    /// `[main-thread]` The state is being saved (a session, a user preset, the editor's
+    /// export): add what the plugin holds to `data`, the plugin data that goes into it, such
+    /// as audio it captured or edits it keeps in memory. What's added goes into this save
+    /// only; the plugin data itself stays as it was (set it with [`MainContext::set_data`]
+    /// to change it). A state load hands it back as the plugin data, to
+    /// [`Dsp::prepare_data`](crate::Dsp::prepare_data) and the editor. Binary data goes in
+    /// as [`data::bytes_value`](crate::data::bytes_value).
+    fn save(&mut self, data: &mut crate::DataMap, context: &mut MainContext<'_>) {
+        let _ = (data, context);
+    }
+
     /// `[main-thread]` Items the plugin adds to a host's context menu (VST3 hosts' menus
     /// for a parameter or the editor, CLAP's context menu). With `[midi] learn` on, Nova's
     /// own MIDI learn items for a parameter come first. Action IDs are the plugin's own,
@@ -132,6 +143,8 @@ pub struct MainContext<'a> {
     pub(crate) midi_learn: bool,
     pub(crate) host_info_stale: &'a std::sync::atomic::AtomicBool,
     pub(crate) events: &'a parking_lot::Mutex<VecDeque<(String, serde_json::Value)>>,
+    pub(crate) data: &'a parking_lot::Mutex<crate::DataMap>,
+    pub(crate) pending_data: &'a parking_lot::Mutex<Option<crate::DataMap>>,
 }
 
 impl std::fmt::Debug for MainContext<'_> {
@@ -195,6 +208,23 @@ impl MainContext<'_> {
         }
         queue.push_back(message);
         true
+    }
+
+    /// The plugin data (`DataMap`) as it is now: the editor's, a state load's, or what
+    /// [`set_data`](Self::set_data) set in this callback.
+    pub fn data(&self) -> crate::DataMap {
+        match &*self.pending_data.lock() {
+            Some(pending) => pending.clone(),
+            None => self.data.lock().clone(),
+        }
+    }
+
+    /// Replaces the plugin data, when this callback returns: it's saved with the session,
+    /// prepared for the DSP ([`Dsp::prepare_data`](crate::Dsp::prepare_data)), sent to an
+    /// open editor, and the host hears the project changed. A DSP's results reach here
+    /// with [`Block::send_to_main`](crate::Block::send_to_main).
+    pub fn set_data(&mut self, data: crate::DataMap) {
+        *self.pending_data.lock() = Some(data);
     }
 
     /// Sends `value` to the editor as a `name` event (`client.onEvent(name, ...)` in a web

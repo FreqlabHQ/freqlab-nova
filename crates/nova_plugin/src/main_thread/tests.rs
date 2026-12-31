@@ -88,3 +88,50 @@ fn events_wait_for_the_editor_up_to_a_limit() {
         assert!(!context.emit("tick", json!("one too many")));
     });
 }
+
+/// Keeps a captured take in memory and puts it into each save; on idle, records that it
+/// ran by setting the plugin data.
+struct Capture;
+
+impl MainThread for Capture {
+    fn idle(&mut self, context: &mut MainContext<'_>) {
+        let mut data = context.data();
+        data.insert("ran".into(), json!(true));
+        context.set_data(data);
+        assert_eq!(context.data()["ran"], true, "the data set in this callback");
+    }
+
+    fn save(&mut self, data: &mut crate::DataMap, _: &mut MainContext<'_>) {
+        data.insert("take".into(), crate::data::bytes_value(&[1, 2, 255]));
+    }
+}
+
+#[test]
+fn the_main_thread_side_sets_the_plugin_data_and_the_editor_hears_of_it() {
+    let shared = plugin(Some(Box::new(Capture)));
+    let generation = shared
+        .pipeline
+        .data_generation
+        .load(std::sync::atomic::Ordering::Acquire);
+    shared.run_main_thread();
+    assert_eq!(shared.pipeline.data.lock()["ran"], true);
+    assert!(
+        shared
+            .pipeline
+            .data_generation
+            .load(std::sync::atomic::Ordering::Acquire)
+            > generation,
+        "the editor is sent the new data"
+    );
+}
+
+#[test]
+fn what_the_main_thread_side_holds_goes_into_each_save_but_not_the_data() {
+    let shared = plugin(Some(Box::new(Capture)));
+    let saved: serde_json::Value =
+        serde_json::from_slice(&shared.save_state_bytes().unwrap()).unwrap();
+    let take = crate::data::bytes_from(&saved["extra"]["take"]);
+    assert_eq!(take.as_deref(), Some(&[1, 2, 255][..]));
+    assert!(!shared.pipeline.data.lock().contains_key("take"));
+    assert_eq!(crate::data::bytes_from(&json!(5)), None);
+}

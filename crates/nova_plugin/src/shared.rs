@@ -292,8 +292,16 @@ impl Shared {
             midi_learn: self.info.midi_learn,
             host_info_stale: &self.host_info_stale,
             events: &self.editor.main_events,
+            data: &self.pipeline.data,
+            pending_data: &self.main_thread.pending_data,
         };
-        f(&mut context)
+        let result = f(&mut context);
+        // Data the callback set, once it no longer holds the context.
+        if let Some(data) = self.main_thread.pending_data.lock().take() {
+            self.set_data(data, true);
+            self.host.state.mark_dirty();
+        }
+        result
     }
 
     /// `[main-thread]` Starts the background worker if it isn't running: it prepares
