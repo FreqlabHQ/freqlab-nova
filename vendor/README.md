@@ -52,6 +52,7 @@ reworked, so a rebase is a manual merge.
 | `src/wkwebview/mod.rs` (`share_process_pool`) | Every WebView a plugin binary creates shares one `WKProcessPool` | WebKit rebuilt per-pool state on the host's main thread for every editor, mostly the map of user-installed fonts each new web process gets (15 to 20 ms per open in a Time Profiler trace) |
 | `src/wkwebview/class/first_paint.rs`, `mod.rs` | With a background colour, the WKWebView is transparent over its painted container until its page reports its first contentful paint (or a second after `load`) | Until then WebKit draws its default page background, white or dark grey, not the editor's colour: a flash on every open, longest on the first |
 | `src/wkwebview/drag_out.rs`, `src/lib.rs` (`WebViewExtMacOS::start_file_drag`), `Cargo.toml` (`NSDragging`, `NSDraggingItem`, `NSDraggingSession`, `NSImage`, `NSWorkspace`) | A drag of files out of the webview to other apps, from the mouse event being handled, with each file's icon | An editor drags a sample it rendered onto a DAW's track |
+| `src/webview2/drag_out.rs`, `src/webview2/mod.rs`, `src/lib.rs` (`WebViewExtWindows::start_file_drag`, `set_external_drops`, `with_message_files_handler`), `Cargo.toml` (`Win32_UI_Shell_Common`) | Windows: a drag of files out as a shell data object (`DoDragDrop`); external drops switched on and off while the webview runs (`SetAllowExternalDrop`); the paths of `File`s a page posts with `postMessageWithAdditionalObjects` go to their own handler, with the page's URL | The same drags out as on macOS; a dropped file's path reaches the editor while the page's own drag and drop keeps working |
 | `src/wkwebview/mod.rs` (`detach_child`, `attach_child`), `src/lib.rs` (`WebViewExtMacOS`) | A child webview's container can leave its parent view and go into another, the webview and its page alive | A plugin keeps a closed editor running hidden and puts it in the host's next view (`[ui] keep_alive`) |
 | `src/wkwebview/mod.rs` (`paint_layer`, `set_frame_if_changed`) | The WKWebView and a child's container get layers filled with the background colour; `set_bounds` sets a frame only when it changes, and the webview's only when the container's autoresizing hasn't already | WebKit bug 323132: WebKit repaints late during a live resize, and the uncovered area showed the host's view; every frame change is a round trip to the WebContent process (`a_clap_editor_embeds_in_an_offscreen_window` checks the container's colour) |
 
@@ -197,7 +198,9 @@ exhausted reload budget to the owner, the WebView2 browser-exit and creation-fai
 `with_external_drops`, `with_ephemeral_storage` (a non-persistent WebKit data store),
 back/forward gestures off, `custom_scheme_origin` (the one per-OS origin rule, also used by
 the channel script instead of user-agent sniffing), a public `PageLoadMonitor`, and
-`WxpWebView::detach` and `attach` on macOS (over wry's `detach_child` and `attach_child`).
+`WxpWebView::detach` and `attach` on macOS (over wry's `detach_child` and `attach_child`),
+and file drags: `set_external_drops` and `start_file_drag` on macOS and Windows,
+`with_drag_drop_handler` on macOS and `with_message_files_handler` on Windows.
 
 wxp's `with_serve_zip` and `with_serve_dir` are removed (Nova serves its bundle through
 `with_custom_scheme` and nova_webview's asset server), and with them the `zip` and

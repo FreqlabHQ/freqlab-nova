@@ -4,6 +4,8 @@
 
 mod container_background;
 mod drag_drop;
+// [Freqlab Nova] Dragging files out, and the files the page posts.
+pub(crate) mod drag_out;
 mod environment;
 mod keyboard_routing;
 mod position_watch;
@@ -1020,7 +1022,14 @@ impl InnerWebView {
     unsafe { Self::attach_process_failed_handler(&webview, &pl_attrs, state, &mut token)? };
 
     // IPC handler
-    unsafe { Self::attach_ipc_handler(&webview, &mut attributes, &mut token)? };
+    unsafe {
+      Self::attach_ipc_handler(
+        &webview,
+        &mut attributes,
+        pl_attrs.on_message_files.clone(),
+        &mut token,
+      )?
+    };
 
     // Custom protocols handler
     let http_or_https = if pl_attrs.use_https { "https" } else { "http" };
@@ -1494,12 +1503,13 @@ impl InnerWebView {
   unsafe fn attach_ipc_handler(
     webview: &ICoreWebView2,
     attributes: &mut WebViewAttributes,
+    on_message_files: Option<std::rc::Rc<dyn Fn(String, Vec<PathBuf>)>>,
     token: &mut EventRegistrationToken,
   ) -> Result<()> {
     let ipc_handler = attributes.ipc_handler.take();
     webview.add_WebMessageReceived(
       &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
-        let (Some(args), Some(ipc_handler)) = (args, &ipc_handler) else {
+        let Some(args) = args else {
           return Ok(());
         };
 
@@ -1507,6 +1517,19 @@ impl InnerWebView {
           let mut url = PWSTR::null();
           args.Source(&mut url)?;
           take_pwstr(url)
+        };
+
+        // [Freqlab Nova] A message carrying files (a drop's, posted by the page) goes to the
+        // files handler, not the IPC handler.
+        let files = drag_out::message_files(&args);
+        if !files.is_empty() {
+          if let Some(handler) = &on_message_files {
+            handler(url, files);
+          }
+          return Ok(());
+        }
+        let Some(ipc_handler) = &ipc_handler else {
+          return Ok(());
         };
 
         let js = {

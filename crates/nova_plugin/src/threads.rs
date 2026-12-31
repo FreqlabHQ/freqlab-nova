@@ -293,5 +293,8 @@ mod tests {
     fn keeping_the_library_loaded_answers_the_same_each_time() {
         let first = keep_loaded();
         assert_eq!(keep_loaded(), first);
+        // In a test the code is in the test executable, which the loader can always pin.
+        #[cfg(any(target_os = "macos", windows))]
+        assert!(first);
     }
 }

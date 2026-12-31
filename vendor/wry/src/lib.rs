@@ -1696,6 +1696,9 @@ pub(crate) struct PlatformSpecificWebViewAttributes {
   on_browser_process_exit_handler: Option<std::rc::Rc<dyn Fn()>>,
   on_creation_failed: Option<std::rc::Rc<dyn Fn(String)>>,
   allow_external_drop: bool,
+  // [Freqlab Nova] The files the page posts with `postMessageWithAdditionalObjects`, with the
+  // message's source URL.
+  on_message_files: Option<std::rc::Rc<dyn Fn(String, Vec<PathBuf>)>>,
 }
 
 #[cfg(windows)]
@@ -1716,6 +1719,7 @@ impl Default for PlatformSpecificWebViewAttributes {
       on_browser_process_exit_handler: None,
       on_creation_failed: None,
       allow_external_drop: true, // This is WebView2's default behavior
+      on_message_files: None,
     }
   }
 }
@@ -1835,6 +1839,12 @@ pub trait WebViewBuilderExtWindows {
   /// webview to it, unless a navigation handler refuses. Drags within the page work either
   /// way. Defaults to `true`, as in WebView2.
   fn with_external_drops(self, allowed: bool) -> Self;
+
+  /// [Freqlab Nova] Called with the source URL and the paths of the files a message from the
+  /// page carries (`chrome.webview.postMessageWithAdditionalObjects`, with a drop's `File`s);
+  /// such a message doesn't reach the IPC handler.
+  fn with_message_files_handler(self, handler: impl Fn(String, Vec<PathBuf>) + 'static)
+    -> Self;
 }
 
 #[cfg(windows)]
@@ -1906,6 +1916,14 @@ impl WebViewBuilderExtWindows for WebViewBuilder<'_> {
 
   fn with_external_drops(mut self, allowed: bool) -> Self {
     self.platform_specific.allow_external_drop = allowed;
+    self
+  }
+
+  fn with_message_files_handler(
+    mut self,
+    handler: impl Fn(String, Vec<PathBuf>) + 'static,
+  ) -> Self {
+    self.platform_specific.on_message_files = Some(std::rc::Rc::new(handler));
     self
   }
 }
@@ -2437,10 +2455,34 @@ pub trait WebViewExtWindows {
 
   /// Routes matching key messages before WebView2 consumes them.
   fn set_keyboard_event_routing(&self, routing: KeyboardEventRouting<u32>) -> Result<()>;
+
+  /// [Freqlab Nova] Whether files dragged in from other apps may be dropped on the page from
+  /// now on (WebView2's `AllowExternalDrop`), as [`WebViewBuilderExtWindows::with_external_drops`]
+  /// set it at creation. Nothing changes until WebView2 has made the controller.
+  fn set_external_drops(&self, allowed: bool) -> Result<()>;
+
+  /// [Freqlab Nova] Drags the files at `paths` out of the webview to other apps, from the left
+  /// button held now; returns once they're dropped or the drag is cancelled.
+  fn start_file_drag(&self, paths: &[std::path::PathBuf]) -> Result<()>;
 }
 
 #[cfg(target_os = "windows")]
 impl WebViewExtWindows for WebView {
+  fn set_external_drops(&self, allowed: bool) -> Result<()> {
+    use windows::core::Interface as _;
+    if let Some(controller) = self.webview.controller() {
+      let controller = controller
+        .cast::<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller4>()?;
+      // SAFETY: a call on the live controller, on its thread.
+      unsafe { controller.SetAllowExternalDrop(allowed)? };
+    }
+    Ok(())
+  }
+
+  fn start_file_drag(&self, paths: &[std::path::PathBuf]) -> Result<()> {
+    crate::webview2::drag_out::start_file_drag(paths)
+  }
+
   fn controller(&self) -> Option<ICoreWebView2Controller> {
     self.webview.controller()
   }

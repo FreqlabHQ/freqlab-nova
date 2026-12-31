@@ -269,6 +269,19 @@ impl<'a> WxpWebViewBuilder<'a> {
         self
     }
 
+    /// [Freqlab Nova] Windows: called with the source URL and the paths of the files a message
+    /// from the page carries (`chrome.webview.postMessageWithAdditionalObjects`, a drop's
+    /// `File`s); such messages don't reach the command handler.
+    #[cfg(windows)]
+    pub fn with_message_files_handler(
+        mut self,
+        handler: impl Fn(String, Vec<std::path::PathBuf>) + 'static,
+    ) -> Self {
+        use wry::WebViewBuilderExtWindows;
+        self.builder = self.builder.with_message_files_handler(handler);
+        self
+    }
+
     pub fn with_new_windows_blocked(mut self) -> Self {
         self.builder = self.builder.with_new_window_req_handler(|url, _| {
             log::warn!("blocked a new-window request for {url}");

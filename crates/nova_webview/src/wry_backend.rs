@@ -101,10 +101,12 @@ impl WebViewBackend for WryBackend {
         commands: Rc<CommandHandler>,
     ) -> WebViewResult<Box<dyn WebView>> {
         let ipc_origin = config.source.ipc_origin();
+        #[cfg(windows)]
+        let files_origin = ipc_origin.clone();
         load_webkit()?;
         let mut context = WebContext::new(config.data_directory);
         let events = config.events;
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         let drops = events.clone();
         let mut builder = WxpWebViewBuilder::new(&mut context)
             .with_ipc_origins(vec![ipc_origin])
@@ -139,6 +141,21 @@ impl WebViewBackend for WryBackend {
             .with_browser_accelerator_keys(config.devtools);
         if let Some((r, g, b)) = config.background {
             builder = builder.with_background_color((r, g, b, 255));
+        }
+        // Windows: the page posts a drop's files to the host, which reads their paths;
+        // only the editor's own page may.
+        #[cfg(windows)]
+        {
+            builder = builder.with_message_files_handler(move |source, paths| {
+                // The origin exactly: the next character starts the path, query or fragment.
+                let origin = files_origin.trim_end_matches('/');
+                let same_origin = source
+                    .strip_prefix(origin)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#']));
+                if same_origin {
+                    drops.report(WebViewEvent::FilesDropped(paths));
+                }
+            });
         }
         // macOS: the paths of files dropped while drops are on; WebKit then gives the page
         // its own drag events for them.
@@ -214,7 +231,7 @@ impl WebView for WryWebView {
             .map_err(|e| WebViewError::Operation(e.to_string()))
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     fn start_file_drag(&self, paths: &[std::path::PathBuf]) -> WebViewResult<()> {
         self.webview
             .start_file_drag(paths)
@@ -222,11 +239,16 @@ impl WebView for WryWebView {
     }
 
     fn set_file_drops(&self, on: bool) -> WebViewResult<()> {
-        #[cfg(target_os = "macos")]
-        self.webview.set_external_drops(on);
-        #[cfg(not(target_os = "macos"))]
-        let _ = on;
-        Ok(())
+        #[cfg(any(target_os = "macos", windows))]
+        return self
+            .webview
+            .set_external_drops(on)
+            .map_err(|e| WebViewError::Operation(e.to_string()));
+        #[cfg(not(any(target_os = "macos", windows)))]
+        {
+            let _ = on;
+            Ok(())
+        }
     }
 
     fn dispatch(&self) -> Box<dyn WebViewDispatch> {

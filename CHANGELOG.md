@@ -30,10 +30,10 @@ Notable changes to Freqlab Nova, in the format of
   work that reports its progress, can be cancelled, and hands back its result.
 - Files dropped on the editor from other apps: `client.onFileDrop` (React `useFileDrop`)
   takes those with the extensions given, with their paths, where they landed and the
-  element under them, while the page's own drag events show where a drag is. macOS now;
-  Linux and Windows to follow.
+  element under them, while the page's own drag events show where a drag is. macOS and
+  Windows now; Linux to follow.
 - `client.dragFiles(paths)` drags files out of the editor to other apps, such as a rendered
-  sample onto a DAW's track. macOS now; Linux and Windows to follow.
+  sample onto a DAW's track. macOS and Windows now; Linux to follow.
 - DSP building blocks: pitch detection (`PitchDetector`, YIN), pitch shifting
   (`SpectralPitchShifter`, an exact phase vocoder; `PitchShifter`, a cheap low-latency
   delay line), a vowel formant filter (`FormantFilter`), granular synthesis from live input

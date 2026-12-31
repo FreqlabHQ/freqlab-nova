@@ -314,6 +314,29 @@ mod tests {
     }
 
     #[test]
+    fn only_absolute_paths_on_a_local_disk_count_as_local() {
+        assert!(!is_local_absolute(Path::new("presets")));
+        #[cfg(not(windows))]
+        assert!(is_local_absolute(Path::new("/Users/a/presets")));
+        #[cfg(windows)]
+        {
+            for local in [r"C:\Users\a\presets", r"\\?\C:\Users\a\presets"] {
+                assert!(is_local_absolute(Path::new(local)), "{local}");
+            }
+            // Shares and devices: looking at them reaches out of the machine or the disk.
+            for other in [
+                r"\\server\share\presets",
+                r"\\?\UNC\server\share\presets",
+                r"\\.\pipe\presets",
+                r"C:presets",
+                r"\presets",
+            ] {
+                assert!(!is_local_absolute(Path::new(other)), "{other}");
+            }
+        }
+    }
+
+    #[test]
     fn user_folders_exist_and_the_plugin_folder_is_named_safely() {
         let home = home().expect("a home folder");
         assert!(home.is_absolute() && home.is_dir(), "{}", home.display());
