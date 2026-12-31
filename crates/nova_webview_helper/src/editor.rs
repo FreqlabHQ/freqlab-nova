@@ -310,11 +310,20 @@ fn recover_from_web_process_ends(webkit: &webkit2gtk::WebView) {
 /// and go on. While drops are on, a drag from another app is left to WebKit, which gives the
 /// page its drag events, and the paths of the files dropped are sent to the plugin.
 fn refuse_external_drops(webkit: &webkit2gtk::WebView, file_drops: &Rc<Cell<bool>>) {
-    // A drop from another app is under way: its data, when it arrives, is the drop's.
-    let dropping = Rc::new(Cell::new(false));
+    // The drag from another app being dropped: only its own data, when it arrives, is the
+    // drop's. A new drag forgets it.
+    let dropping: Rc<RefCell<Option<gtk::gdk::DragContext>>> = Rc::default();
     webkit.connect_drag_motion({
         let file_drops = file_drops.clone();
+        let dropping = dropping.clone();
         move |_, context, _, _, time| {
+            if dropping
+                .borrow()
+                .as_ref()
+                .is_some_and(|dropped| dropped != context)
+            {
+                dropping.replace(None);
+            }
             if context.drag_get_source_widget().is_some() || file_drops.get() {
                 return false;
             }
@@ -330,7 +339,7 @@ fn refuse_external_drops(webkit: &webkit2gtk::WebView, file_drops: &Rc<Cell<bool
                 return false;
             }
             if file_drops.get() {
-                dropping.set(true);
+                dropping.replace(Some(context.clone()));
                 return false;
             }
             context.drag_finish(false, false, time);
@@ -338,18 +347,26 @@ fn refuse_external_drops(webkit: &webkit2gtk::WebView, file_drops: &Rc<Cell<bool
         }
     });
     // After WebKit's own handler, which hands the drop to the page.
-    webkit.connect_drag_data_received(move |_, _, _, _, data, _, _| {
-        if !dropping.replace(false) {
-            return;
-        }
-        let paths: Vec<String> = data
-            .uris()
-            .iter()
-            .filter_map(|uri| glib::filename_from_uri(uri).ok())
-            .map(|(path, _)| path.to_string_lossy().into_owned())
-            .collect();
-        if !paths.is_empty() {
-            link::send(&FromHelper::FilesDropped(paths), &[]);
+    webkit.connect_drag_data_received({
+        let file_drops = file_drops.clone();
+        move |_, context, _, _, data, _, _| {
+            let ours = dropping.borrow().as_ref() == Some(context);
+            if !ours {
+                return;
+            }
+            dropping.replace(None);
+            if !file_drops.get() {
+                return;
+            }
+            let paths: Vec<String> = data
+                .uris()
+                .iter()
+                .filter_map(|uri| glib::filename_from_uri(uri).ok())
+                .map(|(path, _)| path.to_string_lossy().into_owned())
+                .collect();
+            if !paths.is_empty() {
+                link::send(&FromHelper::FilesDropped(paths), &[]);
+            }
         }
     });
 }
