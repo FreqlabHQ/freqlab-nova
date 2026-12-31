@@ -207,44 +207,45 @@ pub fn reveal(path: &Path) -> Result<(), String> {
     }
     let metadata =
         std::fs::metadata(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    #[cfg(target_os = "macos")]
-    let command = {
-        // `-R` for folders too: `open` on a folder that is a bundle (an app) would launch it.
-        let _ = metadata;
-        let mut command = std::process::Command::new("/usr/bin/open");
-        command.arg("-R").arg(path);
-        command
-    };
-    #[cfg(windows)]
-    let command = {
-        use std::os::windows::process::CommandExt as _;
-        // By full path, so a program of that name beside the host can't run instead.
-        let system = std::env::var_os("SystemRoot").ok_or("no SystemRoot to find Explorer in")?;
-        let mut command = std::process::Command::new(Path::new(&system).join("explorer.exe"));
-        // Explorer reads its own command line: the path quoted, so a comma in it isn't
-        // taken for the next switch (Windows paths can't hold a quote), and without the
-        // `\\?\` prefix a canonical path has, which Explorer doesn't take.
-        let shown = path.to_string_lossy();
-        let shown = shown.strip_prefix(r"\\?\").unwrap_or(&shown);
-        if metadata.is_dir() {
-            command.raw_arg(format!("\"{shown}\""));
-        } else {
-            command.raw_arg(format!("/select,\"{shown}\""));
-        }
-        command
-    };
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        let folder = if metadata.is_dir() {
-            path
-        } else {
-            path.parent().unwrap_or(path)
-        };
-        // Not waited for: xdg-open may stay as long as the file manager it started.
-        return run_detached("xdg-open", folder.as_os_str());
-    }
-    #[cfg(any(target_os = "macos", windows))]
+    show_in_file_manager(path, metadata.is_dir())
+}
+
+#[cfg(target_os = "macos")]
+fn show_in_file_manager(path: &Path, _is_dir: bool) -> Result<(), String> {
+    // `-R` for folders too: `open` on a folder that is a bundle (an app) would launch it.
+    let mut command = std::process::Command::new("/usr/bin/open");
+    command.arg("-R").arg(path);
     run_and_reap(command)
+}
+
+#[cfg(windows)]
+fn show_in_file_manager(path: &Path, is_dir: bool) -> Result<(), String> {
+    use std::os::windows::process::CommandExt as _;
+    // By full path, so a program of that name beside the host can't run instead.
+    let system = std::env::var_os("SystemRoot").ok_or("no SystemRoot to find Explorer in")?;
+    let mut command = std::process::Command::new(Path::new(&system).join("explorer.exe"));
+    // Explorer reads its own command line: the path quoted, so a comma in it isn't taken
+    // for the next switch (Windows paths can't hold a quote), and without the `\\?\`
+    // prefix a canonical path has, which Explorer doesn't take.
+    let shown = path.to_string_lossy();
+    let shown = shown.strip_prefix(r"\\?\").unwrap_or(&shown);
+    if is_dir {
+        command.raw_arg(format!("\"{shown}\""));
+    } else {
+        command.raw_arg(format!("/select,\"{shown}\""));
+    }
+    run_and_reap(command)
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn show_in_file_manager(path: &Path, is_dir: bool) -> Result<(), String> {
+    let folder = if is_dir {
+        path
+    } else {
+        path.parent().unwrap_or(path)
+    };
+    // Not waited for: xdg-open may stay as long as the file manager it started.
+    run_detached("xdg-open", folder.as_os_str())
 }
 
 /// Whether `path` is absolute and, on Windows, on a local disk: one that can be looked at
