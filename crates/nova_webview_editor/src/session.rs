@@ -586,6 +586,23 @@ impl WebViewSession {
         self.on_files_dropped = Some(Box::new(dropped));
     }
 
+    /// Starts dragging the files at `paths` out of the page to other apps, from the mouse
+    /// button held now.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::Message`] when there's no WebView, the backend can't drag files out, or
+    /// no button is held.
+    pub fn start_file_drag(&self, paths: &[std::path::PathBuf]) -> PluginResult<()> {
+        let web_view = self
+            .web_view
+            .as_ref()
+            .ok_or_else(|| PluginError::Message("no WebView to drag from".into()))?;
+        web_view
+            .start_file_drag(paths)
+            .map_err(|error| PluginError::Message(format!("can't drag the files: {error}").into()))
+    }
+
     /// Whether files dragged in from other apps may be dropped on the page (off at first),
     /// for this WebView and any built after it.
     ///

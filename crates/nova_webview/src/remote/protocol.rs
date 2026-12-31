@@ -85,6 +85,9 @@ pub enum ToHelper {
     SetTitle(String),
     /// Whether files dragged in from other apps may be dropped on the page (off at first).
     SetFileDrops(bool),
+    /// Starts dragging these files out of the page to other apps, from the mouse button held
+    /// now.
+    StartFileDrag(Vec<String>),
 }
 
 /// Helper to plugin.

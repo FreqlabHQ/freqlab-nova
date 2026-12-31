@@ -41,7 +41,13 @@ struct Editor {
     keyboard: Rc<Keyboard>,
     /// Files from other apps may be dropped on the page (`ToHelper::SetFileDrops`).
     file_drops: Rc<Cell<bool>>,
+    /// The files dragged out of the page now, by the drag that carries them.
+    outgoing: Outgoing,
 }
+
+/// A drag of files out of the page (`ToHelper::StartFileDrag`): its context and the files'
+/// URIs, which the drop asks for.
+type Outgoing = Rc<RefCell<Option<(gtk::gdk::DragContext, Vec<String>)>>>;
 
 /// Scheme requests waiting for the plugin's answer.
 #[derive(Default)]
@@ -98,6 +104,7 @@ pub(crate) fn open(open: OpenEditor, archive: Option<OwnedFd>) -> Result<(), Str
     recover_from_web_process_ends(&webkit);
     let file_drops = Rc::new(Cell::new(false));
     refuse_external_drops(&webkit, &file_drops);
+    let outgoing = serve_outgoing_drags(&webkit);
     route_keys(&webkit, &keyboard);
 
     let parent = match &open.window {
@@ -127,6 +134,7 @@ pub(crate) fn open(open: OpenEditor, archive: Option<OwnedFd>) -> Result<(), Str
             responders,
             keyboard,
             file_drops,
+            outgoing,
         })
     });
     link::send(
@@ -303,6 +311,59 @@ fn recover_from_web_process_ends(webkit: &webkit2gtk::WebView) {
             link::send(&FromHelper::ContentProcessGaveUp, &[]);
         }
     });
+}
+
+/// Answers the drop of a drag of files out of the page with their URIs, for that drag only:
+/// the page's own drags are WebKit's to fill.
+fn serve_outgoing_drags(webkit: &webkit2gtk::WebView) -> Outgoing {
+    let outgoing: Outgoing = Rc::default();
+    webkit.connect_drag_data_get({
+        let outgoing = outgoing.clone();
+        move |_, context, data, _, _| {
+            if let Some((ours, uris)) = outgoing.borrow().as_ref()
+                && ours == context
+            {
+                let uris: Vec<&str> = uris.iter().map(String::as_str).collect();
+                data.set_uris(&uris);
+            }
+        }
+    });
+    webkit.connect_drag_end({
+        let outgoing = outgoing.clone();
+        move |_, context| {
+            if outgoing
+                .borrow()
+                .as_ref()
+                .is_some_and(|(ours, _)| ours == context)
+            {
+                outgoing.replace(None);
+            }
+        }
+    });
+    outgoing
+}
+
+/// Starts dragging `paths` out of the page, from the button held now.
+fn drag_files_out(webkit: &webkit2gtk::WebView, outgoing: &Outgoing, paths: &[String]) {
+    let uris: Vec<String> = paths
+        .iter()
+        .filter_map(|path| glib::filename_to_uri(path, None).ok())
+        .map(|uri| uri.to_string())
+        .collect();
+    if uris.is_empty() {
+        return;
+    }
+    let targets = gtk::TargetList::new(&[]);
+    targets.add_uri_targets(0);
+    // From the pointer as it is: the press that started it is the page's.
+    let context =
+        webkit.drag_begin_with_coordinates(&targets, gtk::gdk::DragAction::COPY, 1, None, -1, -1);
+    match context {
+        Some(context) => {
+            outgoing.replace(Some((context, uris)));
+        }
+        None => log::warn!("the files couldn't be dragged out: GTK started no drag"),
+    }
 }
 
 /// Refuses drags that start outside this process while file drops are off: a dropped file or
@@ -565,6 +626,10 @@ impl Editor {
             }
             ToHelper::SetFileDrops(on) => {
                 self.file_drops.set(on);
+                Ok(())
+            }
+            ToHelper::StartFileDrag(paths) => {
+                drag_files_out(&self.webview.webview(), &self.outgoing, &paths);
                 Ok(())
             }
         };

@@ -195,6 +195,12 @@ objc2-app-kit = { version = "0.3.0", default-features = false, features = [
   "NSMenu",
   "NSGraphics",
   "NSScreen",
+  # [Freqlab Nova] Dragging files out (`wkwebview/drag_out.rs`).
+  "NSDragging",
+  "NSDraggingItem",
+  "NSDraggingSession",
+  "NSImage",
+  "NSWorkspace",
 ] }
 
 [target."cfg(target_os = \"android\")".dependencies]

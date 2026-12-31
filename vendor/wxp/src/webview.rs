@@ -188,6 +188,14 @@ impl WxpWebView {
         use wry::WebViewExtMacOS;
         self.inner.borrow().set_external_drops(allowed);
     }
+
+    /// [Freqlab Nova] macOS: starts dragging `paths` out to other apps, from the mouse event
+    /// being handled (the left button held).
+    #[cfg(target_os = "macos")]
+    pub fn start_file_drag(&self, paths: &[std::path::PathBuf]) -> Result<()> {
+        use wry::WebViewExtMacOS;
+        self.inner.borrow().start_file_drag(paths).map_err(Into::into)
+    }
 }
 
 #[cfg(all(feature = "webview", target_os = "macos"))]

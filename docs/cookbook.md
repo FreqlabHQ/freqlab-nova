@@ -432,6 +432,34 @@ as chosen by the user, as with `openFile`, so the page may load them or show the
 `revealPath`. Drops are refused while nothing listens, and links or text dragged in never
 navigate the editor away.
 
+## Drag a file out to the DAW
+
+A plugin that renders audio lets the user drag the result onto a track. It writes the
+file into its data folder (`nova::plugin::paths::plugin_data`), then the page starts the
+drag while the mouse button is held:
+
+```tsx
+function Take({ path }: { path: string }) {
+  const nova = useNova();
+  return (
+    <div
+      className="take"
+      draggable
+      onDragStart={(event) => {
+        // The system's drag carries the file, not the page's.
+        event.preventDefault();
+        void nova.dragFiles([path]);
+      }}
+    >
+      Drag to your DAW
+    </div>
+  );
+}
+```
+
+`dragFiles` takes paths `revealPath` may show: files the user chose or dropped on the
+editor, and the plugin's own folders.
+
 ## Call the main thread from the editor
 
 Work that mustn't run on the audio thread, such as activating a licence key or reading a

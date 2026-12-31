@@ -1,7 +1,7 @@
-//! Files dropped on the editor from other apps: `nova.fileDrop.accept` turns drops on (with
+//! Files dragged between the editor and other apps. `nova.fileDrop.accept` turns drops on (with
 //! the file extensions the page takes) or off, and each drop's paths are pushed to the page
-//! as `{ type: "fileDrop", paths }`, for its own `drop` event. Dropped files count as files
-//! the user chose, as in a dialog.
+//! as `{ type: "fileDrop", paths }`, for its own `drop` event; dropped files count as files the
+//! user chose, as in a dialog. `nova.dragFiles` drags files out to other apps.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -56,9 +56,31 @@ impl FileDrops {
 
 pub(super) fn register(
     handler: &Rc<WxpCommandHandler>,
+    session: &Rc<EditorSession>,
     drops: &Rc<FileDrops>,
     webview: Weak<RefCell<WebViewSession>>,
 ) {
+    {
+        let session = session.clone();
+        let webview = webview.clone();
+        handler.register_sync("nova.dragFiles", move |ctx| {
+            let paths = ctx.arg::<Vec<String>>("paths").map_err(|e| e.to_string())?;
+            // Only paths the page may show: ones the user chose or dropped, or the plugin's
+            // own (a sample it rendered into its data folder).
+            let paths: Vec<PathBuf> = paths
+                .iter()
+                .map(|path| {
+                    session
+                        .revealable(Path::new(path))
+                        .ok_or_else(|| format!("can't drag {path}"))
+                })
+                .collect::<Result<_, _>>()?;
+            let webview = webview.upgrade().ok_or("the editor is closed")?;
+            let started = webview.borrow().start_file_drag(&paths);
+            started.map_err(|error| error.to_string())?;
+            Ok::<_, String>(json!({ "ok": true }))
+        });
+    }
     let drops = drops.clone();
     handler.register_sync("nova.fileDrop.accept", move |ctx| {
         let extensions = optional_arg::<Vec<String>>(&ctx, "extensions")?;

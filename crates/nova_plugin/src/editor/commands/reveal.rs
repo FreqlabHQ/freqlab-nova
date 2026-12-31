@@ -30,10 +30,11 @@ pub(super) fn register(handler: &Rc<WxpCommandHandler>, session: &Rc<EditorSessi
 }
 
 impl EditorSession {
-    /// `path` resolved, if the page may show it: one the user chose in a dialog or a preset
+    /// `path` resolved, if the page may show it (or drag it out): one the user chose in a
+    /// dialog, or dropped on the editor, or a preset
     /// in the user preset folder (`may_use`), or inside the plugin's own folders (its data,
     /// its user presets, the log folder). Only an absolute, local path is looked at.
-    fn revealable(&self, path: &Path) -> Option<PathBuf> {
+    pub(in crate::editor) fn revealable(&self, path: &Path) -> Option<PathBuf> {
         if !crate::paths::is_local_absolute(path) {
             return None;
         }

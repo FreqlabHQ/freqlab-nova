@@ -286,6 +286,14 @@ export type NovaClient<B extends GeneratedBindings = GeneratedBindings> = {
    * Rejects for any other path, one that doesn't exist, and in the browser preview. */
   revealPath(path: string): Promise<void>;
   /**
+   * Drags the files at `paths` out of the editor to other apps (a rendered sample onto a DAW's
+   * track). Call it while the mouse button is held: from a `pointermove` after the press, or a
+   * `dragstart` (prevent its default first). The paths are ones `revealPath` may show: files the
+   * user chose or dropped, or the plugin's own (written into its data folder). Rejects for
+   * others, without a held button, and in the browser preview.
+   */
+  dragFiles(paths: readonly string[]): Promise<void>;
+  /**
    * Shows the host's own menu for a parameter (automation, MIDI learn...) at a point in
    * the editor (CSS pixels, e.g. a contextmenu event's clientX/Y). Resolves false when the
    * host has none: show your own menu then.

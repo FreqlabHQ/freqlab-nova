@@ -2589,6 +2589,10 @@ pub trait WebViewExtMacOS {
   /// on the page from now on, as [`WebViewBuilderExtMacos::with_external_drops`] set it at
   /// creation.
   fn set_external_drops(&self, allowed: bool);
+
+  /// [Freqlab Nova] Starts dragging `paths` out of the webview to other apps, from the mouse
+  /// event being handled (a press or drag with the left button; an error otherwise).
+  fn start_file_drag(&self, paths: &[std::path::PathBuf]) -> Result<()>;
 }
 
 #[cfg(target_os = "macos")]
@@ -2628,6 +2632,10 @@ impl WebViewExtMacOS for WebView {
 
   fn attach_child<W: HasWindowHandle>(&self, parent: &W) -> Result<()> {
     self.webview.attach_child(parent)
+  }
+
+  fn start_file_drag(&self, paths: &[std::path::PathBuf]) -> Result<()> {
+    crate::wkwebview::drag_out::start_file_drag(&self.webview.webview, paths)
   }
 
   fn set_external_drops(&self, allowed: bool) {

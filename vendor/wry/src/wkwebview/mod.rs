@@ -5,6 +5,9 @@
 mod download;
 #[cfg(target_os = "macos")]
 mod drag_drop;
+// [Freqlab Nova] Dragging files out to other apps.
+#[cfg(target_os = "macos")]
+pub(crate) mod drag_out;
 #[cfg(target_os = "macos")]
 mod keyboard_routing;
 mod navigation;

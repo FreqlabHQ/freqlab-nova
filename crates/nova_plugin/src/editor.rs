@@ -233,7 +233,7 @@ impl EditorRuntime {
         }
         let webview = Rc::new(RefCell::new(webview));
         dialogs::register(&handler, &session, Rc::downgrade(&webview));
-        file_drop::register(&handler, &drops, Rc::downgrade(&webview));
+        file_drop::register(&handler, &session, &drops, Rc::downgrade(&webview));
         // Local support information; it goes only to the editor's own page.
         let plugin_id = factory.descriptor.id;
         handler.register_sync("nova.webview.diagnostics", move |_ctx| {

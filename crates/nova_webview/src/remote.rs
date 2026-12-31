@@ -337,7 +337,8 @@ fn latest_wins(message: &ToHelper) -> Option<u32> {
         | ToHelper::Reload
         | ToHelper::FocusParent
         | ToHelper::SchemeResponse { .. }
-        | ToHelper::ShowFileDialog { .. } => None,
+        | ToHelper::ShowFileDialog { .. }
+        | ToHelper::StartFileDrag(_) => None,
     }
 }
 
@@ -459,6 +460,14 @@ impl WebView for RemoteWebView {
 
     fn set_file_drops(&self, on: bool) -> WebViewResult<()> {
         self.state.target.post(ToHelper::SetFileDrops(on))
+    }
+
+    fn start_file_drag(&self, paths: &[std::path::PathBuf]) -> WebViewResult<()> {
+        let paths = paths
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        self.state.target.post(ToHelper::StartFileDrag(paths))
     }
 }
 

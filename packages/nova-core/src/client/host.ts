@@ -7,7 +7,7 @@ import type { NovaClient } from "./types";
 
 export type HostServices = Pick<
   NovaClient,
-  "openFile" | "saveFile" | "openUrl" | "revealPath" | "cpuLoad" | "signalStats" | "reload"
+  "openFile" | "saveFile" | "openUrl" | "revealPath" | "dragFiles" | "cpuLoad" | "signalStats" | "reload"
 >;
 
 export function createHostServices(runtime: FrontendRuntime): HostServices {
@@ -25,6 +25,9 @@ export function createHostServices(runtime: FrontendRuntime): HostServices {
     },
     async revealPath(path) {
       await runtime.invoke("nova.revealPath", { path });
+    },
+    async dragFiles(paths) {
+      await runtime.invoke("nova.dragFiles", { paths: [...paths] });
     },
     async reload() {
       try {

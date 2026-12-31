@@ -214,6 +214,13 @@ impl WebView for WryWebView {
             .map_err(|e| WebViewError::Operation(e.to_string()))
     }
 
+    #[cfg(target_os = "macos")]
+    fn start_file_drag(&self, paths: &[std::path::PathBuf]) -> WebViewResult<()> {
+        self.webview
+            .start_file_drag(paths)
+            .map_err(|e| WebViewError::Operation(e.to_string()))
+    }
+
     fn set_file_drops(&self, on: bool) -> WebViewResult<()> {
         #[cfg(target_os = "macos")]
         self.webview.set_external_drops(on);

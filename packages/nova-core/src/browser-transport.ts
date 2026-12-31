@@ -301,6 +301,9 @@ export function createBrowserTransport(
     "nova.midi.map": midiMap,
     // Files can be dropped, but the preview can't read their paths: no drop is delivered.
     "nova.fileDrop.accept": () => ({ ok: true }),
+    "nova.dragFiles": () => {
+      throw new Error("no dragging files out in the browser preview: run the plugin in a host");
+    },
     "nova.revealPath": () => {
       throw new Error("no file manager in the browser preview: run the plugin in a host");
     },
