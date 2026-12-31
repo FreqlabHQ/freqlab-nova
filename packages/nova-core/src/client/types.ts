@@ -246,6 +246,15 @@ export type NovaClient<B extends GeneratedBindings = GeneratedBindings> = {
    * the plugin has no main-thread side, and in the browser preview.
    */
   callMain<T = unknown>(name: string, args?: unknown): Promise<T>;
+  /**
+   * Calls `listener` with each drop of files from another app (a sample onto a pad): their
+   * paths, and where the page's own `drop` event says they landed. Files can be dropped while
+   * anyone listens, only those with the `extensions` given (any file without). The page's
+   * usual drag events (dragenter, dragover, drop) show where a drag is; the paths count as
+   * chosen by the user, as in `openFile`. Returns the unsubscribe function. The browser
+   * preview never calls it.
+   */
+  onFileDrop(listener: (drop: FileDrop) => void, options?: FileDropOptions): () => void;
   /** Calls `listener` with each `name` event the plugin's main-thread side emits
    * (`MainContext::emit`): a result that took a while, such as a licence check. Returns
    * the unsubscribe function. */
@@ -398,6 +407,23 @@ export type EditHistory = {
 };
 
 /** What `openFile` and `saveFile` show. */
+/** Files dropped on the editor from another app (`onFileDrop`). */
+export type FileDrop = {
+  /** The files' paths, those with an extension the listener takes. */
+  paths: string[];
+  /** Where they were dropped, in CSS pixels from the viewport's top-left corner. */
+  x: number;
+  y: number;
+  /** The element they were dropped on. */
+  target: Element | null;
+};
+
+/** Which dropped files `onFileDrop` takes. */
+export type FileDropOptions = {
+  /** File extensions without the dot (`["wav", "aif"]`, any case); any file when left out. */
+  extensions?: readonly string[];
+};
+
 export type FileDialogOptions = {
   title?: string;
   /** File types to offer: `[{ name: "Audio", extensions: ["wav", "aif"] }]`. */

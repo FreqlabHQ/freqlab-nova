@@ -2584,6 +2584,11 @@ pub trait WebViewExtMacOS {
   /// [Freqlab Nova] Puts a detached child webview into another parent view. Set its
   /// bounds afterwards: they are relative to the parent.
   fn attach_child<W: HasWindowHandle>(&self, parent: &W) -> Result<()>;
+
+  /// [Freqlab Nova] Whether files, links and text dragged in from other apps may be dropped
+  /// on the page from now on, as [`WebViewBuilderExtMacos::with_external_drops`] set it at
+  /// creation.
+  fn set_external_drops(&self, allowed: bool);
 }
 
 #[cfg(target_os = "macos")]
@@ -2623,6 +2628,16 @@ impl WebViewExtMacOS for WebView {
 
   fn attach_child<W: HasWindowHandle>(&self, parent: &W) -> Result<()> {
     self.webview.attach_child(parent)
+  }
+
+  fn set_external_drops(&self, allowed: bool) {
+    use objc2::DeclaredClass as _;
+    self
+      .webview
+      .webview
+      .ivars()
+      .refuse_external_drops
+      .set(!allowed);
   }
 }
 

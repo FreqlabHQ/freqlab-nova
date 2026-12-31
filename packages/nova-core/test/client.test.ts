@@ -1140,6 +1140,62 @@ describe("calls to the main-thread side", () => {
   });
 });
 
+describe("files dropped from other apps", () => {
+  /** A drop event as a WebView fires one for files from another app. */
+  function fileDrop(target: Element, x: number, y: number) {
+    const event = new Event("drop", { bubbles: true, cancelable: true });
+    Object.assign(event, { clientX: x, clientY: y });
+    Object.defineProperty(event, "dataTransfer", { value: { types: ["Files"], files: { length: 1 } } });
+    target.dispatchEvent(event);
+    return event;
+  }
+
+  it("turn drops on, pair the page's drop with the plugin's paths in either order, and turn them off", async () => {
+    const browser = createBrowserTransport(bindings, { onBatch: () => {} });
+    let channel: { onmessage?: (message: unknown) => void } | undefined;
+    const accepted: unknown[] = [];
+    const transport = {
+      ...browser,
+      async invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+        if (command === "nova.fileDrop.accept") {
+          accepted.push(args?.extensions);
+          return { ok: true } as T;
+        }
+        const result = await browser.invoke<T>(command, args);
+        if (command === "nova.params.subscribe") channel = args?.channel as typeof channel;
+        return result;
+      },
+    };
+    const client = connectNova(bindings, { signals: [], transport });
+    await client.ready;
+    const pad = document.createElement("div");
+    document.body.append(pad);
+    const drops: { paths: string[]; x: number; target: Element | null }[] = [];
+    const stop = client.onFileDrop((drop) => drops.push(drop), { extensions: ["wav"] });
+    expect(accepted).toEqual([["wav"]]);
+
+    // The page's drop first, then the paths; it isn't left to navigate the editor.
+    expect(fileDrop(pad, 40, 12).defaultPrevented).toBe(true);
+    channel?.onmessage?.({ type: "fileDrop", paths: ["/samples/Kick.wav"] });
+    // The paths first, then the page's drop.
+    channel?.onmessage?.({ type: "fileDrop", paths: ["/samples/Snare.wav"] });
+    fileDrop(pad, 80, 12);
+    // Files the plugin didn't take: nothing is delivered.
+    fileDrop(pad, 0, 0);
+    channel?.onmessage?.({ type: "fileDrop", paths: [] });
+    expect(drops.map(({ paths, x, target }) => [paths, x, target === pad])).toEqual([
+      [["/samples/Kick.wav"], 40, true],
+      [["/samples/Snare.wav"], 80, true],
+    ]);
+
+    stop();
+    expect(accepted).toEqual([["wav"], null]);
+    expect(fileDrop(pad, 1, 1).defaultPrevented).toBe(false);
+    pad.remove();
+    client.dispose();
+  });
+});
+
 describe("the browser mode standing in for the plugin", () => {
   it("records a loaded or saved user preset by name, as the plugin does", async () => {
     const client = connectBrowser(bindings, { signals: [] });

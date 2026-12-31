@@ -71,6 +71,8 @@ export {
   type ConnectOptions,
   type ControlBox,
   type FileDialogOptions,
+  type FileDrop,
+  type FileDropOptions,
   type FrameCallback,
   type Frameloop,
   type HiddenParams,

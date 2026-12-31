@@ -104,6 +104,8 @@ impl WebViewBackend for WryBackend {
         load_webkit()?;
         let mut context = WebContext::new(config.data_directory);
         let events = config.events;
+        #[cfg(target_os = "macos")]
+        let drops = events.clone();
         let mut builder = WxpWebViewBuilder::new(&mut context)
             .with_ipc_origins(vec![ipc_origin])
             .with_command_handler(commands)
@@ -112,8 +114,9 @@ impl WebViewBackend for WryBackend {
             .with_bounds(rect(config.bounds))
             .with_keyboard_routing(config.keyboard_routing)
             .with_new_windows_blocked()
-            // A dropped file or link would navigate the editor away; the page's own drag and
-            // drop is unaffected. Nova's editors take files through `nova.dialog.openFile`.
+            // Refused until the page takes dropped files (`set_file_drops`); the page's own
+            // drag and drop is unaffected. A dropped link can't navigate the editor away
+            // either way: the navigation policy refuses it.
             .with_external_drops(false)
             // macOS: WebKit keeps web storage per host app, shared by every plugin's WebView.
             // Nova's editors keep their state in the plugin, so nothing is lost in memory.
@@ -136,6 +139,19 @@ impl WebViewBackend for WryBackend {
             .with_browser_accelerator_keys(config.devtools);
         if let Some((r, g, b)) = config.background {
             builder = builder.with_background_color((r, g, b, 255));
+        }
+        // macOS: the paths of files dropped while drops are on; WebKit then gives the page
+        // its own drag events for them.
+        #[cfg(target_os = "macos")]
+        {
+            builder = builder.with_drag_drop_handler(move |event| {
+                if let wry::DragDropEvent::Drop { paths, .. } = event
+                    && !paths.is_empty()
+                {
+                    drops.report(WebViewEvent::FilesDropped(paths));
+                }
+                false
+            });
         }
         for script in crate::page_init_scripts(config.context_menu, config.init_scripts) {
             builder = builder.with_initialization_script(script);
@@ -196,6 +212,14 @@ impl WebView for WryWebView {
             .dispatch()
             .post_set_visible(visible)
             .map_err(|e| WebViewError::Operation(e.to_string()))
+    }
+
+    fn set_file_drops(&self, on: bool) -> WebViewResult<()> {
+        #[cfg(target_os = "macos")]
+        self.webview.set_external_drops(on);
+        #[cfg(not(target_os = "macos"))]
+        let _ = on;
+        Ok(())
     }
 
     fn dispatch(&self) -> Box<dyn WebViewDispatch> {

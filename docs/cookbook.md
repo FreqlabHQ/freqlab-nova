@@ -400,6 +400,38 @@ useBytes("scope", (bytes) => drawScope(bytes));
 Messages of each kind arrive in order, but floats and bytes aren't ordered with each
 other.
 
+## Take files dropped on the editor
+
+A sampler loads samples dropped on its pads. Listening with `useFileDrop` lets files from
+other apps in; the page shows where a drag is with its usual drag events, and each drop
+arrives with the files' paths and the element under them:
+
+```tsx
+function Pad({ index }: { index: number }) {
+  const nova = useNova();
+  const [over, setOver] = useState(false);
+  useFileDrop(({ paths, target }) => {
+    if (target?.closest(`[data-pad="${index}"]`)) {
+      void nova.callMain("load-sample", { pad: index, path: paths[0] });
+    }
+  }, ["wav", "aif", "aiff", "flac"]);
+  return (
+    <div
+      data-pad={index}
+      className={over ? "pad over" : "pad"}
+      onDragEnter={() => setOver(true)}
+      onDragLeave={() => setOver(false)}
+      onDrop={() => setOver(false)}
+    />
+  );
+}
+```
+
+Only files with the extensions given are delivered (any file without). Dropped paths count
+as chosen by the user, as with `openFile`, so the page may load them or show them with
+`revealPath`. Drops are refused while nothing listens, and links or text dragged in never
+navigate the editor away.
+
 ## Call the main thread from the editor
 
 Work that mustn't run on the audio thread, such as activating a licence key or reading a

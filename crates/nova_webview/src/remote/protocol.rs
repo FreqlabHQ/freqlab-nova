@@ -20,7 +20,7 @@ use crate::{ContentSecurityPolicy, FileDialogRequest, NavigationPolicy};
 pub use nova_gui_host::helper::HELPER_SOCKET_FD;
 
 /// Bumped whenever a message changes shape.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 /// The helper's first argument; the second is [`PROTOCOL_VERSION`].
 pub const PROTOCOL_ARG: &str = "--nova-editor-protocol";
 
@@ -83,6 +83,8 @@ pub enum ToHelper {
     },
     /// A floating editor's window title.
     SetTitle(String),
+    /// Whether files dragged in from other apps may be dropped on the page (off at first).
+    SetFileDrops(bool),
 }
 
 /// Helper to plugin.
@@ -124,6 +126,8 @@ pub enum FromHelper {
     },
     /// The user closed a floating editor's window.
     WindowClosed,
+    /// Files from another app were dropped on the page while drops were on: their paths.
+    FilesDropped(Vec<String>),
     /// A line for the plugin's log.
     Log {
         /// Logged at this level.

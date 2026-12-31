@@ -167,6 +167,8 @@ export type PushMessage =
   | { type: "bytes"; messages: [number, number, string | Uint8Array | number[]][] }
   /** Events from the plugin's main-thread side (`MainContext::emit`): `[name, value]`. */
   | { type: "events"; events: [string, unknown][] }
+  /** The paths of files dropped from another app, those the plugin takes (`nova.fileDrop.accept`). */
+  | { type: "fileDrop"; paths: string[] }
   | { type: "track"; track: TrackInfo | null }
   | { type: "indications"; indications: Record<string, ParamIndication> }
   | { type: "modulation"; modulation: Record<string, number> }

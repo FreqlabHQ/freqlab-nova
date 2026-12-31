@@ -14,6 +14,7 @@ import { createFrameLoop } from "./frames";
 import { createHistory } from "./history";
 import { createHostServices } from "./host";
 import { createKeyboard } from "./keyboard";
+import { createFileDrops } from "./file-drop";
 import { createMessaging } from "./messages";
 import { initialData, listenToPlugin } from "./page-hooks";
 import { createParamSync, defaultParamStates } from "./params";
@@ -32,6 +33,8 @@ export type {
   ControlBox,
   EditHistory,
   FileDialogOptions,
+  FileDrop,
+  FileDropOptions,
   FrameCallback,
   Frameloop,
   HiddenParams,
@@ -131,6 +134,7 @@ export function createClient<B extends GeneratedBindings>(bindings: B, link: Cli
   const params = createParamSync({ bindings, store, runtime, calls, recorder, native });
   const session = createSessionState(store, calls, recorder);
   const messaging = createMessaging(runtime, calls);
+  const fileDrops = createFileDrops(runtime);
   const keyboard = createKeyboard(store, runtime, calls);
   const page = createPageVisibility();
   const subscription = createSignalSubscription({
@@ -197,6 +201,9 @@ export function createClient<B extends GeneratedBindings>(bindings: B, link: Cli
       case "bytes":
       case "events":
         messaging.receive(message);
+        break;
+      case "fileDrop":
+        fileDrops.receive(message);
         break;
       default:
         message satisfies never;
@@ -276,6 +283,7 @@ export function createClient<B extends GeneratedBindings>(bindings: B, link: Cli
     midiMap: params.midiMap,
     ...session,
     ...messaging.api,
+    ...fileDrops.api,
     ...createPresets({ bindings, runtime, params }),
     ...keyboard.api,
     ...createEditorView(store, runtime, calls),
@@ -299,6 +307,7 @@ export function createClient<B extends GeneratedBindings>(bindings: B, link: Cli
       paramHold.dispose();
       page.dispose();
       messaging.dispose();
+      fileDrops.dispose();
       opened?.close?.();
     },
   };

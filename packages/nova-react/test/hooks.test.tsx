@@ -29,6 +29,7 @@ import {
   useAnimationFrame,
   useBytes,
   useEvent,
+  useFileDrop,
   useCpuLoad,
   useData,
   useEditorState,
@@ -636,6 +637,37 @@ describe("useEvent", () => {
     expect(heard).toEqual([true]);
     view.unmount();
     expect(listeners.has("licence")).toBe(false);
+    client.dispose();
+  });
+});
+
+describe("useFileDrop", () => {
+  it("takes dropped files with its extensions while mounted", async () => {
+    const client = connectBrowser(bindings, { signals: [] });
+    await client.ready;
+    let listener: ((drop: { paths: string[] }) => void) | undefined;
+    const taken: (readonly string[] | undefined)[] = [];
+    let stopped = 0;
+    client.onFileDrop = (next, options) => {
+      listener = next as typeof listener;
+      taken.push(options?.extensions);
+      return () => stopped++;
+    };
+    const heard: string[][] = [];
+    function Pad() {
+      useFileDrop((drop) => heard.push(drop.paths), ["wav", "aif"]);
+      return null;
+    }
+    const view = render(
+      <NovaProvider client={client}>
+        <Pad />
+      </NovaProvider>,
+    );
+    expect(taken).toEqual([["wav", "aif"]]);
+    act(() => listener?.({ paths: ["/samples/Kick.wav"] }));
+    expect(heard).toEqual([["/samples/Kick.wav"]]);
+    view.unmount();
+    expect(stopped).toBe(1);
     client.dispose();
   });
 });

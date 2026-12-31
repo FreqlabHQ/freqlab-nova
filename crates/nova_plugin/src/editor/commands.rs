@@ -29,6 +29,7 @@
 //! | `nova.dialog.open` | `options` (title, filters, multiple, directory, startDir) | `{ paths }` (empty when cancelled) |
 //! | `nova.dialog.save` | `options` (title, filters, fileName, startDir) | `{ path }` (null when cancelled) |
 //! | `nova.openUrl` | `url` (http, https or mailto) | `{ ok }`; opens the default browser or mail app |
+//! | `nova.fileDrop.accept` | `extensions` (e.g. `["wav"]`; `[]` any file; `null` turns drops off) | `{ ok }`; each drop of files from another app arrives as `{ type: "fileDrop", paths }` (the files it takes, counted as chosen) |
 //! | `nova.revealPath` | `path` | `{ ok }`; shows a folder, or a file in its folder, in the file manager: one the user chose in a dialog, or in the plugin's data, user preset or log folder |
 //! | `nova.webview.diagnostics` | | `{ report }`: the WebView runtime version, data folder and the Windows policies that affect it, as text for a support request (registered in `editor.rs`) |
 //! | `nova.param.contextMenu` | `id`, `x`, `y` (CSS px in the editor), `scale` | `{ shown }`; the host's own menu for the parameter (automation, MIDI learn) |

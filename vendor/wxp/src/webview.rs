@@ -180,6 +180,14 @@ impl WxpWebView {
         use wry::WebViewExtMacOS;
         self.inner.borrow().attach_child(parent).map_err(Into::into)
     }
+
+    /// [Freqlab Nova] macOS: whether files dragged in from other apps may be dropped on the
+    /// page from now on (see [`crate::WxpWebViewBuilder::with_external_drops`]).
+    #[cfg(target_os = "macos")]
+    pub fn set_external_drops(&self, allowed: bool) {
+        use wry::WebViewExtMacOS;
+        self.inner.borrow().set_external_drops(allowed);
+    }
 }
 
 #[cfg(all(feature = "webview", target_os = "macos"))]

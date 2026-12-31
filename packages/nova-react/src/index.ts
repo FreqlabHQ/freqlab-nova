@@ -21,6 +21,7 @@ export {
   useBypass,
   useBytes,
   useEvent,
+  useFileDrop,
   useCpuLoad,
   useData,
   useEditorSize,

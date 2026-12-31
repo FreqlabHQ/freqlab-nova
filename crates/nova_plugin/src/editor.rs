@@ -3,6 +3,7 @@
 
 mod commands;
 mod dialogs;
+mod file_drop;
 mod keyboard;
 mod signals;
 
@@ -224,8 +225,15 @@ impl EditorRuntime {
             let host_gui = factory.context.host_gui.clone();
             webview.on_window_closed(move || host_gui.closed(false));
         }
+        let drops = Rc::new(file_drop::FileDrops::default());
+        {
+            let session = session.clone();
+            let drops = drops.clone();
+            webview.on_files_dropped(move |paths| drops.dropped(&session, paths));
+        }
         let webview = Rc::new(RefCell::new(webview));
         dialogs::register(&handler, &session, Rc::downgrade(&webview));
+        file_drop::register(&handler, &drops, Rc::downgrade(&webview));
         // Local support information; it goes only to the editor's own page.
         let plugin_id = factory.descriptor.id;
         handler.register_sync("nova.webview.diagnostics", move |_ctx| {

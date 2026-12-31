@@ -28,6 +28,10 @@ Notable changes to Freqlab Nova, in the format of
   unloads it, as it waits for Nova's own; `unloading` says when to stop; `keep_loaded`
   keeps the library loaded for a thread that may run longer. `threads::Job` runs long
   work that reports its progress, can be cancelled, and hands back its result.
+- Files dropped on the editor from other apps: `client.onFileDrop` (React `useFileDrop`)
+  takes those with the extensions given, with their paths, where they landed and the
+  element under them, while the page's own drag events show where a drag is. macOS now;
+  Linux and Windows to follow.
 - `client.revealPath(path)` and `nova::plugin::paths::reveal` show a folder, or a file in
   its folder, in Finder, Explorer or the desktop's file manager. The editor may show a
   path the user chose in a dialog, or one in the plugin's own folders. In `nova_plugin_api`, `current_names`, `current_pages`,

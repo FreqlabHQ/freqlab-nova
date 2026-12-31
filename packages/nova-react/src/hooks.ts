@@ -9,6 +9,7 @@ import {
   type ClientMode,
   controlPosition,
   type CpuLoad,
+  type FileDrop,
   type FrameCallback,
   type NovaClient,
   type HelloResponse,
@@ -410,6 +411,22 @@ export function useEvent<T = unknown>(name: string, handler: (value: T) => void)
   const client = useNova();
   const latest = useLatest(handler);
   useEffect(() => client.onEvent<T>(name, (value) => latest.current(value)), [client, name, latest]);
+}
+
+/**
+ * Calls `handler` with each drop of files from another app while the component is mounted
+ * (`useNova().onFileDrop`): their paths, where they landed and the element under them. Only
+ * files with the `extensions` given (any file without). The latest `handler` is used.
+ */
+export function useFileDrop(handler: (drop: FileDrop) => void, extensions?: readonly string[]): void {
+  const client = useNova();
+  const latest = useLatest(handler);
+  // By value: callers write the list inline.
+  const key = extensions?.join("\n");
+  useEffect(
+    () => client.onFileDrop((drop) => latest.current(drop), { extensions: key?.split("\n").filter(Boolean) }),
+    [client, latest, key],
+  );
 }
 
 const NO_LOAD: CpuLoad = { load: 0, overruns: 0, active: false };

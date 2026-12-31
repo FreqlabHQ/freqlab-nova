@@ -26,6 +26,10 @@ pub enum WebViewEvent {
     /// The user closed a floating editor's window (the WebView lives on, hidden, until the
     /// host closes the editor).
     WindowClosed,
+    /// Files from another app were dropped on the page, while drops are on
+    /// ([`WebView::set_file_drops`](crate::WebView::set_file_drops)): their paths. The page
+    /// has its own `drop` event for the same drop.
+    FilesDropped(Vec<std::path::PathBuf>),
 }
 
 /// A UI-thread queue of [`WebViewEvent`]s shared by a backend and the editor host. Clones

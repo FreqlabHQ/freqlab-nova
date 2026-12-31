@@ -275,6 +275,18 @@ pub trait WebView {
     fn set_title(&self, _title: &str) -> WebViewResult<()> {
         Ok(())
     }
+    /// Whether files dragged in from other apps may be dropped on the page (off at first). The
+    /// page gets its usual drag events for them, and each drop's paths are reported
+    /// ([`WebViewEvent::FilesDropped`]). Links and text from other apps stay refused where
+    /// the backend can tell them apart.
+    ///
+    /// # Errors
+    ///
+    /// See the [trait docs](WebView#errors); the default (a backend without drops) never
+    /// fails.
+    fn set_file_drops(&self, _on: bool) -> WebViewResult<()> {
+        Ok(())
+    }
     /// Takes the WebView out of its parent view, keeping it and its page running hidden
     /// until [`Self::attach`]. An error where the backend can't (the default).
     ///

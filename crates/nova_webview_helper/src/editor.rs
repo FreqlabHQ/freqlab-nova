@@ -39,6 +39,8 @@ struct Editor {
     scale: Cell<f64>,
     responders: Rc<Responders>,
     keyboard: Rc<Keyboard>,
+    /// Files from other apps may be dropped on the page (`ToHelper::SetFileDrops`).
+    file_drops: Rc<Cell<bool>>,
 }
 
 /// Scheme requests waiting for the plugin's answer.
@@ -94,7 +96,8 @@ pub(crate) fn open(open: OpenEditor, archive: Option<OwnedFd>) -> Result<(), Str
     let webkit = webview.webview();
     webkit.set_zoom_level(open.scale);
     recover_from_web_process_ends(&webkit);
-    refuse_external_drops(&webkit);
+    let file_drops = Rc::new(Cell::new(false));
+    refuse_external_drops(&webkit, &file_drops);
     route_keys(&webkit, &keyboard);
 
     let parent = match &open.window {
@@ -123,6 +126,7 @@ pub(crate) fn open(open: OpenEditor, archive: Option<OwnedFd>) -> Result<(), Str
             scale: Cell::new(open.scale),
             responders,
             keyboard,
+            file_drops,
         })
     });
     link::send(
@@ -301,22 +305,52 @@ fn recover_from_web_process_ends(webkit: &webkit2gtk::WebView) {
     });
 }
 
-/// Refuses drags that start outside this process: a dropped file or link would navigate
-/// the editor away. Drags inside the page have the WebView as their source and go on.
-fn refuse_external_drops(webkit: &webkit2gtk::WebView) {
-    webkit.connect_drag_motion(|_, context, _, _, time| {
-        if context.drag_get_source_widget().is_some() {
-            return false;
+/// Refuses drags that start outside this process while file drops are off: a dropped file or
+/// link would navigate the editor away. Drags inside the page have the WebView as their source
+/// and go on. While drops are on, a drag from another app is left to WebKit, which gives the
+/// page its drag events, and the paths of the files dropped are sent to the plugin.
+fn refuse_external_drops(webkit: &webkit2gtk::WebView, file_drops: &Rc<Cell<bool>>) {
+    // A drop from another app is under way: its data, when it arrives, is the drop's.
+    let dropping = Rc::new(Cell::new(false));
+    webkit.connect_drag_motion({
+        let file_drops = file_drops.clone();
+        move |_, context, _, _, time| {
+            if context.drag_get_source_widget().is_some() || file_drops.get() {
+                return false;
+            }
+            context.drag_status(gtk::gdk::DragAction::empty(), time);
+            true
         }
-        context.drag_status(gtk::gdk::DragAction::empty(), time);
-        true
     });
-    webkit.connect_drag_drop(|_, context, _, _, time| {
-        if context.drag_get_source_widget().is_some() {
-            return false;
+    webkit.connect_drag_drop({
+        let file_drops = file_drops.clone();
+        let dropping = dropping.clone();
+        move |_, context, _, _, time| {
+            if context.drag_get_source_widget().is_some() {
+                return false;
+            }
+            if file_drops.get() {
+                dropping.set(true);
+                return false;
+            }
+            context.drag_finish(false, false, time);
+            true
         }
-        context.drag_finish(false, false, time);
-        true
+    });
+    // After WebKit's own handler, which hands the drop to the page.
+    webkit.connect_drag_data_received(move |_, _, _, _, data, _, _| {
+        if !dropping.replace(false) {
+            return;
+        }
+        let paths: Vec<String> = data
+            .uris()
+            .iter()
+            .filter_map(|uri| glib::filename_from_uri(uri).ok())
+            .map(|(path, _)| path.to_string_lossy().into_owned())
+            .collect();
+        if !paths.is_empty() {
+            link::send(&FromHelper::FilesDropped(paths), &[]);
+        }
     });
 }
 
@@ -510,6 +544,10 @@ impl Editor {
             }
             ToHelper::SetTitle(title) => {
                 self.window.set_title(&title);
+                Ok(())
+            }
+            ToHelper::SetFileDrops(on) => {
+                self.file_drops.set(on);
                 Ok(())
             }
         };

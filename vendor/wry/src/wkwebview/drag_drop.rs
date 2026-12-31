@@ -35,7 +35,7 @@ pub(crate) unsafe fn collect_paths(drag_info: &ProtocolObject<dyn NSDraggingInfo
 /// [Freqlab Nova] Whether this drag comes from another app while external drops are refused.
 /// A drag that started in this process (the page's own drag and drop) has a source.
 fn is_refused(this: &WryWebView, drag_info: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
-  this.ivars().refuse_external_drops && unsafe { drag_info.draggingSource() }.is_none()
+  this.ivars().refuse_external_drops.get() && unsafe { drag_info.draggingSource() }.is_none()
 }
 
 pub(crate) fn dragging_entered(

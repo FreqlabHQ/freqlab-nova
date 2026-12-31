@@ -317,7 +317,7 @@ impl InnerWebView {
         #[cfg(target_os = "macos")]
         accept_first_mouse: Bool::new(attributes.accept_first_mouse),
         #[cfg(target_os = "macos")]
-        refuse_external_drops: !pl_attrs.allow_external_drop,
+        refuse_external_drops: std::cell::Cell::new(!pl_attrs.allow_external_drop),
         #[cfg(target_os = "macos")]
         keyboard_event_routing: Default::default(),
         #[cfg(target_os = "ios")]
