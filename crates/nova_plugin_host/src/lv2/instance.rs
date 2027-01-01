@@ -162,6 +162,10 @@ pub struct Lv2Instance {
     reported_latency: Option<u32>,
     /// Its user interface, while open, and the size last reported for it.
     editor: Option<(ui::Editor, Option<(u32, u32)>)>,
+    /// The window the user interface is in, to open it again on a new instance.
+    editor_parent: Option<raw_window_handle::RawWindowHandle>,
+    /// Requests for the next poll made outside it.
+    pending: Vec<HostRequest>,
 }
 
 /// An instance's state: its control values by port symbol (ports come and go between
@@ -224,6 +228,8 @@ impl Lv2Instance {
             made_for: (FIRST_RATE, FIRST_BLOCK),
             reported_latency: None,
             editor: None,
+            editor_parent: None,
+            pending: Vec::new(),
         };
         instance.write_controls();
         Ok(instance)
@@ -437,8 +443,11 @@ impl Lv2Instance {
             )));
         }
         if self.made_for != (sample_rate, max_block) {
-            // The new instance starts from the old one's state, properties included.
+            // The new instance starts from the old one's state, properties included. Its
+            // user interface holds the old instance: it closes first and opens again on
+            // the new one.
             let carried = self.save_state()?;
+            let parent = self.editor.take().and(self.editor_parent);
             let core = make_core(
                 &self.plugin,
                 &self.library,
@@ -451,6 +460,13 @@ impl Lv2Instance {
             self.made_for = (sample_rate, max_block);
             self.write_controls();
             self.load_state(&carried)?;
+            if let Some(parent) = parent
+                && let Err(error) = self.open_editor(parent)
+            {
+                log::warn!(target: "nova_plugin_host::lv2", "the UI didn't open again: {error}");
+                self.pending
+                    .push(HostRequest::GuiClosed { destroyed: true });
+            }
         }
         self.shared.core().activate();
         while self.shared.changes.pop().is_some() {}
@@ -471,7 +487,7 @@ impl Lv2Instance {
     /// what its user interface did (set parameters, resized, closed), after running its
     /// idle function.
     pub fn poll(&mut self) -> Vec<HostRequest> {
-        let mut requests = Vec::new();
+        let mut requests = std::mem::take(&mut self.pending);
         let latency = self.latency();
         if let Some(reported) = self.reported_latency
             && self.is_active()
@@ -545,6 +561,7 @@ impl Lv2Instance {
         editor.send(&self.values());
         let size = editor.size();
         self.editor = Some((editor, size));
+        self.editor_parent = Some(parent);
         Ok(size.unwrap_or(DEFAULT))
     }
 
@@ -575,6 +592,7 @@ impl Lv2Instance {
     /// Closes the UI, if open.
     pub fn close_editor(&mut self) {
         self.editor = None;
+        self.editor_parent = None;
     }
 
     /// The audio ports as buses: the main ones (every port not marked a sidechain), then
@@ -636,8 +654,16 @@ impl Lv2Instance {
     }
 }
 
-// SAFETY: the descriptor is static data of the loaded library, which the instance keeps.
+// SAFETY: the descriptor is static data of the loaded library, which the instance keeps;
+// the editor's parent is only handed back to the UI on the thread that opened it.
 unsafe impl Send for Lv2Instance {}
+
+impl Drop for Lv2Instance {
+    /// The user interface holds the instance: it goes first.
+    fn drop(&mut self) {
+        self.close_editor();
+    }
+}
 
 impl std::fmt::Debug for Lv2Instance {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

@@ -199,6 +199,20 @@ fn the_plugins_own_ui_opens_in_the_hosts_window_and_sets_its_parameters() {
     unsafe { seen(&mut given, &mut gain, &mut resized) };
     assert_eq!(resized, 640 << 16 | 400);
     assert_eq!(plugin.editor_size(), Some((640, 400)));
+    // Another rate makes the instance again: the UI, which holds the instance, is opened
+    // again on the new one in the same window.
+    let node = plugin
+        .hosted_mut()
+        .activate(44_100.0, BLOCK as u32)
+        .unwrap();
+    assert!(plugin.editor_size().is_some(), "still open");
+    assert!(
+        !plugin
+            .hosted_mut()
+            .poll()
+            .contains(&HostRequest::GuiClosed { destroyed: true })
+    );
+    drop(node);
     plugin.close_editor();
     assert_eq!(plugin.editor_size(), None);
 }
