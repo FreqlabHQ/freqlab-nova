@@ -18,6 +18,7 @@
 //! Slots in a graph report their latency exactly ([`LatencyMode::Exact`]); the graph's
 //! own [`LatencyMode`] decides what the host hears.
 
+mod bypassing;
 mod node;
 #[cfg(test)]
 mod tests;
@@ -35,8 +36,9 @@ use nova_plugin_host::PortShape;
 use serde::{Deserialize, Serialize};
 
 use crate::slot::{LatencyMode, Slot, SlotEvent};
+pub use bypassing::{Bypassing, SlotSwitches};
 use node::{Lane, LaneEntry, SlotNode};
-pub use topology::{Position, SlotFacts, Step, Topology, TopologyError};
+pub use topology::{Position, Skipped, SlotFacts, Step, Topology, TopologyError};
 
 /// The most slots a graph holds.
 pub const MAX_SLOTS: usize = 16;
@@ -146,6 +148,8 @@ pub enum SlotGraphError {
     Running,
     /// No slot with this ID.
     UnknownSlot(SlotId),
+    /// A slot has this ID already.
+    Taken(SlotId),
     /// A link names a bus its terminal doesn't have, or a terminal at the wrong end.
     NoSuchBus(BusRef),
     /// An event link from the graph's output or to its input.
@@ -166,6 +170,7 @@ impl fmt::Display for SlotGraphError {
             Self::Active => f.write_str("the slot is active already"),
             Self::Running => f.write_str("the graph's buses change only while it is inactive"),
             Self::UnknownSlot(id) => write!(f, "no {id}"),
+            Self::Taken(id) => write!(f, "{id} is taken"),
             Self::NoSuchBus(bus) => write!(f, "no bus {} at {:?}", bus.bus, bus.at),
             Self::WrongEnd(at) => write!(f, "{at:?} can't be that end of a link"),
             Self::Cycle => f.write_str("the links make a loop"),
@@ -308,6 +313,21 @@ impl SlotGraph {
     /// [`SlotGraphError::Full`], [`SlotGraphError::FixedLatency`] or
     /// [`SlotGraphError::Active`]; the slot is dropped.
     pub fn insert(&mut self, slot: Slot) -> Result<SlotId, SlotGraphError> {
+        let id = SlotId(self.next_id);
+        self.insert_as(id, slot)?;
+        Ok(id)
+    }
+
+    /// [`insert`](Self::insert) as `id`, for slots saved with their IDs; the IDs handed out
+    /// later come after it.
+    ///
+    /// # Errors
+    ///
+    /// As [`insert`](Self::insert), and [`SlotGraphError::Taken`] when a slot has `id`.
+    pub fn insert_as(&mut self, id: SlotId, slot: Slot) -> Result<(), SlotGraphError> {
+        if self.slots.contains_key(&id) {
+            return Err(SlotGraphError::Taken(id));
+        }
         if self.slots.len() >= MAX_SLOTS {
             return Err(SlotGraphError::Full);
         }
@@ -320,8 +340,7 @@ impl SlotGraph {
         let lane = (0..MAX_SLOTS)
             .find(|lane| !self.lane_taken(*lane))
             .ok_or(SlotGraphError::Full)?;
-        let id = SlotId(self.next_id);
-        self.next_id += 1;
+        self.next_id = self.next_id.max(id.0.saturating_add(1));
         let mut slot = slot;
         slot.set_offline(self.offline);
         let mut entry = Entry {
@@ -333,7 +352,7 @@ impl SlotGraph {
             entry.node = Some(add_node(active, &mut entry, id, &self.lanes));
         }
         self.slots.insert(id, entry);
-        Ok(id)
+        Ok(())
     }
 
     fn lane_taken(&self, lane: usize) -> bool {

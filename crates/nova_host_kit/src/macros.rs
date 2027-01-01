@@ -607,7 +607,7 @@ impl MacroBank {
     /// Restores one plugin's saved mappings (with each one's value) as `slot_id`'s,
     /// replacing its own; a macro another plugin holds now keeps its mapping. Targets start
     /// inactive until [`rebind`](Self::rebind).
-    fn restore_slot(&mut self, slot_id: SlotId, mappings: &[MacroMapping], values: &[f64]) {
+    pub fn restore_slot(&mut self, slot_id: SlotId, mappings: &[MacroMapping], values: &[f64]) {
         self.clear_slot(slot_id);
         for (mapping, value) in mappings.iter().zip(values) {
             if let Some(slot) = self

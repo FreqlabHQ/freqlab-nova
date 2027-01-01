@@ -10,7 +10,10 @@
 //! to every slot that has the bus, and every slot's extra outputs add up into the graph's.
 //! A slot takes events from the nearest slots before it that send events (a MIDI effect),
 //! else from the host; a slot without a main input (an instrument) starts the audio anew.
+//! [`Topology::routing_with`] leaves lanes out of their splits and wires around slots (a
+//! rack's solo and bypass, see [`Topology::bypassing`]).
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use nova_plugin_host::PortShape;
@@ -83,6 +86,18 @@ pub trait SlotFacts {
     fn sends_events(&self, id: SlotId) -> bool;
 }
 
+/// Slots [`Topology::routing_with`] leaves out.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Skipped {
+    /// A lane holding any of these is left out of its split: nothing reaches its slots and
+    /// nothing of theirs comes out, extra outputs included. Slots outside a split are never
+    /// muted.
+    pub muted: BTreeSet<SlotId>,
+    /// Audio and events go around these, as if they weren't in the chain (a bypassed slot
+    /// that can't pass its input through itself).
+    pub around: BTreeSet<SlotId>,
+}
+
 /// A chain of slots with parallel splits (see the module).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -121,6 +136,20 @@ impl Topology {
     /// Whether `id` is in it.
     pub fn contains(&self, id: SlotId) -> bool {
         self.slots().any(|slot| slot == id)
+    }
+
+    /// The slots that start the chain: the first step's slot, or the first slot of each of
+    /// its lanes.
+    pub fn heads(&self) -> Vec<SlotId> {
+        match self.steps.first() {
+            None => Vec::new(),
+            Some(Step::Slot(id)) => vec![*id],
+            Some(Step::Split(lanes)) => lanes
+                .iter()
+                .filter_map(|lane| lane.first())
+                .copied()
+                .collect(),
+        }
     }
 
     /// Whether every slot is in it once, every split has two lanes or more and no lane is
@@ -235,6 +264,16 @@ impl Topology {
 
     /// The links this chain makes in a graph of `config`'s buses.
     pub fn routing(&self, config: &SlotGraphConfig, facts: &impl SlotFacts) -> Routing {
+        self.routing_with(config, facts, &Skipped::default())
+    }
+
+    /// [`routing`](Self::routing) without the lanes and slots `skipped` leaves out.
+    pub fn routing_with(
+        &self,
+        config: &SlotGraphConfig,
+        facts: &impl SlotFacts,
+        skipped: &Skipped,
+    ) -> Routing {
         let mut routing = Routing::default();
         let audio = if config.inputs.is_empty() {
             Vec::new()
@@ -246,8 +285,10 @@ impl Topology {
             audio,
             vec![Terminal::Input],
             facts,
+            skipped,
             &mut routing,
         );
+        let wired = self.wired(skipped);
         if !config.outputs.is_empty() {
             for from in audio {
                 routing.audio.push(main_link(from, Terminal::Output));
@@ -255,7 +296,7 @@ impl Topology {
         }
         // The host's own events come back out only from an empty chain, as through a
         // bypassed one; otherwise what the slots send does.
-        if self.steps.is_empty() || events != [Terminal::Input] {
+        if wired.is_empty() || events != [Terminal::Input] {
             for from in events {
                 routing.events.push(EventLink {
                     from,
@@ -263,7 +304,7 @@ impl Topology {
                 });
             }
         }
-        for id in self.slots() {
+        for id in wired {
             let Some((inputs, outputs)) = facts.buses(id) else {
                 continue;
             };
@@ -294,6 +335,27 @@ impl Topology {
         }
         routing
     }
+
+    /// The slots a routing wires: those outside muted lanes that nothing goes around.
+    fn wired(&self, skipped: &Skipped) -> Vec<SlotId> {
+        let mut wired = Vec::new();
+        for step in &self.steps {
+            match step {
+                Step::Slot(id) => wired.push(*id),
+                Step::Split(lanes) => {
+                    for lane in lanes.iter().filter(|lane| !is_muted(lane, skipped)) {
+                        wired.extend_from_slice(lane);
+                    }
+                }
+            }
+        }
+        wired.retain(|id| !skipped.around.contains(id));
+        wired
+    }
+}
+
+fn is_muted(lane: &[SlotId], skipped: &Skipped) -> bool {
+    lane.iter().any(|id| skipped.muted.contains(id))
 }
 
 fn main_link(from: Terminal, to: Terminal) -> AudioLink {
@@ -310,17 +372,25 @@ fn flow(
     mut audio: Vec<Terminal>,
     mut events: Vec<Terminal>,
     facts: &impl SlotFacts,
+    skipped: &Skipped,
     routing: &mut Routing,
 ) -> (Vec<Terminal>, Vec<Terminal>) {
     for step in steps {
         match step {
+            Step::Slot(id) if skipped.around.contains(id) => {}
             Step::Slot(id) => (audio, events) = slot(*id, audio, events, facts, routing),
             Step::Split(lanes) => {
                 let (mut lanes_audio, mut lanes_events) = (Vec::new(), Vec::new());
-                for lane in lanes {
+                for lane in lanes.iter().filter(|lane| !is_muted(lane, skipped)) {
                     let lane: Vec<_> = lane.iter().copied().map(Step::Slot).collect();
-                    let (lane_audio, lane_events) =
-                        flow(&lane, audio.clone(), events.clone(), facts, routing);
+                    let (lane_audio, lane_events) = flow(
+                        &lane,
+                        audio.clone(),
+                        events.clone(),
+                        facts,
+                        skipped,
+                        routing,
+                    );
                     union(&mut lanes_audio, lane_audio);
                     union(&mut lanes_events, lane_events);
                 }
@@ -594,6 +664,94 @@ mod tests {
                 (bus(t(1), 1), bus(Terminal::Output, 1)),
             ]
         );
+    }
+
+    #[test]
+    fn a_muted_lane_is_left_out_of_its_split_and_slots_are_wired_around() {
+        let facts = (1..=5).fold(Facts::default(), |facts, id| {
+            facts.with(id, &[2, 2], &[2, 2], false)
+        });
+        let chain = Topology::from_steps(vec![
+            Step::Slot(s(1)),
+            Step::Split(vec![vec![s(2), s(3)], vec![s(4)]]),
+            Step::Slot(s(5)),
+        ])
+        .unwrap();
+        let config = config(&[2, 2], &[2, 2]);
+        let muted = Skipped {
+            muted: [s(4)].into(),
+            ..Skipped::default()
+        };
+        let routing = chain.routing_with(&config, &facts, &muted);
+        let mut want = vec![
+            (Terminal::Input, t(1)),
+            (t(1), t(2)),
+            (t(2), t(3)),
+            (t(3), t(5)),
+            (t(5), Terminal::Output),
+        ];
+        want.sort();
+        assert_eq!(mains(&routing), want);
+        let touches_4 = |at: Terminal| at == t(4);
+        assert!(
+            !routing
+                .audio
+                .iter()
+                .any(|link| touches_4(link.from.at) || touches_4(link.to.at)),
+            "nothing reaches a muted lane, its extra outputs included"
+        );
+        assert!(!events(&routing).iter().any(|(_, to)| touches_4(*to)));
+
+        // Muting only reaches lanes: a slot of its own keeps playing.
+        let serial = Skipped {
+            muted: [s(1)].into(),
+            ..Skipped::default()
+        };
+        assert_eq!(
+            chain.routing_with(&config, &facts, &serial),
+            chain.routing(&config, &facts)
+        );
+
+        let around = Skipped {
+            around: [s(1), s(3)].into(),
+            ..Skipped::default()
+        };
+        let routing = chain.routing_with(&config, &facts, &around);
+        let mut want = vec![
+            (Terminal::Input, t(2)),
+            (Terminal::Input, t(4)),
+            (t(2), t(5)),
+            (t(4), t(5)),
+            (t(5), Terminal::Output),
+        ];
+        want.sort();
+        assert_eq!(mains(&routing), want);
+    }
+
+    #[test]
+    fn a_chain_wired_around_entirely_passes_audio_and_events_through() {
+        let facts = Facts::default().with(1, &[2], &[2], false);
+        let chain = Topology::from_steps(vec![Step::Slot(s(1))]).unwrap();
+        let skipped = Skipped {
+            around: [s(1)].into(),
+            ..Skipped::default()
+        };
+        let routing = chain.routing_with(&config(&[2], &[2]), &facts, &skipped);
+        assert_eq!(mains(&routing), [(Terminal::Input, Terminal::Output)]);
+        assert_eq!(events(&routing), [(Terminal::Input, Terminal::Output)]);
+    }
+
+    #[test]
+    fn the_heads_start_the_chain() {
+        assert_eq!(Topology::default().heads(), []);
+        let chain = Topology::from_steps(vec![
+            Step::Split(vec![vec![s(1), s(2)], vec![s(3)]]),
+            Step::Slot(s(4)),
+        ])
+        .unwrap();
+        assert_eq!(chain.heads(), [s(1), s(3)]);
+        let serial = Topology::from_steps(vec![Step::Slot(s(4)), Step::Slot(s(1))]).unwrap();
+        assert_eq!(serial.heads(), [s(4)]);
     }
 
     #[test]

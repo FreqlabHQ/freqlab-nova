@@ -49,6 +49,8 @@ pub struct SlotSettings {
     pub bound: Option<Bound>,
     /// The user bypassed this slot.
     pub bypass: bool,
+    /// The user soloed this slot.
+    pub solo: bool,
     /// The plugin's share of the slot's output, 0 to 1 ([`crate::slot::Slot::set_mix`]).
     /// One that wasn't a number when saved reads back as 1.
     #[serde(deserialize_with = "saved_mix")]
@@ -70,6 +72,7 @@ impl Default for SlotSettings {
             auto_follow: false,
             bound: None,
             bypass: false,
+            solo: false,
             mix: 1.0,
             state_length: 0,
         }
@@ -139,6 +142,7 @@ impl From<HostSnapshot> for RackSnapshot {
             auto_follow: settings.auto_follow,
             bound: settings.bound,
             bypass: false,
+            solo: false,
             mix: 1.0,
             state_length: plugin_state.len() as u64,
         };

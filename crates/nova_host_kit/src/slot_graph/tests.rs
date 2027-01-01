@@ -338,3 +338,30 @@ fn routings_with_loops_unknown_slots_or_buses_or_wrong_ends_are_refused() {
         Err(SlotGraphError::FixedLatency)
     ));
 }
+
+#[test]
+fn a_saved_slot_keeps_its_id_and_later_ones_come_after_it() {
+    let empty = || {
+        Slot::new(
+            SlotConfig {
+                inputs: shapes(&[2]),
+                outputs: shapes(&[2]),
+                crossfade: Duration::ZERO,
+                latency: LatencyMode::Exact,
+            },
+            LoadOptions::default(),
+        )
+    };
+    let mut graph = SlotGraph::new(config(LatencyMode::Exact));
+    graph.insert_as(SlotId(5), empty()).unwrap();
+    assert!(matches!(
+        graph.insert_as(SlotId(5), empty()),
+        Err(SlotGraphError::Taken(SlotId(5)))
+    ));
+    graph.insert_as(SlotId(2), empty()).unwrap();
+    assert_eq!(graph.insert(empty()).unwrap(), SlotId(6));
+    assert_eq!(
+        graph.ids().collect::<Vec<_>>(),
+        [SlotId(2), SlotId(5), SlotId(6)]
+    );
+}
