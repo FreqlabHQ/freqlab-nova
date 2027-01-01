@@ -74,6 +74,9 @@ Notable changes to Freqlab Nova, in the format of
   reads the saved list first. A second rack, or one opened before the last scan ended, no
   longer scans every plugin again. A rack closed during a scan saves the plugins it
   finished.
+- Closing the rack's window while it hosts a plugin out of process closes the plugin's
+  window too. The helper stopped handling window events once the editor closed, so the
+  plugin's window stayed on screen, frozen, with the busy cursor.
 - Switching the rack to another plugin closes the old plugin's editor at once. It stayed
   up while the new plugin loaded and, after the switch, until the old plugin had faded
   out. A load that fails opens the old plugin's editor again.

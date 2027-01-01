@@ -51,6 +51,10 @@ struct Child {
     stderr_checked: Instant,
     #[cfg(target_os = "macos")]
     editor: Option<crate::editor_window::EditorWindow>,
+    /// An editor has been opened: AppKit's events are pumped from then on, with or without
+    /// an editor open (see [`idle`](Self::idle)).
+    #[cfg(target_os = "macos")]
+    windowed: bool,
 }
 
 /// Runs the plugin process on the channel at [`CHANNEL_FD`] until the host closes it.
@@ -72,6 +76,8 @@ pub(crate) fn run() -> i32 {
         stderr_checked: Instant::now(),
         #[cfg(target_os = "macos")]
         editor: None,
+        #[cfg(target_os = "macos")]
+        windowed: false,
     };
     loop {
         match next_request(&mut child.channel) {
@@ -269,6 +275,7 @@ impl Child {
             .as_mut()
             .ok_or(HostError::InvalidArgument("no plugin loaded".into()))?;
         crate::editor_window::become_accessory_app()?;
+        self.windowed = true;
         let window = crate::editor_window::EditorWindow::new(title)?;
         let (width, height) = loaded.open_editor(window.parent())?;
         window.set_floating(true);
@@ -323,14 +330,17 @@ impl Child {
             self.stderr_checked = Instant::now();
             crate::files::trim_own_stderr();
         }
+        // Still after the editor closed: closing its window is only drawn at the next pump,
+        // and a process that stops pumping leaves the window on screen, unresponsive.
         #[cfg(target_os = "macos")]
-        if let Some(window) = &self.editor {
+        if self.windowed {
             crate::editor_window::pump();
-            if !window.is_open() {
-                self.close_editor();
-                self.requests
-                    .push(crate::HostRequest::GuiClosed { destroyed: true });
-            }
+        }
+        #[cfg(target_os = "macos")]
+        if self.editor.as_ref().is_some_and(|window| !window.is_open()) {
+            self.close_editor();
+            self.requests
+                .push(crate::HostRequest::GuiClosed { destroyed: true });
         }
     }
 
