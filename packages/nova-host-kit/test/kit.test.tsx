@@ -561,6 +561,30 @@ describe("the rack", () => {
     expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Plugin window" }).disabled).toBe(true);
   });
 
+  it("lists a plugin's presets by category, loads one, and saves and deletes the user's", async () => {
+    const client = createMockRackClient();
+    await client.load("clap:com.freqlab.nova-gain");
+    const loadPreset = vi.spyOn(client, "loadPreset");
+    renderRack(client);
+    fireEvent.click(await screen.findByRole("button", { name: "Presets" }));
+    const pads = await screen.findByRole("region", { name: "pad" });
+    fireEvent.click(within(pads).getByRole("button", { name: "Warm Pad" }));
+    await waitFor(() => expect(loadPreset).toHaveBeenCalledWith({ kind: "program", index: 1 }));
+    // The strip names the preset loaded last.
+    await screen.findByRole("button", { name: "Warm Pad", pressed: true });
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Preset name" }), { target: { value: "Mine" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const yours = await screen.findByRole("region", { name: "Your presets" });
+    expect(within(yours).getByRole("button", { name: "Mine" })).toBeTruthy();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search presets" }), { target: { value: "bass" } });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Warm Pad" })).toBeNull());
+    expect(screen.getByRole("button", { name: "Sub Bass" })).toBeTruthy();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search presets" }), { target: { value: "" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Delete Mine" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Your presets" })).toBeNull());
+  });
+
   it("re-renders the editor area only when what it shows changes", async () => {
     const client = createMockRackClient();
     await client.load("clap:com.freqlab.nova-gain");

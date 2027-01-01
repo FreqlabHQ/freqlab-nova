@@ -64,6 +64,13 @@ export const SettingsIcon = () => (
   </Icon>
 );
 
+export const PresetsIcon = () => (
+  <Icon>
+    <path d="M3 3.5h10M3 8h10M3 12.5h6" />
+    <path d="m11.5 11 1.5 1.5L15 10" />
+  </Icon>
+);
+
 export const CloseIcon = () => (
   <Icon>
     <path d="m4 4 8 8M12 4l-8 8" />

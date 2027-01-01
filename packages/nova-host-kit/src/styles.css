@@ -670,3 +670,88 @@ button:disabled {
   align-items: center;
   flex-wrap: wrap;
 }
+
+/* The strip's preset button: the preset loaded last, or "Presets". */
+.nhk-preset-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 22%;
+  padding: 3px 8px;
+  font: inherit;
+  color: var(--nhk-text);
+  background: var(--nhk-elevated);
+  border: 1px solid var(--nhk-border);
+  border-radius: var(--nhk-radius);
+  cursor: pointer;
+}
+.nhk-preset-button[aria-pressed="true"] {
+  border-color: var(--nhk-accent);
+}
+.nhk-preset-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nhk-presets {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+.nhk-preset-save {
+  display: flex;
+  gap: 8px;
+}
+.nhk-preset-lists {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: auto;
+}
+.nhk-preset-lists h3 {
+  margin: 0 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--nhk-text-2);
+}
+.nhk-preset-lists ul {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.nhk-preset {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 0 4px;
+  border-radius: var(--nhk-radius);
+}
+.nhk-preset:hover {
+  background: var(--nhk-bg-2);
+}
+.nhk-preset[aria-current="true"] {
+  background: var(--nhk-bg-2);
+  box-shadow: inset 2px 0 0 var(--nhk-accent);
+}
+.nhk-preset-load {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 2px;
+  overflow: hidden;
+  font: inherit;
+  color: var(--nhk-text);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}

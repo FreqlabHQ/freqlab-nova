@@ -11,6 +11,8 @@ import type {
   MacroInfo,
   MappableParam,
   MatrixInfo,
+  PresetList,
+  PresetRef,
   RackInfo,
   RackStatus,
 } from "./types";
@@ -44,6 +46,16 @@ export type RackClient = {
   load(identifier: string, source?: string): Promise<void>;
   /** Gives up the plugin loading (`RackStatus.loading`); the current one stays. */
   cancelLoad(): Promise<void>;
+  /** The hosted plugin's presets and the user's. */
+  presets(): Promise<PresetList>;
+  /** Loads one of the hosted plugin's presets, as `presets` listed it. */
+  loadPreset(preset: PresetRef): Promise<void>;
+  /** Loads the user's preset `name`. */
+  loadUserPreset(name: string): Promise<void>;
+  /** Saves the hosted plugin's state as the user's preset `name`, replacing one of that name. */
+  saveUserPreset(name: string): Promise<void>;
+  /** Deletes the user's preset `name`. */
+  deleteUserPreset(name: string): Promise<void>;
   /** Reloads the hosted plugin from its source (a new build, or after a crash), with its
    * state. */
   reload(): Promise<void>;
@@ -127,6 +139,11 @@ export function createRackClient(invoke: Invoke): RackClient {
     setFavourite: (identifier, favourite) => done("rack.catalog.favourite", { identifier, favourite }),
     load: (identifier, source) => done("rack.load", { identifier, source: source ?? null }),
     cancelLoad: () => done("rack.load.cancel"),
+    presets: () => call<PresetList>("rack.presets"),
+    loadPreset: (preset) => done("rack.presets.load", { preset }),
+    loadUserPreset: (name) => done("rack.presets.loadUser", { name }),
+    saveUserPreset: (name) => done("rack.presets.save", { name }),
+    deleteUserPreset: (name) => done("rack.presets.delete", { name }),
     reload: () => done("rack.reload"),
     rollback: () => done("rack.rollback"),
     changes: () => call("rack.changes"),

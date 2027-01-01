@@ -77,6 +77,13 @@ Notable changes to Freqlab Nova, in the format of
 - Closing the rack's window while it hosts a plugin out of process closes the plugin's
   window too. The helper stopped handling window events once the editor closed, so the
   plugin's window stayed on screen, frozen, with the busy cursor.
+- Presets for hosted plugins, whatever their format (`HostedPlugin::presets`,
+  `load_preset`, `PluginPreset`, `PresetRef`, `preset_files`): CLAP preset discovery, VST3
+  programs and `.vstpreset` files, Audio Unit factory presets and `.aupreset` files, in
+  process or through the helper. The rack has a Presets drawer (search, categories, the
+  preset loaded last in the strip) and keeps the user's own presets as the plugin's
+  state (`user_presets`, `rack.presets*`); it loads only presets it listed. An Audio Unit
+  gets class info only as a dictionary, and a preset file only when it names that unit.
 - A placeholder loaded from its saved file runs in process only when the scanned plugin
   list has that plugin at that path: a project's description of it is no longer enough
   for the in-process setting or a hosting policy to apply.

@@ -43,6 +43,7 @@ export {
   RoutingMatrix,
   stateText,
 } from "./panels";
+export { PresetBrowser } from "./presets";
 export {
   Drawer,
   type DrawerName,
@@ -77,6 +78,9 @@ export type {
   MappableParam,
   MatrixInfo,
   NotePorts,
+  PluginPreset,
+  PresetList,
+  PresetRef,
   RackInfo,
   RackStatus,
   ScanProgress,

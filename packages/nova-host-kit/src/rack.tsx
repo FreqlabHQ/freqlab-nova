@@ -6,8 +6,18 @@ import { useShallow } from "zustand/react/shallow";
 
 import { PluginBrowser } from "./browser";
 import { useRack, useRackFailure, useRackInfo, useRackStatus } from "./context";
-import { BypassIcon, CloseIcon, DiagnosticsIcon, MacrosIcon, ReloadIcon, RoutingIcon, SettingsIcon } from "./icons";
+import {
+  BypassIcon,
+  CloseIcon,
+  DiagnosticsIcon,
+  MacrosIcon,
+  PresetsIcon,
+  ReloadIcon,
+  RoutingIcon,
+  SettingsIcon,
+} from "./icons";
 import { BuildChanges, DiagnosticsPanel, MacroMapper, RoutingMatrix } from "./panels";
+import { PresetBrowser } from "./presets";
 import type { LatencyMode, RackStatus } from "./types";
 
 /** The fixed latency budgets the settings offer. */
@@ -48,7 +58,7 @@ export function SourceActions() {
 }
 
 /** The drawers `RackApp` opens over the hosted editor. */
-export type DrawerName = "browser" | "changes" | "routing" | "macros" | "diagnostics" | "settings";
+export type DrawerName = "browser" | "presets" | "changes" | "routing" | "macros" | "diagnostics" | "settings";
 
 /** What the strip shows of the status: everything but the scan and the editor's window,
  * which change without the strip changing. */
@@ -179,6 +189,18 @@ export function RackStrip({
         {plugin ? <span className="nhk-title-meta">{plugin.format}</span> : null}
         <span aria-hidden>▾</span>
       </button>
+      {plugin ? (
+        <button
+          type="button"
+          className="nhk-preset-button"
+          aria-pressed={drawer === "presets"}
+          title="Presets"
+          onClick={() => open("presets")}
+        >
+          <PresetsIcon />
+          <span className="nhk-preset-name">{status?.preset ?? "Presets"}</span>
+        </button>
+      ) : null}
       {badge ?? (ownBadge ? <span className="nhk-badge">{ownBadge}</span> : null)}
       {status?.adapted ? (
         <span
@@ -585,6 +607,7 @@ export function EditorArea() {
 
 const TITLES: Record<DrawerName, string> = {
   browser: "Plugins",
+  presets: "Presets",
   changes: "What changed",
   routing: "Routing",
   macros: "Macros",
@@ -613,6 +636,7 @@ export function RackApp({
     // An instrument rack's browser opens on instruments, an effect rack's on effects; the
     // filter can be turned off.
     browser: <PluginBrowser onLoaded={close} initialQuery={kind ? { kinds: [kind] } : {}} />,
+    presets: <PresetBrowser />,
     changes: <BuildChanges />,
     routing: <RoutingMatrix />,
     macros: <MacroMapper />,

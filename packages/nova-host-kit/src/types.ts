@@ -87,6 +87,38 @@ export type ScanProgress = {
   error: string | null;
 };
 
+/** What loads a preset, in its format's terms (from `RackClient.presets`, passed back as
+ * given). */
+export type PresetRef =
+  | { kind: "clap"; location: "Plugin" | { File: string }; loadKey: string }
+  | { kind: "program"; index: number }
+  | { kind: "factory"; number: number }
+  | { kind: "file"; path: string };
+
+/** One of the hosted plugin's presets. */
+export type PluginPreset = {
+  name: string;
+  /** A group to show it under (a feature word, a preset subfolder); empty when none. */
+  category: string;
+  /** Who made it; empty when not known. */
+  creator: string;
+  /** It came with the plugin, rather than from the user. */
+  factory: boolean;
+  preset: PresetRef;
+};
+
+/** The hosted plugin's presets and the user's. */
+export type PresetList = {
+  /** The plugin's own presets, then its preset files. */
+  plugin: PluginPreset[];
+  /** The names of the user's presets for this plugin. */
+  user: string[];
+  /** The preset loaded last, until the plugin changes. */
+  current: string | null;
+  /** User presets can be kept (the rack has a data folder). */
+  canSave: boolean;
+};
+
 /** A plugin loading into the rack. */
 export type LoadingPlugin = {
   name: string;
@@ -286,6 +318,8 @@ export type RackStatus = {
   scan: ScanProgress;
   /** The plugin the user picked, while it loads; the current one plays until it is in. */
   loading: LoadingPlugin | null;
+  /** The preset loaded last, until the plugin changes. */
+  preset: string | null;
   /** The rack's editor window, while it is open (macOS only): its size, whether a drawer
    * covers the hosted editor, and why the hosted plugin's editor didn't open. */
   editor: { width: number; height: number; drawer: boolean; error: string | null } | null;

@@ -8,7 +8,23 @@
  * @module
  */
 import type { RackClient } from "./client";
-import type { BusShape, CatalogEntry, CatalogQuery, MacroInfo, MappableParam, MatrixInfo, RackStatus } from "./types";
+import type {
+  BusShape,
+  CatalogEntry,
+  CatalogQuery,
+  MacroInfo,
+  MappableParam,
+  MatrixInfo,
+  PluginPreset,
+  RackStatus,
+} from "./types";
+
+/** Every hosted plugin's own presets, in the mock. */
+const demoPresets: PluginPreset[] = [
+  { name: "Init", category: "", creator: "", factory: true, preset: { kind: "program", index: 0 } },
+  { name: "Warm Pad", category: "pad", creator: "Freqlab", factory: true, preset: { kind: "program", index: 1 } },
+  { name: "Sub Bass", category: "bass", creator: "Freqlab", factory: true, preset: { kind: "program", index: 2 } },
+];
 
 const stereo: BusShape = { channels: 2, kind: "stereo", positions: null };
 
@@ -151,6 +167,9 @@ export function createMockRackClient(
 ): RackClient {
   let catalog = (options.catalog ?? demoCatalog).map((entry) => ({ ...entry }));
   const params: MappableParam[] = ["Gain", "Mix", "Tone", "Drive"].map((name, id) => ({ id, name, module: "" }));
+  // The user's presets, by plugin identifier.
+  const userPresets = new Map<string, string[]>();
+  const pluginKey = () => status.plugin?.identifier ?? "";
   let status: RackStatus = {
     state: "empty",
     lastGood: null,
@@ -181,6 +200,7 @@ export function createMockRackClient(
     notes: false,
     scan: idle,
     loading: null,
+    preset: null,
     editor: { width: 820, height: 560, drawer: false, error: null },
   };
   const macros: MacroInfo[] = Array.from({ length: 128 }, (_, index) => ({
@@ -289,6 +309,7 @@ export function createMockRackClient(
       status = {
         ...status,
         state: "live",
+        preset: null,
         standby: null,
         offer: null,
         bound: { source: found.source, identity: identifier },
@@ -309,6 +330,46 @@ export function createMockRackClient(
         },
       };
       remap();
+      return ok();
+    },
+    presets: () => {
+      if (!status.plugin) return Promise.reject(new Error("no plugin is hosted"));
+      return Promise.resolve({
+        plugin: structuredClone(demoPresets),
+        user: [...(userPresets.get(pluginKey()) ?? [])],
+        current: status.preset,
+        canSave: true,
+      });
+    },
+    loadPreset: (preset) => {
+      const found = demoPresets.find((each) => JSON.stringify(each.preset) === JSON.stringify(preset));
+      if (!found) return Promise.reject(new Error("that preset isn't one of this plugin's"));
+      status = { ...status, preset: found.name };
+      return ok();
+    },
+    loadUserPreset: (name) => {
+      if (!userPresets.get(pluginKey())?.includes(name)) return Promise.reject(new Error(`${name}: not found`));
+      status = { ...status, preset: name };
+      return ok();
+    },
+    saveUserPreset: (name) => {
+      if (!status.plugin) return Promise.reject(new Error("no plugin is hosted"));
+      if (!name.trim() || /[/\\:]/.test(name)) return Promise.reject(new Error("a preset needs a plain name"));
+      const names = userPresets.get(pluginKey()) ?? [];
+      if (!names.includes(name)) names.push(name);
+      userPresets.set(
+        pluginKey(),
+        names.sort((a, b) => a.localeCompare(b)),
+      );
+      status = { ...status, preset: name };
+      return ok();
+    },
+    deleteUserPreset: (name) => {
+      userPresets.set(
+        pluginKey(),
+        (userPresets.get(pluginKey()) ?? []).filter((each) => each !== name),
+      );
+      if (status.preset === name) status = { ...status, preset: null };
       return ok();
     },
     cancelLoad: () => {
