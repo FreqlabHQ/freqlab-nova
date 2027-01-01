@@ -116,6 +116,9 @@ export type HelloResponse = {
     vendor: string;
     version: string;
     kind: PluginKind;
+    /** plugin.toml `[ui]`: the editor's option, default size and whether the user may
+     * resize it. The browser modes leave it out. */
+    ui?: { option: UiOption; size: [number, number]; resizable: boolean };
   };
   /** Every parameter's value and text. */
   params: ParamPayload[];

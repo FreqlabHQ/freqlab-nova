@@ -1,5 +1,15 @@
 // The Nova default layout: a light frame, the scene in a dark scope, controls below.
-import { Glyph, Knob, ParamPanel, oneOf, useEditorState, usePluginInfo, useVersionLabel } from "@freqlab/nova-react";
+import {
+  Glyph,
+  Knob,
+  ParamPanel,
+  ResizeHandle,
+  ZoomMenu,
+  oneOf,
+  useEditorState,
+  usePluginInfo,
+  useVersionLabel,
+} from "@freqlab/nova-react";
 import { Suspense, lazy } from "react";
 
 import { Diagnostics } from "./components/Diagnostics";
@@ -31,6 +41,7 @@ export function App() {
           {import.meta.env.PROD ? "" : " · debug"}
         </span>
         <span className="nova-spacer" />
+        <ZoomMenu />
         <div className="nova-tabs" role="group" aria-label="View">
           {VIEWS.map(([value, label]) => (
             <button key={value} type="button" aria-pressed={view === value} onClick={() => setView(value)}>
@@ -60,6 +71,7 @@ export function App() {
       <footer className="nova-controls">
         <Knob param="gain" label="Gain" />
       </footer>
+      <ResizeHandle />
     </div>
   );
 }

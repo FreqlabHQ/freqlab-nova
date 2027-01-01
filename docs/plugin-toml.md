@@ -110,6 +110,11 @@ meaning, range or unit changes, or when your plugin data changes shape.
 | `background` | none | A `"#rrggbb"` colour painted before the page draws, so the editor doesn't flash white. Use your UI's background colour |
 | `keep_alive` | `false` | Keep the web editor's page running, hidden, after the host closes it, so it reopens instantly with its state. Costs the page's memory for as long as the plugin is loaded. macOS only |
 
+The user resizes the editor from the host window's frame. `<ResizeHandle />` adds a
+corner grip for hosts whose plugin windows have none (it hides itself with `resizable =
+false`), and `<ZoomMenu />` offers 75–200 % zoom (`setUserScale`). The templates show
+both. The size and the zoom are saved with the project without marking it changed.
+
 `nova new` writes the `option` it was given (`--ui`, `dom` by default). A new project's
 `src-gui/index.html` shows a small loading indicator until the editor's first render;
 restyle or delete it there.

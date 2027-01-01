@@ -237,7 +237,11 @@ impl EditorSession {
                     crate::PluginKind::Instrument => "instrument",
                     crate::PluginKind::NoteEffect => "note-effect",
                 },
-                "ui": { "option": info.ui.option.as_str(), "size": [info.ui.size.0, info.ui.size.1] },
+                "ui": {
+                    "option": info.ui.option.as_str(),
+                    "size": [info.ui.size.0, info.ui.size.1],
+                    "resizable": info.ui.resizable,
+                },
             },
             "params": params,
             "signals": signals,

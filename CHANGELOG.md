@@ -46,6 +46,9 @@ Notable changes to Freqlab Nova, in the format of
 - `client.revealPath(path)` and `nova::plugin::paths::reveal` show a folder, or a file in
   its folder, in Finder, Explorer or the desktop's file manager. The editor may show a
   path the user chose in a dialog, or one in the plugin's own folders.
+- `<ZoomMenu />` in `@freqlab/nova-react`: a zoom picker (75–200 % by default) for the top
+  bar. The templates and the gain example show it with `<ResizeHandle />`, which now
+  hides itself when plugin.toml sets `resizable = false`.
 - `oneOf(values)` in `@freqlab/nova-react` checks a saved value against a list, for
   `useEditorState` and `useData`. The templates and examples keep their editor's view
   with the session, so an editor reopens on the view it was left on.

@@ -669,6 +669,11 @@ fn the_pages_initial_data_is_the_hello_answer_and_leaves_the_session_as_it_was()
     assert_eq!(data["params"][0]["id"], json!(spec.id));
     assert_eq!(data["params"][0]["value"], json!(value));
     assert_eq!(data["plugin"]["id"], json!(shared.info.id));
+    // The page hides its resize grip when plugin.toml says the editor doesn't resize.
+    assert_eq!(
+        data["plugin"]["ui"]["resizable"],
+        json!(shared.info.ui.resizable)
+    );
     // Read, not answered: the change still waits for the page's own hello, and a hidden
     // page's hold stands.
     assert!(session.params_held.get());

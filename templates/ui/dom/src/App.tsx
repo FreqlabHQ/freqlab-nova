@@ -1,6 +1,15 @@
 // HTML, CSS and a 2D canvas; no WebGL.
 import type { PluginInfo } from "@freqlab/nova-core";
-import { Glyph, ParamPanel, oneOf, useEditorState, usePluginInfo, useVersionLabel } from "@freqlab/nova-react";
+import {
+  Glyph,
+  ParamPanel,
+  ResizeHandle,
+  ZoomMenu,
+  oneOf,
+  useEditorState,
+  usePluginInfo,
+  useVersionLabel,
+} from "@freqlab/nova-react";
 
 import { Controls } from "./components/Controls";
 import { Keys } from "./components/Keys";
@@ -27,6 +36,7 @@ export function App() {
         <span className="nova-meta">{version}</span>
         <span className="nova-spacer" />
         <Meter />
+        <ZoomMenu />
         <div className="nova-tabs" role="group" aria-label="View">
           <button type="button" aria-pressed={view === "main"} onClick={() => setView("main")}>
             Main
@@ -47,6 +57,7 @@ export function App() {
         </div>
       )}
       <Controls />
+      <ResizeHandle />
     </div>
   );
 }

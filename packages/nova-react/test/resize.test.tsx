@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 import { connectNova, fnv1a32, type GeneratedBindings } from "@freqlab/nova-core";
 import { createBrowserTransport } from "@freqlab/nova-core/browser";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { NovaProvider, ResizeHandle } from "../src";
+import { NovaProvider, ResizeHandle, ZoomMenu } from "../src";
 
 const bindings: GeneratedBindings = {
   plugin: {
@@ -25,15 +25,21 @@ type Call = { command: string; request: Record<string, number> | undefined };
 
 /** A client on the browser-mode transport, recording every command that goes through it
  * (the resize commands go straight to the transport, not through `runtime.invoke`). */
-async function connect() {
+async function connect({ resizable }: { resizable?: boolean } = {}) {
   const calls: Call[] = [];
   const browser = createBrowserTransport(bindings, { onBatch: () => undefined, onLoop: () => undefined });
   const client = connectNova(bindings, {
     signals: [],
     transport: {
-      invoke: (command: string, args?: Record<string, unknown>) => {
+      invoke: async <T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
         calls.push({ command, request: args?.request as Call["request"] });
-        return browser.invoke(command, args);
+        const answer = await browser.invoke<Record<string, unknown>>(command, args);
+        // As a plugin answers: its plugin.toml says whether the editor resizes.
+        if (command === "nova.hello" && resizable !== undefined) {
+          const plugin = answer.plugin as Record<string, unknown>;
+          return { ...answer, plugin: { ...plugin, ui: { option: "dom", size: [400, 300], resizable } } } as T;
+        }
+        return answer as T;
       },
       createChannel: browser.createChannel.bind(browser),
     },
@@ -116,6 +122,49 @@ describe("ResizeHandle", () => {
     await settle();
     expect(calls.filter((call) => call.command === "request_gui_resize")).toHaveLength(0);
     expect(calls.filter((call) => call.command === "end_gui_resize_drag")).toHaveLength(1);
+    stop();
+  });
+});
+
+describe("ResizeHandle when plugin.toml says resizable = false", () => {
+  afterEach(cleanup);
+
+  it("renders nothing", async () => {
+    const { client, stop } = await connect({ resizable: false });
+    const { container } = render(
+      <NovaProvider client={client}>
+        <ResizeHandle />
+      </NovaProvider>,
+    );
+    expect(container.querySelector(".nova-resize-handle")).toBeNull();
+    stop();
+  });
+});
+
+describe("ZoomMenu", () => {
+  afterEach(cleanup);
+
+  it("zooms the editor to the step picked and lists a saved zoom that isn't a step", async () => {
+    const { client, stop } = await connect();
+    const { container } = render(
+      <NovaProvider client={client}>
+        <ZoomMenu />
+      </NovaProvider>,
+    );
+    const menu = container.querySelector("select.nova-zoom") as HTMLSelectElement;
+    expect(menu.value).toBe("1");
+    expect([...menu.options].map((option) => option.text)).toEqual(["75%", "100%", "125%", "150%", "200%"]);
+    await act(async () => {
+      fireEvent.change(menu, { target: { value: "1.5" } });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(client.store.getState().userScale).toBe(1.5);
+    expect(menu.value).toBe("1.5");
+    // A session saved at 110 % (another step list, or set in code) shows as it is.
+    act(() => client.store.setState({ userScale: 1.1 }));
+    expect(menu.value).toBe("1.1");
+    expect([...menu.options].map((option) => option.text)).toContain("110%");
+    await act(() => client.setUserScale(1));
     stop();
   });
 });

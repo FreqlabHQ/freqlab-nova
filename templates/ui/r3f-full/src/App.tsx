@@ -1,7 +1,8 @@
 // The whole editor is one R3F scene, controls included. The top bar keeps the quality
-// switch and a parameter view, which is also the fallback when WebGL is unavailable.
+// switch, a zoom menu and a parameter view, which is also the fallback when WebGL is
+// unavailable.
 import type { PluginInfo } from "@freqlab/nova-core";
-import { Glyph, ParamPanel, oneOf, useEditorState, usePluginInfo } from "@freqlab/nova-react";
+import { Glyph, ParamPanel, ResizeHandle, ZoomMenu, oneOf, useEditorState, usePluginInfo } from "@freqlab/nova-react";
 import { Suspense, lazy, useState } from "react";
 
 import { Keys } from "./components/Keys";
@@ -34,6 +35,7 @@ export function App() {
         <span className="nova-product nova-hide-narrow">{hello?.name ?? declared.name}</span>
         <span className="nova-spacer" />
         <Quality />
+        <ZoomMenu />
         <div className="nova-tabs" role="group" aria-label="View">
           <button type="button" aria-pressed={view === "world"} onClick={() => setView("world")}>
             World
@@ -54,6 +56,7 @@ export function App() {
           <ParamPanel />
         </div>
       )}
+      <ResizeHandle />
     </div>
   );
 }

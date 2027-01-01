@@ -1,7 +1,16 @@
 // DOM controls over an R3F scene, so knobs and text entry work whatever the GPU does.
 // three.js loads after the controls are usable.
 import type { PluginInfo } from "@freqlab/nova-core";
-import { Glyph, ParamPanel, oneOf, useEditorState, usePluginInfo, useVersionLabel } from "@freqlab/nova-react";
+import {
+  Glyph,
+  ParamPanel,
+  ResizeHandle,
+  ZoomMenu,
+  oneOf,
+  useEditorState,
+  usePluginInfo,
+  useVersionLabel,
+} from "@freqlab/nova-react";
 import { Suspense, lazy } from "react";
 
 import { Controls } from "./components/Controls";
@@ -32,6 +41,7 @@ export function App() {
         <span className="nova-spacer" />
         <Meter />
         <Quality />
+        <ZoomMenu />
         <div className="nova-tabs" role="group" aria-label="View">
           <button type="button" aria-pressed={view === "scene"} onClick={() => setView("scene")}>
             Scene
@@ -55,6 +65,7 @@ export function App() {
         </div>
       )}
       <Controls />
+      <ResizeHandle />
     </div>
   );
 }
