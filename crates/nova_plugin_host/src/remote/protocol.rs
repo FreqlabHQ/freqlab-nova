@@ -73,6 +73,12 @@ pub(crate) enum Request {
     Presets,
     /// Loads one.
     LoadPreset(crate::PresetRef),
+    /// The host's own context-menu items.
+    SetMenuItems(Vec<crate::MenuItem>),
+    /// The menu to show for a target ([`Reply::Menu`]).
+    PopupMenu(crate::ContextMenuTarget),
+    /// What the user did with it.
+    ChooseMenuItem(crate::ContextMenuTarget, crate::MenuChoice),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -103,6 +109,7 @@ pub(crate) enum Reply {
     /// `None` without an editor open.
     Position(Option<(f64, f64)>),
     Presets(Vec<crate::PluginPreset>),
+    Menu(Option<crate::PopupMenu>),
     /// An editor embedded: its size, and how it resizes (`None`: one size).
     Embedded {
         width: u32,

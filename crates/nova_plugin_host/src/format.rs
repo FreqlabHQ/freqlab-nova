@@ -7,9 +7,9 @@ use raw_window_handle::RawWindowHandle;
 
 use crate::description::{PluginDescription, PluginFormat};
 use crate::error::HostError;
-use crate::extensions::{PortRequest, PortShapes};
+use crate::extensions::{MenuChoice, MenuItem, PopupMenu, PortRequest, PortShapes};
 use crate::gui::{GuiApi, GuiResizeHints};
-use crate::host::{HostInfo, HostRequest};
+use crate::host::{ContextMenuTarget, HostInfo, HostRequest};
 use crate::instance::{ClapInstance, Tail};
 use crate::params::ParamInfo;
 #[cfg(any(feature = "vst3", target_os = "macos"))]
@@ -112,6 +112,37 @@ pub trait HostedPlugin {
         let _ = preset;
         Err(HostError::Unsupported("presets"))
     }
+    /// Sets the host's own items for the plugin's context menus (CLAP context-menu, VST3
+    /// `IComponentHandler3`): a plugin that builds its menu shows them with its own, and a
+    /// menu it asks the host to show has them first ([`popup_menu`](Self::popup_menu)).
+    /// Picking one comes back from [`poll`](Self::poll) as
+    /// [`HostRequest::ContextMenuAction`]. Formats without context menus ignore them.
+    fn set_context_menu_items(&mut self, items: &[MenuItem]) {
+        let _ = items;
+    }
+    /// The menu to show after the plugin asked for one with
+    /// [`HostRequest::ContextMenu`]: the host's items and the plugin's own for `target`.
+    /// `None` when there is nothing to show.
+    fn popup_menu(&mut self, target: ContextMenuTarget) -> Option<PopupMenu> {
+        let _ = target;
+        None
+    }
+    /// Carries out what the user did with a [`popup_menu`](Self::popup_menu): a plugin
+    /// item reaches the plugin; a host item comes back from [`poll`](Self::poll) as
+    /// [`HostRequest::ContextMenuAction`].
+    ///
+    /// # Errors
+    ///
+    /// The plugin's refusal of its item, or [`HostError::Unsupported`] for a format
+    /// without context menus.
+    fn choose_context_menu_item(
+        &mut self,
+        target: ContextMenuTarget,
+        choice: MenuChoice,
+    ) -> Result<(), HostError> {
+        let _ = (target, choice);
+        Err(HostError::Unsupported("context menus"))
+    }
 }
 
 /// The error for a preset of another format than the plugin's.
@@ -195,6 +226,32 @@ impl HostedPlugin for ClapInstance {
             _ => Err(other_format()),
         }
     }
+    fn set_context_menu_items(&mut self, items: &[MenuItem]) {
+        ClapInstance::set_context_menu_items(self, items.to_vec());
+    }
+    fn popup_menu(&mut self, target: ContextMenuTarget) -> Option<PopupMenu> {
+        // A plugin without context-menu of its own still shows the host's items.
+        let plugin = self.context_menu(target).unwrap_or_default();
+        Some(PopupMenu {
+            target,
+            host: self.host_menu_items(),
+            plugin,
+        })
+    }
+    fn choose_context_menu_item(
+        &mut self,
+        target: ContextMenuTarget,
+        choice: MenuChoice,
+    ) -> Result<(), HostError> {
+        match choice {
+            MenuChoice::Host(action) => {
+                self.host_menu_action(target, action);
+                Ok(())
+            }
+            MenuChoice::Plugin(action) => self.perform_context_menu_action(target, action),
+            MenuChoice::Dismissed => Ok(()),
+        }
+    }
 }
 
 #[cfg(feature = "vst3")]
@@ -258,6 +315,31 @@ impl HostedPlugin for crate::vst3::Vst3Instance {
             PresetRef::Program { index } => self.select_program(*index),
             PresetRef::File { path } => self.load_preset_file(&read_preset_file(path)?),
             _ => Err(other_format()),
+        }
+    }
+    fn set_context_menu_items(&mut self, items: &[MenuItem]) {
+        crate::vst3::Vst3Instance::set_context_menu_items(self, items);
+    }
+    fn popup_menu(&mut self, target: ContextMenuTarget) -> Option<PopupMenu> {
+        // The menu the plugin popped up names its own target.
+        let _ = target;
+        crate::vst3::Vst3Instance::popup_menu(self)
+    }
+    fn choose_context_menu_item(
+        &mut self,
+        target: ContextMenuTarget,
+        choice: MenuChoice,
+    ) -> Result<(), HostError> {
+        let _ = target;
+        match choice {
+            // The menu runs both kinds: the host's come back from `poll`.
+            MenuChoice::Host(action) | MenuChoice::Plugin(action) => {
+                self.perform_context_menu_item(action)
+            }
+            MenuChoice::Dismissed => {
+                self.close_context_menu();
+                Ok(())
+            }
         }
     }
 }

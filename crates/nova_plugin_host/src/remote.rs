@@ -100,6 +100,8 @@ struct Inner {
     /// Offline rendering: told to the helper, kept by each activation's link, and
     /// restored with the rest after a restart.
     offline: bool,
+    /// The host's context-menu items, restored after a restart.
+    menu: Vec<crate::MenuItem>,
     /// What a restart restores: the port layouts asked for, the last state seen, and
     /// parameters set since.
     ports: Vec<PortRequest>,
@@ -137,6 +139,7 @@ impl Inner {
             link: None,
             activation: None,
             offline: false,
+            menu: Vec::new(),
             ports: Vec::new(),
             state: None,
             params_since: Vec::new(),
@@ -328,6 +331,9 @@ impl Inner {
         if self.offline {
             self.call(Request::SetOffline(true), &[])?;
         }
+        if !self.menu.is_empty() {
+            self.call(Request::SetMenuItems(self.menu.clone()), &[])?;
+        }
         let (Some(activation), Some(link)) = (self.activation, self.link.clone()) else {
             return Ok(None);
         };
@@ -506,6 +512,9 @@ fn request_name(request: &Request) -> &'static str {
         Request::AdjustEditorSize { .. } => "adjust_editor_size",
         Request::Presets => "presets",
         Request::LoadPreset(_) => "load_preset",
+        Request::SetMenuItems(_) => "set_context_menu_items",
+        Request::PopupMenu(_) => "popup_menu",
+        Request::ChooseMenuItem(..) => "choose_context_menu_item",
     }
 }
 
@@ -732,6 +741,19 @@ impl HostedPlugin for RemotePlugin {
         inner
             .call_with(Request::LoadPreset(preset.clone()), &[], &[], timeout)
             .map(drop)
+    }
+    fn set_context_menu_items(&mut self, items: &[crate::MenuItem]) {
+        self.set_menu_items(items);
+    }
+    fn popup_menu(&mut self, target: crate::ContextMenuTarget) -> Option<crate::PopupMenu> {
+        self.menu(target)
+    }
+    fn choose_context_menu_item(
+        &mut self,
+        target: crate::ContextMenuTarget,
+        choice: crate::MenuChoice,
+    ) -> Result<(), HostError> {
+        self.choose(target, choice)
     }
 }
 

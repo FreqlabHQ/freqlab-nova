@@ -635,6 +635,54 @@ fn the_host_puts_its_items_in_a_plugins_context_menu() {
     gain.poll();
     gain.close_context_menu();
     assert!(gain.context_menu().is_none());
+    // The same through the interface every format has: the host's items, then the
+    // plugin's, and each choice where it belongs.
+    use nova_plugin_host::{HostedPlugin, MenuChoice};
+    let hosted: &mut dyn HostedPlugin = &mut gain;
+    hosted.set_context_menu_items(&[MenuItem::Entry {
+        label: "Learn MIDI".into(),
+        enabled: true,
+        action: 7,
+    }]);
+    let target = ContextMenuTarget::Param(level);
+    assert!(hosted.popup_menu(target).is_none(), "nothing popped up");
+    gain.emulate_plugin_context_menu(target, 0, 0);
+    let hosted: &mut dyn HostedPlugin = &mut gain;
+    hosted.poll();
+    let menu = hosted.popup_menu(target).unwrap();
+    assert_eq!(menu.host.len(), 1);
+    assert_eq!(
+        menu.plugin,
+        [MenuItem::Entry {
+            label: "Plugin Item".into(),
+            enabled: true,
+            action: 1
+        }]
+    );
+    let MenuItem::Entry { action, .. } = menu.host[0] else {
+        panic!("{:?}", menu.host)
+    };
+    hosted
+        .choose_context_menu_item(target, MenuChoice::Host(action))
+        .unwrap();
+    assert_eq!(
+        hosted.poll(),
+        [HostRequest::ContextMenuAction { target, action: 7 }]
+    );
+    gain.emulate_plugin_context_menu(target, 0, 0);
+    let hosted: &mut dyn HostedPlugin = &mut gain;
+    hosted.poll();
+    hosted
+        .choose_context_menu_item(target, MenuChoice::Plugin(1))
+        .unwrap();
+    assert_eq!(Vst3Instance::emulated_plugin_menu_executed(), Some(42));
+    gain.emulate_plugin_context_menu(target, 0, 0);
+    let hosted: &mut dyn HostedPlugin = &mut gain;
+    hosted.poll();
+    hosted
+        .choose_context_menu_item(target, MenuChoice::Dismissed)
+        .unwrap();
+    assert!(gain.context_menu().is_none());
 }
 
 #[test]

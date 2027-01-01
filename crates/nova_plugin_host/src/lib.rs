@@ -84,8 +84,8 @@ pub mod vst3;
 pub use description::{Category, PluginDescription, PluginFormat, PortSummary, modified_time};
 pub use error::{CrashInfo, HostError, Misbehavior, ScanError, os_status_text};
 pub use extensions::{
-    AudioPortsConfig, AutomationState, MenuItem, NoteName, PortLayout, PortRequest, PortShape,
-    PortShapes, RemoteControlsPage, StateContext, VoiceInfo,
+    AudioPortsConfig, AutomationState, MenuChoice, MenuItem, NoteName, PopupMenu, PortLayout,
+    PortRequest, PortShape, PortShapes, RemoteControlsPage, StateContext, VoiceInfo,
 };
 pub use fault::{DEFAULT_STALL_TIMEOUT, PluginFault};
 pub use format::{FormatInstance, HostedPlugin, InProcessPlugin, create_instance};

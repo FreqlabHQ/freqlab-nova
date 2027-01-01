@@ -299,6 +299,15 @@ impl Child {
                 done(Reply::Editor { width, height })
             }
             Request::Presets => done(Reply::Presets(self.plugin()?.presets())),
+            Request::SetMenuItems(items) => {
+                self.plugin()?.set_context_menu_items(&items);
+                done(Reply::Done)
+            }
+            Request::PopupMenu(target) => done(Reply::Menu(self.plugin()?.popup_menu(target))),
+            Request::ChooseMenuItem(target, choice) => {
+                self.plugin()?.choose_context_menu_item(target, choice)?;
+                done(Reply::Done)
+            }
             Request::LoadPreset(preset) => {
                 self.plugin()?.load_preset(&preset)?;
                 done(Reply::Done)

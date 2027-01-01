@@ -1,7 +1,8 @@
 //! The plugin-side extensions Nova's own plugins don't offer, against a small fixture
 //! plugin (`tests/fixtures/menu_plugin.rs`): its own context menu, read through a builder
 //! and acted on, the host's own items shown in it and performed, and file descriptors it
-//! asks the host to watch (posix-fd-support).
+//! asks the host to watch (posix-fd-support); and the same menus through the
+//! format-neutral interface.
 
 #![allow(
     clippy::mod_module_files,
@@ -14,7 +15,9 @@
 
 mod common;
 
-use nova_plugin_host::{ClapInstance, ContextMenuTarget, HostError, HostInfo, MenuItem};
+use nova_plugin_host::{
+    ClapInstance, ContextMenuTarget, HostError, HostInfo, HostedPlugin, MenuChoice, MenuItem,
+};
 
 #[test]
 fn the_host_reads_a_plugins_own_context_menu_and_runs_its_actions() {
@@ -128,6 +131,61 @@ fn a_plugin_shows_the_hosts_own_menu_items_and_the_host_hears_which_was_chosen()
             target: ContextMenuTarget::Param(7),
             action: 101
         }]
+    );
+}
+
+/// The host's items for the menu tests.
+pub(crate) fn host_items() -> Vec<MenuItem> {
+    vec![
+        MenuItem::Entry {
+            label: "Map to Macro 1".into(),
+            enabled: true,
+            action: 100,
+        },
+        MenuItem::Entry {
+            label: "Learn MIDI".into(),
+            enabled: true,
+            action: 101,
+        },
+    ]
+}
+
+#[test]
+fn a_menu_the_plugin_asks_the_host_for_has_the_hosts_items_then_the_plugins() {
+    use nova_plugin_host::HostRequest;
+    let dir = common::scratch("popup-menu");
+    let (bundle, binary) = common::menu_plugin(&dir);
+    let mut plugin =
+        ClapInstance::load(&bundle, "com.nova.test.menu", &HostInfo::default()).unwrap();
+    let hosted: &mut dyn HostedPlugin = &mut plugin;
+    hosted.set_context_menu_items(&host_items());
+    let target = ContextMenuTarget::Param(7);
+    let menu = hosted.popup_menu(target).unwrap();
+    assert_eq!(menu.target, target);
+    assert_eq!(menu.host, host_items());
+    assert_eq!(menu.plugin.len(), 5, "{:?}", menu.plugin);
+    hosted
+        .choose_context_menu_item(target, MenuChoice::Plugin(2))
+        .unwrap();
+    // SAFETY: the fixture's test hook, from the library the host already loaded.
+    let library = unsafe { libloading::Library::new(&binary) }.unwrap();
+    let last: libloading::Symbol<unsafe extern "C" fn() -> u32> =
+        unsafe { library.get(b"nova_fixture_last_action\0") }.unwrap();
+    assert_eq!(unsafe { last() }, 2, "the plugin's item reached the plugin");
+    hosted.poll();
+    hosted
+        .choose_context_menu_item(target, MenuChoice::Host(101))
+        .unwrap();
+    hosted
+        .choose_context_menu_item(target, MenuChoice::Dismissed)
+        .unwrap();
+    assert_eq!(
+        hosted.poll(),
+        [HostRequest::ContextMenuAction {
+            target,
+            action: 101
+        }],
+        "the host's item comes back as when the plugin's own menu runs it"
     );
 }
 

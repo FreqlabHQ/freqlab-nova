@@ -192,3 +192,39 @@ impl Inner {
         }
     }
 }
+
+/// The plugin's context menus, in the helper (see [`HostedPlugin`]'s menu methods).
+///
+/// [`HostedPlugin`]: crate::HostedPlugin
+impl RemotePlugin {
+    /// Sets the host's items, kept for a restarted helper too.
+    pub(super) fn set_menu_items(&mut self, items: &[crate::MenuItem]) {
+        let inner = self.inner.get_mut();
+        inner.menu = items.to_vec();
+        if let Err(error) = inner.call(Request::SetMenuItems(inner.menu.clone()), &[]) {
+            log::warn!(target: "nova_plugin_host::remote", "{}: menu items: {error}", inner.name);
+        }
+    }
+
+    pub(super) fn menu(&mut self, target: crate::ContextMenuTarget) -> Option<crate::PopupMenu> {
+        match self.inner.get_mut().call(Request::PopupMenu(target), &[]) {
+            Ok((Reply::Menu(menu), _)) => menu,
+            Ok(_) => None,
+            Err(error) => {
+                log::warn!(target: "nova_plugin_host::remote", "popup menu: {error}");
+                None
+            }
+        }
+    }
+
+    pub(super) fn choose(
+        &mut self,
+        target: crate::ContextMenuTarget,
+        choice: crate::MenuChoice,
+    ) -> Result<(), HostError> {
+        self.inner
+            .get_mut()
+            .call(Request::ChooseMenuItem(target, choice), &[])
+            .map(drop)
+    }
+}

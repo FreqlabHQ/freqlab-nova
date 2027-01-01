@@ -23,8 +23,9 @@ use std::time::{Duration, Instant};
 use nova_alloc_check::{CheckingAllocator, assert_no_alloc};
 use nova_graph::{Event, EventBuffer, EventKind, Node, NoteTarget, ProcessContext, Transport};
 use nova_plugin_host::{
-    ClapInstance, HostError, HostInfo, HostRequest, HostedPlugin, OnCrash, PluginDescription,
-    PresetLocation, PresetRef, RemoteOptions, RemotePlugin, scan_file,
+    ClapInstance, ContextMenuTarget, HostError, HostInfo, HostRequest, HostedPlugin, MenuChoice,
+    MenuItem, OnCrash, PluginDescription, PresetLocation, PresetRef, RemoteOptions, RemotePlugin,
+    scan_file,
 };
 
 #[global_allocator]
@@ -841,4 +842,50 @@ fn a_remote_plugins_presets_are_listed_and_loaded_by_its_helper() {
         load_key: "no-such-preset".into(),
     };
     assert!(remote.load_preset(&missing).is_err());
+}
+
+#[test]
+fn a_remote_plugins_menus_have_the_hosts_items_even_after_a_restart() {
+    let dir = common::scratch("remote-menu");
+    let (bundle, _) = common::menu_plugin(&dir);
+    let mut options = options();
+    options.on_crash = OnCrash::Restart { max_restarts: 1 };
+    let mut remote = RemotePlugin::load(
+        &description(&bundle, "com.nova.test.menu"),
+        &HostInfo::default(),
+        options,
+    )
+    .unwrap();
+    let items = vec![MenuItem::Entry {
+        label: "Learn MIDI".into(),
+        enabled: true,
+        action: 101,
+    }];
+    remote.set_context_menu_items(&items);
+    let target = ContextMenuTarget::Param(7);
+    let menu = remote.popup_menu(target).unwrap();
+    assert_eq!(menu.host, items);
+    assert!(!menu.plugin.is_empty());
+    remote
+        .choose_context_menu_item(target, MenuChoice::Plugin(2))
+        .unwrap();
+    assert!(
+        remote
+            .choose_context_menu_item(target, MenuChoice::Plugin(99))
+            .is_err(),
+        "the plugin refuses an action it doesn't have"
+    );
+    remote.poll();
+    remote
+        .choose_context_menu_item(target, MenuChoice::Host(101))
+        .unwrap();
+    assert!(remote.poll().contains(&HostRequest::ContextMenuAction {
+        target,
+        action: 101
+    }));
+    // A new helper is told the items again.
+    remote.kill();
+    let requests = remote.poll();
+    assert!(requests.contains(&HostRequest::Restarted), "{requests:?}");
+    assert_eq!(remote.popup_menu(target).unwrap().host, items);
 }

@@ -146,6 +146,8 @@ pub struct Vst3Instance {
     view_open: bool,
     /// The context menu the plugin popped up: target and position.
     menu_popup: Option<(crate::ContextMenuTarget, i32, i32)>,
+    /// The host's own menu items, as last set (they lead every menu the plugin pops up).
+    host_menu: Vec<crate::MenuItem>,
     _main_thread: std::marker::PhantomData<*const ()>,
 }
 
@@ -189,6 +191,7 @@ impl Vst3Instance {
             precision: Precision::F32,
             view_open: false,
             menu_popup: None,
+            host_menu: Vec::new(),
             offline: false,
             _main_thread: std::marker::PhantomData,
         })

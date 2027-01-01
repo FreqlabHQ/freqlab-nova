@@ -63,7 +63,7 @@ use crate::strings::{c_string, fixed_text, text};
 
 mod context_menu;
 
-pub use context_menu::MenuItem;
+pub use context_menu::{MenuChoice, MenuItem, PopupMenu};
 
 /// One of the plugin's audio-port configurations (CLAP audio-ports-config).
 #[derive(Debug, Clone, PartialEq, Eq)]
