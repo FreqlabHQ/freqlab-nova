@@ -12,7 +12,11 @@ use super::RackProcessor;
 use crate::rack::shared::{Shared, Start, Wanted};
 use crate::rack::testing::{MACROS, SPEC, rack};
 use crate::slot::Slot;
+use crate::slot_graph::SlotId;
 use crate::testing::{GAIN, example, helper, scratch};
+
+/// The rack's first slot, the one it starts with.
+const FIRST: SlotId = SlotId::FIRST;
 
 const BLOCK: usize = 256;
 /// Nova Gain's `gain`. Its CLAP value runs 0..1 over its taper.
@@ -72,6 +76,7 @@ fn a_macro_reaches_its_slots_plugin_through_the_processor() {
             main.installed.catalog_mut().add(described.clone());
             main.load(
                 shared,
+                FIRST,
                 Wanted::plugin(&described.identifier(), None),
                 Start::Pick,
             )

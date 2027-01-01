@@ -1,6 +1,7 @@
 // An in-memory rack with the same interface is in "@freqlab/nova-host-kit/mock".
 import type {
   CatalogQuery,
+  ChainPosition,
   CatalogResult,
   ChangeSummary,
   ChannelMatrix,
@@ -15,6 +16,7 @@ import type {
   PresetRef,
   RackInfo,
   RackStatus,
+  SlotId,
 } from "./types";
 
 /** Calls one of the plugin's commands with its arguments and resolves to its reply
@@ -120,6 +122,25 @@ export type RackClient = {
   reportBypassBox(box: ControlRect | null): Promise<void>;
   /** Ends an out-of-process plugin's helper as a crash would, to try crash handling. */
   kill(): Promise<void>;
+  /** Adds a slot loading a plugin as `load` does (with `source`, only that source may
+   * resolve it), and resolves to its ID. Once the plugin has loaded the slot joins the
+   * chain at `at` and is selected; a load that fails removes it (`RackStatus.chainError`
+   * says why). */
+  addSlot(at: ChainPosition, identifier: string, source?: string): Promise<SlotId>;
+  /** Removes a slot: its macros are unmapped and the slot beside it is selected. The only
+   * slot is emptied instead. */
+  removeSlot(slot: SlotId): Promise<void>;
+  /** Moves a slot to `to`, a place as the chain is without it. */
+  moveSlot(slot: SlotId, to: ChainPosition): Promise<void>;
+  /** Shows a slot in the editor. */
+  selectSlot(slot: SlotId): Promise<void>;
+  /** The user's bypass of one slot. */
+  setSlotBypass(slot: SlotId, on: boolean): Promise<void>;
+  /** The user's solo of one slot: every other slot that isn't an instrument is bypassed,
+   * and the lanes beside it are left out. */
+  setSlotSolo(slot: SlotId, on: boolean): Promise<void>;
+  /** The plugin's share of a slot's output, 0 to 1. */
+  setSlotMix(slot: SlotId, mix: number): Promise<void>;
 };
 
 /** The rectangle a control covers: `[x, y, width, height]` in CSS pixels. */
@@ -172,5 +193,13 @@ export function createRackClient(invoke: Invoke): RackClient {
     setDrawer: (open) => done("rack.ui.drawer", { open }),
     reportBypassBox: (box) => done("rack.controls", { bypass: box }),
     kill: () => done("rack.kill"),
+    addSlot: (at, identifier, source) =>
+      call<{ slot: SlotId }>("rack.chain.add", { at, identifier, source: source ?? null }).then((reply) => reply.slot),
+    removeSlot: (slot) => done("rack.chain.remove", { slot }),
+    moveSlot: (slot, to) => done("rack.chain.move", { slot, to }),
+    selectSlot: (slot) => done("rack.slot.select", { slot }),
+    setSlotBypass: (slot, on) => done("rack.slot.bypass", { slot, on }),
+    setSlotSolo: (slot, on) => done("rack.slot.solo", { slot, on }),
+    setSlotMix: (slot, mix) => done("rack.slot.mix", { slot, mix }),
   };
 }

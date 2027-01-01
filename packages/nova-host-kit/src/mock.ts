@@ -243,6 +243,7 @@ export function createMockRackClient(
     });
   };
   const ok = () => Promise.resolve();
+  const oneSlot = () => Promise.reject(new Error("the mock rack has one slot"));
   const client: RackClient = {
     hello: () =>
       Promise.resolve({
@@ -529,6 +530,14 @@ export function createMockRackClient(
       status = { ...status, crash: "the plugin's process died (signal 9)" };
       return ok();
     },
+    // The mock rack has one slot, 1.
+    addSlot: () => oneSlot(),
+    removeSlot: (slot) => (slot === 1 ? client.unload() : oneSlot()),
+    moveSlot: () => oneSlot(),
+    selectSlot: (slot) => (slot === 1 ? ok() : oneSlot()),
+    setSlotBypass: (slot) => (slot === 1 ? ok() : oneSlot()),
+    setSlotSolo: (slot) => (slot === 1 ? ok() : oneSlot()),
+    setSlotMix: (slot) => (slot === 1 ? ok() : oneSlot()),
   };
   return client;
 }

@@ -59,6 +59,7 @@ export type {
   CatalogEntry,
   CatalogFailure,
   BusShape,
+  ChainPosition,
   CatalogQuery,
   CatalogResult,
   Change,
@@ -85,9 +86,14 @@ export type {
   RackStatus,
   ScanProgress,
   ScanningFile,
+  SlotFields,
+  SlotId,
+  SlotRole,
   SlotState,
+  SlotStatus,
   SourceOffer,
   StandbyReason,
   StateOutcome,
+  Step,
 } from "./types";
 export { matrixGain, withGain } from "./types";

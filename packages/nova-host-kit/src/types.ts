@@ -255,8 +255,104 @@ export type ChangeSummary = {
   state: StateOutcome;
 };
 
+/** A slot's place in the rack, kept in saved state and never reused while the rack lives. */
+export type SlotId = number;
+
+/** One step of the chain: a slot, or lanes side by side (each a chain of slots) that add
+ * up where they meet. */
+export type Step = { slot: SlotId } | { split: SlotId[][] };
+
+/** A place in the chain: a step of its own at that index; into a split's lane (a lane one
+ * past the last is a new lane); or in a lane of its own beside a slot. */
+export type ChainPosition =
+  { step: number } | { lane: { split: number; lane: number; index: number } } | { parallelTo: SlotId };
+
+/** What a slot does in the chain: a source starts the audio (an instrument rack's
+ * instruments), a processor takes the audio before it. */
+export type SlotRole = "source" | "processor";
+
+/** The fields a slot's status and the rack's status (for the selected slot) share. */
+export type SlotFields = {
+  state: SlotState;
+  /** The build a rollback would load. */
+  lastGood: { version: string } | null;
+  /** What the hosted build started from. */
+  stateOutcome: StateOutcome;
+  /** The version the last "what changed" summary is about. */
+  changed: string | null;
+  /** Why the slot is in standby, if it is. */
+  standby: StandbyReason | null;
+  /** The other identity the source offers, while the user hasn't decided. */
+  offer: SourceOffer | null;
+  /** The source and identity the slot follows. */
+  bound: { source: string; identity: string } | null;
+  /** Follows a source to another identity without asking. */
+  autoFollow: boolean;
+  plugin: HostedPlugin | null;
+  /** A plugin the slot should host but can't (missing, refused, crashed while loading),
+   * kept so saving the host's state doesn't lose it; `reason` says why, for the user. */
+  placeholder: {
+    identifier: string;
+    name: string;
+    vendor: string;
+    format: string;
+    path: string;
+    reason: string;
+  } | null;
+  /** How the hosted plugin's helper process ended, while it is down. */
+  crash: string | null;
+  /** The last thing that went wrong, for the slot's status light. */
+  error: string | null;
+  /** Watching is on: the slot follows new builds of the hosted plugin's bundle. */
+  watch: boolean;
+  /** The file or bundle watched. */
+  watching: string | null;
+  /** How many builds the watched bundle has had, counting the first scan as 1. */
+  build: number | null;
+  /** Sources may not switch the plugin. */
+  pinned: boolean;
+  isolation: Isolation;
+  /** The user may change where the hosted plugin runs; false when the product decides. */
+  isolationChoice: boolean;
+  /** The hosted plugin's main input or output has another layout than the slot's (it
+   * refused the slot's), so the routing converts between them. */
+  adapted: boolean;
+  /** The plugin the user picked, while it loads; the current one plays until it is in. */
+  loading: LoadingPlugin | null;
+  /** The preset loaded last, until the plugin changes. */
+  preset: string | null;
+};
+
+/** One slot of the rack's chain. */
+export type SlotStatus = SlotFields & {
+  id: SlotId;
+  role: SlotRole;
+  /** False while a slot added to the chain loads its first plugin: it isn't in the
+   * topology yet, and goes if the load fails. */
+  placed: boolean;
+  /** The user bypassed it. */
+  bypass: boolean;
+  /** The user soloed it. */
+  solo: boolean;
+  /** The plugin's share of the slot's output, 0 to 1. */
+  mix: number;
+  /** It is bypassed: by the user, the rack's bypass, or another slot's solo. */
+  bypassed: boolean;
+  /** Its lane is left out of its split (beside a soloed lane, or past the first while the
+   * rack is bypassed). */
+  muted: boolean;
+};
+
 /** The slot, the hosted plugin and the rack's settings, as the plugin last reported them. */
 export type RackStatus = {
+  /** The chain, step by step. */
+  topology?: Step[];
+  /** The slot the editor shows, whose fields the status repeats at its top level. */
+  selected?: SlotId | null;
+  /** Every slot, in chain order, then any still loading their first plugin. */
+  slots?: SlotStatus[];
+  /** Why the last slot added to the chain didn't load (the slot went with it). */
+  chainError?: string | null;
   state: SlotState;
   /** The build a rollback would load. */
   lastGood: { version: string } | null;
@@ -374,6 +470,8 @@ export type MacroInfo = {
   name: string;
   /** Its value, 0 to 1. */
   value: number;
+  /** The slot whose plugin it drives; `null` when unmapped. */
+  slot?: SlotId | null;
   /** The hosted parameter's ID, as last matched; `null` when unmapped. */
   paramId: number | null;
   /** The hosted parameter's name, as last matched; `null` when unmapped. */

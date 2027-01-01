@@ -1,8 +1,9 @@
 //! The rack plugin runtime: a plugin (exported with `nova_plugin::export_entry!`) that hosts
-//! one plugin in a [`Slot`](crate::slot::Slot) of a
-//! [`SlotGraph`](crate::slot_graph::SlotGraph), with the buses its plugin.toml declares, a
-//! fixed macro bank, and an editor: a WebView strip (controls, browser, routing and
-//! diagnostics drawers) above the hosted plugin's own editor.
+//! plugins in the [`Slot`](crate::slot::Slot)s of a
+//! [`SlotGraph`](crate::slot_graph::SlotGraph), chained with parallel splits, with the
+//! buses its plugin.toml declares, a fixed macro bank, and an editor: a WebView strip
+//! (controls, browser, routing and diagnostics drawers) above the selected slot's plugin's
+//! own editor.
 //!
 //! The Nova Dev Rack (`examples/dev-rack`) is three [`RackSpec`]s and a UI; a product makes
 //! its own rack the same way, adding plugin sources, a load gate, an output policy and a

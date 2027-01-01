@@ -17,8 +17,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 vst3 = ["nova_plugin_host/vst3"]
 # The plugin API's transport as a graph's (`transport`), for a plugin that hosts plugins.
 plugin-api = ["dep:nova_plugin_api"]
-# The rack plugin runtime: a nova_plugin_api plugin instance hosting one plugin in a slot,
-# with a WebView editor (`rack` module).
+# The rack plugin runtime: a nova_plugin_api plugin instance hosting plugins in a chain of
+# slots, with a WebView editor (`rack` module).
 rack = [
     "plugin-api",
     "dep:nova_webview_editor",

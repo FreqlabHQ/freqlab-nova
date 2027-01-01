@@ -1,10 +1,12 @@
-//! Where the hosted plugin runs and where its editor shows (on the main thread).
+//! Where the hosted plugins run and where the selected one's editor shows (on the main
+//! thread).
 
 use nova_plugin_host::PluginDescription;
 
-use super::{Main, Shared};
+use super::{Main, NO_SLOT, Shared};
 use crate::plugin::{EditorWindow, Isolation};
 use crate::slot::Slot;
+use crate::slot_graph::SlotId;
 
 impl Main {
     /// Where `plugin` runs when the product's hosting policy decides it.
@@ -12,17 +14,21 @@ impl Main {
         self.hosting.as_ref()?.isolation(plugin)
     }
 
-    /// Where `plugin` runs: as the product's policy decides, or as the user chose.
-    fn isolation_for(&self, plugin: &PluginDescription) -> Isolation {
-        self.decided_isolation(plugin)
-            .unwrap_or(self.settings.isolation)
+    /// Where `plugin` runs in slot `id`: as the product's policy decides, or as the user
+    /// chose for the slot.
+    fn isolation_for(&self, id: SlotId, plugin: &PluginDescription) -> Isolation {
+        self.decided_isolation(plugin).unwrap_or_else(|| {
+            self.slots
+                .get(&id)
+                .map_or(self.settings.isolation, |slot| slot.settings.isolation)
+        })
     }
 
-    /// Sets where the slot's next load of `plugin` runs. Every load the rack makes goes
+    /// Sets where slot `id`'s next load of `plugin` runs. Every load the rack makes goes
     /// through here first, so none escapes the product's policy.
-    pub(super) fn place_next_load(&mut self, plugin: &PluginDescription) {
-        let isolation = self.isolation_for(plugin);
-        if let Some(slot) = self.slot_mut() {
+    pub(super) fn place_next_load(&mut self, id: SlotId, plugin: &PluginDescription) {
+        let isolation = self.isolation_for(id, plugin);
+        if let Some(slot) = self.graph.slot_mut(id) {
             slot.options_mut().isolation = isolation;
         }
     }
@@ -35,6 +41,7 @@ impl Main {
     /// identifier, and `None` says the claim wasn't backed.
     pub(super) fn place_claimed_load(
         &mut self,
+        id: SlotId,
         claimed: &PluginDescription,
     ) -> Option<PluginDescription> {
         let identifier = claimed.identifier();
@@ -46,9 +53,9 @@ impl Main {
             .find(|plugin| plugin.path == claimed.path && plugin.identifier() == identifier)
             .cloned();
         match &scanned {
-            Some(plugin) => self.place_next_load(plugin),
+            Some(plugin) => self.place_next_load(id, plugin),
             None => {
-                if let Some(slot) = self.slot_mut() {
+                if let Some(slot) = self.graph.slot_mut(id) {
                     slot.options_mut().isolation = Isolation::OutOfProcess;
                 }
             }
@@ -56,9 +63,10 @@ impl Main {
         scanned
     }
 
-    /// Whether the user may choose where the hosted plugin runs.
-    pub(crate) fn isolation_is_a_choice(&self) -> bool {
-        self.slot()
+    /// Whether the user may choose where slot `id`'s plugin runs.
+    pub(crate) fn isolation_is_a_choice(&self, id: SlotId) -> bool {
+        self.graph
+            .slot(id)
             .and_then(Slot::identity)
             .is_none_or(|(plugin, _)| self.decided_isolation(plugin).is_none())
     }
@@ -70,31 +78,34 @@ impl Main {
             .is_none_or(|policy| policy.editor_window().is_none())
     }
 
-    /// Hosts the plugin in the other isolation mode (reloaded with its state), unless the
-    /// product's policy decides where it runs.
+    /// Hosts slot `id`'s plugin in the other isolation mode (reloaded with its state),
+    /// unless the product's policy decides where it runs.
     pub(crate) fn set_isolation(
         &mut self,
         shared: &Shared,
+        id: SlotId,
         isolation: Isolation,
     ) -> Result<(), String> {
-        if !self.isolation_is_a_choice() {
+        if !self.isolation_is_a_choice(id) {
             return Err(format!(
                 "{} decides where this plugin runs",
                 shared.spec.name
             ));
         }
-        let previous = self.settings.isolation;
-        self.settings.isolation = isolation;
-        let Some(slot) = self.slot_mut() else {
+        let rack_slot = self.slots.get_mut(&id).ok_or(NO_SLOT)?;
+        let previous = std::mem::replace(&mut rack_slot.settings.isolation, isolation);
+        let Some(slot) = self.graph.slot_mut(id) else {
             return Ok(());
         };
         let was = std::mem::replace(&mut slot.options_mut().isolation, isolation);
         if slot.plugin().is_some()
-            && let Err(error) = self.reload(shared)
+            && let Err(error) = self.reload(shared, id)
         {
             // The plugin still runs as it did: the setting says so.
-            self.settings.isolation = previous;
-            if let Some(slot) = self.slot_mut() {
+            if let Some(rack_slot) = self.slots.get_mut(&id) {
+                rack_slot.settings.isolation = previous;
+            }
+            if let Some(slot) = self.graph.slot_mut(id) {
                 slot.options_mut().isolation = was;
             }
             return Err(error);
@@ -102,7 +113,8 @@ impl Main {
         // The user's choice, remembered on this machine for this plugin (a project can't
         // make it).
         let identifier = self
-            .slot()
+            .graph
+            .slot(id)
             .and_then(Slot::identity)
             .map(|(description, _)| description.identifier());
         if let Some(identifier) = identifier {
@@ -152,8 +164,9 @@ impl Main {
         }
     }
 
-    pub(super) fn close_child_editor(&mut self) {
-        if let Some(plugin) = self.slot_mut().and_then(Slot::plugin_mut) {
+    /// Closes slot `id`'s plugin's editor.
+    pub(super) fn close_child_editor(&mut self, id: SlotId) {
+        if let Some(plugin) = self.graph.slot_mut(id).and_then(Slot::plugin_mut) {
             plugin.close_editor();
         }
     }

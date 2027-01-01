@@ -3,27 +3,29 @@
 use std::path::PathBuf;
 
 use super::{Main, NO_SLOT, Shared, Start, Wanted};
+use crate::slot_graph::SlotId;
 use crate::source::{PluginSource, WatchedBundleSource};
 
 impl Main {
-    pub(crate) fn set_watch(&mut self, watch: bool) {
-        self.settings.watch = watch;
-        self.update_watch();
+    /// Turns watching slot `id`'s plugin's bundle on or off.
+    pub(crate) fn set_watch(&mut self, id: SlotId, watch: bool) {
+        if let Some(slot) = self.slots.get_mut(&id) {
+            slot.settings.watch = watch;
+        }
+        self.update_watch(id);
         if watch {
             // Copy the running build now: the first rebuild overwrites its bundle.
             let copies = self.builds_dir();
-            if let Some(slot) = self.slot_mut() {
+            if let Some(slot) = self.graph.slot_mut(id) {
                 slot.set_build_copies(copies);
                 slot.keep_build();
             }
         }
     }
 
-    /// Watches the hosted plugin's bundle while watching is on.
-    pub(super) fn update_watch(&mut self) {
-        // No slot hosts nothing: there is nothing to watch.
-        let Some(slot) = self.slot() else {
-            self.dev = None;
+    /// Watches slot `id`'s plugin's bundle while watching is on.
+    pub(super) fn update_watch(&mut self, id: SlotId) {
+        let (Some(slot), Some(rack_slot)) = (self.graph.slot(id), self.slots.get_mut(&id)) else {
             return;
         };
         let path = slot.plugin().map(|p| p.description().path.clone());
@@ -31,25 +33,37 @@ impl Main {
             // A rolled-back build runs from its copy: keep watching the project's bundle.
             return;
         }
-        let wanted = path.filter(|path| self.settings.watch && !path.as_os_str().is_empty());
+        let wanted = path.filter(|path| rack_slot.settings.watch && !path.as_os_str().is_empty());
         match wanted {
-            Some(path) if self.dev.as_ref().is_none_or(|dev| dev.path() != path) => {
+            Some(path) if rack_slot.dev.as_ref().is_none_or(|dev| dev.path() != path) => {
                 let helper = slot.options().helper.as_deref();
-                self.dev = Some(WatchedBundleSource::new(path, helper));
+                rack_slot.dev = Some(WatchedBundleSource::new(path, helper));
             }
             Some(_) => {}
-            None => self.dev = None,
+            None => rack_slot.dev = None,
         }
         // The watcher builds what the slot plays, whichever source it was loaded from:
         // the slot follows the watcher's builds from here on.
-        if let Some(dev) = &self.dev {
-            self.binding.rebind(dev.name());
+        if let Some(dev) = &rack_slot.dev {
+            rack_slot.binding.rebind(dev.name());
         }
     }
 
-    /// Watches a bundle the user picked (a `nova build` output) and loads it.
-    pub(crate) fn watch_bundle(&mut self, shared: &Shared, path: PathBuf) -> Result<(), String> {
-        let helper = self.slot().ok_or(NO_SLOT)?.options().helper.as_deref();
+    /// Watches a bundle the user picked (a `nova build` output) and loads it into slot
+    /// `id`.
+    pub(crate) fn watch_bundle(
+        &mut self,
+        shared: &Shared,
+        id: SlotId,
+        path: PathBuf,
+    ) -> Result<(), String> {
+        let helper = self
+            .graph
+            .slot(id)
+            .ok_or(NO_SLOT)?
+            .options()
+            .helper
+            .as_deref();
         let source = WatchedBundleSource::new(path.clone(), helper);
         if let Some(error) = source.error() {
             return Err(error.to_owned());
@@ -62,14 +76,18 @@ impl Main {
         let name = source.name().to_owned();
         // The load resolves the plugin through the new source. Until it succeeds nothing
         // else changes: what was watched before comes back, and the bundle isn't approved.
-        let previous = (self.dev.replace(source), self.settings.watch);
-        self.settings.watch = true;
+        let rack_slot = self.slots.get_mut(&id).ok_or(NO_SLOT)?;
+        let previous = (rack_slot.dev.replace(source), rack_slot.settings.watch);
+        rack_slot.settings.watch = true;
         if let Err(error) = self.load(
             shared,
+            id,
             Wanted::plugin(&identifier, Some(&name)),
             Start::Pick,
         ) {
-            (self.dev, self.settings.watch) = previous;
+            if let Some(rack_slot) = self.slots.get_mut(&id) {
+                (rack_slot.dev, rack_slot.settings.watch) = previous;
+            }
             return Err(error);
         }
         self.trust.approve_bundle(&path);

@@ -3,7 +3,11 @@ use serde_json::{Value, json};
 use super::*;
 use crate::rack::RackNetwork;
 use crate::rack::testing::{Host, ONLINE_SPEC, SPEC, rack};
+use crate::slot_graph::SlotId;
 use crate::snapshot::MAX_LATENCY_BUDGET;
+
+/// The rack's first slot, the one it starts with.
+const FIRST: SlotId = SlotId::FIRST;
 
 /// Runs `name` on a rack's main side, as the editor does.
 fn run_on(shared: &Shared, name: &str, args: Value) -> Result<Value, String> {
@@ -119,7 +123,10 @@ fn only_a_command_that_succeeds_marks_the_project_changed() {
 
     assert_eq!(run_on(&shared, "rack.pin", json!({ "on": true })), Ok(ok()));
     assert_eq!(Host::count(&host.dirty), 1);
-    assert_eq!(shared.with_main(|main, _| main.binding.pinned), Some(true));
+    assert_eq!(
+        shared.with_main(|main, _| main.slots[&FIRST].binding.pinned),
+        Some(true)
+    );
 
     // A query changes nothing a project saves.
     run_on(&shared, "rack.status", json!({})).expect("status");
@@ -235,7 +242,7 @@ fn a_rack_with_network_access_refuses_the_local_users_commands() {
     }
     assert_eq!(Host::count(&host.dirty), 0);
     assert_eq!(
-        shared.with_main(|main, _| main.settings.isolation),
+        shared.with_main(|main, _| main.slots[&FIRST].settings.isolation),
         Some(crate::plugin::Isolation::InProcess)
     );
 }
@@ -253,7 +260,7 @@ fn presets_are_saved_listed_loaded_and_deleted_and_only_listed_ones_load() {
     shared
         .with_main(|main, shared| {
             main.slot_mut().unwrap().options_mut().helper = Ok(helper());
-            main.watch_bundle(shared, bundle).expect("loads");
+            main.watch_bundle(shared, FIRST, bundle).expect("loads");
         })
         .unwrap();
     let list = |shared: &Shared| run_on(shared, "rack.presets", json!({})).unwrap();

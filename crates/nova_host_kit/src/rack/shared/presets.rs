@@ -7,11 +7,12 @@ use std::path::Path;
 use nova_plugin_host::{PluginPreset, PresetRef};
 use serde_json::{Value, json};
 
-use super::Main;
+use super::{Main, NO_SLOT};
 use crate::slot::Slot;
+use crate::slot_graph::SlotId;
 use crate::user_presets::UserPresets;
 
-/// The presets side of the rack's main-thread state.
+/// A slot's presets in the rack: its plugin's, listed, and the user's.
 pub(crate) struct RackPresets {
     /// The user's presets; `None` without a data folder to keep them in.
     user: Option<UserPresets>,
@@ -50,37 +51,42 @@ impl RackPresets {
 }
 
 impl Main {
-    /// The hosted plugin's identifier, or why there are no presets.
-    fn preset_plugin(&self) -> Result<String, String> {
-        self.slot()
+    /// Slot `id`'s plugin's identifier, or why there are no presets.
+    fn preset_plugin(&self, id: SlotId) -> Result<String, String> {
+        self.graph
+            .slot(id)
             .and_then(Slot::identity)
             .map(|(plugin, _)| plugin.identifier())
             .ok_or_else(|| "no plugin is hosted".to_owned())
     }
 
-    /// The hosted plugin's presets and the user's, and the one loaded last.
-    pub(crate) fn preset_list(&mut self) -> Result<Value, String> {
-        let plugin = self.preset_plugin()?;
-        if self
-            .presets
-            .listed
-            .as_ref()
-            .is_none_or(|(of, _)| *of != plugin)
-        {
-            let listed = self
-                .slot_mut()
-                .and_then(Slot::plugin_mut)
+    fn presets_mut(&mut self, id: SlotId) -> Result<&mut RackPresets, String> {
+        self.slots
+            .get_mut(&id)
+            .map(|slot| &mut slot.presets)
+            .ok_or_else(|| NO_SLOT.to_owned())
+    }
+
+    /// Slot `id`'s plugin's presets and the user's, and the one loaded last.
+    pub(crate) fn preset_list(&mut self, id: SlotId) -> Result<Value, String> {
+        let plugin = self.preset_plugin(id)?;
+        let (Some(slot), Some(rack_slot)) = (self.graph.slot_mut(id), self.slots.get_mut(&id))
+        else {
+            return Err(NO_SLOT.to_owned());
+        };
+        let presets = &mut rack_slot.presets;
+        if presets.listed.as_ref().is_none_or(|(of, _)| *of != plugin) {
+            let listed = slot
+                .plugin_mut()
                 .map(|hosted| hosted.presets())
                 .unwrap_or_default();
-            self.presets.listed = Some((plugin.clone(), listed));
+            presets.listed = Some((plugin.clone(), listed));
         }
-        let own = self
-            .presets
+        let own = presets
             .listed
             .as_ref()
             .map_or(&[][..], |(_, listed)| listed.as_slice());
-        let user = self
-            .presets
+        let user = presets
             .user
             .as_ref()
             .map(|user| user.list(&plugin))
@@ -88,18 +94,22 @@ impl Main {
         Ok(json!({
             "plugin": own,
             "user": user,
-            "current": self.presets.current,
-            "canSave": self.presets.user.is_some(),
+            "current": presets.current,
+            "canSave": presets.user.is_some(),
         }))
     }
 
-    /// Loads one of the hosted plugin's presets, as listed: a file or key the list didn't
+    /// Loads one of slot `id`'s plugin's presets, as listed: a file or key the list didn't
     /// give isn't loaded (the editor names it, and an editor's script isn't trusted with
     /// paths).
-    pub(crate) fn load_plugin_preset(&mut self, preset: &PresetRef) -> Result<(), String> {
-        let plugin = self.preset_plugin()?;
+    pub(crate) fn load_plugin_preset(
+        &mut self,
+        id: SlotId,
+        preset: &PresetRef,
+    ) -> Result<(), String> {
+        let plugin = self.preset_plugin(id)?;
         let name = self
-            .presets
+            .presets_mut(id)?
             .listed
             .as_ref()
             .filter(|(of, _)| *of == plugin)
@@ -107,59 +117,66 @@ impl Main {
             .map(|found| found.name.clone())
             .ok_or("that preset isn't one of this plugin's")?;
         let hosted = self
-            .slot_mut()
+            .graph
+            .slot_mut(id)
             .and_then(Slot::plugin_mut)
             .ok_or("no plugin is hosted")?;
         hosted
             .load_preset(preset)
             .map_err(|error| error.to_string())?;
-        self.presets.current = Some(name);
+        self.presets_mut(id)?.current = Some(name);
         Ok(())
     }
 
-    /// Loads the user's preset `name` into the hosted plugin.
-    pub(crate) fn load_user_preset(&mut self, name: &str) -> Result<(), String> {
-        let plugin = self.preset_plugin()?;
+    /// Loads the user's preset `name` into slot `id`'s plugin.
+    pub(crate) fn load_user_preset(&mut self, id: SlotId, name: &str) -> Result<(), String> {
+        let plugin = self.preset_plugin(id)?;
         let state = self
-            .presets
+            .presets_mut(id)?
             .user()?
             .read(&plugin, name)
             .map_err(|error| format!("{name}: {error}"))?;
         let hosted = self
-            .slot_mut()
+            .graph
+            .slot_mut(id)
             .and_then(Slot::plugin_mut)
             .ok_or("no plugin is hosted")?;
         hosted
             .load_state(&state)
             .map_err(|error| error.to_string())?;
-        self.presets.current = Some(name.to_owned());
+        self.presets_mut(id)?.current = Some(name.to_owned());
         Ok(())
     }
 
-    /// Saves the hosted plugin's state as the user's preset `name` (replacing one of that
+    /// Saves slot `id`'s plugin's state as the user's preset `name` (replacing one of that
     /// name).
-    pub(crate) fn save_user_preset(&mut self, name: &str) -> Result<(), String> {
-        let plugin = self.preset_plugin()?;
-        let user = self.presets.user()?.clone();
-        let state = self.slot_mut().map(Slot::plugin_state).unwrap_or_default();
+    pub(crate) fn save_user_preset(&mut self, id: SlotId, name: &str) -> Result<(), String> {
+        let plugin = self.preset_plugin(id)?;
+        let user = self.presets_mut(id)?.user()?.clone();
+        let state = self
+            .graph
+            .slot_mut(id)
+            .map(Slot::plugin_state)
+            .unwrap_or_default();
         if state.is_empty() {
             return Err("the plugin gave no state to save".into());
         }
         user.save(&plugin, name, &state)
             .map_err(|error| format!("{name}: {error}"))?;
-        self.presets.current = Some(name.to_owned());
+        self.presets_mut(id)?.current = Some(name.to_owned());
         Ok(())
     }
 
-    /// Deletes the user's preset `name`.
-    pub(crate) fn delete_user_preset(&mut self, name: &str) -> Result<(), String> {
-        let plugin = self.preset_plugin()?;
-        self.presets
+    /// Deletes the user's preset `name` of slot `id`'s plugin.
+    pub(crate) fn delete_user_preset(&mut self, id: SlotId, name: &str) -> Result<(), String> {
+        let plugin = self.preset_plugin(id)?;
+        let presets = self.presets_mut(id)?;
+        presets
             .user()?
             .delete(&plugin, name)
             .map_err(|error| format!("{name}: {error}"))?;
-        if self.presets.current.as_deref() == Some(name) {
-            self.presets.current = None;
+        if presets.current.as_deref() == Some(name) {
+            presets.current = None;
         }
         Ok(())
     }
