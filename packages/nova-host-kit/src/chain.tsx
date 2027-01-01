@@ -88,6 +88,17 @@ const SlotChip = memo(function SlotChip({
           <span className="nhk-title-name">{name}</span>
           {state ? <span className="nhk-slot-state">{state}</span> : null}
         </button>
+        {slot.loading ? (
+          <button
+            type="button"
+            className="nhk-button nhk-slot-cancel"
+            aria-label={`Cancel loading ${slot.loading.name}`}
+            title="Give up this load: the slot keeps what it had"
+            onClick={() => void run((client) => client.cancelLoad(slot.id))}
+          >
+            Cancel
+          </button>
+        ) : null}
         <button
           type="button"
           className="nhk-icon-button nhk-slot-button"
@@ -191,6 +202,27 @@ function SlotMix({ slot, name, mix }: { slot: SlotId; name: string; mix: number 
   );
 }
 
+/** A slot still loading its first plugin: shown below the chain until it joins, with
+ * Cancel, which gives the load up and the slot with it. */
+function JoiningSlot({ slot }: { slot: SlotStatus }) {
+  const { run } = useRack();
+  const name = slotName(slot);
+  return (
+    <li className="nhk-slot" role="status">
+      <span className="nhk-spinner" aria-hidden="true" />
+      {slotState(slot) ?? `Loading ${name}…`}
+      <button
+        type="button"
+        className="nhk-button nhk-slot-cancel"
+        aria-label={`Cancel adding ${name}`}
+        onClick={() => void run((client) => client.cancelLoad(slot.id))}
+      >
+        Cancel
+      </button>
+    </li>
+  );
+}
+
 /** What the chain view shows of the status. */
 function chainStatus(status: RackStatus | null) {
   if (!status?.topology || !status.slots) return null;
@@ -264,10 +296,7 @@ export function ChainView({ onAdd }: { onAdd?: AddToChain }) {
       {loading.length ? (
         <ul className="nhk-chain-loading" aria-label="Joining the chain">
           {loading.map((slot) => (
-            <li key={slot.id} className="nhk-slot" role="status">
-              <span className="nhk-spinner" aria-hidden="true" />
-              {slotState(slot) ?? `Loading ${slotName(slot)}…`}
-            </li>
+            <JoiningSlot key={slot.id} slot={slot} />
           ))}
         </ul>
       ) : null}

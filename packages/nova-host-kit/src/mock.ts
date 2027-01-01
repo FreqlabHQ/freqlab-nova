@@ -258,6 +258,9 @@ export type MockRackClient = RackClient & {
   openMenu(menu?: PopupMenuStatus): void;
   /** A MIDI controller moves: while a macro is learnt, it is bound to it (channels from 0). */
   moveController(channel: number, controller: number): void;
+  /** Slot `slot` starts loading `name` in the background, until its load is cancelled
+   * (plugins otherwise load at once here). */
+  startLoading(slot: SlotId, name: string): void;
 };
 
 /** An in-memory rack, with a chain of slots (one, empty, at first). */
@@ -551,9 +554,12 @@ export function createMockRackClient(
       if (status.preset === name) status = { ...status, preset: null };
       return ok();
     },
-    cancelLoad: () => {
-      status = { ...status, loading: null };
-      return ok();
+    cancelLoad: (slot) => {
+      if (slot === undefined || slot === selected) {
+        status = { ...status, loading: null };
+        return ok();
+      }
+      return withSlotDo(slot, (each) => (each.fields = { ...each.fields, loading: null }));
     },
     reload: () => {
       const build = (status.build ?? 1) + (status.watch ? 1 : 0);
@@ -780,6 +786,11 @@ export function createMockRackClient(
     },
     openMenu: (shown) => {
       menu = shown ?? demoMenu(selected);
+    },
+    startLoading: (slot, name) => {
+      const loading = { name, seconds: 0, background: true };
+      if (slot === selected) status = { ...status, loading };
+      else void withSlotDo(slot, (each) => (each.fields = { ...each.fields, loading }));
     },
     moveController: (channel, controller) => {
       if (learning === null) return;

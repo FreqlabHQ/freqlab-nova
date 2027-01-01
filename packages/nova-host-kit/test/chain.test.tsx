@@ -110,6 +110,20 @@ describe("the chain view", () => {
     );
   });
 
+  it("cancels a slot's load from its chip, whichever slot is shown", async () => {
+    const client = await splitChain();
+    const cancel = vi.spyOn(client, "cancelLoad");
+    client.startLoading(1, "Nova Synth");
+    renderRack(client);
+    const chain = await openChain();
+    const gain = chip(chain, "Nova Gain");
+    fireEvent.click(await within(gain).findByRole("button", { name: "Cancel loading Nova Synth" }));
+    await waitFor(() => expect(cancel).toHaveBeenCalledWith(1));
+    await waitFor(() =>
+      expect(within(chip(chain, "Nova Gain")).queryByRole("button", { name: /^Cancel loading/ })).toBeNull(),
+    );
+  });
+
   it("bypasses, solos, mixes, moves and removes slots, dimming what isn't heard", async () => {
     const client = await splitChain();
     const mix = vi.spyOn(client, "setSlotMix");
