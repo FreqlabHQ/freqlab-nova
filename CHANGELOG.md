@@ -65,9 +65,9 @@ Notable changes to Freqlab Nova, in the format of
 - The rack's plugin browser scans when it opens, for plugins installed or updated since
   its last scan. On a machine never scanned it listed only Audio Units until Rescan was
   pressed.
-- A running scan shows a progress bar and the plugins being scanned, with Stop (keeping
-  what it found; the rest is scanned next time) and Skip for each plugin (left out until
-  it's retried). `ScanControl` and `KnownPluginList::scan_parallel_with` stop or skip from
+- A running scan shows a progress bar with Stop (keeping what it found; the rest is
+  scanned next time), and lists each plugin taking 3 seconds or more with Skip (left out
+  until it's retried). `ScanControl` and `KnownPluginList::scan_parallel_with` stop or skip from
   another thread, and `ScanError` has `Skipped` and `Stopped`.
 - The rack's plugin browser opens on the rack's kind: instruments in an instrument rack,
   effects in an effect rack, MIDI effects in a MIDI effect rack. The filter can be turned

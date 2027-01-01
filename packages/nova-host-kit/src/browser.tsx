@@ -315,13 +315,15 @@ function fileName(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
 }
 
-/** A file taking at least this long shows how long it has taken. */
-const SLOW_SCAN_SECONDS = 5;
+/** A file being scanned for at least this long is listed, with how long it has taken and
+ * Skip. Quicker ones would come and go too fast to read, moving the browser as they did. */
+const SLOW_SCAN_SECONDS = 3;
 
-/** A running scan: a progress bar, Stop, and the files being scanned, each with Skip. */
+/** A running scan: a progress bar, Stop, and the files slow to scan, each with Skip. */
 function RunningScan({ scan }: { scan: ScanProgress }) {
   const { run } = useRack();
   const counted = scan.total > 0;
+  const slow = scan.scanning.filter((file) => file.seconds >= SLOW_SCAN_SECONDS);
   return (
     <div className="nhk-scan-running">
       <div className="nhk-scan-line">
@@ -344,16 +346,14 @@ function RunningScan({ scan }: { scan: ScanProgress }) {
           Stop
         </button>
       </div>
-      {scan.scanning.length && !scan.stopped ? (
-        <ul className="nhk-scanning" aria-label="Being scanned">
-          {scan.scanning.map((file) => (
+      {slow.length && !scan.stopped ? (
+        <ul className="nhk-scanning" aria-label="Slow to scan">
+          {slow.map((file) => (
             <li key={file.path}>
               <span className="nhk-path" title={file.path}>
                 {fileName(file.path)}
               </span>
-              {file.seconds >= SLOW_SCAN_SECONDS ? (
-                <span className="nhk-muted">{Math.floor(file.seconds)} s</span>
-              ) : null}
+              <span className="nhk-muted">{Math.floor(file.seconds)} s</span>
               <button
                 type="button"
                 className="nhk-button"
@@ -371,7 +371,7 @@ function RunningScan({ scan }: { scan: ScanProgress }) {
   );
 }
 
-/** Scan progress (Stop, and Skip for each file being scanned), failures (blocked files
+/** Scan progress (Stop, and Skip for each file slow to scan), failures (blocked files
  * with a retry) and rescan buttons. */
 export function ScanStatus() {
   const { run } = useRack();

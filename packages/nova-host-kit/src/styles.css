@@ -241,7 +241,8 @@ button:disabled {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  align-items: center;
+  /* The search stays put while the scan beside it lists slow files. */
+  align-items: flex-start;
 }
 .nhk-search {
   flex: 1 1 180px;
@@ -277,8 +278,8 @@ button:disabled {
 }
 .nhk-scanning {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  flex-wrap: wrap;
+  gap: 2px 10px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -288,6 +289,9 @@ button:disabled {
   gap: 6px;
   align-items: center;
   min-width: 0;
+}
+.nhk-scanning .nhk-button {
+  padding: 0 8px;
 }
 .nhk-scanning .nhk-path {
   overflow: hidden;

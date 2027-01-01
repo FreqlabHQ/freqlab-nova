@@ -262,7 +262,7 @@ describe("the browser", () => {
     expect(within(browser).queryByText("AUDelay")).toBeNull();
   });
 
-  it("shows a running scan's progress, stops it, and skips a file being scanned", async () => {
+  it("shows a running scan's progress, stops it, and skips a file slow to scan", async () => {
     const mock = createMockRackClient();
     let scan = {
       running: true,
@@ -287,9 +287,11 @@ describe("the browser", () => {
     await screen.findByText("Scanning 12 of 400");
     const bar = screen.getByRole<HTMLProgressElement>("progressbar", { name: "Scan progress" });
     expect([bar.value, bar.max]).toEqual([12, 400]);
-    // Rescanning waits for this scan; a slow file says how long it has taken.
+    // Rescanning waits for this scan; a slow file says how long it has taken, and a quick
+    // one isn't listed.
     expect(screen.queryByRole("button", { name: "Rescan" })).toBeNull();
     expect(screen.getByText("14 s")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Skip Quick.clap" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Skip Slow Synth.vst3" }));
     await waitFor(() => expect(skip).toHaveBeenCalledWith("/Library/Audio/Plug-Ins/VST3/Slow Synth.vst3"));
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
@@ -297,7 +299,7 @@ describe("the browser", () => {
 
     scan = { ...scan, stopped: true };
     await screen.findByText("Stopping…");
-    expect(screen.queryByRole("list", { name: "Being scanned" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "Slow to scan" })).toBeNull();
     scan = { ...scan, running: false, scanning: [] };
     await screen.findByText(/^Scan stopped: \d+ plugins\. Rescan to finish\.$/);
     expect(screen.getByRole("button", { name: "Rescan" })).toBeTruthy();
