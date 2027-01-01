@@ -12,19 +12,19 @@
 //! `clap_host`.
 
 #[cfg_attr(
-    not(target_os = "macos"),
+    not(any(target_os = "macos", windows, target_os = "linux")),
     allow(
         dead_code,
-        reason = "the commands are reached through the rack's editor, which is macOS only"
+        reason = "the commands are reached through the rack's editor, which needs a window system"
     )
 )]
 mod commands;
 mod editor;
 mod events;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod follow;
-/// Elsewhere a floating editor is moved at the editor's own tick.
-#[cfg(not(target_os = "macos"))]
+/// Elsewhere no editor floats: out of process it embeds.
+#[cfg(not(any(target_os = "macos", windows)))]
 mod follow {
     use std::sync::Weak;
 
@@ -38,7 +38,7 @@ mod params;
 mod ports;
 mod processor;
 #[cfg_attr(
-    not(target_os = "macos"),
+    not(any(target_os = "macos", windows, target_os = "linux")),
     allow(
         dead_code,
         reason = "part of this state is read by the editor's commands only"

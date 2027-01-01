@@ -319,12 +319,16 @@ fn pipe(name: &str, access: u32) -> io::Result<OwnedHandle> {
 /// Reads whole messages from `pipe` on a thread of its own and hands them over; ends at the
 /// first error (the peer gone included), which it hands over too. `overlapped` says how
 /// the pipe was opened; `handles` whether a message may bring handles.
+///
+/// One message waits at most: past that the thread stops reading, and a peer sending more
+/// than is taken fills the pipe and is held up (or times out) instead of growing this
+/// process's memory.
 fn reader(
     pipe: OwnedHandle,
     overlapped_pipe: bool,
     handles: bool,
 ) -> mpsc::Receiver<io::Result<Frame>> {
-    let (sender, receiver) = mpsc::channel();
+    let (sender, receiver) = mpsc::sync_channel(1);
     let spawned = std::thread::Builder::new()
         .name("nova-ipc-read".into())
         .spawn(move || {
@@ -337,7 +341,7 @@ fn reader(
             }
         });
     if let Err(error) = spawned {
-        let (sender, failed) = mpsc::channel();
+        let (sender, failed) = mpsc::sync_channel(1);
         let _ = sender.send(Err(error));
         return failed;
     }

@@ -45,9 +45,9 @@ pub(crate) enum Request {
         title: String,
     },
     CloseEditor,
-    /// Moves the editor's window so its top-left corner is at `x`, `y` (screen points,
-    /// AppKit's coordinates: y up from the bottom of the main screen), and brings it to the
-    /// front when `focus`.
+    /// Moves the editor's window so its top-left corner is at `x`, `y` (screen coordinates:
+    /// AppKit's points on macOS, y up; physical pixels on Windows, y down), and brings it
+    /// to the front when `focus`.
     PlaceEditor {
         x: f64,
         y: f64,

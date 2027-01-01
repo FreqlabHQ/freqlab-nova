@@ -1,14 +1,18 @@
 //! The rack's native views on Windows: two child windows of the host's window, the strip's
 //! (which the WebView fills) and, below it, the one the hosted editor embeds in. Sizes and
-//! positions are the host's units, the window's pixels.
+//! positions are the host's units, the window's pixels; screen positions for a floating
+//! editor are physical pixels, as the helper's windows are placed in.
 
 use std::num::NonZeroIsize;
 
 use nova_plugin_api::HostWindow;
 use raw_window_handle::{RawWindowHandle, Win32WindowHandle};
-use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
+use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
-    ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+};
+use windows_sys::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, GA_ROOT, GetAncestor, GetWindowRect, IsWindow, MoveWindow,
@@ -124,15 +128,21 @@ impl Views {
         }
     }
 
-    /// The area's top-left corner in screen pixels (Windows': y down).
+    /// The area's top-left corner in physical screen pixels (y down).
     pub(super) fn area_top_left(&self) -> Option<(f64, f64)> {
-        let mut point = POINT {
-            x: 0,
-            y: CHROME.height as i32,
-        };
-        // SAFETY: the host's window and a point on the stack.
-        let ok = unsafe { ClientToScreen(self.parent, &mut point) } != 0;
-        ok.then(|| (f64::from(point.x), f64::from(point.y)))
+        // The area starts where the strip (a borderless child at the window's top) ends; its
+        // rectangle on screen is measured in this thread's units, physical here.
+        physical(|| {
+            let mut strip = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            // SAFETY: the strip's window and a rectangle on the stack.
+            let ok = unsafe { GetWindowRect(self.chrome, &mut strip) } != 0;
+            ok.then(|| (f64::from(strip.left), f64::from(strip.bottom)))
+        })
     }
 
     /// Where a window of `size` goes beside the rack's top-level window (its top-left
@@ -142,14 +152,14 @@ impl Views {
         const GAP: i32 = 8;
         const STEP: i32 = 40;
         // SAFETY: the host's window; the rectangles are on the stack.
-        let (rack, work) = unsafe {
+        let (rack, work) = physical(|| unsafe {
             let top = GetAncestor(self.parent, GA_ROOT);
             let mut rack: RECT = std::mem::zeroed();
             if GetWindowRect(top, &mut rack) == 0 {
                 return None;
             }
-            (rack, work_area(top)?)
-        };
+            Some((rack, work_area(top)?))
+        })?;
         let width = size.width as i32;
         let right = rack.right + GAP;
         let left = rack.left - GAP - width;
@@ -185,6 +195,20 @@ impl Views {
                 }
             }
         }
+    }
+}
+
+/// `measure` with this thread per-monitor DPI aware: what it measures on screen is in
+/// physical pixels whatever the host's own awareness (which is put back after).
+fn physical<T>(measure: impl FnOnce() -> T) -> T {
+    // SAFETY: one of the system's awareness contexts, then the thread's own back.
+    unsafe {
+        let before = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let measured = measure();
+        if !before.is_null() {
+            SetThreadDpiAwarenessContext(before);
+        }
+        measured
     }
 }
 

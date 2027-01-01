@@ -46,6 +46,9 @@ pub mod au;
 mod description;
 #[cfg(target_os = "macos")]
 pub mod editor_window;
+#[cfg(windows)]
+#[path = "editor_window_win.rs"]
+pub mod editor_window;
 mod error;
 mod events;
 mod extensions;

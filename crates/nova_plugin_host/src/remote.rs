@@ -1,11 +1,12 @@
-//! Out-of-process hosting (Unix): a plugin in a helper process of its own, so a crash or
+//! Out-of-process hosting (Unix and Windows): a plugin in a helper process of its own, so a crash or
 //! hang takes down the helper, not the host.
 //!
 //! - The helper is any program that calls [`helper_main`](crate::helper_main)
 //!   first thing (the `nova-plugin-scanner` binary does): started with
 //!   [`REMOTE_ARG`], it loads one plugin of any format and serves it.
 //! - **Main thread**: parameters, state, port layouts, activation, polling and the editor
-//!   are requests over a Unix socket ([`crate::ipc::Channel`]), each with a time limit.
+//!   are requests over a channel ([`crate::ipc::Channel`]: a Unix socket, or a pair of
+//!   named pipes on Windows), each with a time limit.
 //! - **Audio**: [`RemoteProcessor`] is a graph node. Each block's audio, events (notes,
 //!   MIDI, SysEx, parameter changes) and transport go through shared memory; the audio
 //!   thread bumps a counter, wakes the helper's audio thread only if it sleeps, and waits
@@ -19,9 +20,11 @@
 //!   [`HostRequest::Crashed`]; with [`OnCrash::Restart`] a new helper is started with the
 //!   last state, parameters, port layouts and activation, on the same shared memory, so
 //!   the node in the graph keeps working ([`HostRequest::Restarted`]).
-//! - **Editor**: on macOS the helper opens the plugin's editor in a window of its own
-//!   ([`RemotePlugin::open_editor`]): AppKit can't put one process's view inside another
-//!   process's window without private API.
+//! - **Editor**: on macOS and Windows the helper opens the plugin's editor in a window of
+//!   its own ([`RemotePlugin::open_editor`]): AppKit can't put one process's view inside
+//!   another process's window without private API, and on Windows doing so ties the two
+//!   processes' input together, so a hung plugin would freeze the host's window. On Linux
+//!   it embeds in the host's X11 window ([`RemotePlugin::embed_editor`]).
 
 pub(crate) mod block;
 pub(crate) mod child;

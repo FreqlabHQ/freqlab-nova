@@ -4,7 +4,8 @@
 //! The window is the strip plus the hosted editor's size (see [`crate::sizing`]): a
 //! resizable editor follows the window, a fixed one is centred in it, a bigger one
 //! scrolls, and the editor's own resize requests resize the window. Out of process on
-//! macOS the hosted editor can't be embedded (no public API shows another process's view)
+//! macOS and Windows the hosted editor isn't embedded (macOS has no public API that shows
+//! another process's view; on Windows one would tie the two processes' input together)
 //! and floats in the helper's window: kept over the rack's editor area
 //! ([`EditorWindow::Attached`](crate::EditorWindow), moved by [`follow`](super::follow) as
 //! the rack's window moves) or opened beside it and left where the user puts it

@@ -568,7 +568,7 @@ fn hangs_in_process_and_on_the_main_thread_are_stopped_with_a_typed_error() {
     );
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[test]
 fn a_remote_plugins_editor_opens_in_the_helpers_own_window() {
     let dir = common::scratch("remote-editor");

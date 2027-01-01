@@ -524,8 +524,8 @@ impl LoadedPlugin {
         }
     }
 
-    /// Moves a floating editor's window (AppKit screen points, y up) and raises it when
-    /// `focus`. Does nothing unless a floating editor is open.
+    /// Moves a floating editor's window (screen coordinates: AppKit's points on macOS, y
+    /// up; physical pixels on Windows, y down) and raises it when `focus`. Does nothing unless a floating editor is open.
     ///
     /// # Errors
     ///
@@ -544,8 +544,7 @@ impl LoadedPlugin {
         }
     }
 
-    /// Where a floating editor's window is: its top-left corner (AppKit screen points, y
-    /// up), as [`place_floating_editor`](Self::place_floating_editor) takes it. `None`
+    /// Where a floating editor's window is: its top-left corner (screen coordinates), as [`place_floating_editor`](Self::place_floating_editor) takes it. `None`
     /// without one open, or when the helper doesn't answer (logged).
     pub fn floating_editor_position(&mut self) -> Option<(f64, f64)> {
         match &mut self.instance {

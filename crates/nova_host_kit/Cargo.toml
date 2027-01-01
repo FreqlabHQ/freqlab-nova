@@ -67,7 +67,7 @@ libc = { workspace = true }
 [target.'cfg(windows)'.dependencies]
 # GetModuleFileNameW: the hosting DLL's own path, to find the helper in its bundle; the
 # rack editor's views are child windows.
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
 
 # The rack editor's views: X11 child windows, with libX11 opened at run time and the
 # editor host's error trap.

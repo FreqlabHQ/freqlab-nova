@@ -1,7 +1,12 @@
 //! A remote plugin's editor: in a window the helper owns (macOS, where another process's
-//! view can't be embedded), which the host keeps over its own or leaves where the user puts
-//! it; or, on Linux, embedded in the host's X11 window, which the helper's plugin takes as
-//! its parent.
+//! view can't be embedded, and Windows, where embedding one would tie the two processes'
+//! input together), which the host keeps over its own or leaves where the user puts it;
+//! or, on Linux, embedded in the host's X11 window, which the helper's plugin takes as its
+//! parent.
+//!
+//! Window positions are screen coordinates of the window's top-left corner: AppKit's
+//! points on macOS (y up from the bottom of the main screen), physical pixels on Windows
+//! (y down).
 
 use super::protocol::{Reply, Request};
 use super::{Inner, RemotePlugin};
@@ -126,7 +131,7 @@ impl RemotePlugin {
     }
 
     /// Moves the editor's window (see [`open_editor`](Self::open_editor)) so its top-left
-    /// corner is at `x`, `y` in AppKit screen points (y up), bringing it to the front when
+    /// corner is at `x`, `y` (screen coordinates; see the module), bringing it to the front when
     /// `focus`: a host keeps it over its own window this way, since another process's
     /// window can't be a child of its own.
     ///
@@ -136,13 +141,16 @@ impl RemotePlugin {
     /// [`RemoteOptions::call_timeout`], [`HostError::Crashed`] if it is down or dies, and
     /// [`HostError::Remote`] for the helper's own error.
     pub fn place_editor(&mut self, x: f64, y: f64, focus: bool) -> Result<(), HostError> {
-        self.inner
-            .get_mut()
+        let inner = self.inner.get_mut();
+        if focus {
+            inner.let_helper_come_forward();
+        }
+        inner
             .call(Request::PlaceEditor { x, y, focus }, &[])
             .map(drop)
     }
 
-    /// Where the editor's window is: its top-left corner in AppKit screen points (y up), as
+    /// Where the editor's window is: its top-left corner in screen coordinates, as
     /// [`place_editor`](Self::place_editor) takes it. `None` without an editor open.
     ///
     /// # Errors
@@ -158,6 +166,7 @@ impl RemotePlugin {
 
 impl Inner {
     pub(super) fn open_editor(&mut self, title: &str) -> Result<(u32, u32), HostError> {
+        self.let_helper_come_forward();
         match self.call(
             Request::OpenEditor {
                 title: title.into(),
@@ -166,6 +175,20 @@ impl Inner {
         )? {
             (Reply::Editor { width, height }, _) => Ok((width, height)),
             _ => Err(HostError::Remote("unexpected answer to open_editor".into())),
+        }
+    }
+
+    /// Windows keeps a process in the background from bringing its windows to the front;
+    /// the host, in front while the user works in it, lets its helper do so for the editor.
+    fn let_helper_come_forward(&self) {
+        #[cfg(windows)]
+        if let Some(process) = &self.process {
+            // SAFETY: a process id; refused harmlessly when this process may not grant it.
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(
+                    process.child.id(),
+                )
+            };
         }
     }
 }

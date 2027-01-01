@@ -127,7 +127,9 @@ impl Main {
         }
     }
 
-    /// Moves an attached floating editor with the rack's window (the follow timer's call).
+    /// Moves an attached floating editor with the rack's window (the follow timer's call;
+    /// on Linux an editor out of process embeds, so none floats).
+    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn follow_floating_editor(&mut self) {
         if let Some(editor) = self.editor.as_mut() {
             editor.follow(&mut self.slot);

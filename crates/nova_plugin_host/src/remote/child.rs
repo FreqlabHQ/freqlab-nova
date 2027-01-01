@@ -9,7 +9,6 @@ use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
-#[cfg(unix)]
 use std::time::Instant;
 
 use nova_graph::{EventBuffer, Node, ProcessContext, Transport};
@@ -37,7 +36,6 @@ const IDLE: Duration = Duration::from_millis(10);
 /// in a few writes; it is given far longer than a busy machine keeps it from the next.
 const MESSAGE_TIME: Duration = Duration::from_secs(30);
 /// How often the main loop looks at the size of its stderr file.
-#[cfg(unix)]
 const STDERR_CHECK: Duration = Duration::from_secs(1);
 /// Polls of the request word before the child's audio thread sleeps in the kernel.
 const SPINS: u32 = 2_000;
@@ -62,13 +60,12 @@ struct Child {
     audio: Option<Audio>,
     requests: Vec<crate::HostRequest>,
     /// When the size of the stderr file was last looked at.
-    #[cfg(unix)]
     stderr_checked: Instant,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     editor: Option<crate::editor_window::EditorWindow>,
-    /// An editor has been opened: AppKit's events are pumped from then on, with or without
+    /// An editor has been opened: the window system's events are pumped from then on, with or without
     /// an editor open (see [`idle`](Self::idle)).
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     windowed: bool,
     /// The editor is open in the host's window ([`Request::EmbedEditor`]).
     embedded: bool,
@@ -95,6 +92,8 @@ pub(crate) fn run() -> i32 {
     ipc::prepare();
     #[cfg(windows)]
     no_crash_dialogs();
+    #[cfg(windows)]
+    per_monitor_dpi();
     exit_when_orphaned();
     let Some(channel) = host_channel() else {
         return 1;
@@ -105,11 +104,10 @@ pub(crate) fn run() -> i32 {
         node: None,
         audio: None,
         requests: Vec::new(),
-        #[cfg(unix)]
         stderr_checked: Instant::now(),
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         editor: None,
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         windowed: false,
         embedded: false,
     };
@@ -180,6 +178,25 @@ fn no_crash_dialogs() {
     };
 }
 
+/// Windows: editors draw at each monitor's own scale, as in a per-monitor DPI aware host
+/// (DAWs are), and window positions are physical pixels, which the host measures in too.
+/// Before any plugin loads: a plugin reads the scale it is given as it starts.
+#[cfg(windows)]
+fn per_monitor_dpi() {
+    use windows_sys::Win32::UI::HiDpi::{
+        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+    };
+    // SAFETY: one of the system's awareness contexts. Refused once the awareness is set
+    // (by a manifest), which keeps that one.
+    unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+}
+
+/// The host's process ID, as it passed it.
+#[cfg(windows)]
+fn host_process() -> Option<u32> {
+    std::env::var(HOST_PROCESS_ENV).ok()?.parse().ok()
+}
+
 /// As on Unix, watching the host's process ([`HOST_PROCESS_ENV`]) instead of the parent:
 /// its handle is signalled when it ends, and this process then ends without running the
 /// plugin's exit handlers.
@@ -190,10 +207,7 @@ fn exit_when_orphaned() {
         GetCurrentProcess, INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, TerminateProcess,
         WaitForSingleObject,
     };
-    let Some(host) = std::env::var(HOST_PROCESS_ENV)
-        .ok()
-        .and_then(|id| id.parse::<u32>().ok())
-    else {
+    let Some(host) = host_process() else {
         return;
     };
     // SAFETY: opening a process by ID for waiting only.
@@ -357,25 +371,25 @@ impl Child {
                 done(Reply::Done)
             }
             Request::PlaceEditor { x, y, focus } => {
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", windows))]
                 if let Some(window) = &self.editor {
                     window.place(x, y, focus);
                 }
-                #[cfg(not(target_os = "macos"))]
+                #[cfg(not(any(target_os = "macos", windows)))]
                 let _ = (x, y, focus);
                 done(Reply::Done)
             }
             Request::EditorPosition => {
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", windows))]
                 let at = self.editor.as_ref().map(|window| window.top_left());
-                #[cfg(not(target_os = "macos"))]
+                #[cfg(not(any(target_os = "macos", windows)))]
                 let at = None;
                 done(Reply::Position(at))
             }
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     fn open_editor(&mut self, title: &str) -> Result<(Reply, Vec<u8>), HostError> {
         self.close_editor();
         let loaded = self
@@ -387,12 +401,16 @@ impl Child {
         let window = crate::editor_window::EditorWindow::new(title)?;
         let (width, height) = loaded.open_editor(window.parent())?;
         window.set_floating(true);
+        #[cfg(windows)]
+        if let Some(host) = host_process() {
+            window.float_with(host);
+        }
         window.show(width, height);
         self.editor = Some(window);
         Ok((Reply::Editor { width, height }, Vec::new()))
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     fn open_editor(&mut self, _title: &str) -> Result<(Reply, Vec<u8>), HostError> {
         Err(HostError::Unsupported("remote editors on this platform"))
     }
@@ -440,7 +458,7 @@ impl Child {
         {
             loaded.close_editor();
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         if let Some(window) = self.editor.take() {
             if let Some(loaded) = &mut self.loaded {
                 loaded.close_editor();
@@ -456,7 +474,7 @@ impl Child {
             return;
         };
         let requests = loaded.hosted_mut().poll();
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         if let Some(window) = &self.editor {
             for request in &requests {
                 if let crate::HostRequest::GuiResize { width, height } = request {
@@ -476,18 +494,21 @@ impl Child {
     /// Between requests: the plugin's own main-thread work and the editor's events.
     fn idle(&mut self) {
         self.poll_plugin();
-        #[cfg(unix)]
         if self.stderr_checked.elapsed() >= STDERR_CHECK {
             self.stderr_checked = Instant::now();
             crate::files::trim_own_stderr();
         }
         // Still after the editor closed: closing its window is only drawn at the next pump,
         // and a process that stops pumping leaves the window on screen, unresponsive.
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         if self.windowed {
             crate::editor_window::pump();
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(windows)]
+        if let Some(window) = &self.editor {
+            window.restack();
+        }
+        #[cfg(any(target_os = "macos", windows))]
         if self.editor.as_ref().is_some_and(|window| !window.is_open()) {
             self.close_editor();
             self.requests
