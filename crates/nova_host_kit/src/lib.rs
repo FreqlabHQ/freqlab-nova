@@ -53,6 +53,7 @@ mod lock;
 pub mod macros;
 pub mod main_cell;
 pub mod matrix;
+pub mod midi_learn;
 pub mod plugin;
 #[cfg(feature = "rack")]
 pub mod rack;
