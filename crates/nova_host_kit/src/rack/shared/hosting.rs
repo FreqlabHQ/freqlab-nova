@@ -1,15 +1,49 @@
 //! Where the hosted plugin runs and where its editor shows (on the main thread).
 
+use nova_plugin_host::PluginDescription;
+
 use super::{Main, Shared};
 use crate::plugin::{EditorWindow, Isolation};
 
 impl Main {
-    /// Hosts the plugin in the other isolation mode (reloaded with its state).
+    /// Where `plugin` runs when the product's hosting policy decides it.
+    pub(crate) fn decided_isolation(&self, plugin: &PluginDescription) -> Option<Isolation> {
+        self.hosting.as_ref()?.isolation(plugin)
+    }
+
+    /// Where `plugin` runs: as the product's policy decides, or as the user chose.
+    pub(super) fn isolation_for(&self, plugin: &PluginDescription) -> Isolation {
+        self.decided_isolation(plugin)
+            .unwrap_or(self.settings.isolation)
+    }
+
+    /// Whether the user may choose where the hosted plugin runs.
+    pub(crate) fn isolation_is_a_choice(&self) -> bool {
+        self.slot
+            .identity()
+            .is_none_or(|(plugin, _)| self.decided_isolation(plugin).is_none())
+    }
+
+    /// Whether the user may choose where an editor that can't embed shows.
+    pub(crate) fn editor_window_is_a_choice(&self) -> bool {
+        self.hosting
+            .as_ref()
+            .is_none_or(|policy| policy.editor_window().is_none())
+    }
+
+    /// Hosts the plugin in the other isolation mode (reloaded with its state), unless the
+    /// product's policy decides where it runs.
     pub(crate) fn set_isolation(
         &mut self,
         shared: &Shared,
         isolation: Isolation,
     ) -> Result<(), String> {
+        if !self.isolation_is_a_choice() {
+            return Err(format!(
+                "{} decides where this plugin runs",
+                shared.spec.name
+            ));
+        }
         let previous = (self.settings.isolation, self.slot.options().isolation);
         self.settings.isolation = isolation;
         self.slot.options_mut().isolation = isolation;
@@ -31,8 +65,30 @@ impl Main {
     }
 
     /// Shows an editor that can't be embedded over the rack or in a window of its own, at
-    /// once if one is open.
-    pub(crate) fn set_editor_window(&mut self, mode: EditorWindow) {
+    /// once if one is open, unless the product's policy decides where it shows.
+    pub(crate) fn set_editor_window(
+        &mut self,
+        shared: &Shared,
+        mode: EditorWindow,
+    ) -> Result<(), String> {
+        if !self.editor_window_is_a_choice() {
+            return Err(format!(
+                "{} decides where plugin windows show",
+                shared.spec.name
+            ));
+        }
+        self.show_editor_window(mode);
+        Ok(())
+    }
+
+    /// Shows an editor that can't be embedded as `mode` says, or as the product's policy
+    /// decides (a session restoring its choice).
+    pub(super) fn show_editor_window(&mut self, mode: EditorWindow) {
+        let mode = self
+            .hosting
+            .as_ref()
+            .and_then(|policy| policy.editor_window())
+            .unwrap_or(mode);
         self.settings.editor_window = mode;
         if let Some(editor) = self.editor.as_mut() {
             editor.set_window_mode(&mut self.slot, mode);

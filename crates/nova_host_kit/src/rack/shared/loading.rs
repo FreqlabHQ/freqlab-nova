@@ -198,6 +198,8 @@ impl Main {
             self.error = Some(why.clone());
             return Err(why);
         }
+        let isolation = self.isolation_for(description);
+        self.slot.options_mut().isolation = isolation;
         // A gate sees where the request came from, not what the project claims.
         let gate_source = match start {
             Start::Session(_) => SESSION.to_owned(),

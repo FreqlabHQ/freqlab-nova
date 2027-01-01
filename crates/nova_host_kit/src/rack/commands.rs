@@ -3,7 +3,7 @@
 //! | Command | Arguments | Returns |
 //! | --- | --- | --- |
 //! | `rack.hello` | | `{ name, kind, audio, macros, badge, inputs, outputs }`: `kind` is `effect`, `instrument` or `note-effect`, `audio` false for a rack without buses; `inputs` and `outputs` are the buses as `{ name, channels, kind, positions }` (see `buses`) |
-//! | `rack.status` | | the slot's `state` (`empty`, `live`, `reloading`, `standby`, `placeholder`), `standby` (why), `offer`, `bound`, the hosted plugin, placeholder, crash, error, watch, pinned, autoFollow, bypass, latency, editor, scan and loading state (`loading`: `name`, `seconds`, `background`, or `null`); `adapted` (the hosted plugin's buses differ from the rack's, so the routing converts) and `notes` (notes went through since the last status) |
+//! | `rack.status` | | the slot's `state` (`empty`, `live`, `reloading`, `standby`, `placeholder`), `standby` (why), `offer`, `bound`, the hosted plugin, placeholder, crash, error, watch, pinned, autoFollow, bypass, latency, `isolationChoice` and `editorWindowChoice` (whether the user may change them: a product's [`HostingPolicy`](crate::HostingPolicy) may decide), editor, scan and loading state (`loading`: `name`, `seconds`, `background`, or `null`); `adapted` (the hosted plugin's buses differ from the rack's, so the routing converts) and `notes` (notes went through since the last status) |
 //! | `rack.catalog.query` | `query?` (a `CatalogQuery`; everything without one) | `{ entries, vendors, failures, progress, sources }`: every source's matching entries |
 //! | `rack.catalog.rescan` | `full?`, `retry?` (paths) | `{ ok }` |
 //! | `rack.catalog.stop` | | `{ ok }`: stops the running scan, keeping what it found |
@@ -341,8 +341,7 @@ fn dispatch(main: &mut Main, shared: &Shared, name: &str, args: &Value) -> Resul
         }
         "rack.editorWindow" => {
             let mode: EditorWindow = arg(args, "mode")?;
-            main.set_editor_window(mode);
-            Ok(ok())
+            main.set_editor_window(shared, mode).map(|()| ok())
         }
         "rack.latency" => {
             let mode: LatencyMode = arg(args, "mode")?;
@@ -556,7 +555,9 @@ fn status(main: &mut Main, shared: &Shared) -> Value {
         "build": main.dev.as_ref().map(|dev| dev.build()),
         "pinned": main.settings.pinned,
         "isolation": main.settings.isolation,
+        "isolationChoice": main.isolation_is_a_choice(),
         "editorWindow": main.settings.editor_window,
+        "editorWindowChoice": main.editor_window_is_a_choice(),
         "latencyMode": main.settings.latency,
         "bypass": shared.bypass.load(Ordering::Acquire),
         "latency": shared.latency.load(Ordering::Acquire),

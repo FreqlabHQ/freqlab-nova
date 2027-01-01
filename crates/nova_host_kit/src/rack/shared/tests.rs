@@ -190,7 +190,7 @@ fn a_pick_shows_it_loads_and_out_of_process_loads_in_the_background() {
 
     // Out of process it loads in the background; given up, the plugin in process stays.
     shared
-        .with_main(|main, _| main.slot.options_mut().isolation = Isolation::OutOfProcess)
+        .with_main(|main, _| main.settings.isolation = Isolation::OutOfProcess)
         .unwrap();
     pick(&shared).expect("started");
     let status = loading(&shared);
@@ -217,6 +217,57 @@ fn a_pick_shows_it_loads_and_out_of_process_loads_in_the_background() {
             assert_eq!(main.error, None);
             let plugin = main.slot.plugin().expect("loaded");
             assert_eq!(plugin.editor_state(), EditorState::Closed);
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_hosting_policy_decides_where_plugins_run_and_windows_show() {
+    use crate::hooks::FixedHosting;
+    use crate::plugin::EditorWindow;
+
+    let (shared, _, _) = rack(&SPEC, "hosting-policy");
+    let bundle = mutant(&scratch("hosting-policy-bundle"), 1).path;
+    shared
+        .with_main(|main, shared| {
+            main.slot.options_mut().helper = Ok(helper());
+            // Out of process for every plugin, attached windows: neither is offered.
+            main.hosting = Some(Arc::new(FixedHosting {
+                isolation: Some(Isolation::OutOfProcess),
+                editor_window: Some(EditorWindow::Attached),
+            }));
+            assert!(main.isolation_is_a_choice(), "nothing hosted yet");
+            main.watch_bundle(shared, bundle.clone()).expect("loads");
+            let plugin = main.slot.plugin().expect("loaded");
+            assert_eq!(
+                plugin.isolation(),
+                Isolation::OutOfProcess,
+                "despite the spec"
+            );
+            assert!(!main.isolation_is_a_choice());
+            let refused = main.set_isolation(shared, Isolation::InProcess);
+            assert!(
+                refused
+                    .unwrap_err()
+                    .contains("decides where this plugin runs")
+            );
+            assert!(!main.editor_window_is_a_choice());
+            assert!(
+                main.set_editor_window(shared, EditorWindow::Separate)
+                    .is_err()
+            );
+            // A session's choice gives way to the policy's.
+            main.show_editor_window(EditorWindow::Separate);
+            assert_eq!(main.settings.editor_window, EditorWindow::Attached);
+
+            // Per plugin: this one is left to the user, who keeps it in process.
+            main.hosting = Some(Arc::new(|_: &nova_plugin_host::PluginDescription| None));
+            assert!(main.isolation_is_a_choice());
+            assert!(main.editor_window_is_a_choice());
+            main.set_isolation(shared, Isolation::InProcess)
+                .expect("the user's choice");
+            let plugin = main.slot.plugin().expect("reloaded");
+            assert_eq!(plugin.isolation(), Isolation::InProcess);
         })
         .unwrap();
 }

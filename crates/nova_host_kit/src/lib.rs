@@ -68,7 +68,7 @@ pub mod watch;
 
 pub use binding::{Binding, SlotState};
 pub use catalog::{Catalog, CatalogConfig, CatalogEntry};
-pub use hooks::{LoadGate, OutputPolicy};
+pub use hooks::{FixedHosting, HostingPolicy, LoadGate, OutputPolicy};
 pub use idler::Idler;
 pub use macros::MacroBank;
 pub use main_cell::MainCell;

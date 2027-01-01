@@ -1,9 +1,13 @@
 //! Hooks a product adds around a hosted plugin without changing the kit: a gate that may
-//! refuse a load (a licence or trial check) and a policy node on the output (a trial
-//! limiter). By default there is neither.
+//! refuse a load (a licence or trial check), a policy node on the output (a trial
+//! limiter), and a hosting policy that decides where plugins run and their editors show
+//! (a product that always sandboxes, or trusts a list of plugins in process). By default
+//! there is none of them.
 
 use nova_graph::{Node, NodeLayout, ProcessContext};
 use nova_plugin_host::PluginDescription;
+
+use crate::plugin::{EditorWindow, Isolation};
 
 /// A load about to happen.
 #[derive(Debug, Clone, Copy)]
@@ -35,6 +39,55 @@ pub trait LoadGate: Send + Sync {
 impl<F: Fn(&GateRequest<'_>) -> GateDecision + Send + Sync> LoadGate for F {
     fn check(&self, request: &GateRequest<'_>) -> GateDecision {
         self(request)
+    }
+}
+
+/// Where a product's rack runs each plugin and shows its editor, and what its user may
+/// change. Without one the user chooses both in the rack's settings, starting from
+/// [`RackSpec::isolation`](crate::rack::RackSpec) (and a project never puts a plugin in
+/// process that the user didn't allow there on this machine).
+///
+/// Asked on the main thread before every load: keep it quick.
+pub trait HostingPolicy: Send + Sync {
+    /// Where `plugin` runs: `Some` decides it, and the rack doesn't offer the choice while
+    /// it is hosted; `None` leaves it to the user.
+    fn isolation(&self, plugin: &PluginDescription) -> Option<Isolation> {
+        let _ = plugin;
+        None
+    }
+
+    /// Where an editor that can't be embedded shows: `Some` decides it for good; `None`
+    /// leaves it to the user.
+    fn editor_window(&self) -> Option<EditorWindow> {
+        None
+    }
+}
+
+/// Decides where each plugin runs from its description (an allow-list, a store's verdict):
+/// `Some` decides, `None` leaves it to the user.
+impl<F: Fn(&PluginDescription) -> Option<Isolation> + Send + Sync> HostingPolicy for F {
+    fn isolation(&self, plugin: &PluginDescription) -> Option<Isolation> {
+        self(plugin)
+    }
+}
+
+/// A ready-made hosting policy: the same answers for every plugin (`None` leaves that one
+/// to the user).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FixedHosting {
+    /// Where every plugin runs.
+    pub isolation: Option<Isolation>,
+    /// Where an editor that can't be embedded shows.
+    pub editor_window: Option<EditorWindow>,
+}
+
+impl HostingPolicy for FixedHosting {
+    fn isolation(&self, _plugin: &PluginDescription) -> Option<Isolation> {
+        self.isolation
+    }
+
+    fn editor_window(&self) -> Option<EditorWindow> {
+        self.editor_window
     }
 }
 

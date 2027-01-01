@@ -304,7 +304,9 @@ export function RackSettings({ crashTest = false }: { crashTest?: boolean }) {
             watch: status.watch,
             watching: status.watching,
             isolation: status.isolation,
+            isolationChoice: status.isolationChoice,
             editorWindow: status.editorWindow,
+            editorWindowChoice: status.editorWindowChoice,
             latencyMode: status.latencyMode,
             pinned: status.pinned,
             autoFollow: status.autoFollow,
@@ -349,7 +351,9 @@ export function RackSettings({ crashTest = false }: { crashTest?: boolean }) {
       <label className="nhk-setting">
         <input
           type="checkbox"
-          checked={settings.isolation === "in-process"}
+          checked={(settings.isolationChoice ? settings.isolation : settings.plugin?.isolation) === "in-process"}
+          disabled={!settings.isolationChoice}
+          title={settings.isolationChoice ? undefined : "This product decides where this plugin runs"}
           onChange={(event) =>
             void run((client) => client.setIsolation(event.target.checked ? "in-process" : "out-of-process"))
           }
@@ -361,8 +365,12 @@ export function RackSettings({ crashTest = false }: { crashTest?: boolean }) {
         <select
           aria-label="Plugin window"
           value={settings.editorWindow}
-          disabled={settings.isolation === "in-process"}
-          title="Out of process, macOS shows the plugin's editor in a window of its own"
+          disabled={settings.isolation === "in-process" || !settings.editorWindowChoice}
+          title={
+            settings.editorWindowChoice
+              ? "Out of process, macOS shows the plugin's editor in a window of its own"
+              : "This product decides where plugin windows show"
+          }
           onChange={(event) =>
             void run((client) => client.setEditorWindow(event.target.value === "separate" ? "separate" : "attached"))
           }

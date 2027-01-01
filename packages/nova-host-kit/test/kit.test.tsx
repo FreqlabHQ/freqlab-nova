@@ -546,6 +546,21 @@ describe("the rack", () => {
     await waitFor(() => expect(screen.queryByText("Loading Big Synth…")).toBeNull());
   });
 
+  it("shows where plugins run and windows show as the product decided, without offering them", async () => {
+    const mock = createMockRackClient();
+    await mock.load("clap:com.freqlab.nova-gain");
+    const client: RackClient = {
+      ...mock,
+      status: async () => ({ ...(await mock.status()), isolationChoice: false, editorWindowChoice: false }),
+    };
+    renderRack(client);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const inProcess = await screen.findByRole<HTMLInputElement>("checkbox", { name: /Run in process/ });
+    expect(inProcess.disabled).toBe(true);
+    expect(inProcess.title).toBe("This product decides where this plugin runs");
+    expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Plugin window" }).disabled).toBe(true);
+  });
+
   it("re-renders the editor area only when what it shows changes", async () => {
     const client = createMockRackClient();
     await client.load("clap:com.freqlab.nova-gain");

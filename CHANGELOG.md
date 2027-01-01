@@ -77,6 +77,10 @@ Notable changes to Freqlab Nova, in the format of
 - Closing the rack's window while it hosts a plugin out of process closes the plugin's
   window too. The helper stopped handling window events once the editor closed, so the
   plugin's window stayed on screen, frozen, with the busy cursor.
+- A product decides where its rack runs plugins and shows their editors, or leaves it to
+  the user: `RackSetup::hosting` takes a `HostingPolicy` (`FixedHosting` for every plugin,
+  or a closure per plugin, an allow-list or a store's verdict). A setting the product
+  decides is shown but not offered (`isolationChoice`, `editorWindowChoice` in the status).
 - Picking a plugin in the rack shows it loading at once, with the seconds it has taken
   and Cancel (`RackStatus.loading`, `rack.load.cancel`). Out of process it loads in the
   background (`Slot::begin_load`, `LoadedPlugin::load_in_background`): the DAW stays

@@ -263,7 +263,11 @@ export type RackStatus = {
   /** Sources may not switch the plugin. */
   pinned: boolean;
   isolation: Isolation;
+  /** The user may change where the hosted plugin runs; false when the product decides. */
+  isolationChoice: boolean;
   editorWindow: EditorWindow;
+  /** The user may change where plugin windows show; false when the product decides. */
+  editorWindowChoice: boolean;
   latencyMode: LatencyMode;
   bypass: boolean;
   /** The latency the rack reports to its host, in samples, as of its last activation. */

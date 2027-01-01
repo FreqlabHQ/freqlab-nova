@@ -19,7 +19,7 @@ use crate::binding::{Binding, SlotState};
 use crate::catalog::{Catalog, CatalogConfig};
 use crate::changes::ChangeSummary;
 use crate::copies::ProcessFolder;
-use crate::hooks::{LoadGate, OutputPolicy};
+use crate::hooks::{HostingPolicy, LoadGate, OutputPolicy};
 use crate::lock::lock;
 use crate::macros::{MacroBank, MacroMapping, MappingMemory, is_mappable};
 use crate::main_cell::MainCell;
@@ -53,6 +53,9 @@ pub struct RackSetup {
     pub policy: Option<Arc<dyn OutputPolicy>>,
     /// Shown in the rack's strip (a product name, "Trial").
     pub badge: Option<String>,
+    /// Where plugins run and editors show, and what the user may change; the user chooses
+    /// both without one.
+    pub hosting: Option<Arc<dyn HostingPolicy>>,
 }
 
 impl std::fmt::Debug for RackSetup {
@@ -63,6 +66,7 @@ impl std::fmt::Debug for RackSetup {
             .field("gate", &self.gate.is_some())
             .field("policy", &self.policy.is_some())
             .field("badge", &self.badge)
+            .field("hosting", &self.hosting.is_some())
             .finish()
     }
 }
@@ -353,6 +357,7 @@ pub(crate) struct Main {
     last_good_macros: Option<(Vec<MacroMapping>, Vec<f64>, Vec<ParamShape>)>,
     pub(crate) settings: HostSettings,
     pub(crate) badge: Option<String>,
+    pub(crate) hosting: Option<Arc<dyn HostingPolicy>>,
     /// The last thing that went wrong, for the strip's status light.
     pub(crate) error: Option<String>,
     pub(crate) editor: Option<super::editor::Editor>,
@@ -491,12 +496,17 @@ impl Main {
             gate: None,
             policy: None,
             badge: None,
+            hosting: None,
         };
         if let Some(configure) = spec.setup {
             configure(&mut setup);
         }
         slot.set_gate(setup.gate);
         slot.set_policy(setup.policy);
+        let fixed_window = setup
+            .hosting
+            .as_ref()
+            .and_then(|policy| policy.editor_window());
         Self {
             slot,
             _copies: copies,
@@ -513,10 +523,12 @@ impl Main {
             last_good_macros: None,
             settings: HostSettings {
                 isolation: spec.isolation,
+                editor_window: fixed_window.unwrap_or_default(),
                 latency: spec.latency,
                 ..HostSettings::default()
             },
             badge: setup.badge,
+            hosting: setup.hosting,
             error: None,
             editor: None,
             separate_at: None,
