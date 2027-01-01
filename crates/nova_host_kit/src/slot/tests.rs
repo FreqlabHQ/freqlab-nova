@@ -341,25 +341,30 @@ fn a_bundle_rebuilt_since_another_slot_loaded_it_loads_from_a_copy() {
         0,
         "unchanged: the library loaded already is the same"
     );
-    // A rebuild: the bundle's files are newer.
-    let newest = std::time::SystemTime::now() + Duration::from_secs(60);
-    for file in bundle_files(&gain.path) {
-        std::fs::File::options()
-            .write(true)
-            .open(&file)
-            .unwrap()
-            .set_modified(newest)
-            .unwrap();
+    // A rebuild: the bundle's files are newer. Windows doesn't let a loaded library be
+    // written, so there a rebuild can't replace it while it is loaded.
+    #[cfg(not(windows))]
+    {
+        let newest = std::time::SystemTime::now() + Duration::from_secs(60);
+        for file in bundle_files(&gain.path) {
+            std::fs::File::options()
+                .write(true)
+                .open(&file)
+                .unwrap()
+                .set_modified(newest)
+                .unwrap();
+        }
+        let _third = load("third");
+        assert_eq!(
+            copies("third"),
+            1,
+            "the library at its path is the old build: the new one loads from a copy"
+        );
     }
-    let _third = load("third");
-    assert_eq!(
-        copies("third"),
-        1,
-        "the library at its path is the old build: the new one loads from a copy"
-    );
 }
 
 /// Every file in a bundle (a file, or a folder of them).
+#[cfg(not(windows))]
 fn bundle_files(path: &std::path::Path) -> Vec<std::path::PathBuf> {
     if !path.is_dir() {
         return vec![path.to_path_buf()];
