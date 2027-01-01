@@ -392,6 +392,10 @@ pub const DATA_ENV: &str = "NOVA_HOST_KIT_DATA";
 /// The source name a load restored from a project goes under (what a gate sees).
 pub(crate) const SESSION: &str = "session";
 
+/// The source name a placeholder loaded from its saved file goes under: the user's click
+/// on a file only the project names ([`Main::place_claimed_load`]).
+pub(crate) const SAVED_FILE: &str = "user";
+
 /// How a load's parameters relate to the mapping the bank holds.
 enum Rebinding<'a> {
     /// A new build (or a reload) of the same plugin: rematch, and give what it added the
@@ -719,16 +723,21 @@ impl Main {
                 path.display()
             ));
         }
+        let scanned = self.place_claimed_load(&placeholder.description);
         let resolved = Resolved {
-            description: placeholder.description.clone(),
+            description: scanned
+                .clone()
+                .unwrap_or_else(|| placeholder.description.clone()),
             version: placeholder.version.clone(),
         };
-        self.place_claimed_load(&resolved.description);
         self.slot
-            .load(&resolved, "user", StartState::Bytes(placeholder.state))
+            .load(&resolved, SAVED_FILE, StartState::Bytes(placeholder.state))
             .map_err(|error| error.to_string())
             .inspect_err(|error| self.error = Some(error.clone()))?;
-        self.trust.approve_bundle(&path);
+        // Approved only as the plugin the scan found there, not on the project's word.
+        if scanned.is_some() {
+            self.trust.approve_bundle(&path);
+        }
         self.error = None;
         self.loaded(shared, Rebinding::Restored);
         Ok(())

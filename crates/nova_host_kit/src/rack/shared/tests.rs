@@ -325,10 +325,16 @@ fn a_placeholder_runs_in_process_only_as_the_plugin_scanned_at_its_path() {
             // A project's claim the plugin list doesn't back runs out of process.
             main.slot
                 .set_placeholder(Some(placeholder(scanned.clone())));
+            let approved_before = main.trust.is_approved_bundle(&scanned.path);
             main.load_placeholder_path(shared).expect("loads");
             assert_eq!(
                 main.slot.plugin().map(|plugin| plugin.isolation()),
                 Some(Isolation::OutOfProcess)
+            );
+            assert_eq!(
+                main.trust.is_approved_bundle(&scanned.path),
+                approved_before,
+                "no approval from an unbacked claim"
             );
 
             // The plugin scanned at that path, as claimed, runs where the setting says.

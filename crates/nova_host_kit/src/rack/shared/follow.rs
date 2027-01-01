@@ -34,7 +34,12 @@ impl Main {
         let before = self.slot.profile();
         if let Some(good) = self.slot.last_good() {
             let plugin = good.resolved.description.clone();
-            self.place_next_load(&plugin);
+            // A build that came from a saved file is checked as that load was.
+            if good.source == super::SAVED_FILE {
+                self.place_claimed_load(&plugin);
+            } else {
+                self.place_next_load(&plugin);
+            }
         }
         self.slot
             .roll_back()

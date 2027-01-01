@@ -25,23 +25,28 @@ impl Main {
     }
 
     /// [`place_next_load`](Self::place_next_load) for a plugin only a project describes (a
-    /// placeholder's saved file). The description is the project's claim: it counts only
-    /// when the scanned plugin list has that plugin at that path, and otherwise the plugin
-    /// runs out of process, whatever the policy or the session's setting would allow a
-    /// plugin with that identifier.
-    pub(super) fn place_claimed_load(&mut self, claimed: &PluginDescription) {
+    /// placeholder's saved file). The description is the project's claim: when the scanned
+    /// plugin list has that plugin at that path, its scanned description is placed and
+    /// returned, to load in the claim's stead; otherwise the plugin runs out of process,
+    /// whatever the policy or the session's setting would allow a plugin with that
+    /// identifier, and `None` says the claim wasn't backed.
+    pub(super) fn place_claimed_load(
+        &mut self,
+        claimed: &PluginDescription,
+    ) -> Option<PluginDescription> {
         let identifier = claimed.identifier();
         let scanned = self
             .installed
             .catalog()
             .plugins()
             .iter()
-            .any(|plugin| plugin.path == claimed.path && plugin.identifier() == identifier);
-        if scanned {
-            self.place_next_load(claimed);
-        } else {
-            self.slot.options_mut().isolation = Isolation::OutOfProcess;
+            .find(|plugin| plugin.path == claimed.path && plugin.identifier() == identifier)
+            .cloned();
+        match &scanned {
+            Some(plugin) => self.place_next_load(plugin),
+            None => self.slot.options_mut().isolation = Isolation::OutOfProcess,
         }
+        scanned
     }
 
     /// Whether the user may choose where the hosted plugin runs.
