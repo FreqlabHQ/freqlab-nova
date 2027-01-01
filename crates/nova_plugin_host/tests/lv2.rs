@@ -120,3 +120,23 @@ fn a_plugin_that_requires_what_the_host_lacks_isnt_listed() {
     );
     assert!(scan_file(&bundle, false).unwrap().is_empty());
 }
+
+#[test]
+fn work_a_plugin_schedules_is_done_and_its_answer_comes_back() {
+    let dir = common::scratch("lv2-worker");
+    let (bundle, binary) = common::lv2_gain(&dir, "");
+    let description = scan_file(&bundle, false).unwrap().remove(0);
+    let mut plugin = create_instance(&description, &Default::default()).unwrap();
+    let mut node = plugin.activate(48_000.0, BLOCK as u32).unwrap();
+    // SAFETY: the fixture's test hook, from the library the host already loaded.
+    let library = unsafe { libloading::Library::new(&binary) }.unwrap();
+    let answered: libloading::Symbol<unsafe extern "C" fn() -> bool> =
+        unsafe { library.get(b"nova_fixture_work_answered\0") }.unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    // The first block schedules it; the answer arrives after a later block's run.
+    while !unsafe { answered() } {
+        assert!(std::time::Instant::now() < deadline, "no answer");
+        run(node.as_mut(), &impulse());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}

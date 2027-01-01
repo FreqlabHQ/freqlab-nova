@@ -38,6 +38,7 @@ pub(crate) fn supported(feature: &str) -> bool {
         BOUNDED_BLOCK_LENGTH,
         IS_LIVE,
         IN_PLACE_BROKEN,
+        super::worker::SCHEDULE,
     ]
     .contains(&feature)
 }
@@ -123,8 +124,9 @@ pub(crate) struct Features {
 
 impl Features {
     /// The features for an instance running at `sample_rate` in blocks of at most
-    /// `max_block` frames.
-    pub(crate) fn new(sample_rate: f64, max_block: u32) -> Self {
+    /// `max_block` frames, scheduling work through `schedule` (a worker's, which outlives
+    /// the instance).
+    pub(crate) fn new(sample_rate: f64, max_block: u32, schedule: *mut c_void) -> Self {
         let mut mapper = Box::new(UridMap {
             handle: std::ptr::null_mut(),
             map: map_callback,
@@ -190,13 +192,14 @@ impl Features {
                 value: std::ptr::null(),
             },
         ]);
-        let given: [(&str, *mut c_void); 6] = [
+        let given: [(&str, *mut c_void); 7] = [
             (URID_MAP, (&mut *mapper as *mut UridMap).cast()),
             (URID_UNMAP, (&mut *unmapper as *mut UridUnmap).cast()),
             (OPTIONS, options.as_ptr().cast_mut().cast()),
             (BOUNDED_BLOCK_LENGTH, std::ptr::null_mut()),
             (IS_LIVE, std::ptr::null_mut()),
             (IN_PLACE_BROKEN, std::ptr::null_mut()),
+            (super::worker::SCHEDULE, schedule),
         ];
         let uris: Vec<CString> = given
             .iter()
@@ -246,7 +249,7 @@ mod tests {
 
     #[test]
     fn the_features_list_ends_with_null_and_names_every_feature() {
-        let features = Features::new(48_000.0, 512);
+        let features = Features::new(48_000.0, 512, std::ptr::null_mut());
         let mut named = Vec::new();
         // SAFETY: the list `Features` built, null-terminated, alive here.
         unsafe {
@@ -257,6 +260,6 @@ mod tests {
             }
         }
         assert!(named.iter().all(|uri| supported(uri)), "{named:?}");
-        assert_eq!(named.len(), 6);
+        assert_eq!(named.len(), 7);
     }
 }

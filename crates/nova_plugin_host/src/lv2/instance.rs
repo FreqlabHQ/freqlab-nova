@@ -19,6 +19,7 @@ use super::ffi::{DESCRIPTOR_SYMBOL, Descriptor, DescriptorFunction, Handle};
 use super::node::Lv2Node;
 use super::state::{self, Property};
 use super::uris::lv2;
+use super::worker::Worker;
 use super::world::{self, Direction, Plugin, PortKind};
 use crate::error::HostError;
 use crate::extensions::{PortShape, PortShapes};
@@ -50,6 +51,7 @@ pub(crate) struct Core {
     cv: Vec<Option<Vec<f32>>>,
     /// Between the plugin's `activate` and `deactivate`.
     pub(crate) active: bool,
+    worker: Worker,
     _features: Features,
     /// Declared last: the code goes after the instance.
     _library: Arc<Library>,
@@ -81,11 +83,13 @@ impl Core {
         self.active = true;
     }
 
+    /// Runs one block, then gives the plugin the answers its worker has.
     pub(crate) fn run(&mut self, frames: u32) {
         if let Some(run) = self.descriptor().run {
             // SAFETY: an active instance with every port connected.
             unsafe { run(self.handle, frames) };
         }
+        self.worker.deliver(self.handle);
     }
 
     pub(crate) fn deactivate(&mut self) {
@@ -101,6 +105,8 @@ impl Core {
 impl Drop for Core {
     fn drop(&mut self) {
         self.deactivate();
+        // Its work stops before the instance goes.
+        self.worker.stop();
         if let Some(cleanup) = self.descriptor().cleanup {
             // SAFETY: the instance, ended once; its features and code outlive the call.
             unsafe { cleanup(self.handle) };
@@ -539,7 +545,8 @@ fn make_core(
     sample_rate: f64,
     max_block: u32,
 ) -> Result<Core, HostError> {
-    let features = Features::new(sample_rate, max_block);
+    let mut worker = Worker::new();
+    let features = Features::new(sample_rate, max_block, worker.schedule());
     let bundle = world::bundle_path(&plugin.bundle)
         .ok_or_else(|| HostError::CreateFailed("the bundle's path isn't text".into()))?;
     let bundle = CString::new(bundle)
@@ -558,6 +565,8 @@ fn make_core(
             plugin.name
         )));
     }
+    // SAFETY: the plugin's descriptor, static data of its library.
+    worker.start(unsafe { &*descriptor }, handle);
     let count = port_count(plugin);
     let mut core = Core {
         descriptor,
@@ -566,6 +575,7 @@ fn make_core(
         sequences: (0..count).map(|_| None).collect(),
         cv: (0..count).map(|_| None).collect(),
         active: false,
+        worker,
         _features: features,
         _library: library.clone(),
     };

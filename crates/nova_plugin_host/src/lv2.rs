@@ -12,6 +12,7 @@ mod node;
 mod state;
 mod store;
 mod uris;
+mod worker;
 mod world;
 
 use std::path::{Path, PathBuf};

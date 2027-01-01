@@ -3,7 +3,8 @@
 //! rate from the host's options.
 //!
 //! Ports: 0 audio in, 1 audio out, 2 control `gain` (a factor), 3 control `delay`
-//! (frames), 4 control out `latency`. Its state interface stores how many blocks it ran.
+//! (frames), 4 control out `latency`. Its state interface stores how many blocks it ran,
+//! and its first block schedules work whose answer a test hook reports.
 
 #![allow(clippy::missing_safety_doc)]
 
@@ -54,6 +55,43 @@ struct Gain {
     write: usize,
     runs: i32,
     map: *const UridMap,
+    schedule: *const Schedule,
+}
+
+#[repr(C)]
+struct Schedule {
+    handle: *mut c_void,
+    schedule_work: unsafe extern "C" fn(*mut c_void, u32, *const c_void) -> u32,
+}
+
+type Respond = unsafe extern "C" fn(*mut c_void, u32, *const c_void) -> u32;
+
+#[repr(C)]
+pub struct WorkerInterface {
+    work: unsafe extern "C" fn(*mut c_void, Respond, *mut c_void, u32, *const c_void) -> u32,
+    work_response: unsafe extern "C" fn(*mut c_void, u32, *const c_void) -> u32,
+    end_run: unsafe extern "C" fn(*mut c_void) -> u32,
+}
+
+static WORKER: WorkerInterface = WorkerInterface { work, work_response, end_run };
+static ANSWERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+unsafe extern "C" fn work(_: *mut c_void, respond: Respond, handle: *mut c_void, size: u32, data: *const c_void) -> u32 {
+    if size == 4 && std::slice::from_raw_parts(data as *const u8, 4) == b"ping" {
+        return respond(handle, 4, b"pong".as_ptr().cast());
+    }
+    1
+}
+
+unsafe extern "C" fn work_response(_: *mut c_void, size: u32, data: *const c_void) -> u32 {
+    if size == 4 && std::slice::from_raw_parts(data as *const u8, 4) == b"pong" {
+        ANSWERED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    0
+}
+
+unsafe extern "C" fn end_run(_: *mut c_void) -> u32 {
+    0
 }
 
 type Store = unsafe extern "C" fn(*mut c_void, u32, *const c_void, usize, u32, u32) -> u32;
@@ -146,6 +184,7 @@ unsafe extern "C" fn instantiate(
         write: 0,
         runs: 0,
         map,
+        schedule: feature(features, c"http://lv2plug.in/ns/ext/worker#schedule") as *const Schedule,
     }))
     .cast()
 }
@@ -169,6 +208,10 @@ unsafe extern "C" fn run(handle: *mut c_void, frames: u32) {
         return;
     }
     gain.runs += 1;
+    if gain.runs == 1 && !gain.schedule.is_null() {
+        let schedule = &*gain.schedule;
+        (schedule.schedule_work)(schedule.handle, 4, b"ping".as_ptr().cast());
+    }
     let delay = (*delay).clamp(0.0, (MAX_DELAY - 1) as f32) as usize;
     if !latency.is_null() {
         *latency = delay as f32;
@@ -190,6 +233,8 @@ unsafe extern "C" fn cleanup(handle: *mut c_void) {
 unsafe extern "C" fn extension_data(uri: *const c_char) -> *const c_void {
     if CStr::from_ptr(uri) == c"http://lv2plug.in/ns/ext/state#interface" {
         (&STATE as *const StateInterface).cast()
+    } else if CStr::from_ptr(uri) == c"http://lv2plug.in/ns/ext/worker#interface" {
+        (&WORKER as *const WorkerInterface).cast()
     } else {
         std::ptr::null()
     }
@@ -198,6 +243,12 @@ unsafe extern "C" fn extension_data(uri: *const c_char) -> *const c_void {
 #[no_mangle]
 pub unsafe extern "C" fn lv2_descriptor(index: u32) -> *const Descriptor {
     if index == 0 { &DESCRIPTOR } else { std::ptr::null() }
+}
+
+/// Test hook: whether the answer to the first block's work came back.
+#[no_mangle]
+pub extern "C" fn nova_fixture_work_answered() -> bool {
+    ANSWERED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Test hook: the block count the last restored state gave an instance (-1: none yet).
