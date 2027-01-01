@@ -41,6 +41,7 @@ pub(crate) struct Editor;
 )]
 impl Editor {
     pub(crate) fn plugin_changed(&mut self, _: &mut crate::slot::Slot, _: &Shared) {}
+    pub(crate) fn plugin_leaving(&mut self, _: &mut crate::slot::Slot) {}
     pub(crate) fn close(&mut self, _: &mut crate::slot::Slot) {}
     pub(crate) fn tick(&mut self, _: &mut super::shared::Main, _: &Shared) {}
     pub(crate) fn child_resized(&mut self, _: &mut crate::slot::Slot, _: &Shared, _: u32, _: u32) {}
@@ -344,6 +345,18 @@ mod mac {
             self.webview = Some(webview);
             self.plugin_changed(&mut main.slot, shared);
             Ok(())
+        }
+
+        /// Closes the hosted plugin's editor before another plugin loads in its place: a
+        /// load takes seconds for some plugins, and the old editor would show until it
+        /// ended. [`plugin_changed`](Self::plugin_changed) opens the editor again, the new
+        /// plugin's or, when the load fails, the old one's.
+        pub(crate) fn plugin_leaving(&mut self, slot: &mut Slot) {
+            if let Some(plugin) = slot.plugin_mut() {
+                plugin.close_editor();
+            }
+            self.child = None;
+            self.floating_at = None;
         }
 
         /// (Re)opens the hosted plugin's editor after a load, swap or unload, and resizes

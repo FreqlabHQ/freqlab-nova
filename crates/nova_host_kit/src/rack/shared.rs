@@ -662,6 +662,9 @@ impl Main {
             .builds_dir()
             .filter(|_| self.is_build_source(&source_name));
         self.slot.set_build_copies(copies);
+        if let Some(editor) = self.editor.as_mut() {
+            editor.plugin_leaving(&mut self.slot);
+        }
         match self.slot.load(&resolved, &gate_source, state) {
             Ok(()) => {
                 self.changes = None;
@@ -698,6 +701,10 @@ impl Main {
             Err(error) => {
                 let error = error.to_string();
                 self.error = Some(error.clone());
+                // The plugin still loaded gets its editor back.
+                if let Some(editor) = self.editor.as_mut() {
+                    editor.plugin_changed(&mut self.slot, shared);
+                }
                 if restoring {
                     // Keep the session's identity (a placeholder) for saving.
                     self.settings.plugin = self

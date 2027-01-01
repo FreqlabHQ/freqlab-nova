@@ -74,6 +74,9 @@ Notable changes to Freqlab Nova, in the format of
   reads the saved list first. A second rack, or one opened before the last scan ended, no
   longer scans every plugin again. A rack closed during a scan saves the plugins it
   finished.
+- Switching the rack to another plugin closes the old plugin's editor at once. It stayed
+  up while the new plugin loaded and, after the switch, until the old plugin had faded
+  out. A load that fails opens the old plugin's editor again.
 - The plugins a scan couldn't list each take one row in the browser: the name, the
   format, a few words on what went wrong (`ScanError::summary`, `CatalogFailure::summary`)
   and Retry, which every failure now has. The path and the whole error open under the

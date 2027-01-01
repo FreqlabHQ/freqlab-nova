@@ -773,11 +773,15 @@ impl Slot {
     }
 
     /// Sets the current plugin aside until `node`, its node in the graph, has left the
-    /// audio thread (see [`Retiring`]); the next poll drops it otherwise.
+    /// audio thread (see [`Retiring`]); the next poll drops it otherwise. Its editor closes
+    /// now: the plugin only fades out, and a window left open would show it over its
+    /// replacement until then.
     fn retire_current(&mut self, node: Option<NodeId>) {
         if let Some(old) = self.current.take() {
+            let mut plugin = old.plugin;
+            plugin.close_editor();
             self.retiring.push(Retiring {
-                _plugin: old.plugin,
+                _plugin: plugin,
                 node,
             });
         }
