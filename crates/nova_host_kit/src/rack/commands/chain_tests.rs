@@ -28,7 +28,14 @@ fn run_on(shared: &Shared, name: &str, args: Value) -> Result<Value, String> {
 
 /// A rack that knows Nova Gain, hosting it in its first slot; and Gain's identifier.
 fn gain_rack(test: &str) -> (Arc<Shared>, Arc<Host>, String) {
-    let (shared, host, _) = rack(&SPEC, test);
+    gain_rack_of(&SPEC, test)
+}
+
+fn gain_rack_of(
+    spec: &'static crate::rack::RackSpec,
+    test: &str,
+) -> (Arc<Shared>, Arc<Host>, String) {
+    let (shared, host, _) = rack(spec, test);
     let gain = example(&scratch(&format!("{test}-bundle")), &GAIN);
     let identifier = gain.identifier();
     shared
@@ -125,6 +132,15 @@ fn the_chain_commands_are_commands_and_all_but_select_change_the_saved_state() {
         };
         assert!(allowed(&online, name).is_ok(), "{name}");
     }
+}
+
+#[test]
+fn a_slot_an_online_editor_adds_runs_out_of_process() {
+    // The rack's default is in process; its editor may reach the network.
+    let (shared, _, gain) = gain_rack_of(&crate::rack::testing::ONLINE_SPEC, "chain-online");
+    let added = add(&shared, json!({ "step": 1 }), &gain);
+    let now = status(&shared);
+    assert_eq!(slot_status(&now, added.0)["isolation"], "out-of-process");
 }
 
 #[test]

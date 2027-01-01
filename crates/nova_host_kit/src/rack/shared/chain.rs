@@ -40,6 +40,12 @@ impl Main {
             .insert(self.template.make(inputs, outputs))
             .map_err(|error| error.to_string())?;
         let mut rack_slot = self.new_rack_slot(id, role);
+        // In-process hosting stands for the local user's choice (`rack.isolation` is theirs
+        // alone), which a script the network can steer doesn't make: its slots start out
+        // of process, unless the product's policy decides.
+        if shared.spec.network.lets_script_connect() {
+            rack_slot.settings.isolation = crate::plugin::Isolation::OutOfProcess;
+        }
         rack_slot.placing = Some(at);
         self.slots.insert(id, rack_slot);
         self.chain_error = None;
