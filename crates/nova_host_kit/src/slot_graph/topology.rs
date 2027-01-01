@@ -78,7 +78,8 @@ impl std::error::Error for TopologyError {}
 pub trait SlotFacts {
     /// The slot's input and output buses, main first.
     fn buses(&self, id: SlotId) -> Option<(&[PortShape], &[PortShape])>;
-    /// Whether its plugin sends events (notes, MIDI) on.
+    /// Whether events (notes, MIDI) come out of it: its plugin's, or its input's while it
+    /// passes that through.
     fn sends_events(&self, id: SlotId) -> bool;
 }
 

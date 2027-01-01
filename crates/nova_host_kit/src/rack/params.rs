@@ -117,17 +117,18 @@ impl PluginParamsQuery for RackParams {
 /// "Saw") when mapped, asked of the plugin on the main thread; elsewhere the plain value,
 /// since the plugin may only be asked there. An unmapped macro shows a percentage.
 fn macro_text(shared: &Shared, index: usize, normalized: f64) -> String {
-    let Some((param_id, plain)) = shared.macros[index].plain_at(normalized) else {
+    let Some(plain) = shared.macros[index].plain_at(normalized) else {
         return format!("{:.1} %", normalized * 100.0);
     };
     shared
         .with_main(|main, _| {
-            main.slot
-                .plugin()
-                .and_then(|plugin| plugin.param_to_text(param_id, plain))
+            main.graph
+                .slot(plain.to.slot())
+                .and_then(crate::slot::Slot::plugin)
+                .and_then(|plugin| plugin.param_to_text(plain.param_id, plain.value))
         })
         .flatten()
-        .unwrap_or_else(|| plain_text(plain))
+        .unwrap_or_else(|| plain_text(plain.value))
 }
 
 /// A plain value with as many decimals as its size wants.

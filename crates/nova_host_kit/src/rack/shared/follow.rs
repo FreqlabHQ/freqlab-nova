@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use super::{Main, Rebinding, Shared, Start, Wanted};
+use super::{Main, NO_SLOT, Rebinding, Shared, Start, Wanted};
 use crate::binding::{Decision, Follow};
 use crate::changes::ChangeSummary;
 use crate::source::PluginSource;
@@ -17,7 +17,7 @@ impl Main {
     /// Where copies of builds are kept for a rollback: in this process's folder, beside
     /// the copies in-process loads are made from.
     pub(super) fn builds_dir(&self) -> Option<PathBuf> {
-        self.slot
+        self.slot()?
             .options()
             .shadow_dir
             .as_ref()
@@ -31,8 +31,9 @@ impl Main {
     }
     /// Loads the last build that worked again, with its state and mapping.
     pub(crate) fn roll_back(&mut self, shared: &Shared) -> Result<(), String> {
-        let before = self.slot.profile();
-        if let Some(good) = self.slot.last_good() {
+        let slot = self.slot().ok_or(NO_SLOT)?;
+        let before = slot.profile();
+        if let Some(good) = slot.last_good() {
             let plugin = good.resolved.description.clone();
             // A build that came from a saved file is checked as that load was.
             if good.source == super::SAVED_FILE {
@@ -41,7 +42,8 @@ impl Main {
                 self.place_next_load(&plugin);
             }
         }
-        self.slot
+        self.slot_mut()
+            .ok_or(NO_SLOT)?
             .roll_back()
             .map_err(|error| error.to_string())
             .inspect_err(|error| self.error = Some(error.clone()))?;
@@ -50,12 +52,16 @@ impl Main {
             self.macros.restore(&mappings, &values);
             self.known = known;
         }
-        self.slot.set_standby(false);
+        if let Some(slot) = self.slot_mut() {
+            slot.set_standby(false);
+        }
         self.loaded(shared, Rebinding::Restored);
-        let outcome = self.slot.state_outcome();
-        self.changes = before
-            .zip(self.slot.profile())
-            .map(|(old, new)| ChangeSummary::between(&old, &new, None, outcome));
+        self.changes = self.slot().and_then(|slot| {
+            let outcome = slot.state_outcome();
+            before
+                .zip(slot.profile())
+                .map(|(old, new)| ChangeSummary::between(&old, &new, None, outcome))
+        });
         Ok(())
     }
 
@@ -81,7 +87,10 @@ impl Main {
         match decision {
             Decision::Ignore | Decision::Offered => {}
             Decision::StandbyChanged => {
-                self.slot.set_standby(self.binding.standby().is_some());
+                let standby = self.binding.standby().is_some();
+                if let Some(slot) = self.slot_mut() {
+                    slot.set_standby(standby);
+                }
             }
             Decision::Failed(reason) => self.error = Some(reason),
             Decision::Load(follow) => {
@@ -122,6 +131,8 @@ impl Main {
     /// The user's answer to standby or an offer: stay with the current build.
     pub(crate) fn stay(&mut self) {
         self.binding.stay();
-        self.slot.set_standby(false);
+        if let Some(slot) = self.slot_mut() {
+            slot.set_standby(false);
+        }
     }
 }

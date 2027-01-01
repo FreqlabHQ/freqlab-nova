@@ -212,6 +212,22 @@ impl ParamTarget {
     pub fn slot(&self) -> SlotId {
         self.slot
     }
+
+    /// As one integer, to keep in an atomic (a rack's macro does).
+    #[cfg(feature = "rack")]
+    pub(crate) const fn to_bits(self) -> u64 {
+        ((self.slot.0 as u64) << 32) | self.lane as u64
+    }
+
+    /// Back from [`to_bits`](Self::to_bits). Bits that never came from a target name a lane
+    /// no graph has, which hears nothing.
+    #[cfg(feature = "rack")]
+    pub(crate) const fn from_bits(bits: u64) -> Self {
+        Self {
+            slot: SlotId((bits >> 32) as u32),
+            lane: (bits & 0xffff_ffff) as usize,
+        }
+    }
 }
 
 struct Entry {
@@ -421,6 +437,12 @@ impl SlotGraph {
         Ok(())
     }
 
+    /// How the graph's latency is reported to the host, from the next activation on (a
+    /// fixed budget's pad is made at activation).
+    pub fn set_latency_mode(&mut self, mode: LatencyMode) {
+        self.config.latency = mode;
+    }
+
     /// Offline or realtime rendering, from now on, for every slot and every slot added
     /// later (see [`Slot::set_offline`]).
     pub fn set_offline(&mut self, offline: bool) {
@@ -526,6 +548,16 @@ impl SlotGraph {
     /// Whether the host has activated the graph.
     pub fn is_active(&self) -> bool {
         self.active.is_some()
+    }
+
+    /// The latency reported to the host at the last activation; while inactive, what a
+    /// fixed budget promises (0 otherwise).
+    pub fn reported_latency(&self) -> u32 {
+        match (&self.active, self.config.latency) {
+            (Some(active), _) => active.reported,
+            (None, LatencyMode::Fixed { samples }) => samples,
+            (None, LatencyMode::Exact | LatencyMode::ExactWhenStopped) => 0,
+        }
     }
 
     /// The latency the graph has now (what it would report were the host to restart).
@@ -700,6 +732,11 @@ impl SlotGraphProcessor {
                 value,
             })
         })
+    }
+
+    /// Clears every node's state (delay lines, voices), as on a transport jump.
+    pub fn reset(&mut self) {
+        nova_graph::Node::reset(&mut self.graph);
     }
 
     /// Processes one block of `frames` frames (at most the activation's `max_block`) from

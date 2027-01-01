@@ -516,17 +516,24 @@ impl Slot {
         self.apply_bypass();
     }
 
-    /// Whether the plugin sends events (notes, MIDI) on, as its scan says: a MIDI effect or
-    /// an arpeggiator does.
+    /// Whether events (notes, MIDI) come out of the slot: its plugin's, when its scan says
+    /// it sends them (a MIDI effect or an arpeggiator does), or its input's while it passes
+    /// that through (nothing hosted, nothing missing, no output policy).
     pub fn sends_events(&self) -> bool {
-        self.current.as_ref().is_some_and(|current| {
-            current
-                .plugin
-                .description()
-                .ports
-                .as_ref()
-                .is_some_and(|ports| ports.note_outputs > 0)
-        })
+        let passes_through = match &self.active {
+            Some(active) => !active.through.is_empty(),
+            // As the next activation will.
+            None => self.current.is_none() && self.placeholder.is_none() && self.policy.is_none(),
+        };
+        passes_through
+            || self.current.as_ref().is_some_and(|current| {
+                current
+                    .plugin
+                    .description()
+                    .ports
+                    .as_ref()
+                    .is_some_and(|ports| ports.note_outputs > 0)
+            })
     }
 
     /// Mixes the plugin's main output with its dry main input: 1 is the plugin alone, 0 the

@@ -60,7 +60,7 @@ impl Editor {
     pub(crate) fn plugin_leaving(&mut self, _: &mut crate::slot::Slot) {}
     pub(crate) fn set_window_mode(&mut self, _: &mut crate::slot::Slot, _: crate::EditorWindow) {}
     pub(crate) fn follow(&mut self, _: &mut crate::slot::Slot) {}
-    pub(crate) fn close(&mut self, _: &mut crate::slot::Slot) -> Option<(f64, f64)> {
+    pub(crate) fn close(&mut self, _: Option<&mut crate::slot::Slot>) -> Option<(f64, f64)> {
         None
     }
     pub(crate) fn tick(&mut self, _: &mut super::shared::Main, _: &Shared) {}
@@ -275,7 +275,9 @@ mod gui {
                 ),
             )?;
             self.webview = Some(webview);
-            self.plugin_changed(&mut main.slot, shared);
+            if let Some(slot) = main.slot_mut() {
+                self.plugin_changed(slot, shared);
+            }
             Ok(())
         }
 
@@ -452,10 +454,12 @@ mod gui {
             self.fit_window(shared);
         }
 
-        /// The host resized the rack's window.
-        fn host_resized(&mut self, slot: &mut Slot, size: Size) {
+        /// The host resized the rack's window (and the hosted editor in it, when a slot
+        /// has one).
+        fn host_resized(&mut self, slot: Option<&mut Slot>, size: Size) {
             self.size = size;
-            if let (Some((current, hints)), Some(plugin)) = (self.child, slot.plugin_mut())
+            if let (Some((current, hints)), Some(plugin)) =
+                (self.child, slot.and_then(Slot::plugin_mut))
                 && let Some(target) = sizing::on_window_resized(size, CHROME, current, hints)
             {
                 let adjusted = plugin.adjust_editor_size(target);
@@ -512,10 +516,13 @@ mod gui {
                 packed => unpack(packed),
             };
             if host != self.size {
-                self.host_resized(&mut main.slot, host);
+                self.host_resized(main.slot_mut(), host);
             }
             if let Some((size, hints)) = self.child
-                && let Some(now) = main.slot.plugin().and_then(|p| p.editor_size())
+                && let Some(now) = main
+                    .slot()
+                    .and_then(Slot::plugin)
+                    .and_then(|p| p.editor_size())
                 && now != size
             {
                 self.child = Some((now, hints));
@@ -523,29 +530,35 @@ mod gui {
             }
             // The follow timer moves it in time with a drag; this catches a host that
             // moves the window while the timer starts.
-            self.follow(&mut main.slot);
-            self.sync_following(&main.slot);
+            if let Some(slot) = main.slot_mut() {
+                self.follow(slot);
+                self.sync_following(slot);
+            }
         }
 
-        fn show(&mut self, slot: &mut Slot, shared: &Shared) {
+        /// Shows the rack's editor, and a floating editor of the slot's plugin with it.
+        fn show(&mut self, slot: Option<&mut Slot>, shared: &Shared) {
             self.visible = true;
             if let Some(webview) = self.webview.as_mut()
                 && let Err(error) = webview.show()
             {
                 log::debug!("rack: {error}");
             }
-            let floating = slot.plugin().is_some_and(|p| {
-                p.isolation() == Isolation::OutOfProcess
-                    && !p.can_embed_editor()
-                    && p.editor_state() != EditorState::Floating
-            });
-            if floating {
-                self.plugin_changed(slot, shared);
+            if let Some(slot) = slot {
+                let floating = slot.plugin().is_some_and(|p| {
+                    p.isolation() == Isolation::OutOfProcess
+                        && !p.can_embed_editor()
+                        && p.editor_state() != EditorState::Floating
+                });
+                if floating {
+                    self.plugin_changed(slot, shared);
+                }
             }
             self.relayout();
         }
 
-        fn hide(&mut self, slot: &mut Slot) {
+        /// Hides the rack's editor, and closes a floating editor of the slot's plugin.
+        fn hide(&mut self, slot: Option<&mut Slot>) {
             self.visible = false;
             if let Some(webview) = self.webview.as_mut()
                 && let Err(error) = webview.hide()
@@ -553,6 +566,9 @@ mod gui {
                 log::debug!("rack: {error}");
             }
             // A floating editor goes with the rack's.
+            let Some(slot) = slot else {
+                return;
+            };
             self.remember_separate(slot);
             if let Some(plugin) = slot.plugin_mut()
                 && plugin.editor_state() == EditorState::Floating
@@ -562,14 +578,16 @@ mod gui {
             self.sync_following(slot);
         }
 
-        /// Closes the editor and the hosted one. Returns where the user left a separate
+        /// Closes the editor and the slot's plugin's. Returns where the user left a separate
         /// editor window, for the next editor to open it there.
-        pub(crate) fn close(&mut self, slot: &mut Slot) -> Option<(f64, f64)> {
-            self.remember_separate(slot);
-            if let Some(plugin) = slot.plugin_mut() {
-                plugin.close_editor();
+        pub(crate) fn close(&mut self, slot: Option<&mut Slot>) -> Option<(f64, f64)> {
+            if let Some(slot) = slot {
+                self.remember_separate(slot);
+                if let Some(plugin) = slot.plugin_mut() {
+                    plugin.close_editor();
+                }
+                self.sync_following(slot);
             }
-            self.sync_following(slot);
             self.webview = None;
             if let Some(views) = self.views.take() {
                 views.remove();
@@ -752,7 +770,7 @@ mod gui {
             // next tick.
             self.0.with_main(|main, _| {
                 if let Some(mut editor) = main.editor.take() {
-                    editor.host_resized(&mut main.slot, size);
+                    editor.host_resized(main.slot_mut(), size);
                     main.editor = Some(editor);
                 }
             });
@@ -772,7 +790,7 @@ mod gui {
         fn show(&self) -> PluginResult<()> {
             self.on_main(|main, shared| {
                 if let Some(mut editor) = main.editor.take() {
-                    editor.show(&mut main.slot, shared);
+                    editor.show(main.slot_mut(), shared);
                     main.editor = Some(editor);
                 }
                 Ok(())
@@ -781,8 +799,9 @@ mod gui {
 
         fn hide(&self) -> PluginResult<()> {
             self.on_main(|main, _| {
-                if let Some(editor) = main.editor.as_mut() {
-                    editor.hide(&mut main.slot);
+                if let Some(mut editor) = main.editor.take() {
+                    editor.hide(main.slot_mut());
+                    main.editor = Some(editor);
                 }
                 Ok(())
             })

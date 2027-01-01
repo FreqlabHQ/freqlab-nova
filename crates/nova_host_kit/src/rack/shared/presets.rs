@@ -8,6 +8,7 @@ use nova_plugin_host::{PluginPreset, PresetRef};
 use serde_json::{Value, json};
 
 use super::Main;
+use crate::slot::Slot;
 use crate::user_presets::UserPresets;
 
 /// The presets side of the rack's main-thread state.
@@ -51,8 +52,8 @@ impl RackPresets {
 impl Main {
     /// The hosted plugin's identifier, or why there are no presets.
     fn preset_plugin(&self) -> Result<String, String> {
-        self.slot
-            .identity()
+        self.slot()
+            .and_then(Slot::identity)
             .map(|(plugin, _)| plugin.identifier())
             .ok_or_else(|| "no plugin is hosted".to_owned())
     }
@@ -67,8 +68,8 @@ impl Main {
             .is_none_or(|(of, _)| *of != plugin)
         {
             let listed = self
-                .slot
-                .plugin_mut()
+                .slot_mut()
+                .and_then(Slot::plugin_mut)
                 .map(|hosted| hosted.presets())
                 .unwrap_or_default();
             self.presets.listed = Some((plugin.clone(), listed));
@@ -105,7 +106,10 @@ impl Main {
             .and_then(|(_, listed)| listed.iter().find(|each| each.preset == *preset))
             .map(|found| found.name.clone())
             .ok_or("that preset isn't one of this plugin's")?;
-        let hosted = self.slot.plugin_mut().ok_or("no plugin is hosted")?;
+        let hosted = self
+            .slot_mut()
+            .and_then(Slot::plugin_mut)
+            .ok_or("no plugin is hosted")?;
         hosted
             .load_preset(preset)
             .map_err(|error| error.to_string())?;
@@ -121,7 +125,10 @@ impl Main {
             .user()?
             .read(&plugin, name)
             .map_err(|error| format!("{name}: {error}"))?;
-        let hosted = self.slot.plugin_mut().ok_or("no plugin is hosted")?;
+        let hosted = self
+            .slot_mut()
+            .and_then(Slot::plugin_mut)
+            .ok_or("no plugin is hosted")?;
         hosted
             .load_state(&state)
             .map_err(|error| error.to_string())?;
@@ -134,7 +141,7 @@ impl Main {
     pub(crate) fn save_user_preset(&mut self, name: &str) -> Result<(), String> {
         let plugin = self.preset_plugin()?;
         let user = self.presets.user()?.clone();
-        let state = self.slot.plugin_state();
+        let state = self.slot_mut().map(Slot::plugin_state).unwrap_or_default();
         if state.is_empty() {
             return Err("the plugin gave no state to save".into());
         }

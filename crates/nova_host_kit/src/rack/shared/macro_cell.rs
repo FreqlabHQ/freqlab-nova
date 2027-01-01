@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use crate::macros::MACRO_DEFAULT;
 use crate::rematch::plain_value;
+use crate::slot_graph::ParamTarget;
 
 /// An `f64` in an atomic.
 pub(crate) struct AtomicF64(AtomicU64);
@@ -25,10 +26,21 @@ impl AtomicF64 {
 /// The hosted parameter a macro drives, with its plain range.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct CellTarget {
+    /// Where its slot's parameter changes go.
+    pub(crate) to: ParamTarget,
     pub(crate) param_id: u32,
     pub(crate) min: f64,
     pub(crate) max: f64,
     pub(crate) stepped: bool,
+}
+
+/// A macro's value as the hosted parameter it drives: which slot, which parameter, and
+/// the plain value.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct MacroValue {
+    pub(crate) to: ParamTarget,
+    pub(crate) param_id: u32,
+    pub(crate) value: f64,
 }
 
 /// How often a reader looks again while the target is being rewritten. The rewrite is a
@@ -45,6 +57,8 @@ pub(crate) struct MacroCell {
     /// that saw it change looks again, and never waits.
     version: AtomicU32,
     mapped: AtomicBool,
+    /// [`ParamTarget::to_bits`].
+    to: AtomicU64,
     param_id: AtomicU32,
     min: AtomicF64,
     max: AtomicF64,
@@ -59,6 +73,7 @@ impl MacroCell {
             value: AtomicF64::new(MACRO_DEFAULT),
             version: AtomicU32::new(0),
             mapped: AtomicBool::new(false),
+            to: AtomicU64::new(0),
             param_id: AtomicU32::new(0),
             min: AtomicF64::new(0.0),
             max: AtomicF64::new(1.0),
@@ -74,6 +89,7 @@ impl MacroCell {
         self.version.fetch_add(1, Ordering::AcqRel);
         self.mapped.store(target.is_some(), Ordering::Release);
         if let Some(target) = target {
+            self.to.store(target.to.to_bits(), Ordering::Release);
             self.param_id.store(target.param_id, Ordering::Release);
             self.min.set(target.min);
             self.max.set(target.max);
@@ -95,6 +111,7 @@ impl MacroCell {
                 continue;
             }
             let target = self.mapped.load(Ordering::Acquire).then(|| CellTarget {
+                to: ParamTarget::from_bits(self.to.load(Ordering::Acquire)),
                 param_id: self.param_id.load(Ordering::Acquire),
                 min: self.min.get(),
                 max: self.max.get(),
@@ -108,15 +125,18 @@ impl MacroCell {
     }
 
     /// The hosted parameter and its plain value for the macro's value. Real-time safe.
-    pub(crate) fn plain(&self) -> Option<(u32, f64)> {
+    pub(crate) fn plain(&self) -> Option<MacroValue> {
         self.plain_at(self.value.get())
     }
 
     /// The hosted parameter and its plain value for the macro at `normalized`.
-    pub(crate) fn plain_at(&self, normalized: f64) -> Option<(u32, f64)> {
+    pub(crate) fn plain_at(&self, normalized: f64) -> Option<MacroValue> {
         let target = self.target()?;
-        let value = plain_value(target.min, target.max, target.stepped, normalized);
-        Some((target.param_id, value))
+        Some(MacroValue {
+            to: target.to,
+            param_id: target.param_id,
+            value: plain_value(target.min, target.max, target.stepped, normalized),
+        })
     }
 
     /// The macro's 0..1 for the hosted parameter's plain value, when mapped.
@@ -130,20 +150,48 @@ impl MacroCell {
 mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use super::{CellTarget, MacroCell};
+    use super::{CellTarget, MacroCell, MacroValue};
+    use crate::slot_graph::{ParamTarget, SlotId};
+
+    /// The first slot's parameter lane.
+    const FIRST: ParamTarget = ParamTarget::from_bits(1 << 32);
+    /// Another slot's.
+    const SECOND: ParamTarget = ParamTarget::from_bits((2 << 32) | 1);
 
     const CUTOFF: CellTarget = CellTarget {
+        to: FIRST,
         param_id: 1,
         min: 20.0,
         max: 20_000.0,
         stepped: false,
     };
     const WAVE: CellTarget = CellTarget {
+        to: SECOND,
         param_id: 2,
         min: 0.0,
         max: 3.0,
         stepped: true,
     };
+
+    /// What the cell sends at `normalized`: the slot, the parameter and its plain value.
+    fn sent(cell: &MacroCell, normalized: f64) -> Option<(SlotId, u32, f64)> {
+        cell.plain_at(normalized).map(
+            |MacroValue {
+                 to,
+                 param_id,
+                 value,
+             }| (to.slot(), param_id, value),
+        )
+    }
+
+    #[test]
+    fn a_target_keeps_its_slots_lane_as_bits() {
+        for target in [FIRST, SECOND] {
+            assert_eq!(ParamTarget::from_bits(target.to_bits()), target);
+        }
+        assert_eq!(FIRST.slot(), SlotId::FIRST);
+        assert_eq!(SECOND.slot(), SlotId(2));
+    }
 
     #[test]
     fn a_macro_scales_its_value_into_the_targets_range() {
@@ -152,14 +200,16 @@ mod tests {
         assert_eq!(cell.normalized_at(1.0), None);
 
         cell.set_target(Some(CUTOFF));
-        assert_eq!(cell.plain_at(0.0), Some((1, 20.0)));
-        assert_eq!(cell.plain_at(2.0), Some((1, 20_000.0)));
+        assert_eq!(sent(&cell, 0.0), Some((SlotId::FIRST, 1, 20.0)));
+        assert_eq!(sent(&cell, 2.0), Some((SlotId::FIRST, 1, 20_000.0)));
         assert_eq!(cell.normalized_at(10_010.0), Some(0.5));
+        assert_eq!(cell.plain_at(1.0).map(|sent| sent.to), Some(FIRST));
 
         cell.set_target(Some(WAVE));
-        assert_eq!(cell.plain_at(0.4), Some((2, 1.0)));
+        assert_eq!(sent(&cell, 0.4), Some((SlotId(2), 2, 1.0)));
+        assert_eq!(cell.plain_at(1.0).map(|sent| sent.to), Some(SECOND));
         // As a hosted parameter's shape reads one.
-        assert_eq!(cell.plain_at(f64::NAN), Some((2, 0.0)));
+        assert_eq!(sent(&cell, f64::NAN), Some((SlotId(2), 2, 0.0)));
 
         cell.set_target(None);
         assert_eq!(cell.plain(), None);
@@ -171,11 +221,12 @@ mod tests {
         cell.set_target(Some(CUTOFF));
         // As in the middle of `set_target`.
         cell.version.fetch_add(1, Ordering::AcqRel);
+        cell.to.store(WAVE.to.to_bits(), Ordering::Release);
         cell.param_id.store(WAVE.param_id, Ordering::Release);
         assert_eq!(cell.plain_at(1.0), None);
     }
 
-    /// A parameter ID never comes with another mapping's range, however a remap
+    /// A parameter ID never comes with another mapping's range or slot, however a remap
     /// interleaves with the reads.
     #[test]
     fn a_remap_is_read_whole_or_not_at_all() {
@@ -190,11 +241,11 @@ mod tests {
                 done.store(true, Ordering::Release);
             });
             while !done.load(Ordering::Acquire) {
-                match cell.plain_at(1.0) {
+                match sent(&cell, 1.0) {
                     None => {}
-                    Some((id, value)) => assert!(
-                        (id, value) == (1, 20_000.0) || (id, value) == (2, 3.0),
-                        "parameter {id} was sent {value}"
+                    Some(sent) => assert!(
+                        sent == (SlotId::FIRST, 1, 20_000.0) || sent == (SlotId(2), 2, 3.0),
+                        "{sent:?} was sent"
                     ),
                 }
             }

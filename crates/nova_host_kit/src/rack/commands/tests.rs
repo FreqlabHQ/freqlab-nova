@@ -252,7 +252,7 @@ fn presets_are_saved_listed_loaded_and_deleted_and_only_listed_ones_load() {
     );
     shared
         .with_main(|main, shared| {
-            main.slot.options_mut().helper = Ok(helper());
+            main.slot_mut().unwrap().options_mut().helper = Ok(helper());
             main.watch_bundle(shared, bundle).expect("loads");
         })
         .unwrap();

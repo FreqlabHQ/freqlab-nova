@@ -18,7 +18,9 @@ fn activate(shared: &Shared) {
 }
 
 fn slot_is_active(shared: &Shared) -> bool {
-    shared.with_main(|main, _| main.slot.is_active()).unwrap()
+    shared
+        .with_main(|main, _| main.slot().unwrap().is_active())
+        .unwrap()
 }
 
 #[test]
@@ -111,8 +113,8 @@ fn a_bundle_or_isolation_that_fails_to_load_changes_nothing() {
     let gate = Arc::new(Gate(true.into()));
     shared
         .with_main(|main, shared| {
-            main.slot.options_mut().helper = Ok(helper());
-            main.slot.set_gate(Some(gate.clone()));
+            main.slot_mut().unwrap().options_mut().helper = Ok(helper());
+            main.slot_mut().unwrap().set_gate(Some(gate.clone()));
 
             let refused = main.watch_bundle(shared, bundle.clone());
             assert!(refused.unwrap_err().contains("not today"));
@@ -130,7 +132,10 @@ fn a_bundle_or_isolation_that_fails_to_load_changes_nothing() {
             let refused = main.set_isolation(shared, Isolation::OutOfProcess);
             assert!(refused.unwrap_err().contains("not today"));
             assert_eq!(main.settings.isolation, Isolation::InProcess);
-            assert_eq!(main.slot.options().isolation, Isolation::InProcess);
+            assert_eq!(
+                main.slot().unwrap().options().isolation,
+                Isolation::InProcess
+            );
         })
         .unwrap();
 }
@@ -162,9 +167,9 @@ fn a_pick_shows_it_loads_and_out_of_process_loads_in_the_background() {
     let bundle = mutant(&scratch("background-pick-bundle"), 1).path;
     let (identifier, source) = shared
         .with_main(|main, shared| {
-            main.slot.options_mut().helper = Ok(helper());
+            main.slot_mut().unwrap().options_mut().helper = Ok(helper());
             main.watch_bundle(shared, bundle.clone()).expect("loads");
-            let (description, _) = main.slot.identity().expect("loaded");
+            let (description, _) = main.slot().unwrap().identity().expect("loaded");
             let dev = main.dev.as_ref().expect("watched");
             (description.identifier(), dev.name().to_owned())
         })
@@ -178,7 +183,12 @@ fn a_pick_shows_it_loads_and_out_of_process_loads_in_the_background() {
     };
     let isolation = |shared: &Shared| {
         shared
-            .with_main(|main, _| main.slot.plugin().map(|plugin| plugin.isolation()))
+            .with_main(|main, _| {
+                main.slot()
+                    .unwrap()
+                    .plugin()
+                    .map(|plugin| plugin.isolation())
+            })
             .unwrap()
     };
 
@@ -215,7 +225,7 @@ fn a_pick_shows_it_loads_and_out_of_process_loads_in_the_background() {
     shared
         .with_main(|main, _| {
             assert_eq!(main.error, None);
-            let plugin = main.slot.plugin().expect("loaded");
+            let plugin = main.slot().unwrap().plugin().expect("loaded");
             assert_eq!(plugin.editor_state(), EditorState::Closed);
         })
         .unwrap();
@@ -230,7 +240,7 @@ fn a_hosting_policy_decides_where_plugins_run_and_windows_show() {
     let bundle = mutant(&scratch("hosting-policy-bundle"), 1).path;
     shared
         .with_main(|main, shared| {
-            main.slot.options_mut().helper = Ok(helper());
+            main.slot_mut().unwrap().options_mut().helper = Ok(helper());
             // Out of process for every plugin, attached windows: neither is offered.
             main.hosting = Some(Arc::new(FixedHosting {
                 isolation: Some(Isolation::OutOfProcess),
@@ -238,7 +248,7 @@ fn a_hosting_policy_decides_where_plugins_run_and_windows_show() {
             }));
             assert!(main.isolation_is_a_choice(), "nothing hosted yet");
             main.watch_bundle(shared, bundle.clone()).expect("loads");
-            let plugin = main.slot.plugin().expect("loaded");
+            let plugin = main.slot().unwrap().plugin().expect("loaded");
             assert_eq!(
                 plugin.isolation(),
                 Isolation::OutOfProcess,
@@ -266,7 +276,7 @@ fn a_hosting_policy_decides_where_plugins_run_and_windows_show() {
             assert!(main.editor_window_is_a_choice());
             main.set_isolation(shared, Isolation::InProcess)
                 .expect("the user's choice");
-            let plugin = main.slot.plugin().expect("reloaded");
+            let plugin = main.slot().unwrap().plugin().expect("reloaded");
             assert_eq!(plugin.isolation(), Isolation::InProcess);
         })
         .unwrap();
@@ -282,12 +292,18 @@ fn a_roll_back_runs_where_the_hosting_policy_says() {
     let second = mutant(&dir, 2).path;
     shared
         .with_main(|main, shared| {
-            main.slot.options_mut().helper = Ok(helper());
+            main.slot_mut().unwrap().options_mut().helper = Ok(helper());
             main.watch_bundle(shared, first).expect("build 1 loads");
             main.watch_bundle(shared, second).expect("build 2 loads");
-            assert!(main.slot.last_good().is_some(), "build 1 to roll back to");
+            assert!(
+                main.slot().unwrap().last_good().is_some(),
+                "build 1 to roll back to"
+            );
             assert_eq!(
-                main.slot.plugin().map(|plugin| plugin.isolation()),
+                main.slot()
+                    .unwrap()
+                    .plugin()
+                    .map(|plugin| plugin.isolation()),
                 Some(Isolation::InProcess)
             );
             main.hosting = Some(Arc::new(FixedHosting {
@@ -296,7 +312,10 @@ fn a_roll_back_runs_where_the_hosting_policy_says() {
             }));
             main.roll_back(shared).expect("rolled back");
             assert_eq!(
-                main.slot.plugin().map(|plugin| plugin.isolation()),
+                main.slot()
+                    .unwrap()
+                    .plugin()
+                    .map(|plugin| plugin.isolation()),
                 Some(Isolation::OutOfProcess),
                 "the policy, not the setting the slot had"
             );
@@ -318,17 +337,21 @@ fn a_placeholder_runs_in_process_only_as_the_plugin_scanned_at_its_path() {
     };
     shared
         .with_main(|main, shared| {
-            main.slot.options_mut().helper = Ok(helper());
+            main.slot_mut().unwrap().options_mut().helper = Ok(helper());
             main.trust.approve_bundle(&scanned.path);
             assert_eq!(main.settings.isolation, Isolation::InProcess, "the spec's");
 
             // A project's claim the plugin list doesn't back runs out of process.
-            main.slot
+            main.slot_mut()
+                .unwrap()
                 .set_placeholder(Some(placeholder(scanned.clone())));
             let approved_before = main.trust.is_approved_bundle(&scanned.path);
             main.load_placeholder_path(shared).expect("loads");
             assert_eq!(
-                main.slot.plugin().map(|plugin| plugin.isolation()),
+                main.slot()
+                    .unwrap()
+                    .plugin()
+                    .map(|plugin| plugin.isolation()),
                 Some(Isolation::OutOfProcess)
             );
             assert_eq!(
@@ -340,11 +363,15 @@ fn a_placeholder_runs_in_process_only_as_the_plugin_scanned_at_its_path() {
             // The plugin scanned at that path, as claimed, runs where the setting says.
             main.unload(shared);
             main.installed.catalog_mut().add(scanned.clone());
-            main.slot
+            main.slot_mut()
+                .unwrap()
                 .set_placeholder(Some(placeholder(scanned.clone())));
             main.load_placeholder_path(shared).expect("loads");
             assert_eq!(
-                main.slot.plugin().map(|plugin| plugin.isolation()),
+                main.slot()
+                    .unwrap()
+                    .plugin()
+                    .map(|plugin| plugin.isolation()),
                 Some(Isolation::InProcess)
             );
         })

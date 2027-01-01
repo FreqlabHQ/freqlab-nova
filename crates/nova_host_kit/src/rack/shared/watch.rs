@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use super::{Main, Shared, Start, Wanted};
+use super::{Main, NO_SLOT, Shared, Start, Wanted};
 use crate::source::{PluginSource, WatchedBundleSource};
 
 impl Main {
@@ -12,25 +12,29 @@ impl Main {
         if watch {
             // Copy the running build now: the first rebuild overwrites its bundle.
             let copies = self.builds_dir();
-            self.slot.set_build_copies(copies);
-            self.slot.keep_build();
+            if let Some(slot) = self.slot_mut() {
+                slot.set_build_copies(copies);
+                slot.keep_build();
+            }
         }
     }
 
     /// Watches the hosted plugin's bundle while watching is on.
     pub(super) fn update_watch(&mut self) {
-        let path = self.slot.plugin().map(|p| p.description().path.clone());
-        if path
-            .as_deref()
-            .is_some_and(|path| self.slot.is_build_copy(path))
-        {
+        // No slot hosts nothing: there is nothing to watch.
+        let Some(slot) = self.slot() else {
+            self.dev = None;
+            return;
+        };
+        let path = slot.plugin().map(|p| p.description().path.clone());
+        if path.as_deref().is_some_and(|path| slot.is_build_copy(path)) {
             // A rolled-back build runs from its copy: keep watching the project's bundle.
             return;
         }
         let wanted = path.filter(|path| self.settings.watch && !path.as_os_str().is_empty());
         match wanted {
             Some(path) if self.dev.as_ref().is_none_or(|dev| dev.path() != path) => {
-                let helper = self.slot.options().helper.as_deref();
+                let helper = slot.options().helper.as_deref();
                 self.dev = Some(WatchedBundleSource::new(path, helper));
             }
             Some(_) => {}
@@ -45,7 +49,7 @@ impl Main {
 
     /// Watches a bundle the user picked (a `nova build` output) and loads it.
     pub(crate) fn watch_bundle(&mut self, shared: &Shared, path: PathBuf) -> Result<(), String> {
-        let helper = self.slot.options().helper.as_deref();
+        let helper = self.slot().ok_or(NO_SLOT)?.options().helper.as_deref();
         let source = WatchedBundleSource::new(path.clone(), helper);
         if let Some(error) = source.error() {
             return Err(error.to_owned());

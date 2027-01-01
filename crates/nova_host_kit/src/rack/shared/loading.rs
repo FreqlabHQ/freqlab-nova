@@ -11,12 +11,12 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::{Main, Rebinding, SESSION, Shared, Start, Wanted};
+use super::{Main, NO_SLOT, Rebinding, SESSION, Shared, Start, Wanted};
 use crate::changes::{BuildProfile, ChangeSummary};
 use crate::macros::MacroMapping;
 use crate::plugin::Isolation;
 use crate::rematch::{MappingHint, ParamShape};
-use crate::slot::{SlotError, StartState};
+use crate::slot::{Slot, SlotError, StartState};
 use crate::snapshot::PluginIdentity;
 use crate::source::Resolved;
 
@@ -73,7 +73,8 @@ impl Main {
         start: Start,
     ) -> Result<(), String> {
         let (resolved, state, context) = self.prepare_load(shared, wanted, start)?;
-        let result = self.slot.load(&resolved, &context.gate_source, state);
+        let slot = self.slot_mut().ok_or(NO_SLOT)?;
+        let result = slot.load(&resolved, &context.gate_source, state);
         self.finish_load(shared, context, result)
     }
 
@@ -82,7 +83,8 @@ impl Main {
     /// are returned; later ones land in [`Main::error`].
     pub(crate) fn pick(&mut self, shared: &Shared, wanted: Wanted<'_>) -> Result<(), String> {
         let (resolved, state, context) = self.prepare_load(shared, wanted, Start::Pick)?;
-        if self.slot.options().isolation == Isolation::InProcess {
+        let slot = self.slot_mut().ok_or(NO_SLOT)?;
+        if slot.options().isolation == Isolation::InProcess {
             self.loading = Some(Loading::Queued(Box::new(Queued {
                 resolved,
                 state,
@@ -91,7 +93,7 @@ impl Main {
             })));
             return Ok(());
         }
-        match self.slot.begin_load(&resolved, &context.gate_source, state) {
+        match slot.begin_load(&resolved, &context.gate_source, state) {
             Ok(true) => {
                 self.loading = Some(Loading::Background(Box::new(context)));
                 Ok(())
@@ -105,9 +107,11 @@ impl Main {
     /// every main-thread callback).
     pub(crate) fn poll_load(&mut self, shared: &Shared) {
         let finished = match self.loading.take() {
-            Some(Loading::Background(context)) => match self.slot.poll_load() {
-                Some(result) => (*context, result),
-                None => {
+            Some(Loading::Background(context)) => match self.slot_mut().map(Slot::poll_load) {
+                Some(Some(result)) => (*context, result),
+                // No slot: it was given up with it.
+                None => return,
+                Some(None) => {
                     self.loading = Some(Loading::Background(context));
                     return;
                 }
@@ -119,7 +123,10 @@ impl Main {
                     context,
                     ..
                 } = *queued;
-                let result = self.slot.load(&resolved, &context.gate_source, state);
+                let Some(slot) = self.slot_mut() else {
+                    return;
+                };
+                let result = slot.load(&resolved, &context.gate_source, state);
                 (context, result)
             }
             waiting => {
@@ -141,8 +148,8 @@ impl Main {
         if !self.abandon_load() {
             return false;
         }
-        if let Some(editor) = self.editor.as_mut() {
-            editor.plugin_changed(&mut self.slot, shared);
+        if let Some((editor, slot)) = self.editor_and_slot() {
+            editor.plugin_changed(slot, shared);
         }
         true
     }
@@ -152,7 +159,7 @@ impl Main {
     pub(crate) fn loading_status(&self) -> Value {
         match &self.loading {
             None => Value::Null,
-            Some(Loading::Background(_)) => self.slot.loading().map_or(Value::Null, |(plugin, taken)| {
+            Some(Loading::Background(_)) => self.slot().and_then(Slot::loading).map_or(Value::Null, |(plugin, taken)| {
                 json!({ "name": plugin.name, "seconds": taken.as_secs(), "background": true })
             }),
             Some(Loading::Queued(queued)) => {
@@ -166,8 +173,10 @@ impl Main {
         let Some(loading) = self.loading.take() else {
             return false;
         };
-        if matches!(loading, Loading::Background(_)) {
-            self.slot.cancel_load();
+        if matches!(loading, Loading::Background(_))
+            && let Some(slot) = self.slot_mut()
+        {
+            slot.cancel_load();
         }
         true
     }
@@ -183,6 +192,10 @@ impl Main {
         start: Start,
     ) -> Result<(Resolved, StartState, LoadContext), String> {
         self.abandon_load();
+        if self.slot().is_none() {
+            self.error = Some(NO_SLOT.to_owned());
+            return Err(NO_SLOT.to_owned());
+        }
         // Only a registered source decides what loads: a project names a plugin, never a
         // file to run (see `crate::trust`).
         let (resolved, source_name) = match self.resolve(wanted.identifier, wanted.source) {
@@ -228,14 +241,16 @@ impl Main {
                 self.macros.values(),
                 self.known.clone(),
             );
-            (self.slot.profile(), mapping)
+            (self.slot().and_then(Slot::profile), mapping)
         });
         let copies = self
             .builds_dir()
             .filter(|_| self.is_build_source(&source_name));
-        self.slot.set_build_copies(copies);
-        if let Some(editor) = self.editor.as_mut() {
-            editor.plugin_leaving(&mut self.slot);
+        if let Some(slot) = self.slot_mut() {
+            slot.set_build_copies(copies);
+        }
+        if let Some((editor, slot)) = self.editor_and_slot() {
+            editor.plugin_leaving(slot);
         }
         let context = LoadContext {
             rebind,
@@ -270,20 +285,18 @@ impl Main {
         match result {
             Ok(()) => {
                 self.changes = None;
-                if let Some((profile, mapping)) = before {
-                    let after = self.slot.profile();
+                if let Some((profile, mapping)) = before
+                    && let Some(slot) = self.slot()
+                {
+                    let outcome = slot.state_outcome();
+                    let rolls_back = slot.last_good().is_some();
                     self.changes = profile
-                        .zip(after)
+                        .zip(slot.profile())
                         .map(|(old, new)| {
-                            ChangeSummary::between(
-                                &old,
-                                &new,
-                                hint.as_ref(),
-                                self.slot.state_outcome(),
-                            )
+                            ChangeSummary::between(&old, &new, hint.as_ref(), outcome)
                         })
                         .filter(|summary| !summary.is_same_build());
-                    if self.slot.last_good().is_some() {
+                    if rolls_back {
                         self.last_good_macros = Some(mapping);
                     }
                 } else {
@@ -295,7 +308,9 @@ impl Main {
                 if !(restoring && self.binding.bound().is_some()) {
                     self.binding.loaded(&source_name, &identity, &identifier);
                 }
-                self.slot.set_standby(false);
+                if let Some(slot) = self.slot_mut() {
+                    slot.set_standby(false);
+                }
                 let rebinding = match rebind {
                     Rebind::NewBuild => Rebinding::NewBuild(hint.as_ref()),
                     Rebind::Restored => Rebinding::Restored,
@@ -308,14 +323,14 @@ impl Main {
                 let error = error.to_string();
                 self.error = Some(error.clone());
                 // The plugin still loaded gets its editor back.
-                if let Some(editor) = self.editor.as_mut() {
-                    editor.plugin_changed(&mut self.slot, shared);
+                if let Some((editor, slot)) = self.editor_and_slot() {
+                    editor.plugin_changed(slot, shared);
                 }
                 if restoring {
                     // Keep the session's identity (a placeholder) for saving.
                     self.settings.plugin = self
-                        .slot
-                        .identity()
+                        .slot()
+                        .and_then(Slot::identity)
                         .map(|(d, version)| PluginIdentity::of(d, version, &gate_source));
                 }
                 Err(error)

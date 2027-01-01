@@ -56,12 +56,11 @@ use serde_json::{Value, json};
 use nova_plugin_host::{PortLayout, PortShape};
 
 use super::layout::RackLayout;
-use super::shared::{Main, Shared, Wanted};
+use super::shared::{Main, NO_SLOT, Shared, Wanted};
 use crate::catalog::{CatalogQuery, query, vendors};
 use crate::matrix::ChannelMatrix;
 use crate::plugin::{EditorState, EditorWindow, Isolation};
-use crate::slot::LatencyMode;
-use crate::slot_graph::SlotId;
+use crate::slot::{LatencyMode, Slot};
 use crate::source::PluginSource;
 
 /// Every command, for registering them with the WebView.
@@ -366,7 +365,9 @@ fn dispatch(main: &mut Main, shared: &Shared, name: &str, args: &Value) -> Resul
         "rack.bypass" => {
             let on: bool = arg(args, "on")?;
             shared.bypass.store(on, Ordering::Release);
-            main.slot.set_bypassed(on);
+            if let Some(slot) = main.slot_mut() {
+                slot.set_bypassed(on);
+            }
             shared
                 .host_params
                 .rescan(nova_plugin_api::ParamRescanFlags::VALUES);
@@ -391,7 +392,7 @@ fn dispatch(main: &mut Main, shared: &Shared, name: &str, args: &Value) -> Resul
                 ));
             }
             main.settings.latency = mode;
-            main.slot.set_latency_mode(mode);
+            main.graph.set_latency_mode(mode);
             main.request_latency_restart(shared);
             Ok(ok())
         }
@@ -416,8 +417,8 @@ fn dispatch(main: &mut Main, shared: &Shared, name: &str, args: &Value) -> Resul
                 })
                 .collect();
             let params: Vec<Value> = main
-                .slot
-                .plugin()
+                .slot()
+                .and_then(Slot::plugin)
                 .map(|plugin| plugin.params())
                 .unwrap_or_default()
                 .into_iter()
@@ -435,14 +436,17 @@ fn dispatch(main: &mut Main, shared: &Shared, name: &str, args: &Value) -> Resul
             match param {
                 None => main.macros.unmap(index),
                 Some(id) => {
-                    let plugin = main.slot.plugin().ok_or("no plugin loaded")?;
+                    let (slot, plugin) = main
+                        .selected
+                        .and_then(|slot| Some((slot, main.graph.slot(slot)?.plugin()?)))
+                        .ok_or("no plugin loaded")?;
                     let info = plugin
                         .params()
                         .into_iter()
                         .find(|p| p.id == id)
                         .ok_or_else(|| format!("the plugin has no parameter {id}"))?;
                     let current = plugin.param_value(id);
-                    main.macros.map(index, SlotId::FIRST, &info, current);
+                    main.macros.map(index, slot, &info, current);
                 }
             }
             main.sync_macros(shared);
@@ -451,8 +455,8 @@ fn dispatch(main: &mut Main, shared: &Shared, name: &str, args: &Value) -> Resul
         "rack.macros.accept" => {
             let index: usize = arg(args, "index")?;
             let params = main
-                .slot
-                .plugin()
+                .slot()
+                .and_then(Slot::plugin)
                 .map(|plugin| plugin.params())
                 .unwrap_or_default();
             main.macros
@@ -462,28 +466,30 @@ fn dispatch(main: &mut Main, shared: &Shared, name: &str, args: &Value) -> Resul
             Ok(ok())
         }
         "rack.macros.auto" => {
-            if let Some(plugin) = main.slot.plugin() {
+            if let Some(slot) = main.selected
+                && let Some(plugin) = main.graph.slot(slot).and_then(Slot::plugin)
+            {
                 let params = plugin.params();
                 main.macros
-                    .auto_map(SlotId::FIRST, &params, |id| plugin.param_value(id));
+                    .auto_map(slot, &params, |id| plugin.param_value(id));
             }
             main.sync_macros(shared);
             Ok(ok())
         }
         "rack.matrix" => {
-            let (input, output) = main.slot.matrices();
-            let (plugin_inputs, plugin_outputs) = main
-                .slot
+            let slot = main.slot().ok_or(NO_SLOT)?;
+            let (input, output) = slot.matrices();
+            let (plugin_inputs, plugin_outputs) = slot
                 .plugin_buses()
                 .map(|(i, o)| (buses(i), buses(o)))
                 .unwrap_or_else(|| (json!([]), json!([])));
             // The slot's buses: the matrices' size, until the next activation takes a layout
             // the host chose since.
-            let config = main.slot.config();
+            let config = slot.config();
             let (input_names, output_names) = rack_bus_names(shared);
             let rack_inputs = named_buses(&config.inputs, &input_names);
             let rack_outputs = named_buses(&config.outputs, &output_names);
-            let (user_input, user_output) = main.slot.user_matrices();
+            let (user_input, user_output) = slot.user_matrices();
             Ok(json!({
                 "input": input,
                 "output": output,
@@ -502,23 +508,27 @@ fn dispatch(main: &mut Main, shared: &Shared, name: &str, args: &Value) -> Resul
                 .map(ChannelMatrix::validated)
                 .transpose()
                 .map_err(|e| e.to_string())?;
-            main.slot
+            main.slot_mut()
+                .ok_or(NO_SLOT)?
                 .set_matrix(input, matrix)
                 .map_err(|e| e.to_string())?;
             Ok(ok())
         }
         "rack.diagnostics" => {
-            serde_json::to_value(main.slot.diagnostics()).map_err(|e| e.to_string())
+            let mut diagnostics = main.slot_mut().map(Slot::diagnostics).unwrap_or_default();
+            // What the host hears is the graph's, padded to a fixed budget.
+            diagnostics.reported_latency = main.graph.reported_latency();
+            serde_json::to_value(diagnostics).map_err(|e| e.to_string())
         }
         "rack.editor.focus" => {
-            if let Some(editor) = main.editor.as_mut() {
-                editor.focus_floating(&mut main.slot);
+            if let Some((editor, slot)) = main.editor_and_slot() {
+                editor.focus_floating(slot);
             }
             Ok(ok())
         }
         "rack.editor.open" => {
-            if let Some(editor) = main.editor.as_mut() {
-                editor.plugin_changed(&mut main.slot, shared);
+            if let Some((editor, slot)) = main.editor_and_slot() {
+                editor.plugin_changed(slot, shared);
             }
             Ok(ok())
         }
@@ -534,7 +544,7 @@ fn dispatch(main: &mut Main, shared: &Shared, name: &str, args: &Value) -> Resul
             Ok(ok())
         }
         "rack.kill" => {
-            if let Some(plugin) = main.slot.plugin_mut() {
+            if let Some(plugin) = main.slot_mut().and_then(Slot::plugin_mut) {
                 plugin.kill();
             }
             Ok(ok())
@@ -544,7 +554,8 @@ fn dispatch(main: &mut Main, shared: &Shared, name: &str, args: &Value) -> Resul
 }
 
 fn status(main: &mut Main, shared: &Shared) -> Value {
-    let plugin = main.slot.plugin().map(|plugin| {
+    let slot = main.slot();
+    let plugin = slot.and_then(Slot::plugin).map(|plugin| {
         let description = plugin.description();
         json!({
             "identifier": description.identifier(),
@@ -552,8 +563,8 @@ fn status(main: &mut Main, shared: &Shared) -> Value {
             "vendor": description.vendor,
             "format": description.format.name(),
             "path": description.path,
-            "version": main.slot.version(),
-            "source": main.slot.source(),
+            "version": slot.and_then(Slot::version),
+            "source": slot.and_then(Slot::source),
             "isolation": plugin.isolation(),
             "hasEditor": plugin.has_editor(),
             "editor": match plugin.editor_state() {
@@ -563,7 +574,7 @@ fn status(main: &mut Main, shared: &Shared) -> Value {
             },
         })
     });
-    let placeholder = main.slot.placeholder().map(|p| {
+    let placeholder = slot.and_then(Slot::placeholder).map(|p| {
         json!({
             "identifier": p.description.identifier(),
             "name": p.description.name,
@@ -579,14 +590,14 @@ fn status(main: &mut Main, shared: &Shared) -> Value {
         "offer": main.binding.offer(),
         "bound": main.binding.bound(),
         "autoFollow": main.settings.auto_follow,
-        "lastGood": main.slot.last_good().map(|good| json!({
+        "lastGood": slot.and_then(Slot::last_good).map(|good| json!({
             "version": good.resolved.version,
         })),
-        "stateOutcome": main.slot.state_outcome(),
+        "stateOutcome": slot.map(Slot::state_outcome),
         "changed": main.changes.as_ref().map(|changes| &changes.to),
         "plugin": plugin,
         "placeholder": placeholder,
-        "crash": main.slot.crash().map(|crash| crash.to_string()),
+        "crash": slot.and_then(Slot::crash).map(|crash| crash.to_string()),
         "error": main.error,
         "watch": main.settings.watch,
         "watching": main.dev.as_ref().map(|dev| dev.path().to_path_buf()),
@@ -599,9 +610,9 @@ fn status(main: &mut Main, shared: &Shared) -> Value {
         "latencyMode": main.settings.latency,
         "bypass": shared.bypass.load(Ordering::Acquire),
         "latency": shared.latency.load(Ordering::Acquire),
-        "pendingLatency": main.slot.reported_latency(),
+        "pendingLatency": main.graph.reported_latency(),
         "badge": main.badge,
-        "adapted": main.slot.adapted(),
+        "adapted": slot.is_some_and(Slot::adapted),
         "notes": shared.note_activity.swap(false, Ordering::AcqRel),
         "scan": main.installed.catalog().progress(),
         "loading": main.loading_status(),

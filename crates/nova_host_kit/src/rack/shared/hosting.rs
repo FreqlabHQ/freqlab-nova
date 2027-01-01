@@ -4,6 +4,7 @@ use nova_plugin_host::PluginDescription;
 
 use super::{Main, Shared};
 use crate::plugin::{EditorWindow, Isolation};
+use crate::slot::Slot;
 
 impl Main {
     /// Where `plugin` runs when the product's hosting policy decides it.
@@ -21,7 +22,9 @@ impl Main {
     /// through here first, so none escapes the product's policy.
     pub(super) fn place_next_load(&mut self, plugin: &PluginDescription) {
         let isolation = self.isolation_for(plugin);
-        self.slot.options_mut().isolation = isolation;
+        if let Some(slot) = self.slot_mut() {
+            slot.options_mut().isolation = isolation;
+        }
     }
 
     /// [`place_next_load`](Self::place_next_load) for a plugin only a project describes (a
@@ -44,15 +47,19 @@ impl Main {
             .cloned();
         match &scanned {
             Some(plugin) => self.place_next_load(plugin),
-            None => self.slot.options_mut().isolation = Isolation::OutOfProcess,
+            None => {
+                if let Some(slot) = self.slot_mut() {
+                    slot.options_mut().isolation = Isolation::OutOfProcess;
+                }
+            }
         }
         scanned
     }
 
     /// Whether the user may choose where the hosted plugin runs.
     pub(crate) fn isolation_is_a_choice(&self) -> bool {
-        self.slot
-            .identity()
+        self.slot()
+            .and_then(Slot::identity)
             .is_none_or(|(plugin, _)| self.decided_isolation(plugin).is_none())
     }
 
@@ -76,20 +83,29 @@ impl Main {
                 shared.spec.name
             ));
         }
-        let previous = (self.settings.isolation, self.slot.options().isolation);
+        let previous = self.settings.isolation;
         self.settings.isolation = isolation;
-        self.slot.options_mut().isolation = isolation;
-        if self.slot.plugin().is_some()
+        let Some(slot) = self.slot_mut() else {
+            return Ok(());
+        };
+        let was = std::mem::replace(&mut slot.options_mut().isolation, isolation);
+        if slot.plugin().is_some()
             && let Err(error) = self.reload(shared)
         {
             // The plugin still runs as it did: the setting says so.
-            (self.settings.isolation, self.slot.options_mut().isolation) = previous;
+            self.settings.isolation = previous;
+            if let Some(slot) = self.slot_mut() {
+                slot.options_mut().isolation = was;
+            }
             return Err(error);
         }
         // The user's choice, remembered on this machine for this plugin (a project can't
         // make it).
-        if let Some((description, _)) = self.slot.identity() {
-            let identifier = description.identifier();
+        let identifier = self
+            .slot()
+            .and_then(Slot::identity)
+            .map(|(description, _)| description.identifier());
+        if let Some(identifier) = identifier {
             self.trust
                 .set_in_process(&identifier, isolation == Isolation::InProcess);
         }
@@ -122,8 +138,8 @@ impl Main {
             .and_then(|policy| policy.editor_window())
             .unwrap_or(mode);
         self.settings.editor_window = mode;
-        if let Some(editor) = self.editor.as_mut() {
-            editor.set_window_mode(&mut self.slot, mode);
+        if let Some((editor, slot)) = self.editor_and_slot() {
+            editor.set_window_mode(slot, mode);
         }
     }
 
@@ -131,13 +147,13 @@ impl Main {
     /// on Linux an editor out of process embeds, so none floats).
     #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn follow_floating_editor(&mut self) {
-        if let Some(editor) = self.editor.as_mut() {
-            editor.follow(&mut self.slot);
+        if let Some((editor, slot)) = self.editor_and_slot() {
+            editor.follow(slot);
         }
     }
 
     pub(super) fn close_child_editor(&mut self) {
-        if let Some(plugin) = self.slot.plugin_mut() {
+        if let Some(plugin) = self.slot_mut().and_then(Slot::plugin_mut) {
             plugin.close_editor();
         }
     }
@@ -145,7 +161,7 @@ impl Main {
     pub(crate) fn close_editor(&mut self) {
         self.bypass_box = None;
         if let Some(mut editor) = self.editor.take()
-            && let Some(at) = editor.close(&mut self.slot)
+            && let Some(at) = editor.close(self.slot_mut())
         {
             self.separate_at = Some(at);
         }

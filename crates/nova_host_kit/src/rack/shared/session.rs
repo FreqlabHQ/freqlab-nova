@@ -5,16 +5,19 @@ use std::sync::atomic::Ordering;
 use super::{Main, Shared, Start, Wanted};
 use crate::macros::MappingMemory;
 use crate::plugin::Isolation;
+use crate::slot::Slot;
 use crate::snapshot::{HostSnapshot, PluginIdentity};
 use crate::source::WatchedBundleSource;
 
 impl Main {
     pub(crate) fn snapshot(&mut self, shared: &Shared) -> HostSnapshot {
         self.take_macro_values(shared);
-        let (input, output) = self.slot.user_matrices();
         let mut settings = self.settings.clone();
-        settings.input_matrix = input.cloned();
-        settings.output_matrix = output.cloned();
+        (settings.input_matrix, settings.output_matrix) =
+            self.slot().map_or((None, None), |slot| {
+                let (input, output) = slot.user_matrices();
+                (input.cloned(), output.cloned())
+            });
         settings.macros = self.macros.mappings();
         settings.macro_values = self.macros.values();
         settings.remembered = self.memory.entries().to_vec();
@@ -22,7 +25,7 @@ impl Main {
         settings.bypass = shared.bypass.load(Ordering::Acquire);
         HostSnapshot {
             settings,
-            plugin_state: self.slot.plugin_state(),
+            plugin_state: self.slot_mut().map(Slot::plugin_state).unwrap_or_default(),
         }
     }
 
@@ -31,11 +34,14 @@ impl Main {
             settings,
             plugin_state,
         } = snapshot;
-        self.slot.set_latency_mode(settings.latency);
-        self.slot.restore_matrices(
-            settings.input_matrix.clone(),
-            settings.output_matrix.clone(),
-        );
+        self.graph.set_latency_mode(settings.latency);
+        if let Some(slot) = self.slot_mut() {
+            slot.restore_matrices(
+                settings.input_matrix.clone(),
+                settings.output_matrix.clone(),
+            );
+            slot.set_standby(false);
+        }
         self.macros
             .restore(&settings.macros, &settings.macro_values);
         self.memory = MappingMemory::from_saved(settings.remembered.clone());
@@ -46,7 +52,6 @@ impl Main {
         );
         self.binding.pinned = settings.pinned;
         self.binding.auto_follow = settings.auto_follow;
-        self.slot.set_standby(false);
         let identity = settings.plugin.clone();
         // In process only where the user allowed this plugin in process on this machine.
         let isolation = match &identity {
@@ -55,26 +60,30 @@ impl Main {
             }
             _ => Isolation::OutOfProcess,
         };
-        self.slot.options_mut().isolation = isolation;
         shared.publish_values(self.values_generation, || {
             shared.bypass.store(settings.bypass, Ordering::Release);
         });
-        self.slot
-            .set_bypassed(shared.bypass.load(Ordering::Acquire));
+        if let Some(slot) = self.slot_mut() {
+            slot.options_mut().isolation = isolation;
+            slot.set_bypassed(shared.bypass.load(Ordering::Acquire));
+        }
         let editor_window = settings.editor_window;
         self.settings = settings;
         self.settings.isolation = isolation;
         self.show_editor_window(editor_window);
         self.announce_names = true;
         self.close_child_editor();
-        self.slot.unload();
+        if let Some(slot) = self.slot_mut() {
+            slot.unload();
+        }
         self.dev = None;
         // A watched build resumes only for a bundle the user chose here.
         if self.settings.watch
             && let Some(identity) = &identity
             && self.trust.is_approved_bundle(&identity.path)
+            && let Some(slot) = self.slot()
         {
-            let helper = self.slot.options().helper.as_deref();
+            let helper = slot.options().helper.as_deref();
             self.dev = Some(WatchedBundleSource::new(identity.path.clone(), helper));
         }
         match identity {
@@ -86,8 +95,10 @@ impl Main {
                     Start::Session(plugin_state.clone()),
                 ) {
                     log::warn!("rack: {error}");
-                    if self.slot.placeholder().is_none() {
-                        self.slot.set_placeholder(Some(crate::slot::Placeholder {
+                    if let Some(slot) = self.slot_mut()
+                        && slot.placeholder().is_none()
+                    {
+                        slot.set_placeholder(Some(crate::slot::Placeholder {
                             description: identity.to_description(),
                             version: identity.version.clone(),
                             state: plugin_state,
@@ -100,8 +111,9 @@ impl Main {
             }
             None => self.sync_macros(shared),
         }
-        if let Some(editor) = self.editor.as_mut() {
-            editor.plugin_changed(&mut self.slot, shared);
+        self.rewire();
+        if let Some((editor, slot)) = self.editor_and_slot() {
+            editor.plugin_changed(slot, shared);
         }
     }
 }

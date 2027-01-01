@@ -1,12 +1,12 @@
-//! The rack's audio thread: the host's buses, notes and transport into the slot's graph,
-//! the graph's output back.
+//! The rack's audio thread: the host's buses, notes and transport into the slot graph,
+//! the macros into their slots' plugins, and the graph's output back.
 
 use std::any::Any;
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use nova_graph::{Event, EventBuffer, EventKind, GraphProcessor, Node, NoteTarget};
+use nova_graph::EventBuffer;
 use nova_plugin_api::layout::ChannelLayout;
 use nova_plugin_api::{
     ActiveProcessor, AudioChannelPair, AudioPortChannels, HostTail, InactiveProcessor, InputEvent,
@@ -16,10 +16,11 @@ use nova_plugin_api::{
 use super::layout::RackLayout;
 use super::params::host_param;
 use super::shared::Shared;
+use crate::slot_graph::SlotGraphProcessor;
 
 pub(crate) struct RackProcessor {
     shared: Arc<Shared>,
-    graph: GraphProcessor,
+    graph: SlotGraphProcessor,
     host_tail: Option<Box<dyn HostTail>>,
     /// The graph's input channels: every input bus's, main first.
     inputs: Vec<Vec<f32>>,
@@ -70,7 +71,7 @@ impl RackProcessor {
     /// `[main-thread]` Allocates everything `process` uses, for the buses at `layout`.
     pub(crate) fn new(
         shared: Arc<Shared>,
-        graph: GraphProcessor,
+        graph: SlotGraphProcessor,
         host_tail: Option<Box<dyn HostTail>>,
         layout: &RackLayout,
         max_block: usize,
@@ -92,17 +93,13 @@ impl RackProcessor {
         }
     }
 
-    /// The macro's value as the hosted parameter it drives, at `time`.
-    fn send_macro(&mut self, index: usize, time: u32) {
-        if let Some((param_id, value)) = self.shared.macros[index].plain() {
-            self.events_in.push(Event {
-                time,
-                kind: EventKind::ParamValue {
-                    param_id,
-                    note: NoteTarget::ALL,
-                    value,
-                },
-            });
+    /// The macro's value as the hosted parameter it drives, at `time`: only its slot's
+    /// plugin hears it.
+    fn send_macro(&self, index: usize, time: u32) {
+        if let Some(plain) = self.shared.macros[index].plain() {
+            // Dropped only past the hundreds of changes a slot takes in one block.
+            self.graph
+                .set_param(plain.to, time, plain.param_id, plain.value);
         }
     }
 }
@@ -270,3 +267,6 @@ impl InactiveProcessor for InactiveRack {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

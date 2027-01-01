@@ -1,5 +1,6 @@
 //! The rack plugin runtime: a plugin (exported with `nova_plugin::export_entry!`) that hosts
-//! one plugin in a [`Slot`](crate::slot::Slot), with the buses its plugin.toml declares, a
+//! one plugin in a [`Slot`](crate::slot::Slot) of a
+//! [`SlotGraph`](crate::slot_graph::SlotGraph), with the buses its plugin.toml declares, a
 //! fixed macro bank, and an editor: a WebView strip (controls, browser, routing and
 //! diagnostics drawers) above the hosted plugin's own editor.
 //!
@@ -335,14 +336,14 @@ impl PluginInstance for RackInstance {
         mut context: ActivateContext,
         _processor: Box<dyn InactiveProcessor>,
     ) -> PluginResult<ActivateResult> {
-        // A format that gives the render mode at activation (VST3, AU): the slot takes it
+        // A format that gives the render mode at activation (VST3, AU): the slots take it
         // in `activate` below. CLAP gives it through `render` instead.
         if let Some(mode) = context.process_mode {
             self.shared
                 .offline
                 .store(mode == ProcessMode::Offline, Ordering::Release);
         }
-        // The layout the host chose last, for the slot and the processor alike; the host
+        // The layout the host chose last, for the slots and the processor alike; the host
         // changes it only while the rack is inactive.
         let layout = self.shared.layout().clone();
         let (graph, latency) = self
@@ -374,7 +375,7 @@ impl PluginInstance for RackInstance {
         &mut self,
         processor: Box<dyn nova_plugin_api::ActiveProcessor>,
     ) -> PluginResult<Box<dyn InactiveProcessor>> {
-        // The hosted plugin's node goes with the processor, here on the main thread.
+        // The slots' nodes go with the processor, here on the main thread.
         drop(processor);
         self.shared.deactivate();
         self.initialize_processor()
@@ -474,8 +475,8 @@ impl PluginRenderExtension for RackRender {
     fn set_render_mode(&self, mode: PluginRenderMode) -> PluginResult<()> {
         let offline = mode == PluginRenderMode::Offline;
         self.0.offline.store(offline, Ordering::Release);
-        // Off the main thread, the slot takes it at the next activation.
-        let _ = self.0.try_main(|main, _| main.slot.set_offline(offline));
+        // Off the main thread, the slots take it at the next activation.
+        let _ = self.0.try_main(|main, _| main.graph.set_offline(offline));
         Ok(())
     }
 }

@@ -1,5 +1,5 @@
 //! The rack's state shared by its extensions and processor, and its main-thread side:
-//! the slot, the plugin sources, the macro bank and the editor.
+//! the slot graph, the plugin sources, the macro bank and the editor.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use nova_graph::GraphProcessor;
 use nova_plugin_api::{
     HostGui, HostLifecycle, HostParams, HostState, ParamRescanFlags, PluginInstanceContext,
 };
@@ -25,8 +24,8 @@ use crate::macros::{MacroBank, MacroMapping, MappingMemory, is_mappable};
 use crate::main_cell::MainCell;
 use crate::plugin::LoadOptions;
 use crate::rematch::{MappingHint, ParamShape};
-use crate::slot::{Slot, SlotConfig, SlotEvent, StartState};
-use crate::slot_graph::SlotId;
+use crate::slot::{LatencyMode, Slot, SlotConfig, SlotEvent, StartState};
+use crate::slot_graph::{SlotGraph, SlotGraphConfig, SlotGraphEvent, SlotGraphProcessor, SlotId};
 use crate::snapshot::{HostSettings, HostSnapshot, PluginIdentity};
 use crate::source::{PluginSource, Resolved, ScannedSource, WatchedBundleSource};
 use crate::trust::LocalTrust;
@@ -38,11 +37,13 @@ mod macro_cell;
 mod macro_sync;
 mod presets;
 mod session;
+mod slots;
 #[cfg(test)]
 mod tests;
 mod watch;
 
 pub(crate) use macro_cell::MacroCell;
+pub(crate) use slots::NO_SLOT;
 
 /// What a product adds to its rack (see [`RackSpec::setup`]).
 pub struct RackSetup {
@@ -73,8 +74,8 @@ impl std::fmt::Debug for RackSetup {
     }
 }
 
-/// Everything the rack's extensions and processor share. The slot and everything that
-/// touches the hosted plugin is in `main`, on the main thread only.
+/// Everything the rack's extensions and processor share. The slot graph and everything
+/// that touches the hosted plugin is in `main`, on the main thread only.
 pub(crate) struct Shared {
     pub(crate) spec: &'static RackSpec,
     pub(crate) main: MainCell<RefCell<Main>>,
@@ -83,7 +84,7 @@ pub(crate) struct Shared {
     pub(crate) host_params: Arc<dyn HostParams>,
     pub(crate) host_gui: Arc<dyn HostGui>,
     pub(crate) bypass: AtomicBool,
-    /// The host renders offline: the slot is told at each activation, and at once when
+    /// The host renders offline: the slots are told at each activation, and at once when
     /// the mode changes on the main thread.
     pub(crate) offline: AtomicBool,
     pub(crate) latency: AtomicU32,
@@ -227,11 +228,11 @@ impl Shared {
         self.try_main(f).ok()
     }
 
-    /// The host deactivated the rack: its processor is gone, and the slot's graph goes
-    /// too, now or at the next main-thread callback.
+    /// The host deactivated the rack: its processor is gone, and the slot graph's main
+    /// side goes too, now or at the next main-thread callback.
     pub(crate) fn deactivate(&self) {
         self.active.store(false, Ordering::Release);
-        if let Err(refused) = self.try_main(|main, _| main.slot.deactivate()) {
+        if let Err(refused) = self.try_main(|main, _| main.graph.deactivate()) {
             log::debug!("rack: deactivating at the next callback: {refused}");
             self.deactivate_pending.store(true, Ordering::Release);
             self.request_callback();
@@ -335,9 +336,15 @@ impl Shared {
 
 /// The rack's main-thread side.
 pub(crate) struct Main {
-    pub(crate) slot: Slot,
-    /// The folder the slot's bundle copies are in. Declared after the slot, so the slot's
-    /// plugins are unloaded and its copies deleted before the folder goes.
+    /// The slots (one) and their wiring.
+    pub(crate) graph: SlotGraph,
+    /// The chain the graph's routing is made from ([`rewire`](Self::rewire)).
+    topology: crate::slot_graph::Topology,
+    /// The slot the strip, the editor and the session are about; none is taken as a slot
+    /// with no plugin.
+    pub(crate) selected: Option<SlotId>,
+    /// The folder the slots' bundle copies are in. Declared after the graph, so the slots'
+    /// plugins are unloaded and their copies deleted before the folder goes.
     _copies: Option<Arc<ProcessFolder>>,
     /// Where the plugin list is kept when the user has no data folder.
     _temporary: Option<nova_files::PrivateTempDir>,
@@ -490,12 +497,15 @@ impl Main {
             shadow_dir: copies.as_ref().map(|folder| folder.path().to_path_buf()),
         };
         let (inputs, outputs) = RackLayout::declared(spec.kind, &spec.audio).shapes();
+        let crossfade = Duration::from_millis(30);
+        // The graph reports the latency (padding to a fixed budget); its slots report
+        // theirs exactly.
         let mut slot = Slot::new(
             SlotConfig {
-                inputs,
-                outputs,
-                crossfade: Duration::from_millis(30),
-                latency: spec.latency,
+                inputs: inputs.clone(),
+                outputs: outputs.clone(),
+                crossfade,
+                latency: LatencyMode::Exact,
             },
             options,
         );
@@ -511,12 +521,24 @@ impl Main {
         }
         slot.set_gate(setup.gate);
         slot.set_policy(setup.policy);
+        let mut graph = SlotGraph::new(SlotGraphConfig {
+            inputs,
+            outputs,
+            crossfade,
+            latency: spec.latency,
+        });
+        let selected = graph
+            .insert(slot)
+            .inspect_err(|error| log::error!("rack: no slot to host a plugin in: {error}"))
+            .ok();
         let fixed_window = setup
             .hosting
             .as_ref()
             .and_then(|policy| policy.editor_window());
-        Self {
-            slot,
+        let mut main = Self {
+            graph,
+            topology: slots::chain_of(selected),
+            selected,
             _copies: copies,
             _temporary: temporary,
             installed: ScannedSource::new(Catalog::open(catalog_config)),
@@ -551,7 +573,9 @@ impl Main {
             restart_when_stopped: false,
             announce_names: false,
             idled_at: None,
-        }
+        };
+        main.rewire();
+        main
     }
 
     fn sources(&self) -> impl Iterator<Item = &dyn PluginSource> {
@@ -585,24 +609,32 @@ impl Main {
         layout: &RackLayout,
         sample_rate: f64,
         max_block: u32,
-    ) -> (GraphProcessor, u32) {
-        self.slot
-            .set_bypassed(shared.bypass.load(Ordering::Acquire));
-        self.slot
-            .set_offline(shared.offline.load(Ordering::Acquire));
+    ) -> (SlotGraphProcessor, u32) {
+        // This activation replaces whatever a deactivation left for later.
+        shared.deactivate_pending.store(false, Ordering::Release);
+        self.graph.deactivate();
         // The host may have chosen other layouts since the last activation: the hosted
         // plugin is asked for them, and the routing refits.
         let (inputs, outputs) = layout.shapes();
-        if let Err(error) = self.slot.set_buses(inputs, outputs) {
+        if let Some(slot) = self.slot_mut()
+            && let Err(error) = slot.set_buses(inputs.clone(), outputs.clone())
+        {
+            log::error!("rack: the slot's buses stay as they were: {error}");
+        }
+        if let Err(error) = self.graph.set_buses(inputs, outputs) {
             log::error!("rack: the buses stay as they were: {error}");
         }
-        // This activation replaces whatever a deactivation left for later.
-        shared.deactivate_pending.store(false, Ordering::Release);
-        let (processor, latency) = self.slot.activate(sample_rate, max_block);
+        self.rewire();
+        self.graph
+            .set_offline(shared.offline.load(Ordering::Acquire));
+        if let Some(slot) = self.slot_mut() {
+            slot.set_bypassed(shared.bypass.load(Ordering::Acquire));
+        }
+        let (processor, latency) = self.graph.activate(sample_rate, max_block);
         self.restart_when_stopped = false;
         let tail = self
-            .slot
-            .plugin()
+            .slot()
+            .and_then(Slot::plugin)
             .and_then(|plugin| plugin.tail(sample_rate));
         shared
             .tail
@@ -616,7 +648,7 @@ impl Main {
     /// The identity the hosted plugin is bound to, which its mapping is remembered under:
     /// the one its source named, else its identifier.
     fn mapping_key(&self) -> Option<String> {
-        let hosted = self.slot.identity()?;
+        let hosted = self.slot()?.identity()?;
         Some(match self.binding.bound() {
             Some(bound) => bound.identity.clone(),
             None => hosted.0.identifier(),
@@ -625,10 +657,11 @@ impl Main {
 
     /// What the slot is doing, for the UI.
     pub(crate) fn slot_state(&self) -> SlotState {
+        let slot = self.slot();
         SlotState::of(
-            self.slot.plugin().is_some(),
-            self.slot.placeholder().is_some(),
-            self.slot.is_standby(),
+            slot.is_some_and(|slot| slot.plugin().is_some()),
+            slot.is_some_and(|slot| slot.placeholder().is_some()),
+            slot.is_some_and(Slot::is_standby),
             self.reloading_until
                 .is_some_and(|until| Instant::now() < until),
         )
@@ -637,31 +670,35 @@ impl Main {
     /// After a successful load: macros, names, the recent list, watching, the editor.
     fn loaded(&mut self, shared: &Shared, rebinding: Rebinding<'_>) {
         self.presets.plugin_changed();
+        // A plugin that sends notes on (or stops sending them) rewires the events.
+        self.rewire();
         let key = self.mapping_key();
-        let Some(plugin) = self.slot.plugin() else {
+        let Some((id, plugin)) = self
+            .selected
+            .and_then(|id| Some((id, self.graph.slot(id)?.plugin()?)))
+        else {
             return;
         };
         let params = plugin.params();
         let current = |id| plugin.param_value(id);
         match rebinding {
             Rebinding::NewBuild(hint) => {
-                self.macros.rebind(SlotId::FIRST, &params, hint);
+                self.macros.rebind(id, &params, hint);
                 self.macros
-                    .adopt_new(SlotId::FIRST, &params, &self.known, hint, current);
+                    .adopt_new(id, &params, &self.known, hint, current);
             }
             Rebinding::Restored if !self.macros.mappings().is_empty() => {
-                self.macros.rebind(SlotId::FIRST, &params, None);
+                self.macros.rebind(id, &params, None);
             }
-            Rebinding::Restored => self.macros.auto_map(SlotId::FIRST, &params, current),
+            Rebinding::Restored => self.macros.auto_map(id, &params, current),
             Rebinding::Swapped { previous } => {
                 if let Some(previous) = previous {
-                    self.memory.remember(&previous, SlotId::FIRST, &self.macros);
+                    self.memory.remember(&previous, id, &self.macros);
                 }
-                if key.is_some_and(|key| self.memory.recall(&key, SlotId::FIRST, &mut self.macros))
-                {
-                    self.macros.rebind(SlotId::FIRST, &params, None);
+                if key.is_some_and(|key| self.memory.recall(&key, id, &mut self.macros)) {
+                    self.macros.rebind(id, &params, None);
                 } else {
-                    self.macros.auto_map(SlotId::FIRST, &params, current);
+                    self.macros.auto_map(id, &params, current);
                 }
             }
         }
@@ -670,10 +707,14 @@ impl Main {
             .filter(|p| is_mappable(p))
             .map(ParamShape::of)
             .collect();
-        let identity = self
-            .slot
-            .identity()
-            .map(|(d, version)| PluginIdentity::of(d, version, self.slot.source().unwrap_or("")));
+        let identity = self.slot().and_then(|slot| {
+            let (description, version) = slot.identity()?;
+            Some(PluginIdentity::of(
+                description,
+                version,
+                slot.source().unwrap_or(""),
+            ))
+        });
         if let Some(identity) = &identity
             && identity.source == self.installed.name()
         {
@@ -682,8 +723,8 @@ impl Main {
         self.settings.plugin = identity;
         self.sync_macros(shared);
         self.update_watch();
-        if let Some(editor) = self.editor.as_mut() {
-            editor.plugin_changed(&mut self.slot, shared);
+        if let Some((editor, slot)) = self.editor_and_slot() {
+            editor.plugin_changed(slot, shared);
         }
         shared.host_state.mark_dirty();
     }
@@ -691,17 +732,16 @@ impl Main {
     /// Reloads the hosted plugin from its source (a new build, or after a crash), with
     /// its state.
     pub(crate) fn reload(&mut self, shared: &Shared) -> Result<(), String> {
-        let (identifier, source) = match self.slot.identity() {
-            Some((description, _)) => (
-                description.identifier(),
-                self.slot.source().map(str::to_owned),
-            ),
+        let slot = self.slot().ok_or("nothing to reload")?;
+        let (identifier, source) = match slot.identity() {
+            Some((description, _)) => (description.identifier(), slot.source().map(str::to_owned)),
             None => return Err("nothing to reload".into()),
         };
+        let hosted = slot.plugin().is_some();
         // A placeholder, or a plugin restored from a project: any source may resolve it.
         let source = source.filter(|name| self.sources().any(|s| s.name() == name));
-        if self.slot.plugin().is_none() {
-            let state = self.slot.plugin_state();
+        if !hosted {
+            let state = self.slot_mut().map(Slot::plugin_state).unwrap_or_default();
             return self.load(
                 shared,
                 Wanted::plugin(&identifier, None),
@@ -720,8 +760,8 @@ impl Main {
     /// bundle in a standard plugin folder or one approved here.
     pub(crate) fn load_placeholder_path(&mut self, shared: &Shared) -> Result<(), String> {
         let placeholder = self
-            .slot
-            .placeholder()
+            .slot()
+            .and_then(Slot::placeholder)
             .cloned()
             .ok_or("no missing plugin")?;
         let path = placeholder.description.path.clone();
@@ -738,7 +778,8 @@ impl Main {
                 .unwrap_or_else(|| placeholder.description.clone()),
             version: placeholder.version.clone(),
         };
-        self.slot
+        self.slot_mut()
+            .ok_or(NO_SLOT)?
             .load(&resolved, SAVED_FILE, StartState::Bytes(placeholder.state))
             .map_err(|error| error.to_string())
             .inspect_err(|error| self.error = Some(error.clone()))?;
@@ -754,19 +795,24 @@ impl Main {
     pub(crate) fn unload(&mut self, shared: &Shared) {
         self.abandon_load();
         self.close_child_editor();
-        if let Some(key) = self.mapping_key() {
-            self.memory.remember(&key, SlotId::FIRST, &self.macros);
+        if let Some(key) = self.mapping_key()
+            && let Some(id) = self.selected
+        {
+            self.memory.remember(&key, id, &self.macros);
         }
         self.known.clear();
         self.binding.unbound();
-        self.slot.set_standby(false);
-        self.slot.unload();
+        if let Some(slot) = self.slot_mut() {
+            slot.set_standby(false);
+            slot.unload();
+        }
+        self.rewire();
         self.settings.plugin = None;
         self.dev = None;
         self.macros.clear();
         self.sync_macros(shared);
-        if let Some(editor) = self.editor.as_mut() {
-            editor.plugin_changed(&mut self.slot, shared);
+        if let Some((editor, slot)) = self.editor_and_slot() {
+            editor.plugin_changed(slot, shared);
         }
     }
 
@@ -784,19 +830,25 @@ impl Main {
         if shared.deactivate_pending.swap(false, Ordering::AcqRel)
             && !shared.active.load(Ordering::Acquire)
         {
-            self.slot.deactivate();
+            self.graph.deactivate();
         }
         if shared.close_editor_pending.swap(false, Ordering::AcqRel) {
             self.close_editor();
         }
-        self.slot
-            .set_bypassed(shared.bypass.load(Ordering::Acquire));
+        if let Some(slot) = self.slot_mut() {
+            slot.set_bypassed(shared.bypass.load(Ordering::Acquire));
+        }
         if !shared.active.load(Ordering::Acquire) {
             self.apply_macros_inactive(shared);
         }
         self.poll_load(shared);
-        for event in self.slot.poll() {
-            self.slot_event(shared, event);
+        for event in self.graph.poll() {
+            match event {
+                SlotGraphEvent::Slot { id, event } => self.slot_event(shared, id, event),
+                SlotGraphEvent::LatencyChanged(_) | SlotGraphEvent::RestartRequested => {
+                    self.request_latency_restart(shared)
+                }
+            }
         }
         if self.restart_when_stopped && !shared.playing.load(Ordering::Acquire) {
             self.restart_when_stopped = false;
@@ -827,7 +879,7 @@ impl Main {
         if !shared.active.load(Ordering::Acquire) {
             return;
         }
-        let waits = self.settings.latency == crate::slot::LatencyMode::ExactWhenStopped;
+        let waits = self.settings.latency == LatencyMode::ExactWhenStopped;
         if waits && shared.playing.load(Ordering::Acquire) {
             self.restart_when_stopped = true;
         } else {
@@ -835,18 +887,19 @@ impl Main {
         }
     }
 
-    fn slot_event(&mut self, shared: &Shared, event: SlotEvent) {
+    /// What slot `id` asks of the rack.
+    fn slot_event(&mut self, shared: &Shared, id: SlotId, event: SlotEvent) {
         match event {
             SlotEvent::LatencyChanged(_) | SlotEvent::RestartRequested => {
                 self.request_latency_restart(shared)
             }
             SlotEvent::ParamsChanged => {
-                if let Some(plugin) = self.slot.plugin() {
+                if let Some(plugin) = self.graph.slot(id).and_then(Slot::plugin) {
                     let params = plugin.params();
-                    self.macros.rebind(SlotId::FIRST, &params, None);
+                    self.macros.rebind(id, &params, None);
                     self.macros
-                        .adopt_new(SlotId::FIRST, &params, &self.known, None, |id| {
-                            plugin.param_value(id)
+                        .adopt_new(id, &params, &self.known, None, |param| {
+                            plugin.param_value(param)
                         });
                     self.known = params
                         .iter()
@@ -856,8 +909,8 @@ impl Main {
                 }
                 self.sync_macros(shared);
             }
-            SlotEvent::ParamChanged { id, value } => {
-                let changed = self.macros.follow_hosted(SlotId::FIRST, id, value);
+            SlotEvent::ParamChanged { id: param, value } => {
+                let changed = self.macros.follow_hosted(id, param, value);
                 if !changed.is_empty() {
                     shared.publish_values(self.values_generation, || {
                         for (index, value) in changed {
@@ -872,8 +925,10 @@ impl Main {
             SlotEvent::StateDirty => shared.host_state.mark_dirty(),
             SlotEvent::TailChanged => {
                 // An inactive rack reads the tail when it is activated, at that rate.
-                if let Some(sample_rate) = self.slot.sample_rate() {
-                    let tail = self.slot.plugin().and_then(|p| p.tail(sample_rate));
+                if let Some(slot) = self.slot()
+                    && let Some(sample_rate) = slot.sample_rate()
+                {
+                    let tail = slot.plugin().and_then(|p| p.tail(sample_rate));
                     shared
                         .tail
                         .store(tail.map_or(0, Tail::clap_frames), Ordering::Release);
@@ -881,8 +936,10 @@ impl Main {
                 }
             }
             SlotEvent::EditorResize { width, height } => {
-                if let Some(editor) = self.editor.as_mut() {
-                    editor.child_resized(&mut self.slot, shared, width, height);
+                if self.selected == Some(id)
+                    && let Some((editor, slot)) = self.editor_and_slot()
+                {
+                    editor.child_resized(slot, shared, width, height);
                 }
             }
             SlotEvent::EditorHintsChanged => shared.host_gui.resize_hints_changed(),
