@@ -67,8 +67,13 @@ Notable changes to Freqlab Nova, in the format of
   pressed.
 - A running scan shows a progress bar with Stop (keeping what it found; the rest is
   scanned next time), and lists each plugin taking 3 seconds or more with Skip (left out
-  until it's retried). `ScanControl` and `KnownPluginList::scan_parallel_with` stop or skip from
-  another thread, and `ScanError` has `Skipped` and `Stopped`.
+  until it's retried). `ScanControl` and `KnownPluginList::scan_parallel_with` stop or skip
+  from another thread, and `ScanError` has `Skipped` and `Stopped`.
+- Racks sharing a plugin list take turns scanning: one opened while another scans waits
+  for it (`ScanProgress::waiting`) and then starts from the list it saved, and every scan
+  reads the saved list first. A second rack, or one opened before the last scan ended, no
+  longer scans every plugin again. A rack closed during a scan saves the plugins it
+  finished.
 - The rack's plugin browser opens on the rack's kind: instruments in an instrument rack,
   effects in an effect rack, MIDI effects in a MIDI effect rack. The filter can be turned
   off.

@@ -97,7 +97,16 @@ export const demoCatalog: CatalogEntry[] = [
   }),
 ];
 
-const idle = { running: false, done: 0, total: 0, current: null, scanning: [], stopped: false, error: null };
+const idle = {
+  running: false,
+  done: 0,
+  total: 0,
+  current: null,
+  scanning: [],
+  stopped: false,
+  waiting: false,
+  error: null,
+};
 
 function matches(entry: CatalogEntry, query: CatalogQuery): boolean {
   const searched = `${entry.name} ${entry.vendor} ${entry.id} ${entry.format}`.toLowerCase();

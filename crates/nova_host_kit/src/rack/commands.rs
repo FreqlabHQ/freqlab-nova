@@ -263,7 +263,7 @@ fn dispatch(main: &mut Main, shared: &Shared, name: &str, args: &Value) -> Resul
             Ok(ok())
         }
         "rack.catalog.stop" => {
-            main.installed.catalog().stop_scan();
+            main.installed.catalog_mut().stop_scan();
             Ok(ok())
         }
         "rack.catalog.skip" => {

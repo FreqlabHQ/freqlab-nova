@@ -334,7 +334,13 @@ function RunningScan({ scan }: { scan: ScanProgress }) {
           value={counted ? scan.done : undefined}
         />
         <span role="status">
-          {scan.stopped ? "Stopping…" : counted ? `Scanning ${scan.done} of ${scan.total}` : "Looking for plugins…"}
+          {scan.stopped
+            ? "Stopping…"
+            : scan.waiting
+              ? "Waiting for another instance's scan…"
+              : counted
+                ? `Scanning ${scan.done} of ${scan.total}`
+                : "Looking for plugins…"}
         </span>
         <button
           type="button"

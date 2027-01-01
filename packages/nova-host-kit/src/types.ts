@@ -75,6 +75,9 @@ export type ScanProgress = {
   scanning: ScanningFile[];
   /** The scan was stopped: it is ending, or it ended before scanning every file. */
   stopped: boolean;
+  /** Another instance sharing the plugin list is scanning: this one waits for it, shows
+   * what it found, and then scans whatever is still new. */
+  waiting: boolean;
   /** Why the last scan couldn't run at all (no helper, unwritable cache). */
   error: string | null;
 };

@@ -274,6 +274,7 @@ describe("the browser", () => {
         { path: "/Library/Audio/Plug-Ins/CLAP/Quick.clap", seconds: 0.4 },
       ],
       stopped: false,
+      waiting: false,
       error: null,
     };
     const client: RackClient = { ...mock, status: async () => ({ ...(await mock.status()), scan }) };
@@ -305,10 +306,41 @@ describe("the browser", () => {
     expect(screen.getByRole("button", { name: "Rescan" })).toBeTruthy();
   });
 
+  it("says so while another instance's scan is waited for", async () => {
+    const mock = createMockRackClient();
+    const scan = {
+      running: true,
+      done: 0,
+      total: 0,
+      current: null,
+      scanning: [],
+      stopped: false,
+      waiting: true,
+      error: null,
+    };
+    const client: RackClient = { ...mock, status: async () => ({ ...(await mock.status()), scan }) };
+    render(
+      <RackProvider client={client} pollMs={20}>
+        <ScanStatus />
+      </RackProvider>,
+    );
+    await screen.findByText("Waiting for another instance's scan…");
+    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+  });
+
   it("shows a running scan's finds once a second, and its result when it ends", async () => {
     vi.useFakeTimers();
     const mock = createMockRackClient();
-    let scan = { running: true, done: 0, total: 400, current: null, scanning: [], stopped: false, error: null };
+    let scan = {
+      running: true,
+      done: 0,
+      total: 400,
+      current: null,
+      scanning: [],
+      stopped: false,
+      waiting: false,
+      error: null,
+    };
     const client: RackClient = {
       ...mock,
       status: async () => {
