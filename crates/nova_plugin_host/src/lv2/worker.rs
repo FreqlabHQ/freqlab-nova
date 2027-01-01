@@ -262,13 +262,15 @@ fn run(job: Job) {
     let queues_handle = Arc::as_ptr(&job.queues).cast_mut().cast::<c_void>();
     while !job.queues.stop.load(Ordering::Acquire) {
         message.clear();
+        // Taking a message and working on it happen under the lock together: a pause
+        // then a clear leaves nothing taken before it to run after it.
+        let working = job
+            .queues
+            .working
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
         match job.queues.requests.pop_into(&mut message) {
             Some(frame) if frame.copied => {
-                let _working = job
-                    .queues
-                    .working
-                    .lock()
-                    .unwrap_or_else(|poison| poison.into_inner());
                 // SAFETY: the instance (which outlives this thread: it stops and joins it
                 // first), the queues for answers, and the message's bytes for the call.
                 unsafe {
@@ -282,7 +284,10 @@ fn run(job: Job) {
                 };
             }
             Some(_) => {}
-            None => std::thread::park(),
+            None => {
+                drop(working);
+                std::thread::park();
+            }
         }
     }
 }

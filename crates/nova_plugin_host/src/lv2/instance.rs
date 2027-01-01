@@ -96,10 +96,13 @@ impl Core {
     }
 
     pub(crate) fn deactivate(&mut self) {
-        if std::mem::take(&mut self.active)
-            && let Some(deactivate) = self.descriptor().deactivate
-        {
-            let _paused = self.worker.pause();
+        if !std::mem::take(&mut self.active) {
+            return;
+        }
+        // Work queued while active doesn't run on the inactive instance.
+        let _paused = self.worker.pause();
+        self.worker.clear();
+        if let Some(deactivate) = self.descriptor().deactivate {
             // SAFETY: an instance activated earlier, its worker paused.
             unsafe { deactivate(self.handle) };
         }
