@@ -539,11 +539,24 @@ fn edits_off_the_output_path_leave_the_output_bit_identical() {
 
 #[test]
 fn edits_while_an_audio_thread_runs_never_allocate_there_and_settle_to_a_fresh_render() {
+    edits_while_an_audio_thread_runs(0);
+}
+
+/// With a commit fade, connections fade in and out, removed nodes fade out, and reversed
+/// connections dip the output (the audio thread holds the commands behind the dip).
+#[test]
+fn faded_edits_while_an_audio_thread_runs_never_allocate_there_and_settle_to_a_fresh_render() {
+    edits_while_an_audio_thread_runs(16);
+}
+
+fn edits_while_an_audio_thread_runs(commit_fade: usize) {
     const WINDOW: usize = 1024;
     cases(8, |seed| {
         let mut rng = Rng(seed);
         // Small queues, so commands wait on the main thread and garbage backs up.
-        let config = random_config(&mut rng).with_queue_capacity(8);
+        let config = random_config(&mut rng)
+            .with_queue_capacity(8)
+            .with_commit_fade(commit_fade);
         let (mut shadow, processor) = random_graph(&mut rng, config);
         shadow.commit();
         let salt = mix(seed);
@@ -614,8 +627,9 @@ fn edits_while_an_audio_thread_runs_never_allocate_there_and_settle_to_a_fresh_r
             shadow.graph.poll();
             std::thread::yield_now();
         }
-        // The block after the last command was queued takes it; then the latency passes.
-        wait_for(&mut shadow, (2 * longest + latency) as u64);
+        // The block after the last command was queued takes it (after a dip, the block
+        // after that); then the fades and the latency pass.
+        wait_for(&mut shadow, (3 * longest + commit_fade + latency) as u64);
         record.store(true, Ordering::Release);
         while !audio.is_finished() {
             shadow.graph.poll();
