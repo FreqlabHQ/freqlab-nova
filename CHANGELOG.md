@@ -52,6 +52,28 @@ Notable changes to Freqlab Nova, in the format of
 - `oneOf(values)` in `@freqlab/nova-react` checks a saved value against a list, for
   `useEditorState` and `useData`. The templates and examples keep their editor's view
   with the session, so an editor reopens on the view it was left on.
+- Several hosted plugins in one rack: `SlotGraph` wires `Slot`s in any shape without a
+  loop (`Routing`), lining parallel paths up in time, fading rewiring in and out, and
+  reaching each slot's plugin with its own parameter changes
+  (`SlotGraphProcessor::set_param`). `Topology` is a chain with parallel splits, and
+  makes the routing for it.
+  The rack hosts a chain of slots (`rack.chain.add`, `remove`, `move`, `rack.slot.select`,
+  `bypass`, `solo`, `mix`), each with its own plugin, source, build and presets, shows the
+  selected slot's editor, and saves every slot (`RackSnapshot`, state version 2; a state
+  saved with one plugin reads as the first slot). Macros name the slot whose plugin they
+  drive. A slot mixes its plugin with its dry input, in time with it (`Slot::set_mix`).
+- LV2 hosting: plugins are found from their bundles' Turtle files (read by Nova itself, no
+  system libraries) and run in process or out, with their control ports as parameters, MIDI
+  in and out, the latency they report, their state, their worker, their presets (their own
+  bundle's and the user's preset bundles) and their own editors embedded.
+- The host's own items in a hosted plugin's context menus, the same way in every format
+  (`HostedPlugin::set_context_menu_items`, `popup_menu`, `choose_context_menu_item`), in
+  process or through the helper. The rack's items map the parameter to a macro, learn a
+  MIDI controller for it or remove its mapping; a menu a plugin asks for is shown by the
+  strip (`status.menu`, `rack.menu.choose`).
+- MIDI learn for macros (`nova_host_kit::midi_learn`, `rack.learn`): the next controller
+  that moves drives the macro being learnt, on the audio thread, and the host hears the
+  macro move. The bindings are saved with the rack.
 
 ### Fixed
 
@@ -97,6 +119,11 @@ Notable changes to Freqlab Nova, in the format of
   preset loaded last in the strip) and keeps the user's own presets as the plugin's
   state (`user_presets`, `rack.presets*`); it loads only presets it listed. An Audio Unit
   gets class info only as a dictionary, and a preset file only when it names that unit.
+- In a rack whose editor can reach the network (`RackSpec::network`), plugins run in process
+  only where the product's hosting policy says so or the local user allowed them on this
+  machine: the editor's script may have asked for the load.
+- Reordering two plugins no longer clicks: a rewire that reverses a connection dips the
+  graph's output out and back in.
 - A placeholder loaded from its saved file runs in process only when the scanned plugin
   list has that plugin at that path: a project's description of it is no longer enough
   for the in-process setting or a hosting policy to apply.
@@ -110,8 +137,8 @@ Notable changes to Freqlab Nova, in the format of
   responsive and the current plugin plays until the new one is swapped in. In process,
   where plugin formats load on the host's main thread, the load waits a moment for the
   editor to show that it loads.
-- The rack's settings choose where an out-of-process plugin's editor shows on macOS
-  (`EditorWindow`, `rack.editorWindow`, saved with the project): over the rack and moving
+- The rack's settings choose where an out-of-process plugin's editor shows on macOS and
+  Windows (`EditorWindow`, `rack.editorWindow`, saved with the project): over the rack and moving
   with it (the default, now followed about 60 times a second, during a window drag too),
   or in a window of its own, opened beside the rack's and reopened where the user left
   it.
