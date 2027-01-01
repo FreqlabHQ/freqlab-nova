@@ -140,3 +140,65 @@ fn work_a_plugin_schedules_is_done_and_its_answer_comes_back() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
+
+/// A parent of the platform's kind; the fixture UI only keeps it.
+fn parent() -> raw_window_handle::RawWindowHandle {
+    #[cfg(target_os = "macos")]
+    return raw_window_handle::RawWindowHandle::AppKit(raw_window_handle::AppKitWindowHandle::new(
+        std::ptr::NonNull::<std::ffi::c_void>::dangling(),
+    ));
+    #[cfg(windows)]
+    return raw_window_handle::RawWindowHandle::Win32(raw_window_handle::Win32WindowHandle::new(
+        std::num::NonZeroIsize::new(8).unwrap(),
+    ));
+    #[cfg(not(any(target_os = "macos", windows)))]
+    raw_window_handle::RawWindowHandle::Xlib(raw_window_handle::XlibWindowHandle::new(8))
+}
+
+#[test]
+fn the_plugins_own_ui_opens_in_the_hosts_window_and_sets_its_parameters() {
+    use nova_plugin_host::InProcessPlugin;
+    let dir = common::scratch("lv2-ui");
+    let (bundle, binary) = common::lv2_gain(&dir, "");
+    let description = scan_file(&bundle, false).unwrap().remove(0);
+    assert!(description.ports.as_ref().unwrap().has_gui);
+    let mut plugin = InProcessPlugin::load(&description, &Default::default()).unwrap();
+    assert!(plugin.has_editor());
+    let size = plugin.open_editor(parent()).unwrap();
+    assert_eq!(size, (320, 200), "the size it asked for");
+    // SAFETY: the UI fixture's test hook, from the library the host already loaded.
+    let ui = unsafe {
+        libloading::Library::new(
+            binary.with_file_name(
+                binary
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace("lv2_gain", "lv2_gain_ui"),
+            ),
+        )
+    }
+    .unwrap();
+    let seen: libloading::Symbol<unsafe extern "C" fn(*mut usize, *mut f32, *mut u32)> =
+        unsafe { ui.get(b"nova_fixture_ui_seen\0") }.unwrap();
+    let (mut given, mut gain, mut resized) = (0, 0.0, 0);
+    unsafe { seen(&mut given, &mut gain, &mut resized) };
+    assert_ne!(given, 0, "it was given the parent");
+    assert_eq!(gain, 1.0, "it was sent the gain as it was");
+    // Its first idle set the gain: the host hears of it and the plugin has it.
+    let requests = plugin.hosted_mut().poll();
+    assert!(
+        requests.contains(&HostRequest::ParamChanged {
+            id: GAIN,
+            value: 1.5
+        }),
+        "{requests:?}"
+    );
+    assert_eq!(plugin.hosted().param_value(GAIN), Some(1.5));
+    plugin.set_editor_size(640, 400).unwrap();
+    unsafe { seen(&mut given, &mut gain, &mut resized) };
+    assert_eq!(resized, 640 << 16 | 400);
+    assert_eq!(plugin.editor_size(), Some((640, 400)));
+    plugin.close_editor();
+    assert_eq!(plugin.editor_size(), None);
+}

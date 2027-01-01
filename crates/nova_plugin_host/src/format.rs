@@ -645,8 +645,7 @@ impl InProcessPlugin {
             FormatInstance::Vst3(plugin) => plugin.has_gui(),
             #[cfg(target_os = "macos")]
             FormatInstance::Au(plugin) => plugin.has_gui(),
-            // LV2 user interfaces aren't hosted yet.
-            FormatInstance::Lv2(_) => false,
+            FormatInstance::Lv2(plugin) => plugin.has_gui(),
         }
     }
 
@@ -678,7 +677,7 @@ impl InProcessPlugin {
                 self.au_editor = Some(editor);
                 Ok(size)
             }
-            FormatInstance::Lv2(_) => Err(HostError::Unsupported("LV2 editors")),
+            FormatInstance::Lv2(plugin) => plugin.open_editor(parent),
         }
     }
 
@@ -690,7 +689,7 @@ impl InProcessPlugin {
             FormatInstance::Vst3(plugin) => plugin.gui_size(),
             #[cfg(target_os = "macos")]
             FormatInstance::Au(_) => self.au_editor.as_ref().map(|editor| whole(editor.size())),
-            FormatInstance::Lv2(_) => None,
+            FormatInstance::Lv2(plugin) => plugin.editor_size(),
         }
     }
 
@@ -744,7 +743,7 @@ impl InProcessPlugin {
                 }
                 Ok(())
             }
-            FormatInstance::Lv2(_) => Err(HostError::Unsupported("LV2 editors")),
+            FormatInstance::Lv2(plugin) => plugin.set_editor_size(width, height),
         }
     }
 
@@ -765,7 +764,7 @@ impl InProcessPlugin {
             FormatInstance::Vst3(plugin) => plugin.destroy_gui(),
             #[cfg(target_os = "macos")]
             FormatInstance::Au(_) => self.au_editor = None,
-            FormatInstance::Lv2(_) => {}
+            FormatInstance::Lv2(plugin) => plugin.close_editor(),
         }
     }
 }

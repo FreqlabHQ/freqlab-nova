@@ -12,6 +12,7 @@ mod node;
 mod presets;
 mod state;
 mod store;
+mod ui;
 mod uris;
 mod worker;
 mod world;
@@ -91,8 +92,7 @@ fn describe(plugin: &world::Plugin, index: u32, modified: Option<u64>) -> Plugin
         note_inputs: count(midi, Direction::Input),
         note_outputs: count(midi, Direction::Output),
         params: count(control, Direction::Input),
-        // Its user interfaces aren't hosted yet.
-        has_gui: false,
+        has_gui: ui::native(plugin).is_some(),
         has_state: true,
         ..PortSummary::default()
     };

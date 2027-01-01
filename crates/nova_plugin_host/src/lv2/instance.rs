@@ -19,6 +19,7 @@ use super::ffi::{DESCRIPTOR_SYMBOL, Descriptor, DescriptorFunction, Handle};
 use super::node::Lv2Node;
 use super::presets;
 use super::state::{self, Property};
+use super::ui;
 use super::uris::lv2;
 use super::worker::Worker;
 use super::world::{self, Direction, Plugin, PortKind};
@@ -159,6 +160,8 @@ pub struct Lv2Instance {
     made_for: (f64, u32),
     /// The latency reported at the last activation.
     reported_latency: Option<u32>,
+    /// Its user interface, while open, and the size last reported for it.
+    editor: Option<(ui::Editor, Option<(u32, u32)>)>,
 }
 
 /// An instance's state: its control values by port symbol (ports come and go between
@@ -220,6 +223,7 @@ impl Lv2Instance {
             shared,
             made_for: (FIRST_RATE, FIRST_BLOCK),
             reported_latency: None,
+            editor: None,
         };
         instance.write_controls();
         Ok(instance)
@@ -463,16 +467,114 @@ impl Lv2Instance {
             .map_or(0, |latency| latency.max(0.0) as u32)
     }
 
-    /// What the plugin asks for: a restart when its latency changed since activation.
+    /// What the plugin asks for: a restart when its latency changed since activation, and
+    /// what its user interface did (set parameters, resized, closed), after running its
+    /// idle function.
     pub fn poll(&mut self) -> Vec<HostRequest> {
+        let mut requests = Vec::new();
         let latency = self.latency();
-        match self.reported_latency {
-            Some(reported) if self.is_active() && reported != latency => {
-                self.reported_latency = Some(latency);
-                vec![HostRequest::LatencyChanged]
-            }
-            _ => Vec::new(),
+        if let Some(reported) = self.reported_latency
+            && self.is_active()
+            && reported != latency
+        {
+            self.reported_latency = Some(latency);
+            requests.push(HostRequest::LatencyChanged);
         }
+        self.poll_editor(&mut requests);
+        requests
+    }
+
+    fn values(&self) -> Vec<f32> {
+        self.shared
+            .values
+            .iter()
+            .map(|value| f32::from_bits(value.load(Ordering::Acquire)))
+            .collect()
+    }
+
+    fn poll_editor(&mut self, requests: &mut Vec<HostRequest>) {
+        let values = self.values();
+        let Some((editor, reported)) = &mut self.editor else {
+            return;
+        };
+        editor.send(&values);
+        let (writes, closed) = editor.idle();
+        let size = editor.size();
+        if size != *reported
+            && let Some((width, height)) = size
+        {
+            *reported = size;
+            requests.push(HostRequest::GuiResize { width, height });
+        }
+        for (port, value) in writes {
+            if self.parameter(port).is_some() && self.set_param(port, f64::from(value)).is_ok() {
+                requests.push(HostRequest::ParamChanged {
+                    id: port,
+                    value: f64::from(value),
+                });
+            }
+        }
+        if closed {
+            self.editor = None;
+            requests.push(HostRequest::GuiClosed { destroyed: true });
+        }
+    }
+
+    /// Whether the plugin has a user interface this host can embed here.
+    pub fn has_gui(&self) -> bool {
+        ui::native(&self.plugin).is_some()
+    }
+
+    /// Opens the user interface in `parent`; returns its size (the one it asked for, else
+    /// a default). One already open is closed first.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::Unsupported`] without one; as the UI's own opening otherwise.
+    pub fn open_editor(
+        &mut self,
+        parent: raw_window_handle::RawWindowHandle,
+    ) -> Result<(u32, u32), HostError> {
+        /// What a UI that doesn't say gets.
+        const DEFAULT: (u32, u32) = (400, 300);
+        self.close_editor();
+        let ui = ui::native(&self.plugin)
+            .ok_or(HostError::Unsupported("an LV2 UI for this platform"))?;
+        let mut editor = ui::Editor::open(&self.plugin, ui, parent, self.handle)?;
+        // It shows the values as they are from the start.
+        editor.send(&self.values());
+        let size = editor.size();
+        self.editor = Some((editor, size));
+        Ok(size.unwrap_or(DEFAULT))
+    }
+
+    /// The open UI's size, as it asked for last.
+    pub fn editor_size(&self) -> Option<(u32, u32)> {
+        self.editor.as_ref().and_then(|(editor, _)| editor.size())
+    }
+
+    /// Gives the open UI a size.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::Refused`] when it doesn't take one; [`HostError::InvalidArgument`]
+    /// when none is open.
+    pub fn set_editor_size(&mut self, width: u32, height: u32) -> Result<(), HostError> {
+        let (editor, reported) = self
+            .editor
+            .as_mut()
+            .ok_or_else(|| HostError::InvalidArgument("no LV2 UI is open".into()))?;
+        if editor.set_size(width, height) {
+            *reported = Some((width, height));
+            Ok(())
+        } else {
+            Err(HostError::Refused("ui:resize"))
+        }
+    }
+
+    /// Closes the UI, if open.
+    pub fn close_editor(&mut self) {
+        self.editor = None;
     }
 
     /// The audio ports as buses: the main ones (every port not marked a sidechain), then

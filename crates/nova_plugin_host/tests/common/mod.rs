@@ -220,21 +220,35 @@ pub(crate) fn menu_plugin(dir: &Path) -> (PathBuf, PathBuf) {
 }
 
 /// `tests/fixtures/lv2_gain.rs` as an LV2 bundle in `dir` (`manifest.ttl` and its
-/// description beside the library), and the library (for its test hooks). `extra` is
-/// Turtle added to the description (another required feature, say).
+/// description beside the library, and its user interface, `lv2_gain_ui.rs`), and the
+/// library (for its test hooks; the UI's is beside it). `extra` is Turtle added to the
+/// description (another required feature, say).
 pub(crate) fn lv2_gain(dir: &Path, extra: &str) -> (PathBuf, PathBuf) {
     let bundle = dir.join("gain.lv2");
     std::fs::create_dir_all(&bundle).unwrap();
-    let name = library_name("lv2_gain");
+    let build = |stem: &str| {
+        let name = library_name(stem);
+        let source =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/{stem}.rs"));
+        let status = Command::new(std::env::var("RUSTC").unwrap_or("rustc".into()))
+            .args(["--edition", "2021", "--crate-type", "cdylib", "-o"])
+            .arg(bundle.join(&name))
+            .arg(&source)
+            .status()
+            .expect("rustc");
+        assert!(status.success(), "rustc {}", source.display());
+        name
+    };
+    let name = build("lv2_gain");
+    let ui_name = build("lv2_gain_ui");
     let built = bundle.join(&name);
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/lv2_gain.rs");
-    let status = Command::new(std::env::var("RUSTC").unwrap_or("rustc".into()))
-        .args(["--edition", "2021", "--crate-type", "cdylib", "-o"])
-        .arg(&built)
-        .arg(&source)
-        .status()
-        .expect("rustc");
-    assert!(status.success(), "rustc {}", source.display());
+    let ui_kind = if cfg!(target_os = "macos") {
+        "CocoaUI"
+    } else if cfg!(windows) {
+        "WindowsUI"
+    } else {
+        "X11UI"
+    };
     std::fs::write(
         bundle.join("manifest.ttl"),
         format!(
@@ -249,8 +263,10 @@ pub(crate) fn lv2_gain(dir: &Path, extra: &str) -> (PathBuf, PathBuf) {
         format!(
             r#"@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
 @prefix doap: <http://usefulinc.com/ns/doap#> .
+@prefix ui: <http://lv2plug.in/ns/extensions/ui#> .
 <urn:nova:test:lv2-gain> a lv2:Plugin, lv2:AmplifierPlugin ;
     doap:name "LV2 Gain" ;
+    ui:ui <urn:nova:test:lv2-gain#ui> ;
     lv2:requiredFeature <http://lv2plug.in/ns/ext/urid#map> ;
     lv2:optionalFeature <http://lv2plug.in/ns/ext/options#options> ;
     lv2:port [ a lv2:InputPort, lv2:AudioPort ; lv2:index 0 ; lv2:symbol "in" ] ,
@@ -261,6 +277,7 @@ pub(crate) fn lv2_gain(dir: &Path, extra: &str) -> (PathBuf, PathBuf) {
           lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 1000 ; lv2:portProperty lv2:integer ] ,
         [ a lv2:OutputPort, lv2:ControlPort ; lv2:index 4 ; lv2:symbol "latency" ;
           lv2:designation lv2:latency ] .
+<urn:nova:test:lv2-gain#ui> a ui:{ui_kind} ; ui:binary <{ui_name}> .
 {extra}
 "#
         ),

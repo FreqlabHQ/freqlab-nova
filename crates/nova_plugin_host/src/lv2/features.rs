@@ -80,7 +80,7 @@ pub(crate) fn unmap(number: u32) -> Option<String> {
     Some(text.to_string_lossy().into_owned())
 }
 
-unsafe extern "C" fn map_callback(_handle: *mut c_void, uri: *const c_char) -> u32 {
+pub(crate) unsafe extern "C" fn map_callback(_handle: *mut c_void, uri: *const c_char) -> u32 {
     if uri.is_null() {
         return 0;
     }
@@ -91,7 +91,7 @@ unsafe extern "C" fn map_callback(_handle: *mut c_void, uri: *const c_char) -> u
     map(uri)
 }
 
-unsafe extern "C" fn unmap_callback(_handle: *mut c_void, number: u32) -> *const c_char {
+pub(crate) unsafe extern "C" fn unmap_callback(_handle: *mut c_void, number: u32) -> *const c_char {
     let urids = URIDS.lock().unwrap_or_else(|poison| poison.into_inner());
     urids
         .as_ref()
