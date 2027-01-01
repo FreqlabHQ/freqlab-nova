@@ -1,0 +1,345 @@
+// @vitest-environment happy-dom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { MacroMapper, RackApp, RackProvider, type RackClient, type Step } from "../src";
+import { createMockRackClient, type MockRackClient } from "../src/mock";
+import { moveTarget, withoutSlot, withSlot } from "../src/topology";
+
+afterEach(cleanup);
+
+function renderRack(client: RackClient) {
+  return render(
+    <RackProvider client={client} pollMs={20}>
+      <RackApp />
+    </RackProvider>,
+  );
+}
+
+/** Nova Gain (1), then AUDelay (2) with Dragonfly Hall Reverb (3) beside it. */
+async function splitChain(): Promise<MockRackClient> {
+  const client = createMockRackClient();
+  await client.load("clap:com.freqlab.nova-gain");
+  await client.addSlot({ step: 1 }, "au:aufx:dely:appl");
+  await client.addSlot({ parallelTo: 2 }, "vst3:com.dragonfly.hall");
+  return client;
+}
+
+const strip = () => screen.getByRole("group", { name: /Rack/ });
+
+async function openChain() {
+  fireEvent.click(await within(strip()).findByRole("button", { name: /^Chain/ }));
+  return screen.findByRole("dialog", { name: "Chain" });
+}
+
+const chip = (within_: HTMLElement, name: string) => within(within_).getByRole("group", { name });
+
+describe("the chain's steps", () => {
+  const steps: Step[] = [{ slot: 1 }, { split: [[2, 4], [3]] }, { slot: 5 }];
+
+  it("takes a slot out, leaving no empty lane and no split of one lane", () => {
+    expect(withoutSlot(steps, 4)).toEqual([{ slot: 1 }, { split: [[2], [3]] }, { slot: 5 }]);
+    expect(withoutSlot(steps, 3)).toEqual([{ slot: 1 }, { slot: 2 }, { slot: 4 }, { slot: 5 }]);
+    expect(withSlot(steps, 6, { parallelTo: 5 })).toEqual([
+      { slot: 1 },
+      { split: [[2, 4], [3]] },
+      { split: [[5], [6]] },
+    ]);
+    expect(withSlot(steps, 6, { lane: { split: 1, lane: 2, index: 0 } })?.[1]).toEqual({ split: [[2, 4], [3], [6]] });
+    expect(withSlot(steps, 6, { lane: { split: 0, lane: 0, index: 0 } })).toBeNull();
+    expect(withSlot(steps, 3, { step: 0 })).toBeNull();
+  });
+
+  it("moves a slot past the step beside it, along its lane, and out of a split at its ends", () => {
+    expect(moveTarget(steps, 1, "earlier")).toBeNull();
+    expect(moveTarget(steps, 1, "later")).toEqual({ step: 1 });
+    expect(moveTarget(steps, 5, "later")).toBeNull();
+    expect(moveTarget(steps, 2, "later")).toEqual({ lane: { split: 1, lane: 0, index: 1 } });
+    expect(moveTarget(steps, 4, "earlier")).toEqual({ lane: { split: 1, lane: 0, index: 0 } });
+    expect(moveTarget(steps, 2, "earlier")).toEqual({ step: 1 });
+    expect(moveTarget(steps, 4, "later")).toEqual({ step: 2 });
+    // Without 3 the split is steps 2 and 4: after them is step 3.
+    expect(moveTarget(steps, 3, "later")).toEqual({ step: 3 });
+    const moved = withSlot(withoutSlot(steps, 3), 3, moveTarget(steps, 3, "later")!);
+    expect(moved).toEqual([{ slot: 1 }, { slot: 2 }, { slot: 4 }, { slot: 3 }, { slot: 5 }]);
+  });
+});
+
+describe("the chain view", () => {
+  it("keeps a rack with one slot as it was, with a chain button and no count", async () => {
+    const client = createMockRackClient();
+    await client.load("clap:com.freqlab.nova-gain");
+    renderRack(client);
+    const button = await within(strip()).findByRole("button", { name: "Chain" });
+    expect(button.textContent).toBe("");
+    const chain = await openChain();
+    expect(within(chain).getAllByRole("group")).toHaveLength(1);
+    expect(within(chain).queryByRole("list", { name: "Parallel lanes" })).toBeNull();
+  });
+
+  it("shows the chain left to right with a split's lanes, the selected slot, and selects one", async () => {
+    const client = await splitChain();
+    const select = vi.spyOn(client, "selectSlot");
+    renderRack(client);
+    await within(strip()).findByRole("button", { name: "Chain: 3 slots" });
+    const chain = await openChain();
+    const steps = within(chain).getByRole("list", { name: "Chain" });
+    // Two steps and the add button.
+    expect(steps.children).toHaveLength(3);
+    const lanes = within(chain).getByRole("list", { name: "Parallel lanes" });
+    expect(within(within(lanes).getByRole("list", { name: "Lane 1" })).getByText("AUDelay")).toBeTruthy();
+    expect(within(within(lanes).getByRole("list", { name: "Lane 2" })).getByText("Dragonfly Hall Reverb")).toBeTruthy();
+    // The slot added last is selected, and the strip names it.
+    const hall = chip(chain, "Dragonfly Hall Reverb");
+    expect(
+      within(hall)
+        .getByRole("button", { name: /^Dragonfly Hall Reverb/ })
+        .getAttribute("aria-current"),
+    ).toBe("true");
+    await within(strip()).findByRole("button", { name: /Dragonfly Hall Reverb/ });
+
+    fireEvent.click(within(chip(chain, "Nova Gain")).getByRole("button", { name: /^Nova Gain/ }));
+    await waitFor(() => expect(select).toHaveBeenCalledWith(1));
+    await within(strip()).findByRole("button", { name: /Nova Gain/ });
+    await waitFor(() =>
+      expect(
+        within(chip(chain, "Nova Gain"))
+          .getByRole("button", { name: /^Nova Gain/ })
+          .getAttribute("aria-current"),
+      ).toBe("true"),
+    );
+  });
+
+  it("bypasses, solos, mixes, moves and removes slots, dimming what isn't heard", async () => {
+    const client = await splitChain();
+    const mix = vi.spyOn(client, "setSlotMix");
+    const move = vi.spyOn(client, "moveSlot");
+    renderRack(client);
+    const chain = await openChain();
+
+    fireEvent.click(within(chip(chain, "Nova Gain")).getByRole("button", { name: "Bypass Nova Gain" }));
+    await waitFor(() => expect(chip(chain, "Nova Gain").dataset.dimmed).toBe("true"));
+    // Solo in one lane leaves the other lane out.
+    fireEvent.click(within(chip(chain, "AUDelay")).getByRole("button", { name: "Solo AUDelay" }));
+    await waitFor(() => expect(chip(chain, "Dragonfly Hall Reverb").dataset.dimmed).toBe("true"));
+    expect(chip(chain, "AUDelay").dataset.dimmed).toBeUndefined();
+
+    fireEvent.change(within(chip(chain, "AUDelay")).getByRole("slider", { name: "Mix of AUDelay" }), {
+      target: { value: "40" },
+    });
+    await waitFor(() => expect(mix).toHaveBeenCalledWith(2, 0.4));
+    await waitFor(async () => expect((await client.status()).slots?.find((slot) => slot.id === 2)?.mix).toBe(0.4));
+
+    expect(
+      within(chip(chain, "Nova Gain")).getByRole<HTMLButtonElement>("button", { name: "Move Nova Gain earlier" })
+        .disabled,
+    ).toBe(true);
+    fireEvent.click(within(chip(chain, "Nova Gain")).getByRole("button", { name: "Move Nova Gain later" }));
+    await waitFor(() => expect(move).toHaveBeenCalledWith(1, { step: 1 }));
+    await waitFor(async () => expect((await client.status()).topology?.[1]).toEqual({ slot: 1 }));
+
+    fireEvent.click(within(chip(chain, "AUDelay")).getByRole("button", { name: "Remove AUDelay" }));
+    await waitFor(() => expect(within(chain).queryByRole("group", { name: "AUDelay" })).toBeNull());
+    // The split is gone with its lane.
+    expect(within(chain).queryByRole("list", { name: "Parallel lanes" })).toBeNull();
+    expect((await client.status()).topology).toEqual([{ slot: 3 }, { slot: 1 }]);
+  });
+
+  it("adds a plugin at the end through the browser, and goes back to the chain", async () => {
+    const client = createMockRackClient();
+    await client.load("clap:com.freqlab.nova-gain");
+    const add = vi.spyOn(client, "addSlot");
+    renderRack(client);
+    let chain = await openChain();
+    fireEvent.click(within(chain).getByRole("button", { name: "Add a plugin at the end" }));
+    const browser = await screen.findByRole("dialog", { name: "Add a plugin" });
+    fireEvent.click(await within(browser).findByText("AUDelay"));
+    fireEvent.click(within(browser).getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(add).toHaveBeenCalledWith({ step: 1 }, "au:aufx:dely:appl", "Installed"));
+    chain = await screen.findByRole("dialog", { name: "Chain" });
+    await within(chain).findByRole("group", { name: "AUDelay" });
+    expect(within(chain).getByRole("group", { name: "Nova Gain" })).toBeTruthy();
+    // The add went to a new slot, not into the selected one.
+    expect((await client.status()).slots?.map((slot) => slot.plugin?.name)).toEqual(["Nova Gain", "AUDelay"]);
+  });
+
+  it("adds a plugin in parallel to a slot", async () => {
+    const client = createMockRackClient();
+    await client.load("clap:com.freqlab.nova-gain");
+    const add = vi.spyOn(client, "addSlot");
+    renderRack(client);
+    const chain = await openChain();
+    fireEvent.click(within(chain).getByRole("button", { name: "Add in parallel to Nova Gain" }));
+    const browser = await screen.findByRole("dialog", { name: "Add a plugin" });
+    const row = await within(browser).findByRole("option", { name: /Dragonfly Hall Reverb/ });
+    fireEvent.keyDown(row, { key: "Enter" });
+    await waitFor(() => expect(add).toHaveBeenCalledWith({ parallelTo: 1 }, "vst3:com.dragonfly.hall", "Installed"));
+    const lanes = await within(await screen.findByRole("dialog", { name: "Chain" })).findByRole("list", {
+      name: "Parallel lanes",
+    });
+    expect(
+      within(lanes)
+        .getAllByRole("group")
+        .map((group) => group.getAttribute("aria-label")),
+    ).toEqual(["Nova Gain", "Dragonfly Hall Reverb"]);
+  });
+
+  it("says why an add was refused, and why a slot's plugin didn't load", async () => {
+    const mock = createMockRackClient({ kind: "instrument" });
+    await mock.load("clap:com.surge.xt");
+    let chainError: string | null = null;
+    const client: RackClient = { ...mock, status: async () => ({ ...(await mock.status()), chainError }) };
+    renderRack(client);
+    let chain = await openChain();
+    // An instrument added after the instrument would be further along the chain.
+    fireEvent.click(within(chain).getByRole("button", { name: "Add a plugin at the end" }));
+    const browser = await screen.findByRole("dialog", { name: "Add a plugin" });
+    // Adding after an instrument, the browser offers effects.
+    expect(within(browser).getByRole("button", { name: "Effects" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(within(browser).getByRole("button", { name: "Effects" }));
+    fireEvent.click(within(browser).getByRole("button", { name: "Instruments" }));
+    fireEvent.keyDown(await within(browser).findByRole("option", { name: /Nova Synth/ }), { key: "Enter" });
+    await within(strip()).findByText(/an instrument starts the chain/);
+    expect(screen.getByRole("dialog", { name: "Add a plugin" })).toBeTruthy();
+
+    chainError = "Big Synth didn't load: the file is damaged";
+    fireEvent.click(within(strip()).getByRole("button", { name: /^Chain/ }));
+    chain = await screen.findByRole("dialog", { name: "Chain" });
+    expect((await within(chain).findByRole("alert")).textContent).toBe(chainError);
+  });
+});
+
+describe("a plugin's context menu", () => {
+  async function withMenu() {
+    const client = createMockRackClient();
+    await client.load("clap:com.freqlab.nova-gain");
+    client.openMenu();
+    const choose = vi.spyOn(client, "chooseMenuItem");
+    const setDrawer = vi.spyOn(client, "setDrawer");
+    renderRack(client);
+    const menu = await screen.findByRole("menu", { name: "Context menu" });
+    return { client, choose, setDrawer, menu };
+  }
+
+  it("lists the rack's items, then the plugin's, with titles, checks and disabled items", async () => {
+    const { menu, setDrawer } = await withMenu();
+    expect(menu.textContent).toContain("Tone");
+    const items = [...menu.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')];
+    expect(items.map((item) => item.textContent)).toEqual([
+      "Map to macro›",
+      "Learn MIDI controller",
+      "Remove mapping",
+      "Reset to default",
+      "✓Fine adjust",
+      "Copy value",
+    ]);
+    expect(within(menu).getAllByRole("separator")).toHaveLength(2);
+    expect(within(menu).getByRole("menuitemcheckbox", { name: "Fine adjust" }).getAttribute("aria-checked")).toBe(
+      "true",
+    );
+    expect(within(menu).getByRole<HTMLButtonElement>("menuitem", { name: "Remove mapping" }).disabled).toBe(true);
+    // The keyboard starts on the first item; the menu covers the hosted editor.
+    expect(document.activeElement).toBe(items[0]);
+    await waitFor(() => expect(setDrawer).toHaveBeenLastCalledWith(true));
+  });
+
+  it("opens a submenu from the keyboard and chooses from it", async () => {
+    const { client, choose, menu } = await withMenu();
+    const submenu = within(menu).getByRole("menuitem", { name: "Map to macro" });
+    fireEvent.keyDown(submenu, { key: "ArrowDown" });
+    expect(document.activeElement?.textContent).toBe("Learn MIDI controller");
+    // Past the disabled item, and round from the last to the first.
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    expect(document.activeElement?.textContent).toBe("Reset to default");
+    fireEvent.keyDown(document.activeElement!, { key: "End" });
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(submenu);
+
+    fireEvent.keyDown(submenu, { key: "ArrowRight" });
+    const macros = await screen.findByRole("menu", { name: "Map to macro" });
+    expect(submenu.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement?.textContent).toBe("Macro 1");
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
+    await waitFor(() => expect(screen.queryByRole("menu", { name: "Map to macro" })).toBeNull());
+    expect(document.activeElement).toBe(submenu);
+    expect(macros.isConnected).toBe(false);
+
+    fireEvent.click(submenu);
+    const opened = await screen.findByRole("menu", { name: "Map to macro" });
+    fireEvent.click(within(opened).getByRole("menuitem", { name: "Macro 2" }));
+    await waitFor(() => expect(choose).toHaveBeenCalledWith({ Host: 1 }));
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    expect((await client.macros()).macros[1]?.paramName).toBe("Tone");
+  });
+
+  it("sends the plugin's own items as the plugin's", async () => {
+    const { choose, menu } = await withMenu();
+    fireEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Fine adjust" }));
+    await waitFor(() => expect(choose).toHaveBeenCalledWith({ Plugin: 2 }));
+  });
+
+  it("closes without a choice on Escape, leaving a drawer open behind it", async () => {
+    const client = createMockRackClient();
+    const choose = vi.spyOn(client, "chooseMenuItem");
+    renderRack(client);
+    fireEvent.click(await screen.findByRole("button", { name: "Diagnostics" }));
+    await screen.findByRole("dialog", { name: "Diagnostics" });
+    act(() => client.openMenu());
+    const menu = await screen.findByRole("menu", { name: "Context menu" });
+    fireEvent.keyDown(within(menu).getByRole("menuitem", { name: "Map to macro" }), { key: "Escape" });
+    await waitFor(() => expect(choose).toHaveBeenCalledWith("Dismissed"));
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    expect(screen.getByRole("dialog", { name: "Diagnostics" })).toBeTruthy();
+  });
+
+  it("closes without a choice on a click outside it", async () => {
+    const { choose, setDrawer } = await withMenu();
+    fireEvent.pointerDown(document.body);
+    await waitFor(() => expect(choose).toHaveBeenCalledWith("Dismissed"));
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await waitFor(() => expect(setDrawer).toHaveBeenLastCalledWith(false));
+  });
+});
+
+describe("MIDI learn", () => {
+  it("learns a controller for a macro, shows it, cancels and forgets", async () => {
+    const client = createMockRackClient();
+    await client.load("clap:com.freqlab.nova-gain");
+    const learn = vi.spyOn(client, "learnMidi");
+    const cancel = vi.spyOn(client, "cancelLearn");
+    const forget = vi.spyOn(client, "forgetMidi");
+    render(
+      <RackProvider client={client} pollMs={20}>
+        <MacroMapper everyMs={1000} />
+      </RackProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Learn MIDI for macro 3" }));
+    await waitFor(() => expect(learn).toHaveBeenCalledWith(2));
+    expect((await screen.findByRole("status")).textContent).toContain("Learning");
+    fireEvent.click(screen.getByRole("button", { name: "Stop learning macro 3" }));
+    await waitFor(() => expect(cancel).toHaveBeenCalled());
+    await screen.findByRole("button", { name: "Learn MIDI for macro 3" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Learn MIDI for macro 3" }));
+    await screen.findByRole("status");
+    act(() => client.moveController(2, 74));
+    // Channels from 1, as the user knows them.
+    expect((await screen.findByLabelText("Macro 3 MIDI")).textContent).toBe("CC 74 · ch 3");
+    expect(screen.queryByRole("status")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Forget MIDI for macro 3" }));
+    await waitFor(() => expect(forget).toHaveBeenCalledWith(2));
+    await waitFor(() => expect(screen.queryByLabelText("Macro 3 MIDI")).toBeNull());
+  });
+
+  it("learns from the context menu's rack item", async () => {
+    const client = createMockRackClient();
+    await client.load("clap:com.freqlab.nova-gain");
+    client.openMenu();
+    renderRack(client);
+    const menu = await screen.findByRole("menu", { name: "Context menu" });
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Learn MIDI controller" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Macros" }));
+    // Macro 3 drives Tone, the menu's parameter.
+    await screen.findByRole("button", { name: "Stop learning macro 3" });
+  });
+});

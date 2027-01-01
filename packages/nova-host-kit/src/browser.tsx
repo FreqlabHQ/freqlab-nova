@@ -5,7 +5,15 @@ import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef,
 
 import { useCatalog, useRack, useRackStatus } from "./context";
 import { useRowWindow } from "./rows";
-import type { CatalogEntry, CatalogFailure, CatalogQuery, Kind, LayoutClass, ScanProgress } from "./types";
+import type {
+  CatalogEntry,
+  CatalogFailure,
+  CatalogQuery,
+  ChainPosition,
+  Kind,
+  LayoutClass,
+  ScanProgress,
+} from "./types";
 
 const FORMATS = ["CLAP", "VST3", "AU", "AUv3"];
 const KINDS: [Kind, string][] = [
@@ -279,23 +287,26 @@ export function PluginDetails({ entry, children }: { entry: CatalogEntry | null;
   );
 }
 
-/** Resolves true when `entry` loaded. */
-function useLoad(): (entry: CatalogEntry) => Promise<boolean> {
+/** Resolves true when `entry` loaded, or (with `at`) started loading into a new slot there. */
+function useLoad(at?: ChainPosition): (entry: CatalogEntry) => Promise<boolean> {
   const { pick } = useRack();
-  return (entry) => pick(entry);
+  return (entry) => pick(entry, at);
 }
 
-/** Loads the plugin into the rack (swapping out the current one). */
+/** Loads the plugin into the rack (swapping out the current one), or with `at` adds it to
+ * the chain there. */
 export function LoadButton({
   entry,
   label = "Load",
+  at,
   onLoaded,
 }: {
   entry: CatalogEntry | null;
   label?: string;
+  at?: ChainPosition;
   onLoaded?: () => void;
 }) {
-  const load = useLoad();
+  const load = useLoad(at);
   return (
     <button
       type="button"
@@ -474,8 +485,17 @@ function useSettled<T>(value: T, ms: number): T {
 
 /** The whole browser: search, filters, list, details and the load button. Opening it scans
  * for plugins installed or updated since the last scan, or for every plugin on a machine
- * never scanned, where it would list only the Audio Units the system knows. */
-export function PluginBrowser({ onLoaded, initialQuery = {} }: { onLoaded?: () => void; initialQuery?: CatalogQuery }) {
+ * never scanned, where it would list only the Audio Units the system knows. With `at`, the
+ * plugin picked goes into a new slot there instead of the selected one. */
+export function PluginBrowser({
+  onLoaded,
+  initialQuery = {},
+  at,
+}: {
+  onLoaded?: () => void;
+  initialQuery?: CatalogQuery;
+  at?: ChainPosition;
+}) {
   const { client, refresh } = useRack();
   useEffect(() => {
     // Not `run`, which reloads every panel's data after an action: the list reloads when
@@ -491,7 +511,7 @@ export function PluginBrowser({ onLoaded, initialQuery = {} }: { onLoaded?: () =
   // "" are the same search.
   const text = useSettled(query.text, SEARCH_DELAY_MS) || undefined;
   const catalog = useCatalog({ ...query, text });
-  const load = useLoad();
+  const load = useLoad(at);
   return (
     <div className="nhk-browser">
       <div className="nhk-browser-top">
@@ -507,7 +527,7 @@ export function PluginBrowser({ onLoaded, initialQuery = {} }: { onLoaded?: () =
           onLoad={(entry) => void load(entry).then((loaded) => loaded && onLoaded?.())}
         />
         <PluginDetails entry={selected}>
-          <LoadButton entry={selected} onLoaded={onLoaded} />
+          <LoadButton entry={selected} label={at ? "Add" : "Load"} at={at} onLoaded={onLoaded} />
         </PluginDetails>
       </div>
     </div>

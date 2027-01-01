@@ -1,7 +1,8 @@
 // Inside the plugin the editor talks to the rack's commands. In a browser (`pnpm dev`, the
 // browser tests) an in-memory rack stands in, loaded only there, and the query string sets
 // it up: `?kind=instrument` or `?kind=note-effect` for the other racks, `?layout=7.1.4` for
-// the main buses' layout, `?plugin=<identifier>` to start with one loaded.
+// the main buses' layout, `?plugin=<identifier>` to start with one loaded, `?chain=<identifier>,…`
+// to add more after it, and `?menu` to open a plugin's context menu.
 import { isNativeHost, reportAs, SURROUND_LAYOUTS } from "@freqlab/nova-core";
 import { createFrontendRuntime, installNativeCursorBridge } from "@freqlab/nova-frontend-runtime";
 import { createRackClient, RackApp, RackProvider, RackSettings, type RackClient } from "@freqlab/nova-host-kit";
@@ -26,6 +27,10 @@ async function connect(): Promise<RackClient> {
   const mock = createMockRackClient({ kind, main });
   const plugin = params.get("plugin");
   if (plugin) await mock.load(plugin);
+  for (const identifier of params.get("chain")?.split(",").filter(Boolean) ?? []) {
+    await mock.addSlot({ step: (await mock.status()).topology?.length ?? 1 }, identifier);
+  }
+  if (params.has("menu")) mock.openMenu();
   return mock;
 }
 

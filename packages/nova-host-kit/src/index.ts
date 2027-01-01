@@ -3,8 +3,8 @@
  *
  * A `<RackProvider>` with a client (`createRackClient` over the plugin's commands; in a
  * browser, the in-memory rack from `@freqlab/nova-host-kit/mock`), then any of the
- * components: the whole `<RackApp>`, or the browser's parts, the panels and the strip
- * arranged by a product. Import `@freqlab/nova-host-kit/styles.css` for the default look;
+ * components: the whole `<RackApp>`, or the browser's parts, the panels, the chain, the
+ * context menu and the strip arranged by a product. Import `@freqlab/nova-host-kit/styles.css` for the default look;
  * theme it with the `--nhk-*` custom properties.
  *
  * @packageDocumentation
@@ -31,10 +31,13 @@ export {
   PluginSearch,
   ScanStatus,
 } from "./browser";
+export { type AddToChain, ChainView } from "./chain";
+export { ContextMenu, RackMenu } from "./menu";
 export {
   BuildChanges,
   busChannelLabels,
   changeLines,
+  controllerText,
   DiagnosticsPanel,
   FlaggedMappings,
   flagText,

@@ -9,7 +9,7 @@ import { reconcile } from "@freqlab/nova-core";
 import { createStore, type StoreApi } from "zustand/vanilla";
 
 import type { RackClient } from "./client";
-import type { CatalogQuery, CatalogResult, RackInfo, RackStatus } from "./types";
+import type { CatalogQuery, CatalogResult, ChainPosition, RackInfo, RackStatus } from "./types";
 
 /** What the plugin last reported, and the last failure. */
 export type RackState = {
@@ -32,8 +32,10 @@ export type RackSession = {
    * `failure`, when it failed. */
   run: (action: (client: RackClient) => Promise<unknown>) => Promise<boolean>;
   /** Loads a plugin as `run` would, showing it loading (`RackStatus.loading`) at once:
-   * in process the rack holds the load until the editor has drawn that. */
-  pick: (plugin: { identifier: string; source?: string; name: string }) => Promise<boolean>;
+   * in process the rack holds the load until the editor has drawn that. With `at`, it
+   * goes into a new slot there instead (`RackClient.addSlot`), which the chain shows
+   * loading. */
+  pick: (plugin: { identifier: string; source?: string; name: string }, at?: ChainPosition) => Promise<boolean>;
   /** The catalog for `query`. Callers that ask for the same query while a request for it
    * is out share its reply, so two views of one catalog cost one transfer. */
   catalog: (query: CatalogQuery) => Promise<CatalogResult>;
@@ -102,7 +104,8 @@ export function createRackSession(client: RackClient, { pollMs = 250 }: { pollMs
       return request;
     },
     run,
-    pick(plugin) {
+    pick(plugin, at) {
+      if (at) return run((client) => client.addSlot(at, plugin.identifier, plugin.source));
       const status = store.getState().status;
       if (status) {
         const loading = { name: plugin.name, seconds: 0, background: status.isolation !== "in-process" };

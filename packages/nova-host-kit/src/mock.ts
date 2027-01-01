@@ -8,6 +8,7 @@
  * @module
  */
 import type { RackClient } from "./client";
+import { chainSlots, locate, withoutSlot, withSlot } from "./topology";
 import type {
   BusShape,
   CatalogEntry,
@@ -15,8 +16,15 @@ import type {
   MacroInfo,
   MappableParam,
   MatrixInfo,
+  MidiBinding,
   PluginPreset,
+  PopupMenuStatus,
   RackStatus,
+  SlotFields,
+  SlotId,
+  SlotRole,
+  SlotStatus,
+  Step,
 } from "./types";
 
 /** Every hosted plugin's own presets, in the mock. */
@@ -154,7 +162,105 @@ const mappedTo = (index: number, param: MappableParam) => ({
   flag: null,
 });
 
-/** An in-memory rack. */
+/** A context menu as a plugin's parameter would ask for one: the rack's items (map the
+ * parameter to a macro, learn a controller for it) and the plugin's. */
+export function demoMenu(slot: SlotId): PopupMenuStatus {
+  return {
+    slot,
+    target: { Param: 2 },
+    host: [
+      { Title: { title: "Tone", enabled: true } },
+      {
+        Submenu: {
+          label: "Map to macro",
+          enabled: true,
+          items: [0, 1, 2, 3].map((index) => ({
+            Entry: { label: `Macro ${index + 1}`, enabled: true, action: MAP_ACTION + index },
+          })),
+        },
+      },
+      { Entry: { label: "Learn MIDI controller", enabled: true, action: LEARN_ACTION } },
+      { Entry: { label: "Remove mapping", enabled: false, action: UNMAP_ACTION } },
+    ],
+    plugin: [
+      { Entry: { label: "Reset to default", enabled: true, action: 1 } },
+      { Check: { label: "Fine adjust", enabled: true, checked: true, action: 2 } },
+      "Separator",
+      { Entry: { label: "Copy value", enabled: false, action: 3 } },
+    ],
+  };
+}
+
+/** The demo menu's rack actions: map the parameter to macro `n` (`MAP_ACTION + n`), learn
+ * a controller for it, unmap it. */
+const MAP_ACTION = 0;
+const LEARN_ACTION = 1000;
+const UNMAP_ACTION = 1001;
+
+/** An empty slot's fields. */
+const emptySlot = (): SlotFields => ({
+  state: "empty",
+  lastGood: null,
+  stateOutcome: { kind: "fresh" },
+  changed: null,
+  standby: null,
+  offer: null,
+  bound: null,
+  autoFollow: false,
+  plugin: null,
+  placeholder: null,
+  crash: null,
+  error: null,
+  watch: false,
+  watching: null,
+  build: null,
+  pinned: false,
+  isolation: "out-of-process",
+  isolationChoice: true,
+  adapted: false,
+  loading: null,
+  preset: null,
+});
+
+/** The selected slot's fields, as the status repeats them. */
+const slotFieldsOf = (status: RackStatus): SlotFields => ({
+  state: status.state,
+  lastGood: status.lastGood,
+  stateOutcome: status.stateOutcome,
+  changed: status.changed,
+  standby: status.standby,
+  offer: status.offer,
+  bound: status.bound,
+  autoFollow: status.autoFollow,
+  plugin: status.plugin,
+  placeholder: status.placeholder,
+  crash: status.crash,
+  error: status.error,
+  watch: status.watch,
+  watching: status.watching,
+  build: status.build,
+  pinned: status.pinned,
+  isolation: status.isolation,
+  isolationChoice: status.isolationChoice,
+  adapted: status.adapted,
+  loading: status.loading,
+  preset: status.preset,
+});
+
+/** One slot of the mock's chain. The selected slot's fields live in the status, and are
+ * kept here while another slot is selected. */
+type MockSlot = { id: SlotId; role: SlotRole; bypass: boolean; solo: boolean; mix: number; fields: SlotFields };
+
+/** The in-memory rack, with what a test or a preview does to it from outside: a plugin
+ * asking for its context menu, and a MIDI controller moving. */
+export type MockRackClient = RackClient & {
+  /** Shows a context menu, as a hosted plugin asks for one (the demo menu when left out). */
+  openMenu(menu?: PopupMenuStatus): void;
+  /** A MIDI controller moves: while a macro is learnt, it is bound to it (channels from 0). */
+  moveController(channel: number, controller: number): void;
+};
+
+/** An in-memory rack, with a chain of slots (one, empty, at first). */
 export function createMockRackClient(
   options: {
     kind?: "effect" | "instrument" | "note-effect";
@@ -164,31 +270,14 @@ export function createMockRackClient(
      * output's): stereo when left out. */
     main?: BusShape;
   } = {},
-): RackClient {
+): MockRackClient {
   let catalog = (options.catalog ?? demoCatalog).map((entry) => ({ ...entry }));
   const params: MappableParam[] = ["Gain", "Mix", "Tone", "Drive"].map((name, id) => ({ id, name, module: "" }));
   // The user's presets, by plugin identifier.
   const userPresets = new Map<string, string[]>();
   const pluginKey = () => status.plugin?.identifier ?? "";
   let status: RackStatus = {
-    state: "empty",
-    lastGood: null,
-    stateOutcome: { kind: "fresh" },
-    changed: null,
-    standby: null,
-    offer: null,
-    bound: null,
-    autoFollow: false,
-    plugin: null,
-    placeholder: null,
-    crash: null,
-    error: null,
-    watch: false,
-    watching: null,
-    build: null,
-    pinned: false,
-    isolation: "out-of-process",
-    isolationChoice: true,
+    ...emptySlot(),
     editorWindow: "attached",
     editorWindowChoice: true,
     latencyMode: { mode: "exact" },
@@ -196,11 +285,8 @@ export function createMockRackClient(
     latency: 0,
     pendingLatency: 0,
     badge: options.badge ?? null,
-    adapted: false,
     notes: false,
     scan: idle,
-    loading: null,
-    preset: null,
     editor: { width: 820, height: 560, drawer: false, error: null },
   };
   const macros: MacroInfo[] = Array.from({ length: 128 }, (_, index) => ({
@@ -243,8 +329,88 @@ export function createMockRackClient(
     });
   };
   const ok = () => Promise.resolve();
-  const oneSlot = () => Promise.reject(new Error("the mock rack has one slot"));
-  const client: RackClient = {
+  const refuse = (message: string) => Promise.reject(new Error(message));
+
+  // The chain. An instrument rack's instruments are sources, which start it.
+  const roleOf = (entryKind: CatalogEntry["kind"] | null): SlotRole =>
+    kind === "instrument" && (entryKind === null || entryKind === "instrument") ? "source" : "processor";
+  const slots = new Map<SlotId, MockSlot>([
+    [1, { id: 1, role: roleOf(null), bypass: false, solo: false, mix: 1, fields: emptySlot() }],
+  ]);
+  let topology: Step[] = [{ slot: 1 }];
+  let selected: SlotId = 1;
+  let nextSlot = 2;
+  let chainError: string | null = null;
+  let menu: PopupMenuStatus | null = null;
+  let learning: number | null = null;
+  let midi: MidiBinding[] = [];
+
+  /** Keeps the selected slot's fields with it, from the status. */
+  const stash = () => {
+    const current = slots.get(selected);
+    if (current) current.fields = slotFieldsOf(status);
+  };
+  const select = (id: SlotId) => {
+    const slot = slots.get(id);
+    if (!slot) return;
+    stash();
+    selected = id;
+    status = { ...status, ...slot.fields };
+  };
+  /** Whether a chain keeps every source at its start: the first step, or the start of
+   * one of its lanes. */
+  const sourcesLead = (steps: Step[]) => {
+    const first = steps[0];
+    const heads = !first ? [] : "slot" in first ? [first.slot] : first.split.map((lane) => lane[0]);
+    return [...slots.values()].every((slot) => slot.role !== "source" || heads.includes(slot.id));
+  };
+  const placeIn = (steps: Step[] | null): Promise<void> => {
+    if (!steps) return refuse("there is no such place in the chain");
+    if (!sourcesLead(steps)) return refuse("an instrument starts the chain: put it first, or beside another");
+    topology = steps;
+    return ok();
+  };
+  const withSlotDo = (id: SlotId, change: (slot: MockSlot) => void) => {
+    const slot = slots.get(id);
+    if (!slot) return refuse(`no slot ${id}`);
+    change(slot);
+    return ok();
+  };
+  /** Each slot as the status lists it: bypassed by its own bypass, the rack's or another
+   * slot's solo; muted in a lane beside a soloed one, or past the first while the rack is
+   * bypassed. */
+  const slotStatus = (): SlotStatus[] => {
+    const soloed = [...slots.values()].some((slot) => slot.solo);
+    const muted = new Set<SlotId>();
+    for (const step of topology) {
+      if ("slot" in step) continue;
+      const soloLane = step.split.findIndex((lane) => lane.some((id) => slots.get(id)?.solo));
+      step.split.forEach((lane, index) => {
+        const out = status.bypass ? index > 0 : soloLane >= 0 && index !== soloLane;
+        if (out) lane.forEach((id) => muted.add(id));
+      });
+    }
+    return chainSlots(topology).flatMap((id) => {
+      const slot = slots.get(id);
+      if (!slot) return [];
+      const fields = id === selected ? slotFieldsOf(status) : slot.fields;
+      return [
+        {
+          ...fields,
+          id,
+          role: slot.role,
+          placed: true,
+          bypass: slot.bypass,
+          solo: slot.solo,
+          mix: slot.mix,
+          bypassed: slot.bypass || status.bypass || (soloed && !slot.solo && slot.role !== "source"),
+          muted: muted.has(id),
+        },
+      ];
+    });
+  };
+
+  const client: MockRackClient = {
     hello: () =>
       Promise.resolve({
         name: {
@@ -259,7 +425,19 @@ export function createMockRackClient(
         inputs: matrix.rackInputs,
         outputs: matrix.rackOutputs,
       }),
-    status: () => Promise.resolve(structuredClone(status)),
+    status: () =>
+      Promise.resolve(
+        structuredClone({
+          ...status,
+          topology,
+          selected,
+          slots: slotStatus(),
+          chainError,
+          menu,
+          learning,
+          midi,
+        }),
+      ),
     catalog: (query) => {
       const entries = catalog
         .filter((entry) => matches(entry, query))
@@ -530,18 +708,88 @@ export function createMockRackClient(
       status = { ...status, crash: "the plugin's process died (signal 9)" };
       return ok();
     },
-    // The mock rack has one slot, 1.
-    addSlot: () => oneSlot(),
-    removeSlot: (slot) => (slot === 1 ? client.unload() : oneSlot()),
-    moveSlot: () => oneSlot(),
-    selectSlot: (slot) => (slot === 1 ? ok() : oneSlot()),
-    setSlotBypass: (slot) => (slot === 1 ? ok() : oneSlot()),
-    setSlotSolo: (slot) => (slot === 1 ? ok() : oneSlot()),
-    setSlotMix: (slot) => (slot === 1 ? ok() : oneSlot()),
-    chooseMenuItem: () => Promise.reject(new Error("no menu is open")),
-    learnMidi: () => ok(),
-    cancelLearn: () => ok(),
-    forgetMidi: () => ok(),
+    // A plugin loads at once here, so a slot joins the chain as it is added.
+    addSlot: async (at, identifier) => {
+      const found = catalog.find((entry) => entry.identifier === identifier);
+      if (!found) throw new Error(`${identifier} isn't available`);
+      const id = nextSlot;
+      const role = roleOf(found.kind);
+      slots.set(id, { id, role, bypass: false, solo: false, mix: 1, fields: emptySlot() });
+      try {
+        await placeIn(withSlot(topology, id, at));
+      } catch (error) {
+        slots.delete(id);
+        throw error;
+      }
+      nextSlot += 1;
+      chainError = null;
+      select(id);
+      await client.load(identifier);
+      return id;
+    },
+    removeSlot: (id) => {
+      if (!slots.has(id)) return refuse(`no slot ${id}`);
+      if (slots.size === 1) return client.unload();
+      // The slot before it is selected, else the one after.
+      const order = chainSlots(topology);
+      const at = order.indexOf(id);
+      const beside = order[at - 1] ?? order[at + 1];
+      topology = withoutSlot(topology, id);
+      slots.delete(id);
+      if (id === selected && beside !== undefined) select(beside);
+      return ok();
+    },
+    moveSlot: (id, to) => {
+      if (!locate(topology, id)) return refuse(`no slot ${id}`);
+      return placeIn(withSlot(withoutSlot(topology, id), id, to));
+    },
+    selectSlot: (id) => {
+      if (!slots.has(id)) return refuse(`no slot ${id}`);
+      select(id);
+      return ok();
+    },
+    setSlotBypass: (id, on) => withSlotDo(id, (slot) => (slot.bypass = on)),
+    setSlotSolo: (id, on) => withSlotDo(id, (slot) => (slot.solo = on)),
+    setSlotMix: (id, mix) => withSlotDo(id, (slot) => (slot.mix = Math.min(1, Math.max(0, mix)))),
+    // The rack's items act on the menu's parameter; the plugin's do nothing here.
+    chooseMenuItem: (choice) => {
+      if (!menu) return refuse("no menu is open");
+      const { target } = menu;
+      menu = null;
+      const param = target === "Global" ? undefined : params.find((each) => each.id === target.Param);
+      if (choice === "Dismissed" || !("Host" in choice) || !param) return ok();
+      const mapped = macros.find((macro) => macro.paramId === param.id);
+      if (choice.Host === LEARN_ACTION) learning = mapped?.index ?? 0;
+      else if (choice.Host === UNMAP_ACTION) {
+        if (mapped) withMacro(mapped.index, unmapped(mapped.index));
+      } else withMacro(choice.Host - MAP_ACTION, mappedTo(choice.Host - MAP_ACTION, param));
+      return ok();
+    },
+    learnMidi: (index) => {
+      if (!macros[index]) return refuse(`no macro ${index + 1}`);
+      learning = index;
+      return ok();
+    },
+    cancelLearn: () => {
+      learning = null;
+      return ok();
+    },
+    forgetMidi: (index) => {
+      midi = midi.filter((binding) => binding.index !== index);
+      return ok();
+    },
+    openMenu: (shown) => {
+      menu = shown ?? demoMenu(selected);
+    },
+    moveController: (channel, controller) => {
+      if (learning === null) return;
+      const index = learning;
+      midi = [
+        ...midi.filter((binding) => binding.channel !== channel || binding.controller !== controller),
+        { channel, controller, index },
+      ];
+      learning = null;
+    },
   };
   return client;
 }

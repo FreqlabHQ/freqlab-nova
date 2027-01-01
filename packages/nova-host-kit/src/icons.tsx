@@ -76,3 +76,36 @@ export const CloseIcon = () => (
     <path d="m4 4 8 8M12 4l-8 8" />
   </Icon>
 );
+
+export const ChainIcon = () => (
+  <Icon>
+    <rect x="1.5" y="5" width="4.5" height="6" rx="1" />
+    <rect x="10" y="5" width="4.5" height="6" rx="1" />
+    <path d="M6 8h4" />
+  </Icon>
+);
+
+export const AddIcon = () => (
+  <Icon>
+    <path d="M8 3v10M3 8h10" />
+  </Icon>
+);
+
+export const ParallelIcon = () => (
+  <Icon>
+    <path d="M1.5 4.5h6.5M1.5 11.5h6.5" />
+    <path d="M12 5.5v5M9.5 8h5" />
+  </Icon>
+);
+
+export const EarlierIcon = () => (
+  <Icon>
+    <path d="m10 3.5-4.5 4.5 4.5 4.5" />
+  </Icon>
+);
+
+export const LaterIcon = () => (
+  <Icon>
+    <path d="m6 3.5 4.5 4.5-4.5 4.5" />
+  </Icon>
+);

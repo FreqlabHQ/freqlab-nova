@@ -1,0 +1,99 @@
+// The chain's steps as the rack changes them: where a slot is, the chain without it, and
+// the chain with it put somewhere. The rack does the same on its side; the strip works
+// out where its move buttons send a slot, and the in-memory rack keeps its chain.
+import type { ChainPosition, SlotId, Step } from "./types";
+
+/** Where a slot is: a step of its own, or a place in a split's lane. */
+export type SlotPlace = { step: number } | { split: number; lane: number; index: number };
+
+/** Where `slot` is in `steps`, or `null` when it isn't in the chain. */
+export function locate(steps: readonly Step[], slot: SlotId): SlotPlace | null {
+  for (const [step, each] of steps.entries()) {
+    if ("slot" in each) {
+      if (each.slot === slot) return { step };
+      continue;
+    }
+    for (const [lane, slots] of each.split.entries()) {
+      const index = slots.indexOf(slot);
+      if (index >= 0) return { split: step, lane, index };
+    }
+  }
+  return null;
+}
+
+/** Every slot in chain order, lanes in order. */
+export function chainSlots(steps: readonly Step[]): SlotId[] {
+  return steps.flatMap((step) => ("slot" in step ? [step.slot] : step.split.flat()));
+}
+
+/** The chain without `slot`: a lane left empty goes, and a split left with one lane
+ * becomes that lane's steps. */
+export function withoutSlot(steps: readonly Step[], slot: SlotId): Step[] {
+  const place = locate(steps, slot);
+  if (!place) return [...steps];
+  if ("step" in place) return steps.filter((_, index) => index !== place.step);
+  const split = steps[place.split];
+  if (!split || "slot" in split) return [...steps];
+  const lanes = split.split.map((lane) => lane.filter((each) => each !== slot)).filter((lane) => lane.length > 0);
+  const replaced: Step[] = lanes.length < 2 ? lanes.flat().map((each) => ({ slot: each })) : [{ split: lanes }];
+  return [...steps.slice(0, place.split), ...replaced, ...steps.slice(place.split + 1)];
+}
+
+/** The chain with `slot` put at `at`, or `null` when there is no such place (or the slot
+ * is in it already). */
+export function withSlot(steps: readonly Step[], slot: SlotId, at: ChainPosition): Step[] | null {
+  if (locate(steps, slot)) return null;
+  if ("step" in at) {
+    if (at.step < 0 || at.step > steps.length) return null;
+    return [...steps.slice(0, at.step), { slot }, ...steps.slice(at.step)];
+  }
+  if ("lane" in at) {
+    const { split, lane, index } = at.lane;
+    const step = steps[split];
+    if (!step || "slot" in step) return null;
+    const lanes = step.split.map((each) => [...each]);
+    if (lane === lanes.length && index === 0) lanes.push([slot]);
+    else {
+      const target = lanes[lane];
+      if (!target || index < 0 || index > target.length) return null;
+      target.splice(index, 0, slot);
+    }
+    return steps.map((each, position) => (position === split ? { split: lanes } : each));
+  }
+  const beside = locate(steps, at.parallelTo);
+  if (!beside) return null;
+  const index = "step" in beside ? beside.step : beside.split;
+  const step = steps[index];
+  if (!step) return null;
+  const split: Step = "slot" in step ? { split: [[step.slot], [slot]] } : { split: [...step.split, [slot]] };
+  return steps.map((each, position) => (position === index ? split : each));
+}
+
+/**
+ * Where moving `slot` one place earlier or later takes it, as a place in the chain without
+ * it (what `moveSlot` takes); `null` at the chain's start or end. A slot that is a step of
+ * its own moves past the step beside it, a whole split included. A slot in a lane moves
+ * along its lane, and out of the split from either end of it.
+ */
+export function moveTarget(steps: readonly Step[], slot: SlotId, direction: "earlier" | "later"): ChainPosition | null {
+  const place = locate(steps, slot);
+  if (!place) return null;
+  if ("step" in place) {
+    if (direction === "earlier") return place.step > 0 ? { step: place.step - 1 } : null;
+    return place.step < steps.length - 1 ? { step: place.step + 1 } : null;
+  }
+  const split = steps[place.split];
+  if (!split || "slot" in split) return null;
+  const lane = split.split[place.lane] ?? [];
+  if (direction === "earlier") {
+    return place.index > 0
+      ? { lane: { split: place.split, lane: place.lane, index: place.index - 1 } }
+      : { step: place.split };
+  }
+  if (place.index < lane.length - 1) {
+    return { lane: { split: place.split, lane: place.lane, index: place.index + 1 } };
+  }
+  // Out past the split, whose steps may have changed shape without the slot.
+  const without = withoutSlot(steps, slot);
+  return { step: place.split + (without.length - steps.length) + 1 };
+}
