@@ -115,14 +115,16 @@ pub(crate) fn bundle_plugins(bundle: &Path) -> Vec<Plugin> {
     plugins
 }
 
-/// The file `uri` names, if it is in `bundle`: no `..` or `.` once decoded, and the file
-/// it really is (links followed) inside the folder the bundle really is. A bundle's files
-/// are what the host reads and loads, so nothing it names may lead elsewhere.
+/// The file `uri` names, if it is in `bundle`: under the bundle's path with no `..` or `.`
+/// once decoded (checked before the file system is touched, so a name can't make the host
+/// reach anywhere else), and the file it really is (links followed) inside the folder the
+/// bundle really is. A bundle's files are what the host reads and loads.
 fn inside(bundle: &Path, uri: &str) -> Option<PathBuf> {
     let path = file_uri_to_path(uri)?;
     if path
         .components()
         .any(|part| matches!(part, Component::ParentDir | Component::CurDir))
+        || !path.starts_with(bundle)
     {
         return None;
     }

@@ -185,6 +185,10 @@ pub(crate) fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
         }
     }
     let text = String::from_utf8(bytes).ok()?;
+    // Two separators at the start name a machine on the network (`//server/share`).
+    if text.starts_with("//") || text.starts_with("/\\") {
+        return None;
+    }
     // `/C:/...` on Windows is `C:/...`.
     let drive = text.len() > 2 && text.as_bytes()[2] == b':';
     Some(PathBuf::from(if drive { &text[1..] } else { &text[..] }))
@@ -252,6 +256,9 @@ mod tests {
             Path::new("/usr/lib/lv2/a.lv2/a.so")
         );
         assert_eq!(file_uri_to_path("file://server/share/a.so"), None);
+        assert_eq!(file_uri_to_path("file:////server/share/a.ttl"), None);
+        assert_eq!(file_uri_to_path("file:///%5C%5Cserver/share/a.ttl"), None);
+        assert_eq!(file_uri_to_path("file:///%2F%2Fserver/share/a.ttl"), None);
         assert_eq!(file_uri_to_path("http://example.com/a.so"), None);
         assert_eq!(file_uri_to_path("file:///a%2"), None);
     }
