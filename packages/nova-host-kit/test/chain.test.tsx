@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MacroMapper, RackApp, RackProvider, type RackClient, type Step } from "../src";
 import { createMockRackClient, type MockRackClient } from "../src/mock";
-import { moveTarget, withoutSlot, withSlot } from "../src/topology";
+import { dropTarget, moveTarget, withoutSlot, withSlot } from "../src/topology";
 
 afterEach(cleanup);
 
@@ -63,6 +63,26 @@ describe("the chain's steps", () => {
     const moved = withSlot(withoutSlot(steps, 3), 3, moveTarget(steps, 3, "later")!);
     expect(moved).toEqual([{ slot: 1 }, { slot: 2 }, { slot: 4 }, { slot: 3 }, { slot: 5 }]);
   });
+
+  it("drops a slot before, after or beside another, or at the end, and knows a drop that changes nothing", () => {
+    const dropped = (slot: number, target: number | "end", side?: "before" | "after" | "beside") => {
+      const to = dropTarget(steps, slot, target, side);
+      return to && withSlot(withoutSlot(steps, slot), slot, to);
+    };
+    expect(dropped(5, 1, "before")).toEqual([{ slot: 5 }, { slot: 1 }, { split: [[2, 4], [3]] }]);
+    expect(dropped(1, 4, "after")).toEqual([{ split: [[2, 4, 1], [3]] }, { slot: 5 }]);
+    expect(dropped(5, 3, "beside")).toEqual([{ slot: 1 }, { split: [[2, 4], [3], [5]] }]);
+    expect(dropped(1, 5, "beside")).toEqual([{ split: [[2, 4], [3]] }, { split: [[5], [1]] }]);
+    // Out of a split of two lanes: the other lane's slot becomes a step.
+    expect(dropped(3, "end")).toEqual([{ slot: 1 }, { slot: 2 }, { slot: 4 }, { slot: 5 }, { slot: 3 }]);
+    // Before a slot in a lane is into that lane.
+    expect(dropped(1, 2, "before")).toEqual([{ split: [[1, 2, 4], [3]] }, { slot: 5 }]);
+    // Nothing moves: onto itself, just before the slot it is before, at the end when last.
+    expect(dropTarget(steps, 1, 1)).toBeNull();
+    expect(dropTarget(steps, 2, 4, "before")).toBeNull();
+    expect(dropTarget(steps, 5, "end")).toBeNull();
+    expect(dropTarget(steps, 1, 9)).toBeNull();
+  });
 });
 
 describe("the chain view", () => {
@@ -108,6 +128,35 @@ describe("the chain view", () => {
           .getAttribute("aria-current"),
       ).toBe("true"),
     );
+  });
+
+  it("drags a slot onto another's side or middle, showing where it lands, and moves it there", async () => {
+    const client = await splitChain();
+    const move = vi.spyOn(client, "moveSlot");
+    renderRack(client);
+    const chain = await openChain();
+    const hall = chip(chain, "Dragonfly Hall Reverb");
+    // The pointer is over the Hall's chip, 100 px wide: x 80 is its right third.
+    vi.spyOn(hall, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 40));
+    const under = vi.spyOn(document, "elementFromPoint").mockReturnValue(hall);
+    const grip = within(chip(chain, "Nova Gain")).getByRole("button", { name: "Drag Nova Gain" });
+    fireEvent.pointerDown(grip, { button: 0, pointerId: 1, clientX: 5, clientY: 5 });
+    fireEvent.pointerMove(grip, { pointerId: 1, clientX: 80, clientY: 10 });
+    await waitFor(() => expect(chip(chain, "Dragonfly Hall Reverb").dataset.landing).toBe("after"));
+    expect(chip(chain, "Nova Gain").dataset.dragging).toBe("true");
+    fireEvent.pointerUp(grip, { pointerId: 1, clientX: 80, clientY: 10 });
+    // Without Gain the split is the first step: after the Hall is its lane, index 1.
+    await waitFor(() => expect(move).toHaveBeenCalledWith(1, { lane: { split: 0, lane: 1, index: 1 } }));
+    await waitFor(() => expect(chip(chain, "Dragonfly Hall Reverb").dataset.landing).toBeUndefined());
+    // Escape gives a drag up.
+    const delay = within(chip(chain, "AUDelay")).getByRole("button", { name: "Drag AUDelay" });
+    fireEvent.pointerDown(delay, { button: 0, pointerId: 2, clientX: 5, clientY: 5 });
+    fireEvent.pointerMove(delay, { pointerId: 2, clientX: 50, clientY: 10 });
+    fireEvent.keyDown(delay, { key: "Escape" });
+    under.mockReturnValue(null);
+    fireEvent.pointerUp(delay, { pointerId: 2, clientX: 50, clientY: 10 });
+    expect(move).toHaveBeenCalledTimes(1);
+    under.mockRestore();
   });
 
   it("cancels a slot's load from its chip, whichever slot is shown", async () => {

@@ -97,3 +97,34 @@ export function moveTarget(steps: readonly Step[], slot: SlotId, direction: "ear
   const without = withoutSlot(steps, slot);
   return { step: place.split + (without.length - steps.length) + 1 };
 }
+
+/** Where on a slot a dragged one is dropped: before it, after it, or beside it in a lane
+ * of its own. */
+export type DropSide = "before" | "after" | "beside";
+
+/**
+ * Where dropping `slot` on `target` (at `side`), or at the chain's end, puts it, as a place
+ * in the chain without it (what `moveSlot` takes); `null` when the drop changes nothing
+ * (onto itself, or where it is already) or `target` isn't in the chain.
+ */
+export function dropTarget(
+  steps: readonly Step[],
+  slot: SlotId,
+  target: SlotId | "end",
+  side: DropSide = "before",
+): ChainPosition | null {
+  if (target === slot) return null;
+  const without = withoutSlot(steps, slot);
+  let to: ChainPosition;
+  if (target === "end") to = { step: without.length };
+  else {
+    const place = locate(without, target);
+    if (!place) return null;
+    const after = side === "after" ? 1 : 0;
+    if (side === "beside") to = { parallelTo: target };
+    else if ("step" in place) to = { step: place.step + after };
+    else to = { lane: { split: place.split, lane: place.lane, index: place.index + after } };
+  }
+  const moved = withSlot(without, slot, to);
+  return moved && JSON.stringify(moved) !== JSON.stringify(steps) ? to : null;
+}

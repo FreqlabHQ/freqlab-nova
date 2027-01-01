@@ -1,12 +1,12 @@
 // The rack's chain: its slots left to right, a split's lanes stacked, each slot a chip
 // that shows it in the editor, with its bypass, solo, mix, moves, remove, and an add in
 // parallel beside it.
-import { memo, useRef, useState } from "react";
+import { memo, useCallback, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { useRack, useRackStatus } from "./context";
-import { AddIcon, BypassIcon, CloseIcon, EarlierIcon, LaterIcon, ParallelIcon } from "./icons";
-import { moveTarget } from "./topology";
+import { AddIcon, BypassIcon, CloseIcon, EarlierIcon, GripIcon, LaterIcon, ParallelIcon } from "./icons";
+import { type DropSide, dropTarget, moveTarget } from "./topology";
 import type { ChainPosition, RackStatus, SlotId, SlotRole, SlotStatus, Step } from "./types";
 
 /** Asks for a plugin to add at `at`, in a slot of `role` (the browser offers instruments
@@ -41,18 +41,103 @@ function slotReason(slot: SlotStatus): string {
   return slot.crash ?? slot.error ?? slot.placeholder?.reason ?? slotState(slot) ?? (slot.plugin ? "Running" : "Empty");
 }
 
+/** Where a dragged slot would land: on a slot (before, beside or after it) or at the end. */
+type Landing = { target: SlotId | "end"; side: DropSide };
+
+/** A slot being dragged, and where it would land now. */
+type Drag = { slot: SlotId; landing: Landing | null };
+
+/** What a grip needs of the drag: its pointer handlers, for one slot. */
+type Grip = (slot: SlotId) => {
+  onPointerDown(event: ReactPointerEvent<HTMLElement>): void;
+  onPointerMove(event: ReactPointerEvent<HTMLElement>): void;
+  onPointerUp(event: ReactPointerEvent<HTMLElement>): void;
+  onLostPointerCapture(): void;
+  onKeyDown(event: React.KeyboardEvent<HTMLElement>): void;
+};
+
+/** What is under the pointer: a slot's chip (its left third is before it, its right third
+ * after it, the middle beside it) or the chain's end. */
+function landingAt(x: number, y: number): Landing | null {
+  const element = document.elementFromPoint(x, y);
+  if (element?.closest("[data-chain-end]")) return { target: "end", side: "before" };
+  const chip = element?.closest<HTMLElement>("[data-slot-id]");
+  if (!chip) return null;
+  const rect = chip.getBoundingClientRect();
+  const across = rect.width > 0 ? (x - rect.left) / rect.width : 0.5;
+  const side: DropSide = across < 1 / 3 ? "before" : across > 2 / 3 ? "after" : "beside";
+  return { target: Number(chip.dataset.slotId), side };
+}
+
+/** Dragging slots by their grips: the pointer is captured, the chip under it shows where
+ * the slot would land, and letting go moves it there (Escape, or losing the pointer, gives
+ * up). The move buttons do the same from the keyboard. */
+function useSlotDrag(steps: Step[]) {
+  const { run } = useRack();
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const current = useRef<Drag | null>(null);
+  const update = (next: Drag | null) => {
+    current.current = next;
+    setDrag(next);
+  };
+  const grip: Grip = useCallback(
+    (slot) => ({
+      onPointerDown: (event) => {
+        if (event.button !== 0) return;
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+        update({ slot, landing: null });
+      },
+      onPointerMove: (event) => {
+        if (current.current?.slot !== slot) return;
+        update({ slot, landing: landingAt(event.clientX, event.clientY) });
+      },
+      onPointerUp: (event) => {
+        const dragged = current.current;
+        update(null);
+        if (dragged?.slot !== slot) return;
+        const landing = landingAt(event.clientX, event.clientY) ?? dragged.landing;
+        const to = landing && dropTarget(steps, slot, landing.target, landing.side);
+        if (to) void run((client) => client.moveSlot(slot, to));
+      },
+      onLostPointerCapture: () => {
+        if (current.current?.slot === slot) update(null);
+      },
+      onKeyDown: (event) => {
+        if (event.key === "Escape" && current.current) {
+          event.stopPropagation();
+          update(null);
+        }
+      },
+    }),
+    [run, steps],
+  );
+  /** Where slot `id` would take the dragged one, when it would move it at all. */
+  const landingOn = (id: SlotId | "end"): DropSide | undefined => {
+    const landing = drag?.landing;
+    if (!drag || !landing || landing.target !== id) return undefined;
+    return dropTarget(steps, drag.slot, landing.target, landing.side) ? landing.side : undefined;
+  };
+  return { dragging: drag?.slot ?? null, grip, landingOn };
+}
+
 /** One slot: selects it, and its controls. Memoised: a slot redraws when it changes, it is
- * selected or the chain's shape changes. */
+ * selected, the chain's shape changes or a drag lands on it. */
 const SlotChip = memo(function SlotChip({
   slot,
   selected,
   steps,
   onAdd,
+  grip,
+  dragging,
+  landing,
 }: {
   slot: SlotStatus;
   selected: boolean;
   steps: Step[];
   onAdd?: AddToChain;
+  grip: Grip;
+  dragging: boolean;
+  landing?: DropSide;
 }) {
   const { run } = useRack();
   const name = slotName(slot);
@@ -68,10 +153,22 @@ const SlotChip = memo(function SlotChip({
       className="nhk-slot"
       role="group"
       aria-label={name}
+      data-slot-id={slot.id}
       data-selected={selected || undefined}
       data-dimmed={slot.bypassed || slot.muted || undefined}
+      data-dragging={dragging || undefined}
+      data-landing={landing}
     >
       <div className="nhk-slot-head">
+        <button
+          type="button"
+          className="nhk-icon-button nhk-slot-button nhk-slot-grip"
+          aria-label={`Drag ${name}`}
+          title="Drag onto a slot: its left side puts it before, its right side after, its middle beside it in a lane of its own"
+          {...grip(slot.id)}
+        >
+          <GripIcon />
+        </button>
         <span
           className={`nhk-light nhk-light-${level}`}
           role="img"
@@ -223,6 +320,9 @@ function JoiningSlot({ slot }: { slot: SlotStatus }) {
   );
 }
 
+/** The steps of a rack that reports no chain. */
+const NO_STEPS: Step[] = [];
+
 /** What the chain view shows of the status. */
 function chainStatus(status: RackStatus | null) {
   if (!status?.topology || !status.slots) return null;
@@ -242,12 +342,23 @@ function chainStatus(status: RackStatus | null) {
  */
 export function ChainView({ onAdd }: { onAdd?: AddToChain }) {
   const chain = useRackStatus(useShallow(chainStatus));
+  const { dragging, grip, landingOn } = useSlotDrag(chain?.steps ?? NO_STEPS);
   if (!chain) return <p className="nhk-muted">This rack hosts one plugin.</p>;
   const { steps, slots, selected, error } = chain;
   const byId = new Map(slots.map((slot) => [slot.id, slot]));
   const chip = (id: SlotId) => {
     const slot = byId.get(id);
-    return slot ? <SlotChip slot={slot} selected={id === selected} steps={steps} onAdd={onAdd} /> : null;
+    return slot ? (
+      <SlotChip
+        slot={slot}
+        selected={id === selected}
+        steps={steps}
+        onAdd={onAdd}
+        grip={grip}
+        dragging={dragging === id}
+        landing={landingOn(id)}
+      />
+    ) : null;
   };
   const loading = slots.filter((slot) => !slot.placed);
   return (
@@ -280,7 +391,7 @@ export function ChainView({ onAdd }: { onAdd?: AddToChain }) {
           ),
         )}
         {onAdd ? (
-          <li className="nhk-step">
+          <li className="nhk-step" data-chain-end data-landing={landingOn("end")}>
             <button
               type="button"
               className="nhk-button nhk-chain-add"

@@ -1033,3 +1033,27 @@ button:disabled {
   margin: 4px 0;
   border-top: 1px solid var(--nhk-border);
 }
+
+/* Dragging a slot: where it would land on the chip under the pointer. */
+.nhk-slot-grip {
+  cursor: grab;
+  touch-action: none;
+}
+.nhk-slot[data-dragging] {
+  opacity: 0.5;
+}
+.nhk-slot[data-dragging] .nhk-slot-grip {
+  cursor: grabbing;
+}
+.nhk-slot[data-landing="before"] {
+  box-shadow: inset 3px 0 0 var(--nhk-accent);
+}
+.nhk-slot[data-landing="after"] {
+  box-shadow: inset -3px 0 0 var(--nhk-accent);
+}
+.nhk-slot[data-landing="beside"] {
+  box-shadow: inset 0 0 0 2px var(--nhk-accent);
+}
+.nhk-step[data-landing] .nhk-chain-add {
+  box-shadow: inset 3px 0 0 var(--nhk-accent);
+}

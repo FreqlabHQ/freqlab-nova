@@ -98,6 +98,12 @@ export const ParallelIcon = () => (
   </Icon>
 );
 
+export const GripIcon = () => (
+  <Icon>
+    <path d="M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01" strokeWidth="2.2" />
+  </Icon>
+);
+
 export const EarlierIcon = () => (
   <Icon>
     <path d="m10 3.5-4.5 4.5 4.5 4.5" />
