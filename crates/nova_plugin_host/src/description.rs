@@ -17,15 +17,18 @@ pub enum PluginFormat {
     Vst3,
     /// Audio Unit v2 (macOS).
     Au,
+    /// LV2 (`.lv2` bundles).
+    Lv2,
 }
 
 impl PluginFormat {
-    /// The format's display name: `"CLAP"`, `"VST3"` or `"AU"`.
+    /// The format's display name: `"CLAP"`, `"VST3"`, `"AU"` or `"LV2"`.
     pub const fn name(self) -> &'static str {
         match self {
             Self::Clap => "CLAP",
             Self::Vst3 => "VST3",
             Self::Au => "AU",
+            Self::Lv2 => "LV2",
         }
     }
 }

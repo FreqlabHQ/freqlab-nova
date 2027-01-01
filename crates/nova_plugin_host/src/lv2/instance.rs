@@ -1,0 +1,602 @@
+//! An LV2 plugin instance, main-thread half: loading, parameters (its control input
+//! ports), state and activation.
+//!
+//! LV2 takes the sample rate when an instance is made, so the host makes one at load to
+//! read and set parameters, and makes it again with the state carried over when the host
+//! activates it at another rate or block size.
+
+use std::ffi::{CStr, CString};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use libloading::Library;
+use nova_sync::SpscRing;
+use serde::{Deserialize, Serialize};
+
+use super::atom::Sequence;
+use super::features::{Features, SEQUENCE_BYTES, supported};
+use super::ffi::{DESCRIPTOR_SYMBOL, Descriptor, DescriptorFunction, Handle};
+use super::node::Lv2Node;
+use super::uris::lv2;
+use super::world::{self, Direction, Plugin, PortKind};
+use crate::error::HostError;
+use crate::extensions::{PortShape, PortShapes};
+use crate::host::HostRequest;
+use crate::params::ParamInfo;
+
+/// The rate and block size an instance is made with before the host activates it.
+const FIRST_RATE: f64 = 48_000.0;
+const FIRST_BLOCK: u32 = 1024;
+/// Parameter changes in flight to a running instance; more wait for the next block.
+const CHANGES: usize = 1024;
+/// `CLAP_PARAM_IS_STEPPED`, `CLAP_PARAM_IS_HIDDEN`, `CLAP_PARAM_IS_ENUM`.
+const STEPPED: u32 = 1 << 0;
+const HIDDEN: u32 = 1 << 2;
+const ENUM: u32 = 1 << 16;
+/// `lv2:freeWheeling`: an input port set to 1 while the host renders offline.
+const FREE_WHEELING: &str = "http://lv2plug.in/ns/lv2core#freeWheeling";
+
+/// An instance and the buffers its non-audio ports are connected to, shared by the main
+/// thread (making, activating, ending it) and the audio thread (running it).
+pub(crate) struct Core {
+    pub(crate) descriptor: *const Descriptor,
+    pub(crate) handle: Handle,
+    /// Every port's value by port index (control ports only are connected to theirs).
+    pub(crate) controls: Box<[f32]>,
+    /// Atom ports' sequences, by port index.
+    pub(crate) sequences: Vec<Option<Sequence>>,
+    /// CV ports' buffers, by port index (silent inputs, ignored outputs).
+    cv: Vec<Option<Vec<f32>>>,
+    /// Between the plugin's `activate` and `deactivate`.
+    pub(crate) active: bool,
+    _features: Features,
+    /// Declared last: the code goes after the instance.
+    _library: Arc<Library>,
+}
+
+// SAFETY: the handle and the buffers are used by one thread at a time (behind the
+// mutex), which LV2 allows for an instance.
+unsafe impl Send for Core {}
+
+impl Core {
+    pub(crate) fn descriptor(&self) -> &Descriptor {
+        // SAFETY: static data of the library the core keeps loaded.
+        unsafe { &*self.descriptor }
+    }
+
+    pub(crate) fn connect(&mut self, port: u32, data: *mut std::ffi::c_void) {
+        if let Some(connect) = self.descriptor().connect_port {
+            // SAFETY: a live instance and a buffer that stays valid until the next
+            // connection.
+            unsafe { connect(self.handle, port, data) };
+        }
+    }
+
+    fn activate(&mut self) {
+        if let Some(activate) = self.descriptor().activate {
+            // SAFETY: a live, inactive instance.
+            unsafe { activate(self.handle) };
+        }
+        self.active = true;
+    }
+
+    pub(crate) fn run(&mut self, frames: u32) {
+        if let Some(run) = self.descriptor().run {
+            // SAFETY: an active instance with every port connected.
+            unsafe { run(self.handle, frames) };
+        }
+    }
+
+    pub(crate) fn deactivate(&mut self) {
+        if std::mem::take(&mut self.active)
+            && let Some(deactivate) = self.descriptor().deactivate
+        {
+            // SAFETY: an instance activated earlier.
+            unsafe { deactivate(self.handle) };
+        }
+    }
+}
+
+impl Drop for Core {
+    fn drop(&mut self) {
+        self.deactivate();
+        if let Some(cleanup) = self.descriptor().cleanup {
+            // SAFETY: the instance, ended once; its features and code outlive the call.
+            unsafe { cleanup(self.handle) };
+        }
+    }
+}
+
+/// What the instance and its node share.
+pub(crate) struct Shared {
+    pub(crate) core: Mutex<Core>,
+    /// Every port's value as last seen, by port index (f32 bits), for the main thread.
+    pub(crate) values: Box<[AtomicU32]>,
+    /// Parameter changes for the running instance: port index and value.
+    pub(crate) changes: SpscRing<(u32, f32)>,
+    /// A node is running the instance.
+    pub(crate) running: AtomicBool,
+}
+
+impl Shared {
+    fn value(&self, port: u32) -> Option<f32> {
+        self.values
+            .get(port as usize)
+            .map(|value| f32::from_bits(value.load(Ordering::Acquire)))
+    }
+
+    fn core(&self) -> MutexGuard<'_, Core> {
+        self.core
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+}
+
+/// A hosted LV2 plugin (see the module).
+pub struct Lv2Instance {
+    plugin: Plugin,
+    library: Arc<Library>,
+    descriptor: *const Descriptor,
+    shared: Arc<Shared>,
+    /// What the instance was made for.
+    made_for: (f64, u32),
+    /// The latency reported at the last activation.
+    reported_latency: Option<u32>,
+}
+
+/// An instance's state: its control values by port symbol (ports come and go between
+/// versions; symbols stay).
+#[derive(Serialize, Deserialize)]
+struct SavedState {
+    format: String,
+    version: u32,
+    controls: Vec<(String, f32)>,
+}
+
+const STATE_FORMAT: &str = "nova-lv2-state";
+
+impl Lv2Instance {
+    /// Loads the plugin `uri` from the bundle at `bundle`.
+    ///
+    /// # Errors
+    ///
+    /// - [`HostError::UnknownPlugin`] when the bundle doesn't describe it.
+    /// - [`HostError::CreateFailed`] when it needs a feature or port type this host
+    ///   doesn't offer, its binary can't be loaded or has no descriptor for it, or it
+    ///   makes no instance.
+    pub fn load(bundle: &std::path::Path, uri: &str) -> Result<Self, HostError> {
+        let plugin = world::bundle_plugins(bundle)
+            .into_iter()
+            .find(|plugin| plugin.uri == uri)
+            .ok_or_else(|| HostError::UnknownPlugin(uri.to_owned()))?;
+        loadable(&plugin).map_err(HostError::CreateFailed)?;
+        // SAFETY: loading a plugin's library runs its initialisers, as any host does.
+        let library = Arc::new(
+            unsafe { Library::new(&plugin.binary) }
+                .map_err(|error| HostError::CreateFailed(error.to_string()))?,
+        );
+        let descriptor = find_descriptor(&library, &plugin.uri)?;
+        let values = (0..port_count(&plugin))
+            .map(|index| {
+                let port = plugin
+                    .ports
+                    .iter()
+                    .find(|port| port.index as usize == index);
+                AtomicU32::new(port.map_or(0.0, initial).to_bits())
+            })
+            .collect();
+        let core = make_core(&plugin, &library, descriptor, FIRST_RATE, FIRST_BLOCK)?;
+        let shared = Arc::new(Shared {
+            core: Mutex::new(core),
+            values,
+            changes: SpscRing::new(CHANGES),
+            running: AtomicBool::new(false),
+        });
+        let mut instance = Self {
+            plugin,
+            library,
+            descriptor,
+            shared,
+            made_for: (FIRST_RATE, FIRST_BLOCK),
+            reported_latency: None,
+        };
+        instance.write_controls();
+        Ok(instance)
+    }
+
+    /// The plugin's URI.
+    pub fn uri(&self) -> &str {
+        &self.plugin.uri
+    }
+
+    /// The plugin's name.
+    pub fn name(&self) -> &str {
+        &self.plugin.name
+    }
+
+    /// The control input ports, as parameters (the port index is the ID).
+    pub fn params(&self) -> Vec<ParamInfo> {
+        self.plugin
+            .ports
+            .iter()
+            .filter(|port| is_parameter(port))
+            .map(|port| {
+                let (min, max) = range(port);
+                let mut flags = 0;
+                if port.integer || port.toggled || port.enumeration {
+                    flags |= STEPPED;
+                }
+                if port.enumeration {
+                    flags |= ENUM;
+                }
+                if port.hidden {
+                    flags |= HIDDEN;
+                }
+                ParamInfo {
+                    id: port.index,
+                    name: port.name.clone(),
+                    module: String::new(),
+                    min: f64::from(min),
+                    max: f64::from(max),
+                    default: f64::from(initial(port)),
+                    flags,
+                }
+            })
+            .collect()
+    }
+
+    /// A parameter's value (`None` for a port that isn't one).
+    pub fn param_value(&self, id: u32) -> Option<f64> {
+        self.parameter(id)?;
+        self.shared.value(id).map(f64::from)
+    }
+
+    fn parameter(&self, id: u32) -> Option<&world::Port> {
+        self.plugin
+            .ports
+            .iter()
+            .find(|port| port.index == id && is_parameter(port))
+    }
+
+    /// Sets a parameter: at the running instance's next block, or at once while inactive.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::InvalidArgument`] for a port that isn't a parameter or a value that
+    /// isn't a number; [`HostError::Refused`] when a running instance's queue is full.
+    pub fn set_param(&mut self, id: u32, value: f64) -> Result<(), HostError> {
+        if !value.is_finite() {
+            return Err(HostError::InvalidArgument(format!("{value} for port {id}")));
+        }
+        let port = self
+            .parameter(id)
+            .ok_or_else(|| HostError::InvalidArgument(format!("no parameter {id}")))?;
+        let (min, max) = range(port);
+        let value = (value as f32).clamp(min.min(max), max.max(min));
+        if let Some(slot) = self.shared.values.get(id as usize) {
+            slot.store(value.to_bits(), Ordering::Release);
+        }
+        if self.shared.running.load(Ordering::Acquire) {
+            if !self.shared.changes.push((id, value)) {
+                return Err(HostError::Refused("the parameter queue is full"));
+            }
+        } else if let Some(control) = self.shared.core().controls.get_mut(id as usize) {
+            *control = value;
+        }
+        Ok(())
+    }
+
+    /// The control values by symbol.
+    ///
+    /// # Errors
+    ///
+    /// None yet; the signature leaves room for the plugin's own state.
+    pub fn save_state(&self) -> Result<Vec<u8>, HostError> {
+        let controls = self
+            .plugin
+            .ports
+            .iter()
+            .filter(|port| is_parameter(port))
+            .filter_map(|port| Some((port.symbol.clone(), self.shared.value(port.index)?)))
+            .collect();
+        serde_json::to_vec(&SavedState {
+            format: STATE_FORMAT.into(),
+            version: 1,
+            controls,
+        })
+        .map_err(|error| HostError::State(error.to_string()))
+    }
+
+    /// Restores [`save_state`](Self::save_state)'s bytes; controls the plugin no longer
+    /// has are skipped.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::State`] for bytes that aren't an LV2 state of this host's.
+    pub fn load_state(&mut self, bytes: &[u8]) -> Result<(), HostError> {
+        let state: SavedState =
+            serde_json::from_slice(bytes).map_err(|error| HostError::State(error.to_string()))?;
+        if state.format != STATE_FORMAT || state.version != 1 {
+            return Err(HostError::State("not an LV2 state of this host's".into()));
+        }
+        for (symbol, value) in state.controls {
+            let port = self
+                .plugin
+                .ports
+                .iter()
+                .find(|port| port.symbol == symbol && is_parameter(port))
+                .map(|port| port.index);
+            if let Some(port) = port {
+                self.set_param(port, f64::from(value))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether a node is running the instance.
+    pub fn is_active(&self) -> bool {
+        self.shared.running.load(Ordering::Acquire)
+    }
+
+    /// Activates the instance (made again, state carried, when the rate or the block size
+    /// changed) and returns the node that runs it; dropping the node deactivates it.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::Active`] while a node runs it; [`HostError::InvalidArgument`] for a
+    /// rate or block size out of range; [`HostError::CreateFailed`] when it can't be made
+    /// again.
+    pub fn activate(&mut self, sample_rate: f64, max_block: u32) -> Result<Lv2Node, HostError> {
+        if self.is_active() {
+            return Err(HostError::Active);
+        }
+        if !(1.0..=1_536_000.0).contains(&sample_rate) || !(1..=1 << 16).contains(&max_block) {
+            return Err(HostError::InvalidArgument(format!(
+                "{sample_rate} Hz, {max_block} frames"
+            )));
+        }
+        if self.made_for != (sample_rate, max_block) {
+            let core = make_core(
+                &self.plugin,
+                &self.library,
+                self.descriptor,
+                sample_rate,
+                max_block,
+            )?;
+            *self.shared.core() = core;
+            self.made_for = (sample_rate, max_block);
+            self.write_controls();
+        }
+        self.shared.core().activate();
+        while self.shared.changes.pop().is_some() {}
+        self.shared.running.store(true, Ordering::Release);
+        self.reported_latency = Some(self.latency());
+        Ok(Lv2Node::new(self.shared.clone(), &self.plugin, max_block))
+    }
+
+    /// The latency its latency port reports (0 without one).
+    pub fn latency(&self) -> u32 {
+        self.plugin
+            .designated(lv2::LATENCY, Direction::Output)
+            .and_then(|port| self.shared.value(port.index))
+            .map_or(0, |latency| latency.max(0.0) as u32)
+    }
+
+    /// What the plugin asks for: a restart when its latency changed since activation.
+    pub fn poll(&mut self) -> Vec<HostRequest> {
+        let latency = self.latency();
+        match self.reported_latency {
+            Some(reported) if self.is_active() && reported != latency => {
+                self.reported_latency = Some(latency);
+                vec![HostRequest::LatencyChanged]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The audio ports as buses: the main ones (every port not marked a sidechain), then
+    /// the sidechains.
+    pub fn port_shapes(&self) -> PortShapes {
+        let buses = |direction| {
+            let count = |sidechain: bool| {
+                self.plugin
+                    .ports
+                    .iter()
+                    .filter(|port| {
+                        port.kind == PortKind::Audio
+                            && port.direction == direction
+                            && port.sidechain == sidechain
+                    })
+                    .count() as u32
+            };
+            [count(false), count(true)]
+                .into_iter()
+                .filter(|channels| *channels > 0)
+                .map(PortShape::of_channels)
+                .collect()
+        };
+        PortShapes {
+            inputs: buses(Direction::Input),
+            outputs: buses(Direction::Output),
+        }
+    }
+
+    /// Tells a plugin with a free-wheeling port whether the host renders offline.
+    ///
+    /// # Errors
+    ///
+    /// As [`set_param`](Self::set_param).
+    pub fn set_offline(&mut self, offline: bool) -> Result<(), HostError> {
+        let Some(port) = self.plugin.designated(FREE_WHEELING, Direction::Input) else {
+            return Ok(());
+        };
+        let index = port.index;
+        if let Some(slot) = self.shared.values.get(index as usize) {
+            slot.store(f32::from(u8::from(offline)).to_bits(), Ordering::Release);
+        }
+        if self.shared.running.load(Ordering::Acquire) {
+            self.shared
+                .changes
+                .push((index, f32::from(u8::from(offline))));
+        } else if let Some(control) = self.shared.core().controls.get_mut(index as usize) {
+            *control = f32::from(u8::from(offline));
+        }
+        Ok(())
+    }
+
+    /// Copies the values into the (inactive) instance's control buffers.
+    fn write_controls(&mut self) {
+        let mut core = self.shared.core();
+        for (control, value) in core.controls.iter_mut().zip(self.shared.values.iter()) {
+            *control = f32::from_bits(value.load(Ordering::Acquire));
+        }
+    }
+}
+
+// SAFETY: the descriptor is static data of the loaded library, which the instance keeps.
+unsafe impl Send for Lv2Instance {}
+
+impl std::fmt::Debug for Lv2Instance {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Lv2Instance")
+            .field("uri", &self.plugin.uri)
+            .field("made_for", &self.made_for)
+            .field("active", &self.is_active())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Why a plugin can't be hosted: a feature it requires or a port type this host lacks.
+pub(crate) fn loadable(plugin: &Plugin) -> Result<(), String> {
+    if let Some(feature) = plugin
+        .required_features
+        .iter()
+        .find(|feature| !supported(feature))
+    {
+        return Err(format!("{} requires {feature}", plugin.name));
+    }
+    if let Some(port) = plugin
+        .ports
+        .iter()
+        .find(|port| port.kind == PortKind::Unknown && !port.optional)
+    {
+        return Err(format!(
+            "{} has a port of a type this host doesn't know ({})",
+            plugin.name, port.symbol
+        ));
+    }
+    Ok(())
+}
+
+fn find_descriptor(library: &Library, uri: &str) -> Result<*const Descriptor, HostError> {
+    // SAFETY: LV2's entry point, with its declared signature.
+    let function = unsafe { library.get::<DescriptorFunction>(DESCRIPTOR_SYMBOL) }
+        .map_err(|error| HostError::CreateFailed(format!("no lv2_descriptor: {error}")))?;
+    for index in 0..4096 {
+        // SAFETY: the plugin's own function; null ends the list.
+        let descriptor = unsafe { function(index) };
+        if descriptor.is_null() {
+            break;
+        }
+        // SAFETY: a descriptor the plugin returned, with a NUL-terminated URI (or none).
+        let found = unsafe { (*descriptor).uri };
+        // SAFETY: as above.
+        if !found.is_null() && unsafe { CStr::from_ptr(found) }.to_bytes() == uri.as_bytes() {
+            return Ok(descriptor);
+        }
+    }
+    Err(HostError::CreateFailed(format!("the library has no {uri}")))
+}
+
+/// Makes an instance at `sample_rate` with its non-audio ports connected.
+fn make_core(
+    plugin: &Plugin,
+    library: &Arc<Library>,
+    descriptor: *const Descriptor,
+    sample_rate: f64,
+    max_block: u32,
+) -> Result<Core, HostError> {
+    let features = Features::new(sample_rate, max_block);
+    let bundle = world::bundle_path(&plugin.bundle)
+        .ok_or_else(|| HostError::CreateFailed("the bundle's path isn't text".into()))?;
+    let bundle = CString::new(bundle)
+        .map_err(|_| HostError::CreateFailed("the bundle's path has a NUL".into()))?;
+    // SAFETY: the plugin's descriptor; the path and the features outlive the call (the
+    // features as long as the instance, in its core).
+    let handle = unsafe {
+        let instantiate = (*descriptor)
+            .instantiate
+            .ok_or_else(|| HostError::CreateFailed("no instantiate".into()))?;
+        instantiate(descriptor, sample_rate, bundle.as_ptr(), features.as_ptr())
+    };
+    if handle.is_null() {
+        return Err(HostError::CreateFailed(format!(
+            "{} made no instance",
+            plugin.name
+        )));
+    }
+    let count = port_count(plugin);
+    let mut core = Core {
+        descriptor,
+        handle,
+        controls: vec![0.0; count].into_boxed_slice(),
+        sequences: (0..count).map(|_| None).collect(),
+        cv: (0..count).map(|_| None).collect(),
+        active: false,
+        _features: features,
+        _library: library.clone(),
+    };
+    for port in &plugin.ports {
+        let index = port.index as usize;
+        match port.kind {
+            PortKind::Control => {
+                core.controls[index] = initial(port);
+                let data = (&mut core.controls[index] as *mut f32).cast();
+                core.connect(port.index, data);
+            }
+            PortKind::Atom { .. } => {
+                let mut sequence = Sequence::new(SEQUENCE_BYTES);
+                let data = sequence.as_mut_ptr();
+                core.sequences[index] = Some(sequence);
+                core.connect(port.index, data);
+            }
+            PortKind::Cv => {
+                let mut buffer = vec![0.0; max_block as usize];
+                let data = buffer.as_mut_ptr().cast();
+                core.cv[index] = Some(buffer);
+                core.connect(port.index, data);
+            }
+            // Connected block by block; an optional unknown one is left unconnected.
+            PortKind::Audio | PortKind::Unknown => {}
+        }
+    }
+    Ok(core)
+}
+
+/// One past the highest port index.
+fn port_count(plugin: &Plugin) -> usize {
+    plugin
+        .ports
+        .iter()
+        .map(|port| port.index as usize + 1)
+        .max()
+        .unwrap_or(0)
+}
+
+fn is_parameter(port: &world::Port) -> bool {
+    port.kind == PortKind::Control && port.direction == Direction::Input
+}
+
+fn range(port: &world::Port) -> (f32, f32) {
+    if port.toggled {
+        return (0.0, 1.0);
+    }
+    let min = port.minimum.unwrap_or(0.0);
+    let max = port.maximum.unwrap_or(1.0).max(min);
+    (min, max)
+}
+
+/// A port's value before anything sets it: its default, else its minimum, else 0.
+fn initial(port: &world::Port) -> f32 {
+    port.default.or(port.minimum).unwrap_or(0.0)
+}

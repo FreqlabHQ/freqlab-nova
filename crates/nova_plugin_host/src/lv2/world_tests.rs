@@ -1,0 +1,130 @@
+//! Finding plugins in bundles: their ports, and what a bundle may not name outside
+//! itself.
+
+use nova_files::PrivateTempDir;
+
+use super::*;
+
+const MANIFEST: &str = r#"
+@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+<urn:nova:test:amp> a lv2:Plugin ; lv2:binary <amp.so> ; rdfs:seeAlso <amp.ttl> .
+"#;
+
+fn amp_ttl(minor: u32) -> String {
+    format!(
+        r#"
+@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
+@prefix doap: <http://usefulinc.com/ns/doap#> .
+@prefix foaf: <http://xmlns.com/foaf/0.1/> .
+@prefix atom: <http://lv2plug.in/ns/ext/atom#> .
+@prefix pprops: <http://lv2plug.in/ns/ext/port-props#> .
+@prefix ui: <http://lv2plug.in/ns/extensions/ui#> .
+<urn:nova:test:amp> a lv2:Plugin, lv2:AmplifierPlugin ;
+    doap:name "Test Amp" ;
+    doap:maintainer [ foaf:name "Nova Tests" ] ;
+    lv2:minorVersion {minor} ; lv2:microVersion 2 ;
+    lv2:requiredFeature <http://lv2plug.in/ns/ext/urid#map> ;
+    ui:ui <urn:nova:test:amp#ui> ;
+    lv2:port [
+        a lv2:InputPort, lv2:ControlPort ;
+        lv2:index 2 ; lv2:symbol "gain" ; lv2:name "Gain" ;
+        lv2:default 0.0 ; lv2:minimum -90 ; lv2:maximum 24.0 ;
+        lv2:portProperty pprops:logarithmic
+    ] , [
+        a lv2:InputPort, lv2:AudioPort ; lv2:index 0 ; lv2:symbol "in"
+    ] , [
+        a lv2:OutputPort, lv2:AudioPort ; lv2:index 1 ; lv2:symbol "out" ; lv2:name "Out"
+    ] , [
+        a lv2:OutputPort, lv2:ControlPort ; lv2:index 3 ; lv2:symbol "latency" ;
+        lv2:designation lv2:latency ; lv2:portProperty lv2:integer, pprops:notOnGUI
+    ] , [
+        a lv2:InputPort, atom:AtomPort ; lv2:index 4 ; lv2:symbol "events" ;
+        atom:supports <http://lv2plug.in/ns/ext/midi#MidiEvent>
+    ] .
+<urn:nova:test:amp#ui> a ui:X11UI ; ui:binary <amp_ui.so> .
+"#
+    )
+}
+
+fn bundle(root: &Path, name: &str, manifest: &str, description: &str) -> PathBuf {
+    let bundle = root.join(name);
+    std::fs::create_dir_all(&bundle).unwrap();
+    std::fs::write(bundle.join("manifest.ttl"), manifest).unwrap();
+    std::fs::write(bundle.join("amp.ttl"), description).unwrap();
+    bundle
+}
+
+#[test]
+fn a_bundle_describes_its_plugin_ports_and_ui() {
+    let dir = PrivateTempDir::new("nova-lv2-world").unwrap();
+    let amp = bundle(dir.path(), "amp.lv2", MANIFEST, &amp_ttl(1));
+    let plugins = bundle_plugins(&amp);
+    let [plugin] = &plugins[..] else {
+        panic!("{plugins:?}")
+    };
+    assert_eq!(plugin.uri, "urn:nova:test:amp");
+    assert_eq!(plugin.name, "Test Amp");
+    assert_eq!(plugin.vendor, "Nova Tests");
+    assert_eq!(plugin.binary, amp.join("amp.so"));
+    assert_eq!(plugin.version_text(), "1.2");
+    assert_eq!(
+        plugin.classes,
+        ["http://lv2plug.in/ns/lv2core#AmplifierPlugin"]
+    );
+    assert_eq!(
+        plugin.required_features,
+        ["http://lv2plug.in/ns/ext/urid#map"]
+    );
+    let indices: Vec<u32> = plugin.ports.iter().map(|port| port.index).collect();
+    assert_eq!(indices, [0, 1, 2, 3, 4], "in index order");
+    let gain = &plugin.ports[2];
+    assert_eq!(
+        (
+            gain.symbol.as_str(),
+            gain.name.as_str(),
+            gain.direction,
+            gain.kind
+        ),
+        ("gain", "Gain", Direction::Input, PortKind::Control)
+    );
+    assert_eq!(
+        (gain.default, gain.minimum, gain.maximum),
+        (Some(0.0), Some(-90.0), Some(24.0))
+    );
+    assert!(gain.logarithmic && !gain.hidden);
+    assert_eq!(plugin.ports[0].name, "in", "the symbol without a name");
+    let latency = plugin.designated(lv2::LATENCY, Direction::Output).unwrap();
+    assert!(latency.integer && latency.hidden);
+    assert_eq!(plugin.ports[4].kind, PortKind::Atom { midi: true });
+    assert_eq!(
+        plugin.uis,
+        [Ui {
+            uri: "urn:nova:test:amp#ui".into(),
+            kind: "http://lv2plug.in/ns/extensions/ui#X11UI".into(),
+            binary: amp.join("amp_ui.so"),
+        }]
+    );
+}
+
+#[test]
+fn a_bundle_names_nothing_outside_itself() {
+    let dir = PrivateTempDir::new("nova-lv2-outside").unwrap();
+    // Its binary is another bundle's: not a plugin of this one.
+    let escaping = bundle(
+        dir.path(),
+        "escaping.lv2",
+        &MANIFEST.replace("<amp.so>", "<../elsewhere/amp.so>"),
+        &amp_ttl(1),
+    );
+    assert!(bundle_plugins(&escaping).is_empty());
+    // Its description is outside: never read, so the plugin has no name.
+    std::fs::write(dir.path().join("outside.ttl"), amp_ttl(1)).unwrap();
+    let pointing = bundle(
+        dir.path(),
+        "pointing.lv2",
+        &MANIFEST.replace("<amp.ttl>", "<../outside.ttl>"),
+        "",
+    );
+    assert!(bundle_plugins(&pointing).is_empty());
+}

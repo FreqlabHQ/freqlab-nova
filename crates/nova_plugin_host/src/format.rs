@@ -430,6 +430,8 @@ pub enum FormatInstance {
     /// An Audio Unit (v2, or v3 through the v2 API).
     #[cfg(target_os = "macos")]
     Au(crate::au::AuInstance),
+    /// An LV2 plugin.
+    Lv2(crate::lv2::Lv2Instance),
 }
 
 impl FormatInstance {
@@ -476,6 +478,10 @@ impl FormatInstance {
                     crate::au::AuInstance::from_bundle(path, Some(au))?
                 }))
             }
+            PluginFormat::Lv2 => Ok(Self::Lv2(crate::lv2::Lv2Instance::load(
+                path,
+                &description.id,
+            )?)),
             // A format this build leaves out (no VST3 feature; Audio Units off macOS).
             #[cfg(not(all(feature = "vst3", target_os = "macos")))]
             _ => Err(HostError::Unsupported("this plugin format in this build")),
@@ -490,6 +496,7 @@ impl FormatInstance {
             Self::Vst3(plugin) => plugin,
             #[cfg(target_os = "macos")]
             Self::Au(plugin) => plugin,
+            Self::Lv2(plugin) => plugin,
         }
     }
 
@@ -501,6 +508,7 @@ impl FormatInstance {
             Self::Vst3(plugin) => plugin,
             #[cfg(target_os = "macos")]
             Self::Au(plugin) => plugin,
+            Self::Lv2(plugin) => plugin,
         }
     }
 
@@ -512,6 +520,7 @@ impl FormatInstance {
             Self::Vst3(plugin) => Box::new(plugin),
             #[cfg(target_os = "macos")]
             Self::Au(plugin) => Box::new(plugin),
+            Self::Lv2(plugin) => Box::new(plugin),
         }
     }
 }
@@ -610,6 +619,8 @@ impl InProcessPlugin {
             FormatInstance::Vst3(plugin) => plugin.tail(),
             #[cfg(target_os = "macos")]
             FormatInstance::Au(plugin) => plugin.tail(sample_rate),
+            // LV2 has no way to report one.
+            FormatInstance::Lv2(_) => None,
         }
     }
 
@@ -622,7 +633,6 @@ impl InProcessPlugin {
                 .iter()
                 .map(|violation| violation.count)
                 .sum(),
-            #[cfg(any(feature = "vst3", target_os = "macos"))]
             _ => 0,
         }
     }
@@ -635,6 +645,8 @@ impl InProcessPlugin {
             FormatInstance::Vst3(plugin) => plugin.has_gui(),
             #[cfg(target_os = "macos")]
             FormatInstance::Au(plugin) => plugin.has_gui(),
+            // LV2 user interfaces aren't hosted yet.
+            FormatInstance::Lv2(_) => false,
         }
     }
 
@@ -666,6 +678,7 @@ impl InProcessPlugin {
                 self.au_editor = Some(editor);
                 Ok(size)
             }
+            FormatInstance::Lv2(_) => Err(HostError::Unsupported("LV2 editors")),
         }
     }
 
@@ -677,6 +690,7 @@ impl InProcessPlugin {
             FormatInstance::Vst3(plugin) => plugin.gui_size(),
             #[cfg(target_os = "macos")]
             FormatInstance::Au(_) => self.au_editor.as_ref().map(|editor| whole(editor.size())),
+            FormatInstance::Lv2(_) => None,
         }
     }
 
@@ -696,6 +710,7 @@ impl InProcessPlugin {
             FormatInstance::Vst3(plugin) => plugin.can_resize_gui().then_some(free),
             #[cfg(target_os = "macos")]
             FormatInstance::Au(_) => None,
+            FormatInstance::Lv2(_) => None,
         }
     }
 
@@ -706,7 +721,6 @@ impl InProcessPlugin {
             FormatInstance::Clap(plugin) => plugin
                 .adjust_gui_size(width, height)
                 .unwrap_or((width, height)),
-            #[cfg(any(feature = "vst3", target_os = "macos"))]
             _ => (width, height),
         }
     }
@@ -730,6 +744,7 @@ impl InProcessPlugin {
                 }
                 Ok(())
             }
+            FormatInstance::Lv2(_) => Err(HostError::Unsupported("LV2 editors")),
         }
     }
 
@@ -738,7 +753,6 @@ impl InProcessPlugin {
     pub fn set_editor_scale(&mut self, scale: f64) -> bool {
         match &mut self.instance {
             FormatInstance::Clap(plugin) => plugin.set_gui_scale(scale),
-            #[cfg(any(feature = "vst3", target_os = "macos"))]
             _ => false,
         }
     }
@@ -751,6 +765,7 @@ impl InProcessPlugin {
             FormatInstance::Vst3(plugin) => plugin.destroy_gui(),
             #[cfg(target_os = "macos")]
             FormatInstance::Au(_) => self.au_editor = None,
+            FormatInstance::Lv2(_) => {}
         }
     }
 }

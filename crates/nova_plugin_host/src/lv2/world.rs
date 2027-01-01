@@ -1,0 +1,264 @@
+//! LV2 plugins found in bundles: each bundle's `manifest.ttl` names its plugins and the
+//! files that describe them, which are read only for the plugins the host looks at.
+
+use std::path::{Path, PathBuf};
+
+use super::store::{Node, Store, file_uri_to_path};
+use super::uris::{atom, doap, foaf, lv2, midi, props, rdf, rdfs, ui};
+
+/// Which way a port goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Direction {
+    Input,
+    Output,
+}
+
+/// What a port carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PortKind {
+    Audio,
+    Control,
+    /// Atom sequences; `midi` when they carry MIDI events.
+    Atom {
+        midi: bool,
+    },
+    Cv,
+    /// A port type this host doesn't know: a plugin that needs it isn't loaded.
+    Unknown,
+}
+
+/// One port, as the plugin describes it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Port {
+    pub(crate) index: u32,
+    pub(crate) symbol: String,
+    pub(crate) name: String,
+    pub(crate) direction: Direction,
+    pub(crate) kind: PortKind,
+    pub(crate) default: Option<f32>,
+    pub(crate) minimum: Option<f32>,
+    pub(crate) maximum: Option<f32>,
+    pub(crate) toggled: bool,
+    pub(crate) integer: bool,
+    pub(crate) enumeration: bool,
+    pub(crate) logarithmic: bool,
+    pub(crate) hidden: bool,
+    /// It may be left unconnected.
+    pub(crate) optional: bool,
+    pub(crate) sidechain: bool,
+    /// What it stands for (`lv2:latency`, `lv2:enabled`, ...), as a URI.
+    pub(crate) designation: Option<String>,
+}
+
+/// A user interface a plugin offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Ui {
+    pub(crate) uri: String,
+    /// Its type (`ui:X11UI`, `ui:CocoaUI`, `ui:WindowsUI`, a toolkit's), as a URI.
+    pub(crate) kind: String,
+    pub(crate) binary: PathBuf,
+}
+
+/// A plugin as its bundle describes it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Plugin {
+    pub(crate) uri: String,
+    pub(crate) bundle: PathBuf,
+    pub(crate) binary: PathBuf,
+    pub(crate) name: String,
+    pub(crate) vendor: String,
+    /// Its classes (`lv2:ReverbPlugin`, ...), as URIs.
+    pub(crate) classes: Vec<String>,
+    pub(crate) ports: Vec<Port>,
+    pub(crate) required_features: Vec<String>,
+    pub(crate) uis: Vec<Ui>,
+    /// `lv2:minorVersion` and `lv2:microVersion` (0 when absent).
+    pub(crate) version: (u32, u32),
+}
+
+impl Plugin {
+    /// `minor.micro`, as LV2 versions are written.
+    pub(crate) fn version_text(&self) -> String {
+        format!("{}.{}", self.version.0, self.version.1)
+    }
+
+    /// The first port designated `designation` going `direction`.
+    pub(crate) fn designated(&self, designation: &str, direction: Direction) -> Option<&Port> {
+        self.ports.iter().find(|port| {
+            port.direction == direction && port.designation.as_deref() == Some(designation)
+        })
+    }
+}
+
+/// The plugins one bundle describes, each read from its manifest and the files it names.
+pub(crate) fn bundle_plugins(bundle: &Path) -> Vec<Plugin> {
+    let mut store = Store::default();
+    store.read(&bundle.join("manifest.ttl"));
+    let plugin_type = Node::Uri(lv2::PLUGIN.into());
+    let uris: Vec<Node> = store.subjects(rdf::TYPE, &plugin_type).cloned().collect();
+    let mut plugins = Vec::new();
+    for subject in uris {
+        // Descriptions elsewhere in the bundle only: a file outside it isn't this
+        // bundle's to name.
+        let more: Vec<PathBuf> = store
+            .objects(&subject, rdfs::SEE_ALSO)
+            .filter_map(Node::uri)
+            .filter_map(file_uri_to_path)
+            .filter(|path| path.starts_with(bundle))
+            .collect();
+        for file in more {
+            store.read(&file);
+        }
+        if let Some(plugin) = describe(&store, &subject, bundle) {
+            plugins.push(plugin);
+        }
+    }
+    plugins
+}
+
+fn describe(store: &Store, subject: &Node, bundle: &Path) -> Option<Plugin> {
+    let uri = subject.uri()?.to_owned();
+    let binary = store
+        .object(subject, lv2::BINARY)
+        .and_then(Node::uri)
+        .and_then(file_uri_to_path)
+        .filter(|path| path.starts_with(bundle))?;
+    let text = |node: &Node, predicate: &str| {
+        store
+            .object(node, predicate)
+            .and_then(Node::literal)
+            .map(str::to_owned)
+    };
+    let name = text(subject, doap::NAME)?;
+    let vendor = store
+        .object(subject, doap::MAINTAINER)
+        .or_else(|| store.object(subject, doap::DEVELOPER))
+        .and_then(|person| text(person, foaf::NAME))
+        .unwrap_or_default();
+    let version = |predicate| {
+        store
+            .object(subject, predicate)
+            .and_then(Node::number)
+            .map_or(0, |number| number.max(0.0) as u32)
+    };
+    let uris = |predicate| -> Vec<String> {
+        store
+            .objects(subject, predicate)
+            .filter_map(Node::uri)
+            .map(str::to_owned)
+            .collect()
+    };
+    let mut ports: Vec<Port> = store
+        .objects(subject, lv2::PORT)
+        .filter_map(|port| describe_port(store, port))
+        .collect();
+    ports.sort_by_key(|port| port.index);
+    let uis = store
+        .objects(subject, ui::UI)
+        .filter_map(|node| {
+            let kind = store
+                .objects(node, rdf::TYPE)
+                .filter_map(Node::uri)
+                .find(|kind| kind.starts_with(ui::NS))?
+                .to_owned();
+            let binary = store
+                .object(node, ui::BINARY)
+                .or_else(|| store.object(node, lv2::BINARY))
+                .and_then(Node::uri)
+                .and_then(file_uri_to_path)
+                .filter(|path| path.starts_with(bundle))?;
+            Some(Ui {
+                uri: node.uri()?.to_owned(),
+                kind,
+                binary,
+            })
+        })
+        .collect();
+    Some(Plugin {
+        uri,
+        bundle: bundle.to_path_buf(),
+        binary,
+        name,
+        vendor,
+        classes: uris(rdf::TYPE)
+            .into_iter()
+            .filter(|class| class != lv2::PLUGIN)
+            .collect(),
+        ports,
+        required_features: uris(lv2::REQUIRED_FEATURE),
+        uis,
+        version: (version(lv2::MINOR_VERSION), version(lv2::MICRO_VERSION)),
+    })
+}
+
+fn describe_port(store: &Store, port: &Node) -> Option<Port> {
+    let is = |class: &str| store.says(port, rdf::TYPE, &Node::Uri(class.into()));
+    let has = |property: &str| store.says(port, lv2::PORT_PROPERTY, &Node::Uri(property.into()));
+    let direction = if is(lv2::INPUT_PORT) {
+        Direction::Input
+    } else if is(lv2::OUTPUT_PORT) {
+        Direction::Output
+    } else {
+        return None;
+    };
+    let kind = if is(lv2::AUDIO_PORT) {
+        PortKind::Audio
+    } else if is(lv2::CONTROL_PORT) {
+        PortKind::Control
+    } else if is(atom::ATOM_PORT) {
+        PortKind::Atom {
+            midi: store.says(port, atom::SUPPORTS, &Node::Uri(midi::MIDI_EVENT.into())),
+        }
+    } else if is(lv2::CV_PORT) {
+        PortKind::Cv
+    } else {
+        PortKind::Unknown
+    };
+    let number = |predicate| {
+        store
+            .object(port, predicate)
+            .and_then(Node::number)
+            .map(|value| value as f32)
+    };
+    let symbol = store.object(port, lv2::SYMBOL)?.literal()?.to_owned();
+    Some(Port {
+        index: store
+            .object(port, lv2::INDEX)
+            .and_then(Node::number)
+            .filter(|index| *index >= 0.0 && index.fract() == 0.0)? as u32,
+        name: store
+            .object(port, lv2::NAME)
+            .and_then(Node::literal)
+            .map_or_else(|| symbol.clone(), str::to_owned),
+        symbol,
+        direction,
+        kind,
+        default: number(lv2::DEFAULT),
+        minimum: number(lv2::MINIMUM),
+        maximum: number(lv2::MAXIMUM),
+        toggled: has(lv2::TOGGLED),
+        integer: has(lv2::INTEGER),
+        enumeration: has(lv2::ENUMERATION),
+        logarithmic: has(props::LOGARITHMIC),
+        hidden: has(props::NOT_ON_GUI),
+        optional: has(lv2::CONNECTION_OPTIONAL),
+        sidechain: has(lv2::IS_SIDE_CHAIN),
+        designation: store
+            .object(port, lv2::DESIGNATION)
+            .and_then(Node::uri)
+            .map(str::to_owned),
+    })
+}
+
+/// `path` as LV2 gives a bundle to its plugins: text ending in a path separator.
+pub(crate) fn bundle_path(path: &Path) -> Option<String> {
+    let mut text = path.to_str()?.to_owned();
+    if !text.ends_with(std::path::MAIN_SEPARATOR) {
+        text.push(std::path::MAIN_SEPARATOR);
+    }
+    Some(text)
+}
+
+#[cfg(test)]
+#[path = "world_tests.rs"]
+mod tests;

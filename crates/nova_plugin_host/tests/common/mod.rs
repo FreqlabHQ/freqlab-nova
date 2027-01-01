@@ -219,6 +219,56 @@ pub(crate) fn menu_plugin(dir: &Path) -> (PathBuf, PathBuf) {
     (bundle, binary)
 }
 
+/// `tests/fixtures/lv2_gain.rs` as an LV2 bundle in `dir` (`manifest.ttl` and its
+/// description beside the library), and the library (for its test hooks). `extra` is
+/// Turtle added to the description (another required feature, say).
+pub(crate) fn lv2_gain(dir: &Path, extra: &str) -> (PathBuf, PathBuf) {
+    let bundle = dir.join("gain.lv2");
+    std::fs::create_dir_all(&bundle).unwrap();
+    let name = library_name("lv2_gain");
+    let built = bundle.join(&name);
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/lv2_gain.rs");
+    let status = Command::new(std::env::var("RUSTC").unwrap_or("rustc".into()))
+        .args(["--edition", "2021", "--crate-type", "cdylib", "-o"])
+        .arg(&built)
+        .arg(&source)
+        .status()
+        .expect("rustc");
+    assert!(status.success(), "rustc {}", source.display());
+    std::fs::write(
+        bundle.join("manifest.ttl"),
+        format!(
+            "@prefix lv2: <http://lv2plug.in/ns/lv2core#> .\n\
+             @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n\
+             <urn:nova:test:lv2-gain> a lv2:Plugin ; lv2:binary <{name}> ; rdfs:seeAlso <gain.ttl> .\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        bundle.join("gain.ttl"),
+        format!(
+            r#"@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
+@prefix doap: <http://usefulinc.com/ns/doap#> .
+<urn:nova:test:lv2-gain> a lv2:Plugin, lv2:AmplifierPlugin ;
+    doap:name "LV2 Gain" ;
+    lv2:requiredFeature <http://lv2plug.in/ns/ext/urid#map> ;
+    lv2:optionalFeature <http://lv2plug.in/ns/ext/options#options> ;
+    lv2:port [ a lv2:InputPort, lv2:AudioPort ; lv2:index 0 ; lv2:symbol "in" ] ,
+        [ a lv2:OutputPort, lv2:AudioPort ; lv2:index 1 ; lv2:symbol "out" ] ,
+        [ a lv2:InputPort, lv2:ControlPort ; lv2:index 2 ; lv2:symbol "gain" ; lv2:name "Gain" ;
+          lv2:default 1.0 ; lv2:minimum 0.0 ; lv2:maximum 2.0 ] ,
+        [ a lv2:InputPort, lv2:ControlPort ; lv2:index 3 ; lv2:symbol "delay" ; lv2:name "Delay" ;
+          lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 1000 ; lv2:portProperty lv2:integer ] ,
+        [ a lv2:OutputPort, lv2:ControlPort ; lv2:index 4 ; lv2:symbol "latency" ;
+          lv2:designation lv2:latency ] .
+{extra}
+"#
+        ),
+    )
+    .unwrap();
+    (bundle, built)
+}
+
 /// The plugins of `examples/misbehaving_plugin.rs` (one per way of misbehaving, ID
 /// `com.nova.test.misbehave.<behaviour>`) as a `.clap` in `dir`, and its binary (for its
 /// test hooks).

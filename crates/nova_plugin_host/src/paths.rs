@@ -81,13 +81,14 @@ fn format_folders(
 }
 
 impl crate::PluginFormat {
-    /// The plugin format a file or bundle is, by its extension (`.clap`, `.vst3`, and on
-    /// macOS `.component`).
+    /// The plugin format a file or bundle is, by its extension (`.clap`, `.vst3`, `.lv2`,
+    /// and on macOS `.component`).
     pub fn from_path(path: &Path) -> Option<Self> {
         let extension = path.extension()?.to_str()?.to_ascii_lowercase();
         match extension.as_str() {
             "clap" => Some(Self::Clap),
             "vst3" => Some(Self::Vst3),
+            "lv2" => Some(Self::Lv2),
             "component" if cfg!(target_os = "macos") => Some(Self::Au),
             _ => None,
         }
@@ -109,17 +110,18 @@ fn vst3_paths(var: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
 }
 
 /// The folders of every format this host loads: CLAP's ([`default_search_paths`]),
-/// VST3's and, on macOS, the Audio Unit folders.
+/// VST3's, LV2's and, on macOS, the Audio Unit folders.
 pub fn all_search_paths() -> Vec<PathBuf> {
     let mut paths = default_search_paths();
     paths.extend(vst3_search_paths());
+    paths.extend(crate::lv2::lv2_search_paths());
     #[cfg(target_os = "macos")]
     paths.extend(crate::au::default_search_paths());
     paths.dedup();
     paths
 }
 
-/// Every plugin file or bundle of a format this host loads (`.clap`, `.vst3`,
+/// Every plugin file or bundle of a format this host loads (`.clap`, `.vst3`, `.lv2`,
 /// `.component`) under `paths`, searched recursively but not inside bundles, sorted and
 /// without duplicates. Unreadable folders are skipped.
 pub fn find_plugins(paths: &[PathBuf]) -> Vec<PathBuf> {

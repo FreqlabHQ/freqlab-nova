@@ -107,6 +107,8 @@ pub fn scan_file(path: &Path, instantiate: bool) -> Result<Vec<PluginDescription
         Some(PluginFormat::Clap) => scan_clap(path, instantiate),
         #[cfg(feature = "vst3")]
         Some(PluginFormat::Vst3) => crate::vst3::scan_bundle(path, instantiate),
+        // Described by its Turtle files: nothing is instantiated.
+        Some(PluginFormat::Lv2) => crate::lv2::scan_bundle(path),
         #[cfg(target_os = "macos")]
         Some(PluginFormat::Au) => crate::au::scan_bundle(path, instantiate),
         _ => Err(ScanError::NotAPlugin {

@@ -357,6 +357,10 @@ pub(crate) fn check_one(args: &[String]) -> i32 {
                     return (Outcome::Fail(format!("bad AU id {}", description.id)), None);
                 }
             },
+            // The zoo's later steps are editor and format calls LV2 has no zoo case for.
+            PluginFormat::Lv2 => {
+                return (Outcome::Skip(format!("{generic_name}: LV2")), None);
+            }
         };
         match loaded {
             Ok(plugin) => (

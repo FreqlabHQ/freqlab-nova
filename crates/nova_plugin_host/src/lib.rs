@@ -1,8 +1,9 @@
-//! Hosting CLAP, VST3 and AU plugins: finding and scanning them, keeping the list, and
-//! running instances, real-time safe.
+//! Hosting CLAP, VST3, AU and LV2 plugins: finding and scanning them, keeping the list,
+//! and running instances, real-time safe.
 //!
 //! - **Finding plugins**: [`default_search_paths`] (the CLAP spec's folders plus
-//!   `CLAP_PATH`), [`all_search_paths`] (VST3 and AU folders too) and [`find_plugins`].
+//!   `CLAP_PATH`), [`all_search_paths`] (VST3, LV2 and AU folders too) and
+//!   [`find_plugins`].
 //! - **Scanning**: [`OutOfProcessScanner`] scans each file in a child process with a time
 //!   limit, so a plugin that crashes or hangs takes down the child, not the host;
 //!   [`InProcessScanner`] for trusted files (with a dead man's pedal for crash recovery).
@@ -65,6 +66,7 @@ pub use nova_ipc as ipc;
 mod known;
 mod library;
 mod limits;
+pub mod lv2;
 pub mod nesting;
 mod params;
 mod paths;
