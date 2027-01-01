@@ -6,11 +6,35 @@ use super::{Main, Shared, Start, Wanted};
 use crate::macros::MappingMemory;
 use crate::plugin::Isolation;
 use crate::slot::Slot;
-use crate::snapshot::{HostSnapshot, PluginIdentity};
+use crate::snapshot::{HostSnapshot, PluginIdentity, RackSnapshot};
 use crate::source::WatchedBundleSource;
 
 impl Main {
-    pub(crate) fn snapshot(&mut self, shared: &Shared) -> HostSnapshot {
+    /// The rack's state, in the format with room for several slots.
+    pub(crate) fn snapshot(&mut self, shared: &Shared) -> RackSnapshot {
+        let mut snapshot = RackSnapshot::from(self.single_snapshot(shared));
+        let settings = &mut snapshot.settings;
+        match self.selected {
+            Some(id) => {
+                for slot in &mut settings.slots {
+                    slot.id = id;
+                }
+                for mapping in &mut settings.macros {
+                    mapping.slot = id;
+                }
+                settings.selected = Some(id);
+            }
+            None => {
+                settings.slots.clear();
+                settings.selected = None;
+                snapshot.states.clear();
+            }
+        }
+        snapshot.settings.topology = self.topology.clone();
+        snapshot
+    }
+
+    fn single_snapshot(&mut self, shared: &Shared) -> HostSnapshot {
         self.take_macro_values(shared);
         let mut settings = self.settings.clone();
         (settings.input_matrix, settings.output_matrix) =

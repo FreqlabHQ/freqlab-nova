@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use nova_graph::{Event, EventBuffer, EventKind, NoteTarget, Transport};
 use nova_host_kit::plugin::Isolation;
-use nova_host_kit::snapshot::{HostSettings, HostSnapshot, PluginIdentity};
+use nova_host_kit::snapshot::{HostSettings, HostSnapshot, PluginIdentity, RackSnapshot};
 use nova_plugin_api::layout::speaker::*;
 use nova_plugin_host::{
     ClapInstance, HostInfo, HostRequest, InProcessScanner, KnownPluginList, PluginDescription,
@@ -348,7 +348,9 @@ fn hosts_gain(plugins: &Plugins, isolation: Isolation) {
     );
     rack.deactivate(processor).unwrap();
     // The saved state names Gain and keeps the macro.
-    let saved = HostSnapshot::decode(&rack.save_state().unwrap()).unwrap();
+    let saved = RackSnapshot::decode(&rack.save_state().unwrap())
+        .unwrap()
+        .into_single();
     assert_eq!(saved.settings.plugin.unwrap().id, "com.freqlab.nova-gain");
     assert_eq!(saved.settings.macro_values[0], 0.0);
     assert!(!saved.plugin_state.is_empty());
@@ -366,7 +368,9 @@ fn a_project_cannot_choose_code_or_isolation(plugins: &Plugins) {
     rack.load_state(&snapshot(identity, Isolation::InProcess, vec![7, 7, 7]))
         .unwrap();
     assert_eq!(param_names(&rack)[1], "Macro 1", "nothing loaded");
-    let saved = HostSnapshot::decode(&rack.save_state().unwrap()).unwrap();
+    let saved = RackSnapshot::decode(&rack.save_state().unwrap())
+        .unwrap()
+        .into_single();
     assert_eq!(
         saved.settings.plugin.as_ref().unwrap().id,
         "com.rogue.plugin",
@@ -388,7 +392,9 @@ fn a_project_cannot_choose_code_or_isolation(plugins: &Plugins) {
     ))
     .unwrap();
     assert_eq!(param_names(&rack)[1], "1: Gain");
-    let saved = HostSnapshot::decode(&rack.save_state().unwrap()).unwrap();
+    let saved = RackSnapshot::decode(&rack.save_state().unwrap())
+        .unwrap()
+        .into_single();
     assert_eq!(saved.settings.isolation, Isolation::OutOfProcess);
     // Damaged states: refused or bounded, never a panic.
     for bytes in [

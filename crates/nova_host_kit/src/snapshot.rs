@@ -25,6 +25,10 @@ use crate::matrix::ChannelMatrix;
 use crate::plugin::{EditorWindow, Isolation};
 use crate::slot::LatencyMode;
 
+mod rack;
+
+pub use rack::{RackSettings, RackSnapshot, SlotSettings};
+
 const MAGIC: &[u8; 8] = b"NOVAHOST";
 const VERSION: u32 = 1;
 const HEADER: usize = MAGIC.len() + 4 + 4;

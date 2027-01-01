@@ -26,7 +26,7 @@ use crate::plugin::LoadOptions;
 use crate::rematch::{MappingHint, ParamShape};
 use crate::slot::{LatencyMode, Slot, SlotConfig, SlotEvent, StartState};
 use crate::slot_graph::{SlotGraph, SlotGraphConfig, SlotGraphEvent, SlotGraphProcessor, SlotId};
-use crate::snapshot::{HostSettings, HostSnapshot, PluginIdentity};
+use crate::snapshot::{HostSettings, PluginIdentity, RackSnapshot};
 use crate::source::{PluginSource, Resolved, ScannedSource, WatchedBundleSource};
 use crate::trust::LocalTrust;
 
@@ -190,7 +190,7 @@ impl Shared {
             tail_dirty: AtomicBool::new(false),
             macros,
             names: Mutex::new(names),
-            saved: Mutex::new(HostSnapshot::default().encode()),
+            saved: Mutex::new(RackSnapshot::default().encode()),
             restores: Mutex::new(Restores::default()),
             callback_pending: AtomicBool::new(false),
             deactivate_pending: AtomicBool::new(false),
@@ -271,7 +271,7 @@ impl Shared {
             .pending
             .clone()
             .unwrap_or_else(|| lock(&self.saved).clone());
-        let Ok(mut snapshot) = HostSnapshot::decode(&saved) else {
+        let Ok(mut snapshot) = RackSnapshot::decode(&saved) else {
             return saved;
         };
         snapshot.settings.bypass = self.bypass.load(Ordering::Acquire);
@@ -284,7 +284,9 @@ impl Shared {
     /// (the hosted plugin, routing) is applied at the next main-thread callback.
     pub(crate) fn restore(&self, bytes: Vec<u8>) -> Result<(), String> {
         // Refused at once on any thread, so the host learns the state was bad.
-        let snapshot = HostSnapshot::decode(&bytes).map_err(|error| error.to_string())?;
+        let snapshot = RackSnapshot::decode(&bytes)
+            .map_err(|error| error.to_string())?
+            .into_single();
         let applied = self.with_main(|main, shared| {
             // Replaces a restore from another thread still waiting for this one.
             let mut restores = lock(&shared.restores);
@@ -823,9 +825,9 @@ impl Main {
             restores.pending.take()
         };
         if let Some(bytes) = pending
-            && let Ok(snapshot) = HostSnapshot::decode(&bytes)
+            && let Ok(snapshot) = RackSnapshot::decode(&bytes)
         {
-            self.apply_snapshot(shared, snapshot);
+            self.apply_snapshot(shared, snapshot.into_single());
         }
         if shared.deactivate_pending.swap(false, Ordering::AcqRel)
             && !shared.active.load(Ordering::Acquire)
