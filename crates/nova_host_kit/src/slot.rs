@@ -24,6 +24,7 @@ mod chain;
 mod config;
 mod error;
 mod load;
+mod menus;
 mod report;
 mod routing;
 #[cfg(test)]
@@ -34,7 +35,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use nova_graph::{Connection, Graph, GraphConfig, GraphProcessor, NodeId};
-use nova_plugin_host::{CrashInfo, HostRequest, PluginDescription, PortShape};
+use nova_plugin_host::{
+    ContextMenuTarget, CrashInfo, HostRequest, MenuItem, PluginDescription, PortShape,
+};
 
 use crate::copies::BundleCopy;
 use crate::diagnostics::{EventLog, Level, LoadMeter, Timings};
@@ -83,6 +86,17 @@ pub enum SlotEvent {
     EditorHintsChanged,
     /// The user closed its floating editor.
     EditorClosed,
+    /// The plugin asks the host to show its context menu for `target`
+    /// ([`Slot::popup_menu`]).
+    ContextMenu(ContextMenuTarget),
+    /// One of the host's items ([`Slot::set_context_menu_items`]) was picked from a context
+    /// menu of the plugin's.
+    ContextMenuAction {
+        /// What the menu was for.
+        target: ContextMenuTarget,
+        /// The item's action.
+        action: u32,
+    },
     /// The plugin's process died; it is silent until reloaded.
     Crashed(String),
 }
@@ -256,6 +270,8 @@ pub struct Slot {
     pending: Vec<SlotEvent>,
     /// Bundles this slot loaded in process before (see `load`).
     loaded_paths: std::collections::HashSet<std::path::PathBuf>,
+    /// The host's items for its plugins' context menus, given to each plugin it loads.
+    menu_items: Vec<MenuItem>,
     /// The user's matrices; `None` uses the default mix for the plugin's buses.
     input_matrix: Option<ChannelMatrix>,
     output_matrix: Option<ChannelMatrix>,
@@ -331,6 +347,7 @@ impl Slot {
             retiring: Vec::new(),
             pending: Vec::new(),
             loaded_paths: std::collections::HashSet::new(),
+            menu_items: Vec::new(),
             input_matrix: None,
             output_matrix: None,
             bypassed: false,
@@ -836,6 +853,12 @@ impl Slot {
                     HostRequest::GuiClosed { .. } => {
                         current.plugin.editor_closed();
                         events.push(SlotEvent::EditorClosed);
+                    }
+                    HostRequest::ContextMenu { target, .. } => {
+                        events.push(SlotEvent::ContextMenu(target))
+                    }
+                    HostRequest::ContextMenuAction { target, action } => {
+                        events.push(SlotEvent::ContextMenuAction { target, action })
                     }
                     HostRequest::Fault(fault) => self.log.push(Level::Warning, fault.to_string()),
                     HostRequest::Crashed(crash) => {

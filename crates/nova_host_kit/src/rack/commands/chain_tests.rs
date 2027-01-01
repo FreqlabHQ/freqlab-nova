@@ -141,6 +141,17 @@ fn a_slot_an_online_editor_adds_runs_out_of_process() {
     let added = add(&shared, json!({ "step": 1 }), &gain);
     let now = status(&shared);
     assert_eq!(slot_status(&now, added.0)["isolation"], "out-of-process");
+    // So does the first slot's, whoever asked for the load.
+    assert_eq!(slot_status(&now, 1)["isolation"], "out-of-process");
+    let running = shared
+        .with_main(|main, _| {
+            main.graph
+                .slot(SlotId::FIRST)
+                .and_then(|slot| slot.plugin())
+                .map(|plugin| plugin.isolation())
+        })
+        .unwrap();
+    assert_eq!(running, Some(crate::plugin::Isolation::OutOfProcess));
 }
 
 #[test]

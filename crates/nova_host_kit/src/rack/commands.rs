@@ -49,6 +49,10 @@
 //! | `rack.slot.select` | `slot` | `{ ok }`: the editor shows this slot |
 //! | `rack.slot.bypass` / `rack.slot.solo` | `slot`, `on` | `{ ok }`: solo bypasses every other slot that isn't an instrument and leaves the lanes beside it out |
 //! | `rack.slot.mix` | `slot`, `mix` (0 to 1) | `{ ok }`: the plugin's share of the slot's output |
+//! | `rack.menu.choose` | `choice` (`{ Host: action }`, `{ Plugin: action }` or `"Dismissed"`) | `{ ok }`: what the user did with the menu a plugin asked for (status `menu`) |
+//! | `rack.learn` | `index` | `{ ok }`: the next MIDI controller that moves drives macro `index` (status `learning`) |
+//! | `rack.learn.cancel` | | `{ ok }`: stops learning |
+//! | `rack.learn.forget` | `index` | `{ ok }`: the controllers bound to macro `index` no longer drive it |
 //!
 //! A place in the chain (`at`, `to`) is `{ step }` (a step of its own at that index),
 //! `{ lane: { split, lane, index } }` (into a split's lane; a lane one past the last is a
@@ -138,6 +142,10 @@ pub const COMMANDS: &[&str] = &[
     "rack.slot.bypass",
     "rack.slot.solo",
     "rack.slot.mix",
+    "rack.menu.choose",
+    "rack.learn",
+    "rack.learn.cancel",
+    "rack.learn.forget",
 ];
 
 fn arg<T: serde::de::DeserializeOwned>(args: &Value, key: &str) -> Result<T, String> {
@@ -238,6 +246,7 @@ const CHANGES_SAVED_STATE: &[&str] = &[
     "rack.slot.bypass",
     "rack.slot.solo",
     "rack.slot.mix",
+    "rack.learn.forget",
 ];
 
 /// The commands that decide what code runs on this machine and how far it is trusted
@@ -648,6 +657,27 @@ fn dispatch(main: &mut Main, shared: &Shared, name: &str, args: &Value) -> Resul
             if let Some(plugin) = main.graph.slot_mut(id).and_then(Slot::plugin_mut) {
                 plugin.kill();
             }
+            Ok(ok())
+        }
+        "rack.menu.choose" => {
+            let choice: nova_plugin_host::MenuChoice = arg(args, "choice")?;
+            main.choose_menu(choice).map(|()| ok())
+        }
+        "rack.learn" => {
+            let index: usize = arg(args, "index")?;
+            if index >= main.macros.len() {
+                return Err(format!("no macro {index}"));
+            }
+            shared.midi_learn.learn(index);
+            Ok(ok())
+        }
+        "rack.learn.cancel" => {
+            shared.midi_learn.cancel();
+            Ok(ok())
+        }
+        "rack.learn.forget" => {
+            let index: usize = arg(args, "index")?;
+            shared.midi_learn.unbind(index);
             Ok(ok())
         }
         other => chain::dispatch(main, shared, other, args),

@@ -10,7 +10,7 @@ use nova_graph::EventBuffer;
 use nova_plugin_api::layout::ChannelLayout;
 use nova_plugin_api::{
     ActiveProcessor, AudioChannelPair, AudioPortChannels, HostTail, InactiveProcessor, InputEvent,
-    ParamFlushContext, PluginResult, ProcessContext, ProcessStatus,
+    OutputEvent, ParamFlushContext, ParamValueEvent, PluginResult, ProcessContext, ProcessStatus,
 };
 
 use super::layout::RackLayout;
@@ -133,6 +133,32 @@ impl ActiveProcessor for RackProcessor {
                 InputEvent::ParamValue(change) => {
                     if let Some(index) = host_param(&self.shared, change.param_id, change.value) {
                         self.send_macro(index, change.time);
+                    }
+                }
+                // A controller bound to a macro (or being learnt) moves the macro instead
+                // of reaching the plugin; the host hears the macro's new value.
+                InputEvent::Midi(midi)
+                    if midi.data[0] & 0xF0 == 0xB0
+                        && let Some(moved) = self.shared.midi_learn.control_change(
+                            midi.data[0] & 0x0F,
+                            midi.data[1],
+                            midi.data[2],
+                        ) =>
+                {
+                    self.shared.macros[moved.index].value.set(moved.value);
+                    self.send_macro(moved.index, midi.time);
+                    if let Some(&param_id) = self.shared.spec.macro_ids.get(moved.index) {
+                        let _ = context.events.output.try_push(OutputEvent::ParamValue(
+                            ParamValueEvent {
+                                time: midi.time,
+                                param_id,
+                                value: moved.value,
+                                note_id: -1,
+                                port_index: -1,
+                                channel: -1,
+                                key: -1,
+                            },
+                        ));
                     }
                 }
                 other => {

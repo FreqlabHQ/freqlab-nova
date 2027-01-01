@@ -18,6 +18,7 @@ use super::{
 use crate::binding::Bound;
 use crate::macros::{MacroMapping, RememberedMapping};
 use crate::matrix::ChannelMatrix;
+use crate::midi_learn::MidiBinding;
 use crate::plugin::{EditorWindow, Isolation};
 use crate::slot::LatencyMode;
 use crate::slot_graph::{MAX_SLOTS, SlotId, Step, Topology};
@@ -111,6 +112,8 @@ pub struct RackSettings {
     pub latency: LatencyMode,
     /// The rack's own bypass parameter.
     pub bypass: bool,
+    /// MIDI controllers bound to macros ([`crate::midi_learn`]).
+    pub midi: Vec<MidiBinding>,
     /// Product-specific settings, kept as given.
     pub extra: serde_json::Value,
 }
@@ -157,6 +160,7 @@ impl From<HostSnapshot> for RackSnapshot {
                 remembered: settings.remembered,
                 latency: settings.latency,
                 bypass: settings.bypass,
+                midi: Vec::new(),
                 extra: settings.extra,
             },
             states: vec![plugin_state],
@@ -226,6 +230,7 @@ impl RackSettings {
         self.macros = shared.macros;
         self.macro_values = shared.macro_values;
         self.remembered = shared.remembered;
+        self.midi.truncate(16 * 128);
         // A mapping to a slot the rack doesn't have drives nothing.
         self.macros.retain(|mapping| ids.contains(&mapping.slot));
         self

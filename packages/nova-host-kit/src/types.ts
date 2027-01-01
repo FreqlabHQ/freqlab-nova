@@ -343,8 +343,41 @@ export type SlotStatus = SlotFields & {
   muted: boolean;
 };
 
+/** An item of a context menu, as the host sends it. */
+export type MenuItem =
+  | { Entry: { label: string; enabled: boolean; action: number } }
+  | { Check: { label: string; enabled: boolean; checked: boolean; action: number } }
+  | "Separator"
+  | { Submenu: { label: string; enabled: boolean; items: MenuItem[] } }
+  | { Title: { title: string; enabled: boolean } };
+
+/** What a context menu is for: the plugin as a whole, or one of its parameters. */
+export type ContextMenuTarget = "Global" | { Param: number };
+
+/** A context menu a hosted plugin asked the rack to show: the rack's items and the
+ * plugin's own. */
+export type PopupMenuStatus = {
+  slot: SlotId;
+  target: ContextMenuTarget;
+  host: MenuItem[];
+  plugin: MenuItem[];
+};
+
+/** What the user did with a context menu: picked a rack item or a plugin item (by the
+ * action the menu gives it), or closed it. */
+export type MenuChoice = { Host: number } | { Plugin: number } | "Dismissed";
+
+/** A MIDI controller bound to a macro. */
+export type MidiBinding = { channel: number; controller: number; index: number };
+
 /** The slot, the hosted plugin and the rack's settings, as the plugin last reported them. */
 export type RackStatus = {
+  /** A context menu a plugin asked for, to show until the user picks from it. */
+  menu?: PopupMenuStatus | null;
+  /** The macro the next MIDI controller that moves will drive. */
+  learning?: number | null;
+  /** The MIDI controllers bound to macros. */
+  midi?: MidiBinding[];
   /** The chain, step by step. */
   topology?: Step[];
   /** The slot the editor shows, whose fields the status repeats at its top level. */

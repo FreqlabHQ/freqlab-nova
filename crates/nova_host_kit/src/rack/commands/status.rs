@@ -45,6 +45,12 @@ pub(super) fn status(main: &Main, shared: &Shared) -> Value {
         ("slots".to_owned(), Value::Array(slots)),
         ("chainError".to_owned(), json!(main.chain_error)),
         (
+            "menu".to_owned(),
+            main.menu.as_ref().map_or(Value::Null, |menu| menu.status()),
+        ),
+        ("learning".to_owned(), json!(shared.midi_learn.learning())),
+        ("midi".to_owned(), json!(shared.midi_learn.bindings())),
+        (
             "editorWindow".to_owned(),
             json!(main.settings.editor_window),
         ),

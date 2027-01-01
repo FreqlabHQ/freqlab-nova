@@ -241,9 +241,11 @@ fn a_rack_with_network_access_refuses_the_local_users_commands() {
         );
     }
     assert_eq!(Host::count(&host.dirty), 0);
+    // Online, the rack starts out of process whatever the product's default, and the
+    // refused command changed nothing.
     assert_eq!(
         shared.with_main(|main, _| main.slots[&FIRST].settings.isolation),
-        Some(crate::plugin::Isolation::InProcess)
+        Some(crate::plugin::Isolation::OutOfProcess)
     );
 }
 

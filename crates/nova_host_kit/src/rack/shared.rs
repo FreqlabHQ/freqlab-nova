@@ -22,7 +22,8 @@ use crate::hooks::{HostingPolicy, LoadGate, OutputPolicy};
 use crate::lock::lock;
 use crate::macros::{MacroBank, MappingMemory, is_mappable};
 use crate::main_cell::MainCell;
-use crate::plugin::LoadOptions;
+use crate::midi_learn::MidiLearn;
+use crate::plugin::{Isolation, LoadOptions};
 use crate::rematch::{MappingHint, ParamShape};
 use crate::slot::{LatencyMode, Slot, SlotEvent};
 use crate::slot_graph::{SlotGraph, SlotGraphConfig, SlotGraphEvent, SlotGraphProcessor, SlotId};
@@ -36,6 +37,7 @@ mod hosting;
 mod loading;
 mod macro_cell;
 mod macro_sync;
+mod menus;
 mod presets;
 mod rack_slot;
 mod session;
@@ -94,6 +96,8 @@ pub(crate) struct Shared {
     pub(crate) tail: AtomicU32,
     pub(crate) tail_dirty: AtomicBool,
     pub(crate) macros: Vec<MacroCell>,
+    /// MIDI controllers bound to the macros, read on the audio thread.
+    pub(crate) midi_learn: MidiLearn,
     /// Macro names for `params.get_info`, which may come from any thread.
     pub(crate) names: Mutex<Vec<String>>,
     /// The last state saved on the main thread, for a save asked from another thread.
@@ -191,6 +195,7 @@ impl Shared {
             latency: AtomicU32::new(0),
             tail: AtomicU32::new(0),
             tail_dirty: AtomicBool::new(false),
+            midi_learn: MidiLearn::new(spec.macro_ids.len()),
             macros,
             names: Mutex::new(names),
             saved: Mutex::new(RackSnapshot::default().encode()),
@@ -339,6 +344,9 @@ impl Shared {
 
 /// The rack's main-thread side.
 pub(crate) struct Main {
+    /// The editor's script can reach the network ([`RackSpec::network`]): in-process
+    /// hosting then needs the local user's approval of the plugin on this machine.
+    pub(crate) online: bool,
     /// The slots and their wiring.
     pub(crate) graph: SlotGraph,
     /// What the rack keeps for each of the graph's slots.
@@ -354,6 +362,10 @@ pub(crate) struct Main {
     rack_bypass: bool,
     /// Why the last slot added to the chain didn't load (the slot went with it).
     pub(crate) chain_error: Option<String>,
+    /// A context menu a plugin asked for, shown by the strip until picked from.
+    pub(crate) menu: Option<menus::OpenMenu>,
+    /// The last MIDI learn heard of ([`MidiLearn::learnt_since`]).
+    midi_learnt: u64,
     /// The folder the slots' bundle copies are in. Declared after the graph, so the slots'
     /// plugins are unloaded and their copies deleted before the folder goes.
     _copies: Option<Arc<ProcessFolder>>,
@@ -390,6 +402,18 @@ pub(crate) struct Main {
     announce_names: bool,
     /// When the sources were last polled and the editor last ticked.
     idled_at: Option<Instant>,
+}
+
+/// Where a rack's plugins run unless the product's policy or the user decides: the
+/// product's choice, or out of process when the editor's script can reach the network
+/// (in-process hosting stands for the local user's choice, which such a script doesn't
+/// make).
+fn default_isolation(spec: &RackSpec) -> Isolation {
+    if spec.network.lets_script_connect() {
+        Isolation::OutOfProcess
+    } else {
+        spec.isolation
+    }
 }
 
 /// Names the folder for the rack's plugin list, favourites, approvals and shadow copies,
@@ -479,7 +503,7 @@ impl Main {
                 .ok()
         });
         let options = LoadOptions {
-            isolation: spec.isolation,
+            isolation: default_isolation(spec),
             host,
             chain: Some(
                 nova_plugin_host::HostingChain::inherited_or_env().unwrap_or_else(|| {
@@ -509,6 +533,7 @@ impl Main {
             gate: setup.gate,
             policy: setup.policy,
             crossfade,
+            menu_items: menus::items(spec.macro_ids.len()),
         };
         let (inputs, outputs) = layout.shapes();
         let mut graph = SlotGraph::new(SlotGraphConfig {
@@ -534,14 +559,14 @@ impl Main {
         let settings = RackWide {
             editor_window: fixed_window.unwrap_or_default(),
             latency: spec.latency,
-            isolation: spec.isolation,
+            isolation: default_isolation(spec),
             extra: serde_json::Value::Null,
         };
         let slots = selected
             .map(|id| {
                 let slot = SlotSettings {
                     id,
-                    isolation: spec.isolation,
+                    isolation: default_isolation(spec),
                     ..SlotSettings::default()
                 };
                 (id, RackSlot::new(role, slot, data.as_deref()))
@@ -549,6 +574,7 @@ impl Main {
             .into_iter()
             .collect();
         let mut main = Self {
+            online: spec.network.lets_script_connect(),
             graph,
             slots,
             topology: slots::chain_of(selected),
@@ -556,6 +582,8 @@ impl Main {
             template,
             rack_bypass: false,
             chain_error: None,
+            menu: None,
+            midi_learnt: 0,
             _copies: copies,
             _temporary: temporary,
             installed: ScannedSource::new(Catalog::open(catalog_config)),
@@ -699,6 +727,11 @@ impl Main {
     }
 
     fn on_main_thread(&mut self, shared: &Shared) {
+        // A controller learnt on the audio thread is part of the project now.
+        if let Some((count, _)) = shared.midi_learn.learnt_since(self.midi_learnt) {
+            self.midi_learnt = count;
+            shared.host_state.mark_dirty();
+        }
         let pending = {
             let mut restores = lock(&shared.restores);
             self.values_generation = restores.generation;
@@ -829,6 +862,10 @@ impl Main {
                 }
             }
             SlotEvent::EditorClosed => {}
+            SlotEvent::ContextMenu(target) => self.open_menu(id, target),
+            SlotEvent::ContextMenuAction { target, action } => {
+                self.menu_action(shared, id, target, action)
+            }
             SlotEvent::Crashed(text) => {
                 if let Some(slot) = self.slots.get_mut(&id) {
                     slot.error = Some(format!("the plugin crashed: {text}"));

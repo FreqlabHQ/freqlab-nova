@@ -538,6 +538,10 @@ export function createMockRackClient(
     setSlotBypass: (slot) => (slot === 1 ? ok() : oneSlot()),
     setSlotSolo: (slot) => (slot === 1 ? ok() : oneSlot()),
     setSlotMix: (slot) => (slot === 1 ? ok() : oneSlot()),
+    chooseMenuItem: () => Promise.reject(new Error("no menu is open")),
+    learnMidi: () => ok(),
+    cancelLearn: () => ok(),
+    forgetMidi: () => ok(),
   };
   return client;
 }

@@ -216,6 +216,9 @@ impl Slot {
             self.loaded_paths.insert(description.path.clone());
             crate::copies::note_loaded_in_process(&description.path);
         }
+        if !self.menu_items.is_empty() {
+            plugin.hosted_mut().set_context_menu_items(&self.menu_items);
+        }
         if self.offline
             && let Err(error) = plugin.set_offline(true)
         {

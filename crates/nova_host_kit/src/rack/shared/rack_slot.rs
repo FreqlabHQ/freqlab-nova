@@ -149,6 +149,8 @@ pub(crate) struct SlotTemplate {
     pub(super) gate: Option<Arc<dyn LoadGate>>,
     pub(super) policy: Option<Arc<dyn OutputPolicy>>,
     pub(super) crossfade: Duration,
+    /// The rack's items in the plugins' context menus.
+    pub(super) menu_items: Vec<nova_plugin_host::MenuItem>,
 }
 
 impl SlotTemplate {
@@ -166,6 +168,7 @@ impl SlotTemplate {
         );
         slot.set_gate(self.gate.clone());
         slot.set_policy(self.policy.clone());
+        slot.set_context_menu_items(self.menu_items.clone());
         slot
     }
 }

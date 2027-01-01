@@ -1,11 +1,11 @@
 //! The rack's processor: a macro's value reaches its slot's plugin through the slot's own
-//! parameter lane, not the graph's events.
+//! parameter lane, not the graph's events; and a learnt MIDI controller moves its macro.
 
 use std::sync::atomic::Ordering;
 
 use nova_plugin_api::{
     ActiveProcessor, AudioPortBuffer, AudioProcessBuffer, EventBuffer, EventLists, InputEvent,
-    InputEvents, OutputEvents, ParamValueEvent, ProcessContext,
+    InputEvents, MidiEvent, OutputEvent, OutputEvents, ParamValueEvent, ProcessContext,
 };
 
 use super::RackProcessor;
@@ -22,8 +22,9 @@ const BLOCK: usize = 256;
 /// Nova Gain's `gain`. Its CLAP value runs 0..1 over its taper.
 const GAIN_DB: u32 = 0x1b54_26fe;
 
-/// One block of silence through `processor`, with `events` from the host.
-fn run(processor: &mut RackProcessor, events: &[InputEvent<'_>]) {
+/// One block of silence through `processor`, with `events` from the host; the parameter
+/// values it told the host of.
+fn run(processor: &mut RackProcessor, events: &[InputEvent<'_>]) -> Vec<(u32, f64)> {
     // The rack's main input and sidechain, two channels each, and its main output.
     let mut inputs = vec![vec![0.0_f32; BLOCK]; 4];
     let mut outputs = vec![vec![0.0_f32; BLOCK]; 2];
@@ -53,6 +54,13 @@ fn run(processor: &mut RackProcessor, events: &[InputEvent<'_>]) {
     processor
         .process(ProcessContext::new(BLOCK as u32, audio, events, None))
         .expect("processed");
+    answered
+        .iter()
+        .filter_map(|event| match event {
+            OutputEvent::ParamValue(change) => Some((change.param_id, change.value)),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Gain's `gain` as its plugin has it now.
@@ -66,10 +74,10 @@ fn gain(shared: &Shared) -> Option<f64> {
         .flatten()
 }
 
-#[test]
-fn a_macro_reaches_its_slots_plugin_through_the_processor() {
-    let (shared, _, _) = rack(&SPEC, "processor-macro");
-    let described = example(&scratch("processor-macro-bundle"), &GAIN);
+/// A rack hosting Nova Gain with macro 0 mapped to its gain, active, and its processor.
+fn gain_processor(test: &str) -> (std::sync::Arc<Shared>, RackProcessor) {
+    let (shared, _, _) = rack(&SPEC, test);
+    let described = example(&scratch(&format!("{test}-bundle")), &GAIN);
     shared
         .with_main(|main, shared| {
             main.slot_mut().unwrap().options_mut().helper = Ok(helper());
@@ -101,7 +109,13 @@ fn a_macro_reaches_its_slots_plugin_through_the_processor() {
         .try_main(|main, shared| main.activate(shared, &layout, 48_000.0, BLOCK as u32))
         .unwrap();
     shared.active.store(true, Ordering::Release);
-    let mut processor = RackProcessor::new(shared.clone(), graph, None, &layout, BLOCK);
+    let processor = RackProcessor::new(shared.clone(), graph, None, &layout, BLOCK);
+    (shared, processor)
+}
+
+#[test]
+fn a_macro_reaches_its_slots_plugin_through_the_processor() {
+    let (shared, mut processor) = gain_processor("processor-macro");
 
     let wanted = shared.macros[0]
         .plain_at(0.25)
@@ -124,6 +138,35 @@ fn a_macro_reaches_its_slots_plugin_through_the_processor() {
     }
     assert_eq!(gain(&shared), Some(wanted));
 
+    drop(processor);
+    shared.deactivate();
+}
+
+#[test]
+fn a_learnt_controller_moves_its_macro_and_the_host_hears_of_it() {
+    let (shared, mut processor) = gain_processor("processor-learn");
+    let cc = |value| {
+        InputEvent::Midi(MidiEvent {
+            time: 5,
+            port_index: 0,
+            data: [0xB2, 74, value],
+        })
+    };
+    // Not learnt yet: the controller goes on to the plugin, the macro stays.
+    assert!(run(&mut processor, &[cc(127)]).is_empty());
+    shared.midi_learn.learn(0);
+    let told = run(&mut processor, &[cc(127)]);
+    assert_eq!(told, [(MACROS[0], 1.0)]);
+    assert_eq!(shared.macros[0].value.get(), 1.0);
+    assert_eq!(shared.midi_learn.learning(), None);
+    let told = run(&mut processor, &[cc(0)]);
+    assert_eq!(told, [(MACROS[0], 0.0)]);
+    let wanted = shared.macros[0].plain_at(0.0).expect("mapped").value;
+    for _ in 0..4 {
+        run(&mut processor, &[]);
+        shared.on_main_thread();
+    }
+    assert_eq!(gain(&shared), Some(wanted), "the macro drove Gain");
     drop(processor);
     shared.deactivate();
 }

@@ -15,13 +15,24 @@ impl Main {
     }
 
     /// Where `plugin` runs in slot `id`: as the product's policy decides, or as the user
-    /// chose for the slot.
+    /// chose for the slot. In a rack whose editor can reach the network, in process only
+    /// for a plugin the local user allowed in process on this machine: the script may have
+    /// asked for the load, and it doesn't stand for the user's choice.
     fn isolation_for(&self, id: SlotId, plugin: &PluginDescription) -> Isolation {
-        self.decided_isolation(plugin).unwrap_or_else(|| {
-            self.slots
-                .get(&id)
-                .map_or(self.settings.isolation, |slot| slot.settings.isolation)
-        })
+        if let Some(decided) = self.decided_isolation(plugin) {
+            return decided;
+        }
+        let chosen = self
+            .slots
+            .get(&id)
+            .map_or(self.settings.isolation, |slot| slot.settings.isolation);
+        if self.online
+            && chosen == Isolation::InProcess
+            && !self.trust.allows_in_process(&plugin.identifier())
+        {
+            return Isolation::OutOfProcess;
+        }
+        chosen
     }
 
     /// Sets where slot `id`'s next load of `plugin` runs. Every load the rack makes goes

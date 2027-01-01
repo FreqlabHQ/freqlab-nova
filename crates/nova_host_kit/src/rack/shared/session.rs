@@ -47,6 +47,7 @@ impl Main {
                 remembered: self.memory.entries().to_vec(),
                 latency: self.settings.latency,
                 bypass: shared.bypass.load(Ordering::Acquire),
+                midi: shared.midi_learn.bindings(),
                 extra: self.settings.extra.clone(),
             },
             states,
@@ -69,6 +70,7 @@ impl Main {
             remembered,
             latency,
             bypass,
+            midi,
             extra,
         } = settings;
         let mut saved: Vec<(SlotSettings, Vec<u8>)> = saved
@@ -120,6 +122,8 @@ impl Main {
             .or_else(|| self.topology.slots().next());
         self.macros.restore(&macros, &macro_values);
         self.memory = MappingMemory::from_saved(remembered);
+        shared.midi_learn.cancel();
+        shared.midi_learn.restore(&midi);
         shared.publish_values(self.values_generation, || {
             shared.bypass.store(bypass, Ordering::Release);
         });

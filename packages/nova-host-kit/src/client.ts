@@ -12,6 +12,7 @@ import type {
   MacroInfo,
   MappableParam,
   MatrixInfo,
+  MenuChoice,
   PresetList,
   PresetRef,
   RackInfo,
@@ -141,6 +142,14 @@ export type RackClient = {
   setSlotSolo(slot: SlotId, on: boolean): Promise<void>;
   /** The plugin's share of a slot's output, 0 to 1. */
   setSlotMix(slot: SlotId, mix: number): Promise<void>;
+  /** What the user did with the context menu a plugin asked for (`status.menu`). */
+  chooseMenuItem(choice: MenuChoice): Promise<void>;
+  /** The next MIDI controller that moves drives macro `index`. */
+  learnMidi(index: number): Promise<void>;
+  /** Stops learning. */
+  cancelLearn(): Promise<void>;
+  /** The controllers bound to macro `index` no longer drive it. */
+  forgetMidi(index: number): Promise<void>;
 };
 
 /** The rectangle a control covers: `[x, y, width, height]` in CSS pixels. */
@@ -201,5 +210,9 @@ export function createRackClient(invoke: Invoke): RackClient {
     setSlotBypass: (slot, on) => done("rack.slot.bypass", { slot, on }),
     setSlotSolo: (slot, on) => done("rack.slot.solo", { slot, on }),
     setSlotMix: (slot, mix) => done("rack.slot.mix", { slot, mix }),
+    chooseMenuItem: (choice) => done("rack.menu.choose", { choice }),
+    learnMidi: (index) => done("rack.learn", { index }),
+    cancelLearn: () => done("rack.learn.cancel", {}),
+    forgetMidi: (index) => done("rack.learn.forget", { index }),
   };
 }
