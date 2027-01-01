@@ -59,6 +59,7 @@ pub mod rack;
 pub mod rematch;
 pub mod sizing;
 pub mod slot;
+pub mod slot_graph;
 pub mod snapshot;
 pub mod source;
 #[cfg(feature = "plugin-api")]
@@ -76,6 +77,7 @@ pub use main_cell::MainCell;
 pub use matrix::ChannelMatrix;
 pub use plugin::{EditorWindow, Isolation, LoadOptions, LoadedPlugin};
 pub use slot::{LatencyMode, Slot, SlotConfig, SlotError, SlotEvent, StartState};
+pub use slot_graph::{SlotGraph, SlotGraphConfig, SlotGraphEvent, SlotId};
 pub use snapshot::HostSnapshot;
 pub use source::{PluginSource, SourceEvent};
 

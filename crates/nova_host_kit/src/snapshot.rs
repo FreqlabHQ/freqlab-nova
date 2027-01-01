@@ -362,6 +362,7 @@ impl HostSnapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::slot_graph::SlotId;
 
     fn snapshot() -> HostSnapshot {
         HostSnapshot {
@@ -379,6 +380,7 @@ mod tests {
                 editor_window: EditorWindow::Separate,
                 input_matrix: Some(ChannelMatrix::adapt(2, 1).unwrap()),
                 macros: vec![MacroMapping {
+                    slot: SlotId::FIRST,
                     index: 3,
                     param_id: 7,
                     name: "Mix".into(),
@@ -389,6 +391,7 @@ mod tests {
                 remembered: vec![RememberedMapping {
                     key: "clap:com.acme.other".into(),
                     mappings: vec![MacroMapping {
+                        slot: SlotId::FIRST,
                         index: 0,
                         param_id: 2,
                         name: "Room".into(),
@@ -438,6 +441,7 @@ mod tests {
         state.settings.latency = LatencyMode::Fixed { samples: u32::MAX };
         state.settings.macros = (0..5000)
             .map(|index| MacroMapping {
+                slot: SlotId::FIRST,
                 index,
                 param_id: 1,
                 name: "x".repeat(5000),
@@ -486,6 +490,7 @@ mod tests {
     #[test]
     fn a_remembered_mapping_that_is_dropped_takes_its_value_with_it() {
         let mapping = |index| MacroMapping {
+            slot: SlotId::FIRST,
             index,
             param_id: index as u32,
             name: String::new(),
@@ -515,6 +520,7 @@ mod tests {
     fn remembered_mappings_give_way_so_a_saved_state_always_reads_back() {
         let mut state = snapshot();
         let long = MacroMapping {
+            slot: SlotId::FIRST,
             index: 0,
             param_id: 1,
             name: "n".repeat(MAX_TEXT),
@@ -607,6 +613,7 @@ mod tests {
         state.settings.extra = serde_json::Value::Null;
         state.settings.macros = (0..MAX_MACROS)
             .map(|index| MacroMapping {
+                slot: SlotId::FIRST,
                 index,
                 param_id: 1,
                 name: "\u{1}".repeat(MAX_TEXT),

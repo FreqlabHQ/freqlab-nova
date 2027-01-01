@@ -10,6 +10,7 @@ use crate::macros::{MacroBank, MacroFlag};
 use crate::plugin::Isolation;
 use crate::rematch::ParamShape;
 use crate::slot::{LatencyMode, SlotError, SlotEvent, StartState, StateOutcome};
+use crate::slot_graph::SlotId;
 use crate::testing::{mutant, scratch};
 
 /// The hosted plugin's buses' channel counts.
@@ -199,14 +200,17 @@ fn macros_follow_every_build_without_moving_automation() {
     let [one_, two, three] = builds(&dir).map(|build| params_of(&build));
     let shapes = |params: &[ParamInfo]| params.iter().map(ParamShape::of).collect::<Vec<_>>();
     let mut bank = MacroBank::new(&[11, 12, 13, 14, 15, 16]);
-    bank.auto_map(&one_, |_| None);
+    bank.auto_map(SlotId::FIRST, &one_, |_| None);
     // Cutoff at 15 kHz: build 2 only goes to 10 kHz.
     let cutoff = one_.iter().find(|p| p.id == CUTOFF).unwrap();
-    bank.map(1, cutoff, Some(15_000.0));
+    bank.map(1, SlotId::FIRST, cutoff, Some(15_000.0));
 
-    let report = bank.rebind(&two, None);
+    let report = bank.rebind(SlotId::FIRST, &two, None);
     assert_eq!((report.kept, report.renamed, report.missing), (2, 1, 1));
-    assert_eq!(bank.adopt_new(&two, &shapes(&one_), None, |_| None), [4, 5]);
+    assert_eq!(
+        bank.adopt_new(SlotId::FIRST, &two, &shapes(&one_), None, |_| None),
+        [4, 5]
+    );
     let names: Vec<String> = (0..6).map(|i| bank.name(i)).collect();
     assert_eq!(
         names,
@@ -225,11 +229,11 @@ fn macros_follow_every_build_without_moving_automation() {
     ));
 
     // Mix comes back under a new ID, to the macro it always had.
-    bank.rebind(&three, None);
+    bank.rebind(SlotId::FIRST, &three, None);
     assert!(
-        bank.adopt_new(&three, &shapes(&two), None, |_| None)
+        bank.adopt_new(SlotId::FIRST, &three, &shapes(&two), None, |_| None)
             .is_empty()
     );
     assert_eq!(bank.name(3), "4: Mix");
-    assert_eq!(bank.set_value(3, 1.0), Some((30, 1.0)));
+    assert_eq!(bank.set_value(3, 1.0), Some((SlotId::FIRST, 30, 1.0)));
 }

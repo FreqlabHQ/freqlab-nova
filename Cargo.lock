@@ -3187,6 +3187,7 @@ dependencies = [
  "nova_plugin_api",
  "nova_plugin_host",
  "nova_speakers",
+ "nova_sync",
  "nova_webview_editor",
  "novonotes_run_loop",
  "objc2 0.6.4",

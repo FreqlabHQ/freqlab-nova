@@ -61,6 +61,7 @@ use crate::catalog::{CatalogQuery, query, vendors};
 use crate::matrix::ChannelMatrix;
 use crate::plugin::{EditorState, EditorWindow, Isolation};
 use crate::slot::LatencyMode;
+use crate::slot_graph::SlotId;
 use crate::source::PluginSource;
 
 /// Every command, for registering them with the WebView.
@@ -441,7 +442,7 @@ fn dispatch(main: &mut Main, shared: &Shared, name: &str, args: &Value) -> Resul
                         .find(|p| p.id == id)
                         .ok_or_else(|| format!("the plugin has no parameter {id}"))?;
                     let current = plugin.param_value(id);
-                    main.macros.map(index, &info, current);
+                    main.macros.map(index, SlotId::FIRST, &info, current);
                 }
             }
             main.sync_macros(shared);
@@ -463,7 +464,8 @@ fn dispatch(main: &mut Main, shared: &Shared, name: &str, args: &Value) -> Resul
         "rack.macros.auto" => {
             if let Some(plugin) = main.slot.plugin() {
                 let params = plugin.params();
-                main.macros.auto_map(&params, |id| plugin.param_value(id));
+                main.macros
+                    .auto_map(SlotId::FIRST, &params, |id| plugin.param_value(id));
             }
             main.sync_macros(shared);
             Ok(ok())

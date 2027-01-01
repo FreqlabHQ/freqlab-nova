@@ -516,6 +516,19 @@ impl Slot {
         self.apply_bypass();
     }
 
+    /// Whether the plugin sends events (notes, MIDI) on, as its scan says: a MIDI effect or
+    /// an arpeggiator does.
+    pub fn sends_events(&self) -> bool {
+        self.current.as_ref().is_some_and(|current| {
+            current
+                .plugin
+                .description()
+                .ports
+                .as_ref()
+                .is_some_and(|ports| ports.note_outputs > 0)
+        })
+    }
+
     /// Mixes the plugin's main output with its dry main input: 1 is the plugin alone, 0 the
     /// input alone. The dry signal is delayed by the plugin's latency, so the two add up
     /// without combing; gains glide. Bypassed, the chain passes its input whatever the mix,

@@ -26,6 +26,7 @@ use crate::main_cell::MainCell;
 use crate::plugin::LoadOptions;
 use crate::rematch::{MappingHint, ParamShape};
 use crate::slot::{Slot, SlotConfig, SlotEvent, StartState};
+use crate::slot_graph::SlotId;
 use crate::snapshot::{HostSettings, HostSnapshot, PluginIdentity};
 use crate::source::{PluginSource, Resolved, ScannedSource, WatchedBundleSource};
 use crate::trust::LocalTrust;
@@ -644,21 +645,23 @@ impl Main {
         let current = |id| plugin.param_value(id);
         match rebinding {
             Rebinding::NewBuild(hint) => {
-                self.macros.rebind(&params, hint);
-                self.macros.adopt_new(&params, &self.known, hint, current);
+                self.macros.rebind(SlotId::FIRST, &params, hint);
+                self.macros
+                    .adopt_new(SlotId::FIRST, &params, &self.known, hint, current);
             }
             Rebinding::Restored if !self.macros.mappings().is_empty() => {
-                self.macros.rebind(&params, None);
+                self.macros.rebind(SlotId::FIRST, &params, None);
             }
-            Rebinding::Restored => self.macros.auto_map(&params, current),
+            Rebinding::Restored => self.macros.auto_map(SlotId::FIRST, &params, current),
             Rebinding::Swapped { previous } => {
                 if let Some(previous) = previous {
-                    self.memory.remember(&previous, &self.macros);
+                    self.memory.remember(&previous, SlotId::FIRST, &self.macros);
                 }
-                if key.is_some_and(|key| self.memory.recall(&key, &mut self.macros)) {
-                    self.macros.rebind(&params, None);
+                if key.is_some_and(|key| self.memory.recall(&key, SlotId::FIRST, &mut self.macros))
+                {
+                    self.macros.rebind(SlotId::FIRST, &params, None);
                 } else {
-                    self.macros.auto_map(&params, current);
+                    self.macros.auto_map(SlotId::FIRST, &params, current);
                 }
             }
         }
@@ -752,7 +755,7 @@ impl Main {
         self.abandon_load();
         self.close_child_editor();
         if let Some(key) = self.mapping_key() {
-            self.memory.remember(&key, &self.macros);
+            self.memory.remember(&key, SlotId::FIRST, &self.macros);
         }
         self.known.clear();
         self.binding.unbound();
@@ -840,9 +843,11 @@ impl Main {
             SlotEvent::ParamsChanged => {
                 if let Some(plugin) = self.slot.plugin() {
                     let params = plugin.params();
-                    self.macros.rebind(&params, None);
+                    self.macros.rebind(SlotId::FIRST, &params, None);
                     self.macros
-                        .adopt_new(&params, &self.known, None, |id| plugin.param_value(id));
+                        .adopt_new(SlotId::FIRST, &params, &self.known, None, |id| {
+                            plugin.param_value(id)
+                        });
                     self.known = params
                         .iter()
                         .filter(|p| is_mappable(p))
@@ -852,7 +857,7 @@ impl Main {
                 self.sync_macros(shared);
             }
             SlotEvent::ParamChanged { id, value } => {
-                let changed = self.macros.follow_hosted(id, value);
+                let changed = self.macros.follow_hosted(SlotId::FIRST, id, value);
                 if !changed.is_empty() {
                     shared.publish_values(self.values_generation, || {
                         for (index, value) in changed {

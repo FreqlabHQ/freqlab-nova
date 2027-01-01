@@ -36,6 +36,7 @@ rack = [
 log = { workspace = true }
 nova_files = { workspace = true }
 nova_graph = { workspace = true }
+nova_sync = { workspace = true }
 nova_midi = { workspace = true }
 nova_plugin_host = { workspace = true }
 nova_speakers = { workspace = true }
