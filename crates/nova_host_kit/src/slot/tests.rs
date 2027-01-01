@@ -10,7 +10,7 @@ use nova_graph::{Event, EventBuffer, EventKind, GraphProcessor, NoteTarget};
 use nova_plugin_host::PluginDescription;
 
 use super::*;
-use crate::hooks::{GateDecision, OutputPolicy, PeriodicSilence};
+use crate::hooks::{GateDecision, GateRequest, OutputPolicy, PeriodicSilence};
 use crate::matrix::MatrixError;
 use crate::plugin::{Isolation, LoadOptions};
 use crate::source::Resolved;

@@ -3,13 +3,14 @@
 //! | Command | Arguments | Returns |
 //! | --- | --- | --- |
 //! | `rack.hello` | | `{ name, kind, audio, macros, badge, inputs, outputs }`: `kind` is `effect`, `instrument` or `note-effect`, `audio` false for a rack without buses; `inputs` and `outputs` are the buses as `{ name, channels, kind, positions }` (see `buses`) |
-//! | `rack.status` | | the slot's `state` (`empty`, `live`, `reloading`, `standby`, `placeholder`), `standby` (why), `offer`, `bound`, the hosted plugin, placeholder, crash, error, watch, pinned, autoFollow, bypass, latency, editor and scan state; `adapted` (the hosted plugin's buses differ from the rack's, so the routing converts) and `notes` (notes went through since the last status) |
+//! | `rack.status` | | the slot's `state` (`empty`, `live`, `reloading`, `standby`, `placeholder`), `standby` (why), `offer`, `bound`, the hosted plugin, placeholder, crash, error, watch, pinned, autoFollow, bypass, latency, editor, scan and loading state (`loading`: `name`, `seconds`, `background`, or `null`); `adapted` (the hosted plugin's buses differ from the rack's, so the routing converts) and `notes` (notes went through since the last status) |
 //! | `rack.catalog.query` | `query?` (a `CatalogQuery`; everything without one) | `{ entries, vendors, failures, progress, sources }`: every source's matching entries |
 //! | `rack.catalog.rescan` | `full?`, `retry?` (paths) | `{ ok }` |
 //! | `rack.catalog.stop` | | `{ ok }`: stops the running scan, keeping what it found |
 //! | `rack.catalog.skip` | `path` | `{ ok }`: skips a file in the running scan, blocking it until retried |
 //! | `rack.catalog.favourite` | `identifier`, `favourite` | `{ ok }` |
-//! | `rack.load` | `identifier`, `source?` | `{ ok }` or an error |
+//! | `rack.load` | `identifier`, `source?` | `{ ok }` once it is loading, or an error known at once: out of process it loads in the background, in process once the editor has drawn that it loads; the status's `loading` says so meanwhile, and a later failure lands in its `error` |
+//! | `rack.load.cancel` | | `{ cancelled }`: gives up the plugin loading; the current one stays |
 //! | `rack.reload` / `rack.unload` | | `{ ok }` |
 //! | `rack.rollback` | | `{ ok }`: loads the last build that worked again, with its state and mapping |
 //! | `rack.changes` | | what the last new build changed ([`ChangeSummary`](crate::changes::ChangeSummary)), or `null` |
@@ -50,7 +51,7 @@ use serde_json::{Value, json};
 use nova_plugin_host::{PortLayout, PortShape};
 
 use super::layout::RackLayout;
-use super::shared::{Main, Shared, Start, Wanted};
+use super::shared::{Main, Shared, Wanted};
 use crate::catalog::{CatalogQuery, query, vendors};
 use crate::matrix::ChannelMatrix;
 use crate::plugin::{EditorState, EditorWindow, Isolation};
@@ -67,6 +68,7 @@ pub const COMMANDS: &[&str] = &[
     "rack.catalog.skip",
     "rack.catalog.favourite",
     "rack.load",
+    "rack.load.cancel",
     "rack.reload",
     "rack.unload",
     "rack.rollback",
@@ -285,13 +287,10 @@ fn dispatch(main: &mut Main, shared: &Shared, name: &str, args: &Value) -> Resul
         "rack.load" => {
             let identifier: String = arg(args, "identifier")?;
             let source: Option<String> = optional(args, "source")?;
-            main.load(
-                shared,
-                Wanted::plugin(&identifier, source.as_deref()),
-                Start::Pick,
-            )?;
+            main.pick(shared, Wanted::plugin(&identifier, source.as_deref()))?;
             Ok(ok())
         }
+        "rack.load.cancel" => Ok(json!({ "cancelled": main.cancel_load(shared) })),
         "rack.reload" => main.reload(shared).map(|()| ok()),
         "rack.rollback" => main.roll_back(shared).map(|()| ok()),
         "rack.changes" => serde_json::to_value(&main.changes).map_err(|e| e.to_string()),
@@ -566,6 +565,7 @@ fn status(main: &mut Main, shared: &Shared) -> Value {
         "adapted": main.slot.adapted(),
         "notes": shared.note_activity.swap(false, Ordering::AcqRel),
         "scan": main.installed.catalog().progress(),
+        "loading": main.loading_status(),
         "editor": main.editor.as_ref().map(|editor| editor.status()),
     })
 }

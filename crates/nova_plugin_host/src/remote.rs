@@ -500,6 +500,12 @@ pub struct RemotePlugin {
     inner: Box<RefCell<Inner>>,
 }
 
+// A host may load one on a thread of its own and hand it to its main thread.
+const _: fn() = || {
+    fn send<T: Send>() {}
+    send::<RemotePlugin>();
+};
+
 impl RemotePlugin {
     /// Starts a helper process and loads `description` in it.
     ///

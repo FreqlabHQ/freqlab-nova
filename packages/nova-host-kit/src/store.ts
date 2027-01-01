@@ -31,6 +31,9 @@ export type RackSession = {
   /** Runs an action, then refreshes the status; resolves false, with the reason in
    * `failure`, when it failed. */
   run: (action: (client: RackClient) => Promise<unknown>) => Promise<boolean>;
+  /** Loads a plugin as `run` would, showing it loading (`RackStatus.loading`) at once:
+   * in process the rack holds the load until the editor has drawn that. */
+  pick: (plugin: { identifier: string; source?: string; name: string }) => Promise<boolean>;
   /** The catalog for `query`. Callers that ask for the same query while a request for it
    * is out share its reply, so two views of one catalog cost one transfer. */
   catalog: (query: CatalogQuery) => Promise<CatalogResult>;
@@ -70,6 +73,20 @@ export function createRackSession(client: RackClient, { pollMs = 250 }: { pollMs
 
   const catalogRequests = new Map<string, Promise<CatalogResult>>();
 
+  const run: RackSession["run"] = async (action) => {
+    try {
+      await action(client);
+      store.setState({ failure: null });
+      return true;
+    } catch (error) {
+      fail(error);
+      return false;
+    } finally {
+      store.setState((state) => ({ revision: state.revision + 1 }));
+      await refresh();
+    }
+  };
+
   return {
     client,
     store,
@@ -84,18 +101,14 @@ export function createRackSession(client: RackClient, { pollMs = 250 }: { pollMs
       }
       return request;
     },
-    async run(action) {
-      try {
-        await action(client);
-        store.setState({ failure: null });
-        return true;
-      } catch (error) {
-        fail(error);
-        return false;
-      } finally {
-        store.setState((state) => ({ revision: state.revision + 1 }));
-        await refresh();
+    run,
+    pick(plugin) {
+      const status = store.getState().status;
+      if (status) {
+        const loading = { name: plugin.name, seconds: 0, background: status.isolation !== "in-process" };
+        store.setState({ status: { ...status, loading } });
       }
+      return run((client) => client.load(plugin.identifier, plugin.source));
     },
     start() {
       let timer: ReturnType<typeof setInterval> | undefined;

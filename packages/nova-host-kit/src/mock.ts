@@ -178,6 +178,7 @@ export function createMockRackClient(
     adapted: false,
     notes: false,
     scan: idle,
+    loading: null,
     editor: { width: 820, height: 560, drawer: false, error: null },
   };
   const macros: MacroInfo[] = Array.from({ length: 128 }, (_, index) => ({
@@ -306,6 +307,10 @@ export function createMockRackClient(
         },
       };
       remap();
+      return ok();
+    },
+    cancelLoad: () => {
+      status = { ...status, loading: null };
       return ok();
     },
     reload: () => {

@@ -201,6 +201,25 @@ button:disabled {
 .nhk-area-error h2 {
   color: var(--nhk-error);
 }
+.nhk-spinner {
+  width: 22px;
+  height: 22px;
+  border: 2px solid var(--nhk-border);
+  border-top-color: var(--nhk-accent);
+  border-radius: 50%;
+  animation: nhk-spin 0.9s linear infinite;
+}
+@keyframes nhk-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+/* Still, it still says it loads; the seconds count shows it going on. */
+@media (prefers-reduced-motion: reduce) {
+  .nhk-spinner {
+    animation: none;
+  }
+}
 
 /* Focused when it opens, to put the keyboard inside it; it isn't a control, so no ring. */
 .nhk-drawer:focus {

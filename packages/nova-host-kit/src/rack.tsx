@@ -64,12 +64,12 @@ function stripStatus(status: RackStatus | null): StripStatus | null {
 export function statusLevel(
   status: Pick<
     RackStatus,
-    "crash" | "error" | "placeholder" | "state" | "pendingLatency" | "latency" | "plugin"
+    "crash" | "error" | "placeholder" | "state" | "pendingLatency" | "latency" | "plugin" | "loading"
   > | null,
 ): "ok" | "warn" | "error" | "empty" {
   if (!status) return "empty";
   if (status.crash || status.error) return "error";
-  const waiting = status.state === "standby" || status.state === "reloading";
+  const waiting = status.state === "standby" || status.state === "reloading" || status.loading !== null;
   if (status.placeholder || waiting || status.pendingLatency !== status.latency) return "warn";
   return status.plugin ? "ok" : "empty";
 }
@@ -86,6 +86,7 @@ function statusText(status: StripStatus | null, failure: string | null): string 
   if (!status) return failure ?? "Connecting…";
   if (failure) return failure;
   if (status.crash) return `Crashed: ${status.crash}`;
+  if (status.loading) return `Loading ${status.loading.name}…`;
   if (status.error) return status.error;
   if (status.placeholder) return `Missing: ${status.placeholder.reason}`;
   if (!status.plugin) return "No plugin";
@@ -440,12 +441,30 @@ export function EditorArea() {
             plugin: status.plugin,
             editorError: status.editor?.error ?? null,
             editorWindow: status.editorWindow,
+            loading: status.loading,
           }
         : null,
     ),
   );
   if (!slot) return null;
-  const { crash, lastGood, placeholder, plugin, editorError, editorWindow } = slot;
+  const { crash, lastGood, placeholder, plugin, editorError, editorWindow, loading } = slot;
+  if (loading) {
+    return (
+      <div className="nhk-area" role="status">
+        <span className="nhk-spinner" aria-hidden="true" />
+        <h2>Loading {loading.name}…</h2>
+        <p className="nhk-muted">
+          {loading.background
+            ? "It starts in its own process; the DAW goes on, and the current plugin plays until it's in."
+            : "It loads in the DAW's process, which waits while it starts."}
+          {loading.seconds >= 2 ? ` ${loading.seconds} s` : ""}
+        </p>
+        <button type="button" className="nhk-button" onClick={() => void run((client) => client.cancelLoad())}>
+          Cancel
+        </button>
+      </div>
+    );
+  }
   if (crash) {
     return (
       <div className="nhk-area nhk-area-error" role="alert">

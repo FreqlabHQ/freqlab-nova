@@ -23,6 +23,7 @@ import {
   withGain,
 } from "../src";
 import { createMockRackClient } from "../src/mock";
+import { createRackSession } from "../src/store";
 
 afterEach(() => {
   cleanup();
@@ -512,6 +513,37 @@ describe("the rack", () => {
     fireEvent.change(choice, { target: { value: "separate" } });
     await waitFor(() => expect(setEditorWindow).toHaveBeenCalledWith("separate"));
     await waitFor(() => expect(choice.value).toBe("separate"));
+  });
+
+  it("shows a picked plugin loading at once, says how long it takes, and cancels it", async () => {
+    const mock = createMockRackClient();
+    let loading: { name: string; seconds: number; background: boolean } | null = null;
+    const client: RackClient = {
+      ...mock,
+      status: async () => ({ ...(await mock.status()), loading }),
+      load: async () => {
+        loading = { name: "Big Synth", seconds: 3, background: true };
+      },
+      cancelLoad: vi.fn(async () => {
+        loading = null;
+      }),
+    };
+    const picked = createRackSession(client);
+    await picked.refresh();
+    const shown = picked.pick({ identifier: "clap:big", name: "Big Synth" });
+    // Before the plugin answers, from the pick alone.
+    expect(picked.store.getState().status?.loading).toEqual({ name: "Big Synth", seconds: 0, background: true });
+    await shown;
+    render(
+      <RackProvider client={client} pollMs={20}>
+        <EditorArea />
+      </RackProvider>,
+    );
+    await screen.findByText("Loading Big Synth…");
+    expect(screen.getByRole("status").textContent).toContain("3 s");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(client.cancelLoad).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByText("Loading Big Synth…")).toBeNull());
   });
 
   it("re-renders the editor area only when what it shows changes", async () => {

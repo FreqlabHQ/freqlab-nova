@@ -32,6 +32,7 @@ use crate::trust::LocalTrust;
 
 mod follow;
 mod hosting;
+mod loading;
 mod macro_cell;
 mod macro_sync;
 mod session;
@@ -357,6 +358,8 @@ pub(crate) struct Main {
     pub(crate) editor: Option<super::editor::Editor>,
     /// Where the user last left a separate editor window ([`EditorWindow::Separate`]).
     pub(crate) separate_at: Option<(f64, f64)>,
+    /// A user's pick still loading ([`loading`]).
+    loading: Option<loading::Loading>,
     /// Where the strip's bypass button is (`[x, y, width, height]` from the editor's
     /// top-left corner), as the page reports it, for the host's "parameter under the mouse".
     pub(crate) bypass_box: Option<[f64; 4]>,
@@ -517,6 +520,7 @@ impl Main {
             error: None,
             editor: None,
             separate_at: None,
+            loading: None,
             bypass_box: None,
             trust: match &data {
                 Some(dir) => LocalTrust::load(dir.join("trust.json")),
@@ -607,118 +611,6 @@ impl Main {
             self.reloading_until
                 .is_some_and(|until| Instant::now() < until),
         )
-    }
-
-    /// Loads a plugin from a source and swaps it in.
-    pub(crate) fn load(
-        &mut self,
-        shared: &Shared,
-        wanted: Wanted<'_>,
-        start: Start,
-    ) -> Result<(), String> {
-        // Only a registered source decides what loads: a project names a plugin, never a
-        // file to run (see `crate::trust`).
-        let (resolved, source_name) = match self.resolve(wanted.identifier, wanted.source) {
-            Ok(found) => found,
-            Err(error) => {
-                self.error = Some(error.clone());
-                return Err(error);
-            }
-        };
-        let description = &resolved.description;
-        let kind = shared.spec.kind;
-        if let Some(why) = kind.refusal(&description.name, description.ports.as_ref()) {
-            self.error = Some(why.clone());
-            return Err(why);
-        }
-        // A gate sees where the request came from, not what the project claims.
-        let gate_source = match start {
-            Start::Session(_) => SESSION.to_owned(),
-            Start::Pick | Start::Build => source_name.clone(),
-        };
-        let identity = wanted.identity.unwrap_or(wanted.identifier).to_owned();
-        let previous = self.mapping_key();
-        let same = previous.as_deref() == Some(identity.as_str());
-        let restoring = matches!(start, Start::Session(_));
-        let rebinding = if restoring {
-            Rebinding::Restored
-        } else if same {
-            Rebinding::NewBuild(wanted.hint)
-        } else {
-            Rebinding::Swapped { previous }
-        };
-        let state = match start {
-            Start::Session(bytes) => StartState::Bytes(bytes),
-            Start::Pick | Start::Build if same => StartState::NewBuild {
-                hint: wanted.hint.cloned(),
-            },
-            Start::Pick | Start::Build => StartState::Fresh,
-        };
-        let before = (same && !restoring).then(|| {
-            let mapping = (
-                self.macros.mappings(),
-                self.macros.values(),
-                self.known.clone(),
-            );
-            (self.slot.profile(), mapping)
-        });
-        let copies = self
-            .builds_dir()
-            .filter(|_| self.is_build_source(&source_name));
-        self.slot.set_build_copies(copies);
-        if let Some(editor) = self.editor.as_mut() {
-            editor.plugin_leaving(&mut self.slot);
-        }
-        match self.slot.load(&resolved, &gate_source, state) {
-            Ok(()) => {
-                self.changes = None;
-                if let Some((profile, mapping)) = before {
-                    let after = self.slot.profile();
-                    self.changes = profile
-                        .zip(after)
-                        .map(|(old, new)| {
-                            ChangeSummary::between(
-                                &old,
-                                &new,
-                                wanted.hint,
-                                self.slot.state_outcome(),
-                            )
-                        })
-                        .filter(|summary| !summary.is_same_build());
-                    if self.slot.last_good().is_some() {
-                        self.last_good_macros = Some(mapping);
-                    }
-                } else {
-                    self.last_good_macros = None;
-                }
-                self.error = None;
-                // A restored session keeps the binding it saved; anything else binds to
-                // what was loaded.
-                if !(restoring && self.binding.bound().is_some()) {
-                    self.binding
-                        .loaded(&source_name, &identity, wanted.identifier);
-                }
-                self.slot.set_standby(false);
-                self.loaded(shared, rebinding);
-                Ok(())
-            }
-            Err(error) => {
-                let error = error.to_string();
-                self.error = Some(error.clone());
-                // The plugin still loaded gets its editor back.
-                if let Some(editor) = self.editor.as_mut() {
-                    editor.plugin_changed(&mut self.slot, shared);
-                }
-                if restoring {
-                    // Keep the session's identity (a placeholder) for saving.
-                    self.settings.plugin = self
-                        .slot
-                        .identity()
-                        .map(|(d, version)| PluginIdentity::of(d, version, &gate_source));
-                }
-                Err(error)
-            }
-        }
     }
 
     /// After a successful load: macros, names, the recent list, watching, the editor.
@@ -830,6 +722,7 @@ impl Main {
     }
 
     pub(crate) fn unload(&mut self, shared: &Shared) {
+        self.abandon_load();
         self.close_child_editor();
         if let Some(key) = self.mapping_key() {
             self.memory.remember(&key, &self.macros);
@@ -871,6 +764,7 @@ impl Main {
         if !shared.active.load(Ordering::Acquire) {
             self.apply_macros_inactive(shared);
         }
+        self.poll_load(shared);
         for event in self.slot.poll() {
             self.slot_event(shared, event);
         }

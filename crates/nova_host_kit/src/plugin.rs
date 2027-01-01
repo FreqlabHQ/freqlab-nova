@@ -15,8 +15,13 @@ use raw_window_handle::RawWindowHandle;
 use serde::{Deserialize, Serialize};
 
 use crate::copies::BundleCopy;
+
+#[cfg(unix)]
+mod background;
 use crate::helper::HelperError;
 use crate::sizing::{ResizeHints, Size};
+#[cfg(unix)]
+pub use background::BackgroundLoad;
 
 /// Where a hosted plugin runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -109,6 +114,34 @@ pub struct LoadedPlugin {
     _copy: Option<BundleCopy>,
 }
 
+/// How the helper is started for `description`: the recursion guard continues in it (a
+/// plugin that hosts plugins there, a rack, reads its chain from the environment), and a
+/// crash restarts it as `options` say.
+#[cfg(unix)]
+fn remote_options(
+    description: &PluginDescription,
+    options: &LoadOptions,
+) -> Result<nova_plugin_host::RemoteOptions, HostError> {
+    let helper = options.helper.clone().map_err(|error| {
+        HostError::InvalidArgument(format!(
+            "no helper to run the plugin out of process: {error}"
+        ))
+    })?;
+    let mut remote_options = nova_plugin_host::RemoteOptions::new(helper);
+    if let Some(chain) = &options.chain {
+        let child = chain.child(&description.id).map_err(HostError::Recursion)?;
+        remote_options.envs.push((
+            nova_plugin_host::nesting::HOSTING_CHAIN_ENV.into(),
+            child.to_env_text().into(),
+        ));
+    }
+    remote_options.on_crash = match options.restarts_after_crash {
+        0 => nova_plugin_host::OnCrash::Silence,
+        max_restarts => nova_plugin_host::OnCrash::Restart { max_restarts },
+    };
+    Ok(remote_options)
+}
+
 fn size((width, height): (u32, u32)) -> Size {
     Size::new(width, height)
 }
@@ -151,31 +184,12 @@ impl LoadedPlugin {
         if options.isolation == Isolation::OutOfProcess {
             #[cfg(unix)]
             {
-                let helper = options.helper.clone().map_err(|error| {
-                    HostError::InvalidArgument(format!(
-                        "no helper to run the plugin out of process: {error}"
-                    ))
-                })?;
-                let mut remote_options = nova_plugin_host::RemoteOptions::new(helper);
-                // The recursion guard continues in the helper: a plugin that hosts plugins
-                // there (a rack) reads its chain from the environment.
-                if let Some(chain) = &options.chain {
-                    let child = chain.child(&description.id).map_err(HostError::Recursion)?;
-                    remote_options.envs.push((
-                        nova_plugin_host::nesting::HOSTING_CHAIN_ENV.into(),
-                        child.to_env_text().into(),
-                    ));
-                }
-                remote_options.on_crash = match options.restarts_after_crash {
-                    0 => nova_plugin_host::OnCrash::Silence,
-                    max_restarts => nova_plugin_host::OnCrash::Restart { max_restarts },
-                };
                 let remote = nova_plugin_host::RemotePlugin::load(
                     description,
                     &options.host,
-                    remote_options,
+                    remote_options(description, options)?,
                 )?;
-                return Ok(loaded(Instance::Remote(remote), None, None));
+                return Ok(Self::from_remote(description, remote));
             }
             #[cfg(not(unix))]
             return Err(HostError::Unsupported(
@@ -207,6 +221,21 @@ impl LoadedPlugin {
         };
         let instance = Instance::Local(Box::new(plugin));
         Ok(loaded(instance, chain, copy))
+    }
+
+    /// An out-of-process plugin its helper has loaded.
+    #[cfg(unix)]
+    fn from_remote(
+        description: &PluginDescription,
+        remote: nova_plugin_host::RemotePlugin,
+    ) -> Self {
+        Self {
+            instance: Instance::Remote(remote),
+            description: description.clone(),
+            editor: EditorState::Closed,
+            _chain: None,
+            _copy: None,
+        }
     }
 
     /// The plugin as it was described when loaded.

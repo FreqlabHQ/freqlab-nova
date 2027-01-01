@@ -78,5 +78,16 @@ pub use slot::{LatencyMode, Slot, SlotConfig, SlotError, SlotEvent, StartState};
 pub use snapshot::HostSnapshot;
 pub use source::{PluginSource, SourceEvent};
 
+/// Keeps this code loaded while a thread of its own may still run: inside a plugin (the
+/// rack) a host may unload the library first. In an application it is never unloaded.
+#[cfg_attr(
+    not(unix),
+    allow(dead_code, reason = "background loads are out of process, unix only")
+)]
+pub(crate) fn keep_code_loaded() {
+    #[cfg(feature = "rack")]
+    nova_format_runtime::keep_library_loaded();
+}
+
 #[cfg(test)]
 mod testing;

@@ -19,7 +19,7 @@ import type { CatalogQuery, CatalogResult, RackInfo, RackStatus } from "./types"
 
 /** What `useRack` gives: the client and the actions. All of it is stable for the
  * provider's life, so reading it never re-renders a component. */
-export type RackContextValue = Pick<RackSession, "client" | "run" | "refresh">;
+export type RackContextValue = Pick<RackSession, "client" | "run" | "pick" | "refresh">;
 
 const RackContext = createContext<RackSession | null>(null);
 

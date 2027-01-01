@@ -281,8 +281,8 @@ export function PluginDetails({ entry, children }: { entry: CatalogEntry | null;
 
 /** Resolves true when `entry` loaded. */
 function useLoad(): (entry: CatalogEntry) => Promise<boolean> {
-  const { run } = useRack();
-  return (entry) => run((client) => client.load(entry.identifier, entry.source));
+  const { pick } = useRack();
+  return (entry) => pick(entry);
 }
 
 /** Loads the plugin into the rack (swapping out the current one). */

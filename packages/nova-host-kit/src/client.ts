@@ -42,6 +42,8 @@ export type RackClient = {
   setFavourite(identifier: string, favourite: boolean): Promise<void>;
   /** Loads a plugin and swaps it in; with `source`, only that source may resolve it. */
   load(identifier: string, source?: string): Promise<void>;
+  /** Gives up the plugin loading (`RackStatus.loading`); the current one stays. */
+  cancelLoad(): Promise<void>;
   /** Reloads the hosted plugin from its source (a new build, or after a crash), with its
    * state. */
   reload(): Promise<void>;
@@ -124,6 +126,7 @@ export function createRackClient(invoke: Invoke): RackClient {
     skipScan: (path) => done("rack.catalog.skip", { path }),
     setFavourite: (identifier, favourite) => done("rack.catalog.favourite", { identifier, favourite }),
     load: (identifier, source) => done("rack.load", { identifier, source: source ?? null }),
+    cancelLoad: () => done("rack.load.cancel"),
     reload: () => done("rack.reload"),
     rollback: () => done("rack.rollback"),
     changes: () => call("rack.changes"),

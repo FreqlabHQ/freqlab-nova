@@ -87,6 +87,16 @@ export type ScanProgress = {
   error: string | null;
 };
 
+/** A plugin loading into the rack. */
+export type LoadingPlugin = {
+  name: string;
+  /** Whole seconds it has taken so far. */
+  seconds: number;
+  /** It loads in its own process, so the DAW goes on meanwhile; in process the DAW waits
+   * while it loads, as plugin formats require. */
+  background: boolean;
+};
+
 /** A file being scanned, while a scan runs. */
 export type ScanningFile = {
   /** The plugin file or bundle. */
@@ -270,6 +280,8 @@ export type RackStatus = {
   notes: boolean;
   /** The installed plugins' current or last scan. */
   scan: ScanProgress;
+  /** The plugin the user picked, while it loads; the current one plays until it is in. */
+  loading: LoadingPlugin | null;
   /** The rack's editor window, while it is open (macOS only): its size, whether a drawer
    * covers the hosted editor, and why the hosted plugin's editor didn't open. */
   editor: { width: number; height: number; drawer: boolean; error: string | null } | null;

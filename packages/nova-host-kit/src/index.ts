@@ -70,6 +70,7 @@ export type {
   Kind,
   LatencyMode,
   LayoutClass,
+  LoadingPlugin,
   LogEntry,
   MacroFlag,
   MacroInfo,

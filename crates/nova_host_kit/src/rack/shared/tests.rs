@@ -134,3 +134,89 @@ fn a_bundle_or_isolation_that_fails_to_load_changes_nothing() {
         })
         .unwrap();
 }
+
+/// What the rack's status says is loading.
+fn loading(shared: &Shared) -> serde_json::Value {
+    shared.with_main(|main, _| main.loading_status()).unwrap()
+}
+
+/// Runs main-thread callbacks until nothing is loading.
+fn settle(shared: &Shared) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !loading(shared).is_null() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the load never finished"
+        );
+        shared.on_main_thread();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_pick_shows_it_loads_and_out_of_process_loads_in_the_background() {
+    use crate::plugin::EditorState;
+    use crate::source::PluginSource;
+
+    let (shared, _, _) = rack(&SPEC, "background-pick");
+    let bundle = mutant(&scratch("background-pick-bundle"), 1).path;
+    let (identifier, source) = shared
+        .with_main(|main, shared| {
+            main.slot.options_mut().helper = Ok(helper());
+            main.watch_bundle(shared, bundle.clone()).expect("loads");
+            let (description, _) = main.slot.identity().expect("loaded");
+            let dev = main.dev.as_ref().expect("watched");
+            (description.identifier(), dev.name().to_owned())
+        })
+        .unwrap();
+    let pick = |shared: &Shared| {
+        shared
+            .with_main(|main, shared| {
+                main.pick(shared, super::Wanted::plugin(&identifier, Some(&source)))
+            })
+            .unwrap()
+    };
+    let isolation = |shared: &Shared| {
+        shared
+            .with_main(|main, _| main.slot.plugin().map(|plugin| plugin.isolation()))
+            .unwrap()
+    };
+
+    // In process the pick waits for the editor to draw that it loads, then loads.
+    pick(&shared).expect("queued");
+    assert_eq!(loading(&shared)["background"], false);
+    settle(&shared);
+    assert_eq!(isolation(&shared), Some(Isolation::InProcess));
+
+    // Out of process it loads in the background; given up, the plugin in process stays.
+    shared
+        .with_main(|main, _| main.slot.options_mut().isolation = Isolation::OutOfProcess)
+        .unwrap();
+    pick(&shared).expect("started");
+    let status = loading(&shared);
+    assert_eq!(status["background"], true, "{status}");
+    assert!(status["name"].is_string(), "{status}");
+    assert_eq!(
+        isolation(&shared),
+        Some(Isolation::InProcess),
+        "still playing"
+    );
+    assert_eq!(
+        shared.with_main(|main, shared| main.cancel_load(shared)),
+        Some(true)
+    );
+    assert!(loading(&shared).is_null());
+    assert_eq!(isolation(&shared), Some(Isolation::InProcess));
+
+    // Left to finish, it is swapped in at a later callback.
+    pick(&shared).expect("started");
+    settle(&shared);
+    assert_eq!(isolation(&shared), Some(Isolation::OutOfProcess));
+    shared
+        .with_main(|main, _| {
+            assert_eq!(main.error, None);
+            let plugin = main.slot.plugin().expect("loaded");
+            assert_eq!(plugin.editor_state(), EditorState::Closed);
+        })
+        .unwrap();
+}

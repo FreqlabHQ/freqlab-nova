@@ -77,6 +77,12 @@ Notable changes to Freqlab Nova, in the format of
 - Closing the rack's window while it hosts a plugin out of process closes the plugin's
   window too. The helper stopped handling window events once the editor closed, so the
   plugin's window stayed on screen, frozen, with the busy cursor.
+- Picking a plugin in the rack shows it loading at once, with the seconds it has taken
+  and Cancel (`RackStatus.loading`, `rack.load.cancel`). Out of process it loads in the
+  background (`Slot::begin_load`, `LoadedPlugin::load_in_background`): the DAW stays
+  responsive and the current plugin plays until the new one is swapped in. In process,
+  where plugin formats load on the host's main thread, the load waits a moment for the
+  editor to show that it loads.
 - The rack's settings choose where an out-of-process plugin's editor shows on macOS
   (`EditorWindow`, `rack.editorWindow`, saved with the project): over the rack and moving
   with it (the default, now followed about 60 times a second, during a window drag too),
