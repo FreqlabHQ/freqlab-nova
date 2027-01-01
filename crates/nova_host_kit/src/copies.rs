@@ -21,6 +21,24 @@ use std::time::SystemTime;
 
 use crate::lock::{lock, lock_options, try_lock};
 
+/// Bundles loaded in this process, by their own path: a library stays loaded for the
+/// process's life, so every later load of the path, by any slot or rack in the process,
+/// must come from a fresh copy to get code rebuilt since.
+static LOADED_IN_PROCESS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Whether `bundle` was loaded in this process before.
+pub(crate) fn loaded_in_process(bundle: &Path) -> bool {
+    lock(&LOADED_IN_PROCESS).iter().any(|path| path == bundle)
+}
+
+/// Notes that `bundle` is loaded in this process (see [`loaded_in_process`]).
+pub(crate) fn note_loaded_in_process(bundle: &Path) {
+    let mut loaded = lock(&LOADED_IN_PROCESS);
+    if !loaded.iter().any(|path| path == bundle) {
+        loaded.push(bundle.to_path_buf());
+    }
+}
+
 /// A copy of a bundle in a folder of its own. Dropping it deletes the folder.
 #[derive(Debug)]
 pub struct BundleCopy {

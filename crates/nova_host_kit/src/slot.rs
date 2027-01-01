@@ -55,6 +55,9 @@ use config::{bus_list, channels, counts};
 pub enum SlotEvent {
     /// Report a new latency: restart (deactivate and activate) to do it.
     LatencyChanged(u32),
+    /// The plugin asks to be restarted (deactivated and activated): a restart of the
+    /// host does it. It may report a new latency then.
+    RestartRequested,
     /// The hosted plugin's parameters changed (another plugin, a new build, a rescan):
     /// rebind macros and rename them.
     ParamsChanged,
@@ -143,6 +146,8 @@ struct Chain {
     policy: Option<NodeId>,
     input: Option<MatrixHandle>,
     output: Option<MatrixHandle>,
+    /// The dry/wet mix, for a slot with a main input and output (see [`Slot::set_mix`]).
+    mix: Option<MatrixHandle>,
 }
 
 impl Chain {
@@ -249,12 +254,12 @@ pub struct Slot {
     retiring: Vec<Retiring>,
     /// Events from loads, handed out by the next poll.
     pending: Vec<SlotEvent>,
-    /// Bundles loaded in process before (see `load`).
-    loaded_paths: std::collections::HashSet<std::path::PathBuf>,
     /// The user's matrices; `None` uses the default mix for the plugin's buses.
     input_matrix: Option<ChannelMatrix>,
     output_matrix: Option<ChannelMatrix>,
     bypassed: bool,
+    /// The plugin's share of the main output, 0 (dry) to 1 (see [`set_mix`](Self::set_mix)).
+    mix: f32,
     /// Offline rendering, told to each plugin the slot loads (see
     /// [`set_offline`](Self::set_offline)).
     offline: bool,
@@ -323,10 +328,10 @@ impl Slot {
             active: None,
             retiring: Vec::new(),
             pending: Vec::new(),
-            loaded_paths: std::collections::HashSet::new(),
             input_matrix: None,
             output_matrix: None,
             bypassed: false,
+            mix: 1.0,
             offline: false,
             standby: false,
             meter: Arc::new(LoadMeter::default()),
@@ -506,6 +511,56 @@ impl Slot {
     pub fn set_bypassed(&mut self, bypassed: bool) {
         self.bypassed = bypassed;
         self.apply_bypass();
+    }
+
+    /// Mixes the plugin's main output with its dry main input: 1 is the plugin alone, 0 the
+    /// input alone. The dry signal is delayed by the plugin's latency, so the two add up
+    /// without combing; gains glide. Bypassed, the chain passes its input whatever the mix,
+    /// and the output policy still runs after it. An instrument (no main input) ignores it.
+    pub fn set_mix(&mut self, mix: f32) {
+        self.mix = if mix.is_finite() {
+            mix.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        if let Some(handle) = self
+            .active
+            .as_ref()
+            .and_then(|active| active.chain.as_ref())
+            .and_then(|chain| chain.mix.as_ref())
+            && let Some(matrix) = self.mix_matrix()
+            && let Err(error) = handle.set(&matrix)
+        {
+            log::warn!("slot: the mix is unchanged: {error}");
+        }
+    }
+
+    /// The mix (see [`set_mix`](Self::set_mix)).
+    pub fn mix(&self) -> f32 {
+        self.mix
+    }
+
+    /// The mix as a matrix: every output channel (the plugin's, at `mix`) and then the
+    /// main input's channels (to the main output as the default mix maps them, at
+    /// `1 - mix`) in; the outputs out. `None` without a main input or output.
+    fn mix_matrix(&self) -> Option<ChannelMatrix> {
+        let (main_in, main_out) = (self.config.inputs.first()?, self.config.outputs.first()?);
+        if main_in.channels == 0 || main_out.channels == 0 {
+            return None;
+        }
+        let wet = self.config.output_channels() as usize;
+        let dry = ChannelMatrix::adapt_shape(main_in, main_out).ok()?;
+        let mut matrix = ChannelMatrix::zeros(wet + dry.inputs(), wet).ok()?;
+        for channel in 0..wet {
+            matrix.set(channel, channel, self.mix).ok()?;
+        }
+        for input in 0..dry.inputs() {
+            for output in 0..dry.outputs() {
+                let gain = dry.gain(input, output) * (1.0 - self.mix);
+                matrix.set(wet + input, output, gain).ok()?;
+            }
+        }
+        Some(matrix)
     }
 
     /// Offline or realtime rendering, from now on: for the plugin loaded now and every one
@@ -729,8 +784,8 @@ impl Slot {
                     HostRequest::Restart | HostRequest::LatencyChanged => {
                         // The running node keeps its old compensation; restarting the host
                         // re-activates the plugin, which then reports the new latency.
-                        if let Some(reported) = reported {
-                            events.push(SlotEvent::LatencyChanged(reported));
+                        if reported.is_some() {
+                            events.push(SlotEvent::RestartRequested);
                         }
                     }
                     HostRequest::ParamsRescan(_) => events.push(SlotEvent::ParamsChanged),

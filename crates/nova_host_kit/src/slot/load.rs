@@ -154,12 +154,12 @@ impl Slot {
                 reason,
             }));
         }
-        // A bundle loaded before in this process is loaded from a fresh copy (a rebuilt
-        // library at the same path would come back as the old code); a first load uses
-        // the bundle itself, so a plugin that hosts plugins shares this binary's
+        // A bundle loaded before in this process, by any slot, is loaded from a fresh copy
+        // (a rebuilt library at the same path would come back as the old code); a first
+        // load uses the bundle itself, so a plugin that hosts plugins shares this binary's
         // recursion guard with its own copies.
         let mut options = self.options.clone();
-        if !self.loaded_paths.contains(&resolved.description.path) {
+        if !crate::copies::loaded_in_process(&resolved.description.path) {
             options.shadow_dir = None;
         }
         Ok(options)
@@ -211,7 +211,7 @@ impl Slot {
             }
         };
         if plugin.isolation() == Isolation::InProcess {
-            self.loaded_paths.insert(description.path.clone());
+            crate::copies::note_loaded_in_process(&description.path);
         }
         if self.offline
             && let Err(error) = plugin.set_offline(true)

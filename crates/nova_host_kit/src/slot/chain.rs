@@ -20,11 +20,17 @@ impl Slot {
     ) -> Result<Chain, FailedChain> {
         let mut nodes = Vec::new();
         match self.wire_chain(active, current, node, &mut nodes) {
-            Ok((input, output, policy)) => Ok(Chain {
+            Ok(Wired {
+                input,
+                output,
+                mix,
+                policy,
+            }) => Ok(Chain {
                 nodes,
                 policy,
                 input,
                 output: Some(output),
+                mix,
             }),
             Err(error) => {
                 // The plugin's node is the chain's first.
@@ -41,7 +47,7 @@ impl Slot {
         current: &mut Current,
         node: Box<dyn nova_graph::Node>,
         nodes: &mut Vec<NodeId>,
-    ) -> Result<(Option<MatrixHandle>, MatrixHandle, Option<NodeId>), StartError> {
+    ) -> Result<Wired, StartError> {
         let layout = node.layout();
         current.inputs = bus_list(&current.inputs, layout.audio_inputs);
         current.outputs = bus_list(&current.outputs, layout.audio_outputs);
@@ -99,6 +105,26 @@ impl Slot {
         wire(graph, plugin, out, layout.audio_outputs)?;
         let mut last = out;
         let channels = self.config.output_channels();
+        // The dry/wet mix: the main input comes in beside the plugin's output, delayed by
+        // the graph to line up with it.
+        let mut mix = None;
+        if let Some(matrix) = self.mix_matrix() {
+            let (mix_node, handle) = MatrixNode::new(&matrix);
+            let id = graph.add_node(mix_node);
+            nodes.push(id);
+            wire(graph, last, id, channels)?;
+            let dry = matrix.inputs() as u32 - channels;
+            for channel in 0..dry {
+                graph.connect(Connection::audio(
+                    NodeId::INPUT,
+                    channel,
+                    id,
+                    channels + channel,
+                ))?;
+            }
+            last = id;
+            mix = Some(handle);
+        }
         if let LatencyMode::Fixed { samples } = self.config.latency
             && samples > latency
         {
@@ -142,6 +168,19 @@ impl Slot {
                 }
             }
         }
-        Ok((input, output, policy))
+        Ok(Wired {
+            input,
+            output,
+            mix,
+            policy,
+        })
     }
+}
+
+/// What wiring a chain made beside its nodes.
+struct Wired {
+    input: Option<MatrixHandle>,
+    output: MatrixHandle,
+    mix: Option<MatrixHandle>,
+    policy: Option<NodeId>,
 }

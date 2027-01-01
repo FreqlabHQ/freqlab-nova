@@ -251,6 +251,95 @@ fn a_reload_carries_the_state_and_a_new_identity_starts_fresh() {
     }
 }
 
+/// The main input's left channel as an impulse at `at` (past the activation's fade-in),
+/// over `blocks` blocks; the left output.
+fn impulse_through(processor: &mut GraphProcessor, blocks: usize, at: usize) -> Vec<f32> {
+    let mut left = Vec::new();
+    let mut outputs = vec![vec![0.0; BLOCK]; 2];
+    for block in 0..blocks {
+        let mut inputs = vec![vec![0.0; BLOCK]; 4];
+        if at / BLOCK == block {
+            inputs[0][at % BLOCK] = 1.0;
+        }
+        let mut out_events = EventBuffer::default();
+        processor.process_block(
+            BLOCK,
+            &inputs,
+            &mut outputs,
+            (&quiet(), &mut out_events),
+            None,
+        );
+        left.extend_from_slice(&outputs[0]);
+    }
+    left
+}
+
+#[test]
+fn a_mix_adds_the_dry_input_in_time_with_the_plugin_and_bypass_stays_dry() {
+    let dir = scratch("mix");
+    let probe = example(&dir, &PROBE);
+    let mut slot = effect_slot(Isolation::InProcess, LatencyMode::Exact);
+    slot.load(&resolved(&probe), "test", StartState::Fresh)
+        .unwrap();
+    slot.plugin_mut()
+        .unwrap()
+        .set_param(PROBE_LATENCY, 64.0)
+        .unwrap();
+    slot.set_mix(0.5);
+    let (mut processor, latency) = slot.activate(48_000.0, BLOCK as u32);
+    assert_eq!(latency, 64, "the probe is late");
+    let at = 4 * BLOCK;
+    let out = impulse_through(&mut processor, 8, at);
+    let heard: Vec<_> = out
+        .iter()
+        .enumerate()
+        .filter(|(_, x)| x.abs() > 1e-4)
+        .map(|(i, x)| (i, (x * 1000.0).round() / 1000.0))
+        .collect();
+    assert_eq!(
+        heard,
+        [(at + latency as usize, 1.0)],
+        "half dry and half wet, as one impulse: the dry half waited for the plugin"
+    );
+    assert_eq!(slot.mix(), 0.5);
+    slot.set_mix(0.0);
+    let out = impulse_through(&mut processor, 8, at);
+    assert_eq!(out[at + latency as usize], 1.0, "dry alone, still in time");
+    slot.set_mix(0.25);
+    slot.set_bypassed(true);
+    // Past the bypass crossfade.
+    impulse_through(&mut processor, 8, usize::MAX);
+    let out = impulse_through(&mut processor, 8, at);
+    assert_eq!(
+        out[at + latency as usize],
+        1.0,
+        "bypassed: the input whatever the mix, on time"
+    );
+}
+
+#[test]
+fn a_bundle_another_slot_loaded_in_process_loads_from_a_copy() {
+    let dir = scratch("second-slot");
+    let gain = example(&dir, &GAIN);
+    let mut first = effect_slot(Isolation::InProcess, LatencyMode::Exact);
+    first.options_mut().shadow_dir = Some(dir.join("first"));
+    first
+        .load(&resolved(&gain), "test", StartState::Fresh)
+        .unwrap();
+    let mut second = effect_slot(Isolation::InProcess, LatencyMode::Exact);
+    second.options_mut().shadow_dir = Some(dir.join("second"));
+    second
+        .load(&resolved(&gain), "test", StartState::Fresh)
+        .unwrap();
+    let copies = |name: &str| std::fs::read_dir(dir.join(name)).map_or(0, Iterator::count);
+    assert_eq!(copies("first"), 0, "the first load uses the bundle itself");
+    assert_eq!(
+        copies("second"),
+        1,
+        "the library is loaded already: a rebuild at its path would come back as the old code"
+    );
+}
+
 #[test]
 fn a_missing_plugin_is_kept_as_a_placeholder_with_its_state() {
     let dir = scratch("missing");

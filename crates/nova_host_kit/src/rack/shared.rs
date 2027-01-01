@@ -834,7 +834,9 @@ impl Main {
 
     fn slot_event(&mut self, shared: &Shared, event: SlotEvent) {
         match event {
-            SlotEvent::LatencyChanged(_) => self.request_latency_restart(shared),
+            SlotEvent::LatencyChanged(_) | SlotEvent::RestartRequested => {
+                self.request_latency_restart(shared)
+            }
             SlotEvent::ParamsChanged => {
                 if let Some(plugin) = self.slot.plugin() {
                     let params = plugin.params();
