@@ -84,12 +84,14 @@ function SpectrumRing() {
       instances.setMatrixAt(index, matrix);
     }
     instances.instanceMatrix.needsUpdate = true;
-    // The ring turns and the core spins while the bars move, and rest with them.
-    if (!still) instances.rotation.y += delta * (0.08 + 0.25 * gain.current.normalized);
+    // The ring turns and the core spins while there are bars, and rest with them: a frame
+    // drawn for input over a silent scene (a pointer move) doesn't turn them.
+    const spin = !still && energy > 0;
+    if (spin) instances.rotation.y += delta * (0.08 + 0.25 * gain.current.normalized);
     if (core.current) {
       const size = 0.4 + (energy / BINS) * 0.4 + Math.min(1, peak.data[0] ?? 0) * 0.3;
       core.current.scale.setScalar(size);
-      if (!still) {
+      if (spin) {
         core.current.rotation.x += delta * 0.4;
         core.current.rotation.y += delta * (0.3 + gain.current.normalized);
       }

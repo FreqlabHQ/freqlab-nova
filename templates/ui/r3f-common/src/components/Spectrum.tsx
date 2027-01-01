@@ -54,11 +54,13 @@ export function SpectrumRing({ bins = 256 }: { bins?: number }) {
     const decay = Math.exp(-DECAY_PER_SECOND * delta);
     const width = ((2 * Math.PI * RADIUS) / bins) * 0.8;
     let falling = false;
+    let raised = false;
     for (let index = 0; index < bins; index += 1) {
       const previous = shown[index] ?? 0;
       const fallen = previous * decay;
       const value = Math.max(spectrum.data[index] ?? 0, fallen < BAR_REST ? 0 : fallen);
       if (value < previous) falling = true;
+      if (value > 0) raised = true;
       shown[index] = value;
       const angle = (index / bins) * Math.PI * 2;
       const height = 0.04 + value * MAX_HEIGHT;
@@ -69,8 +71,9 @@ export function SpectrumRing({ bins = 256 }: { bins?: number }) {
       instances.setMatrixAt(index, matrix);
     }
     instances.instanceMatrix.needsUpdate = true;
-    // The ring turns while its bars move, and rests with them.
-    if (!still) instances.rotation.y += delta * 0.1;
+    // The ring turns while there are bars, and rests with them: a frame drawn for input
+    // over a silent scene (a pointer move) doesn't turn it.
+    if (!still && raised) instances.rotation.y += delta * 0.1;
     if (falling) state.invalidate();
   });
 
