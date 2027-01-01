@@ -67,3 +67,53 @@ pub(crate) struct OptionsOption {
     pub(crate) value_type: u32,
     pub(crate) value: *const c_void,
 }
+
+/// `LV2_State_Status`: 0 is success.
+pub(crate) type StateStatus = u32;
+
+/// `LV2_State_Store_Function`.
+pub(crate) type StoreFunction = unsafe extern "C" fn(
+    handle: *mut c_void,
+    key: u32,
+    value: *const c_void,
+    size: usize,
+    value_type: u32,
+    flags: u32,
+) -> StateStatus;
+
+/// `LV2_State_Retrieve_Function`.
+pub(crate) type RetrieveFunction = unsafe extern "C" fn(
+    handle: *mut c_void,
+    key: u32,
+    size: *mut usize,
+    value_type: *mut u32,
+    flags: *mut u32,
+) -> *const c_void;
+
+/// `LV2_State_Interface`, from `extension_data`.
+#[repr(C)]
+pub(crate) struct StateInterface {
+    pub(crate) save: Option<
+        unsafe extern "C" fn(
+            Handle,
+            StoreFunction,
+            *mut c_void,
+            u32,
+            *const *const Feature,
+        ) -> StateStatus,
+    >,
+    pub(crate) restore: Option<
+        unsafe extern "C" fn(
+            Handle,
+            RetrieveFunction,
+            *mut c_void,
+            u32,
+            *const *const Feature,
+        ) -> StateStatus,
+    >,
+}
+
+/// The URI `extension_data` gives the state interface for.
+pub(crate) const STATE_INTERFACE: &[u8] = b"http://lv2plug.in/ns/ext/state#interface\0";
+/// `LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE`: what a state saved for a project must be.
+pub(crate) const STATE_POD_PORTABLE: u32 = 1 | 2;

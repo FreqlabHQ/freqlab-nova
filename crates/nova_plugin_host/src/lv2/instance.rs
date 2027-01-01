@@ -17,6 +17,7 @@ use super::atom::Sequence;
 use super::features::{Features, SEQUENCE_BYTES, supported};
 use super::ffi::{DESCRIPTOR_SYMBOL, Descriptor, DescriptorFunction, Handle};
 use super::node::Lv2Node;
+use super::state::{self, Property};
 use super::uris::lv2;
 use super::world::{self, Direction, Plugin, PortKind};
 use crate::error::HostError;
@@ -137,6 +138,9 @@ pub struct Lv2Instance {
     plugin: Plugin,
     library: Arc<Library>,
     descriptor: *const Descriptor,
+    /// The instance's handle, as in the core: saving reads it without the lock the audio
+    /// thread takes (LV2 lets a plugin save while it processes).
+    handle: Handle,
     shared: Arc<Shared>,
     /// What the instance was made for.
     made_for: (f64, u32),
@@ -145,12 +149,14 @@ pub struct Lv2Instance {
 }
 
 /// An instance's state: its control values by port symbol (ports come and go between
-/// versions; symbols stay).
+/// versions; symbols stay), and the properties its state interface stored.
 #[derive(Serialize, Deserialize)]
 struct SavedState {
     format: String,
     version: u32,
     controls: Vec<(String, f32)>,
+    #[serde(default)]
+    properties: Vec<Property>,
 }
 
 const STATE_FORMAT: &str = "nova-lv2-state";
@@ -186,6 +192,7 @@ impl Lv2Instance {
             })
             .collect();
         let core = make_core(&plugin, &library, descriptor, FIRST_RATE, FIRST_BLOCK)?;
+        let handle = core.handle;
         let shared = Arc::new(Shared {
             core: Mutex::new(core),
             values,
@@ -196,6 +203,7 @@ impl Lv2Instance {
             plugin,
             library,
             descriptor,
+            handle,
             shared,
             made_for: (FIRST_RATE, FIRST_BLOCK),
             reported_latency: None,
@@ -286,11 +294,11 @@ impl Lv2Instance {
         Ok(())
     }
 
-    /// The control values by symbol.
+    /// The control values by symbol and the properties the plugin's state interface stores.
     ///
     /// # Errors
     ///
-    /// None yet; the signature leaves room for the plugin's own state.
+    /// [`HostError::State`] if the state can't be written (not expected).
     pub fn save_state(&self) -> Result<Vec<u8>, HostError> {
         let controls = self
             .plugin
@@ -303,6 +311,7 @@ impl Lv2Instance {
             format: STATE_FORMAT.into(),
             version: 1,
             controls,
+            properties: state::save_properties(self.descriptor(), self.handle),
         })
         .map_err(|error| HostError::State(error.to_string()))
     }
@@ -330,7 +339,17 @@ impl Lv2Instance {
                 self.set_param(port, f64::from(value))?;
             }
         }
+        if !state.properties.is_empty() {
+            // Held while the plugin restores: its block meanwhile is silent.
+            let core = self.shared.core();
+            state::restore_properties(core.descriptor(), core.handle, &state.properties);
+        }
         Ok(())
+    }
+
+    fn descriptor(&self) -> &Descriptor {
+        // SAFETY: static data of the library the instance keeps loaded.
+        unsafe { &*self.descriptor }
     }
 
     /// Whether a node is running the instance.
@@ -356,6 +375,8 @@ impl Lv2Instance {
             )));
         }
         if self.made_for != (sample_rate, max_block) {
+            // The new instance starts from the old one's state, properties included.
+            let carried = self.save_state()?;
             let core = make_core(
                 &self.plugin,
                 &self.library,
@@ -363,9 +384,11 @@ impl Lv2Instance {
                 sample_rate,
                 max_block,
             )?;
+            self.handle = core.handle;
             *self.shared.core() = core;
             self.made_for = (sample_rate, max_block);
             self.write_controls();
+            self.load_state(&carried)?;
         }
         self.shared.core().activate();
         while self.shared.changes.pop().is_some() {}

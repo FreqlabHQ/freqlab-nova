@@ -28,6 +28,7 @@ name = "nova-plugin-scanner"
 path = "src/bin/nova-plugin-scanner.rs"
 
 [dependencies]
+base64 = { workspace = true }
 oxrdf = { workspace = true }
 oxttl = { workspace = true }
 clap-sys = { workspace = true }

@@ -102,6 +102,10 @@ fn an_lv2_plugin_is_scanned_loaded_and_run_with_its_latency() {
     let rate: libloading::Symbol<unsafe extern "C" fn() -> f32> =
         unsafe { library.get(b"nova_fixture_option_rate\0") }.unwrap();
     assert_eq!(unsafe { rate() }, 44_100.0);
+    // The plugin's own state came too: it had run two blocks when saved.
+    let restored: libloading::Symbol<unsafe extern "C" fn() -> i32> =
+        unsafe { library.get(b"nova_fixture_restored_runs\0") }.unwrap();
+    assert_eq!(unsafe { restored() }, 2);
     let out = run(node.as_mut(), &impulse());
     assert_eq!(out[10], 0.5, "the state's delay and gain");
     assert!(other.load_state(b"not a state").is_err());

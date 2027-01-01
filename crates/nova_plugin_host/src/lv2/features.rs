@@ -73,7 +73,6 @@ pub(crate) fn map(uri: &str) -> u32 {
 }
 
 /// The URI of `number`, if one was mapped to it.
-#[cfg(test)]
 pub(crate) fn unmap(number: u32) -> Option<String> {
     let urids = URIDS.lock().unwrap_or_else(|poison| poison.into_inner());
     let text = urids.as_ref()?.uris.get(number.checked_sub(1)? as usize)?;

@@ -9,6 +9,7 @@ mod features;
 mod ffi;
 mod instance;
 mod node;
+mod state;
 mod store;
 mod uris;
 mod world;

@@ -3,7 +3,7 @@
 //! rate from the host's options.
 //!
 //! Ports: 0 audio in, 1 audio out, 2 control `gain` (a factor), 3 control `delay`
-//! (frames), 4 control out `latency`.
+//! (frames), 4 control out `latency`. Its state interface stores how many blocks it ran.
 
 #![allow(clippy::missing_safety_doc)]
 
@@ -52,6 +52,47 @@ struct Gain {
     ports: [*mut f32; 5],
     line: Vec<f32>,
     write: usize,
+    runs: i32,
+    map: *const UridMap,
+}
+
+type Store = unsafe extern "C" fn(*mut c_void, u32, *const c_void, usize, u32, u32) -> u32;
+type Retrieve = unsafe extern "C" fn(*mut c_void, u32, *mut usize, *mut u32, *mut u32) -> *const c_void;
+
+#[repr(C)]
+pub struct StateInterface {
+    save: unsafe extern "C" fn(*mut c_void, Store, *mut c_void, u32, *const *const Feature) -> u32,
+    restore: unsafe extern "C" fn(*mut c_void, Retrieve, *mut c_void, u32, *const *const Feature) -> u32,
+}
+
+static STATE: StateInterface = StateInterface { save, restore };
+static LAST_RESTORED: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+unsafe fn runs_key(gain: &Gain) -> (u32, u32) {
+    let map = &*gain.map;
+    (
+        (map.map)(map.handle, c"urn:nova:test:lv2-gain#runs".as_ptr()),
+        (map.map)(map.handle, c"http://lv2plug.in/ns/ext/atom#Int".as_ptr()),
+    )
+}
+
+unsafe extern "C" fn save(handle: *mut c_void, store: Store, state: *mut c_void, _: u32, _: *const *const Feature) -> u32 {
+    let gain = &*(handle as *mut Gain);
+    let (key, kind) = runs_key(gain);
+    store(state, key, (&gain.runs as *const i32).cast(), 4, kind, 1 | 2)
+}
+
+unsafe extern "C" fn restore(handle: *mut c_void, retrieve: Retrieve, state: *mut c_void, _: u32, _: *const *const Feature) -> u32 {
+    let gain = &mut *(handle as *mut Gain);
+    let (key, kind) = runs_key(gain);
+    let (mut size, mut found_kind, mut flags) = (0, 0, 0);
+    let value = retrieve(state, key, &mut size, &mut found_kind, &mut flags);
+    if value.is_null() || size != 4 || found_kind != kind {
+        return 1;
+    }
+    gain.runs = *(value as *const i32);
+    LAST_RESTORED.store(gain.runs, std::sync::atomic::Ordering::Relaxed);
+    0
 }
 
 static DESCRIPTOR: Descriptor = Descriptor {
@@ -103,6 +144,8 @@ unsafe extern "C" fn instantiate(
         ports: [std::ptr::null_mut(); 5],
         line: vec![0.0; MAX_DELAY],
         write: 0,
+        runs: 0,
+        map,
     }))
     .cast()
 }
@@ -125,6 +168,7 @@ unsafe extern "C" fn run(handle: *mut c_void, frames: u32) {
     if input.is_null() || output.is_null() || factor.is_null() || delay.is_null() {
         return;
     }
+    gain.runs += 1;
     let delay = (*delay).clamp(0.0, (MAX_DELAY - 1) as f32) as usize;
     if !latency.is_null() {
         *latency = delay as f32;
@@ -143,13 +187,23 @@ unsafe extern "C" fn cleanup(handle: *mut c_void) {
     drop(Box::from_raw(handle as *mut Gain));
 }
 
-unsafe extern "C" fn extension_data(_: *const c_char) -> *const c_void {
-    std::ptr::null()
+unsafe extern "C" fn extension_data(uri: *const c_char) -> *const c_void {
+    if CStr::from_ptr(uri) == c"http://lv2plug.in/ns/ext/state#interface" {
+        (&STATE as *const StateInterface).cast()
+    } else {
+        std::ptr::null()
+    }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn lv2_descriptor(index: u32) -> *const Descriptor {
     if index == 0 { &DESCRIPTOR } else { std::ptr::null() }
+}
+
+/// Test hook: the block count the last restored state gave an instance (-1: none yet).
+#[no_mangle]
+pub extern "C" fn nova_fixture_restored_runs() -> i32 {
+    LAST_RESTORED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Test hook: the sample rate the last instance read from the host's options.
