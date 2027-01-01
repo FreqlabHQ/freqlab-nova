@@ -23,7 +23,7 @@ use crate::hooks::{LoadGate, OutputPolicy};
 use crate::lock::lock;
 use crate::macros::{MacroBank, MacroMapping, MappingMemory, is_mappable};
 use crate::main_cell::MainCell;
-use crate::plugin::{Isolation, LoadOptions};
+use crate::plugin::LoadOptions;
 use crate::rematch::{MappingHint, ParamShape};
 use crate::slot::{Slot, SlotConfig, SlotEvent, StartState};
 use crate::snapshot::{HostSettings, HostSnapshot, PluginIdentity};
@@ -31,6 +31,7 @@ use crate::source::{PluginSource, Resolved, ScannedSource, WatchedBundleSource};
 use crate::trust::LocalTrust;
 
 mod follow;
+mod hosting;
 mod macro_cell;
 mod macro_sync;
 mod session;
@@ -354,6 +355,8 @@ pub(crate) struct Main {
     /// The last thing that went wrong, for the strip's status light.
     pub(crate) error: Option<String>,
     pub(crate) editor: Option<super::editor::Editor>,
+    /// Where the user last left a separate editor window ([`EditorWindow::Separate`]).
+    pub(crate) separate_at: Option<(f64, f64)>,
     /// Where the strip's bypass button is (`[x, y, width, height]` from the editor's
     /// top-left corner), as the page reports it, for the host's "parameter under the mouse".
     pub(crate) bypass_box: Option<[f64; 4]>,
@@ -513,6 +516,7 @@ impl Main {
             badge: setup.badge,
             error: None,
             editor: None,
+            separate_at: None,
             bypass_box: None,
             trust: match &data {
                 Some(dir) => LocalTrust::load(dir.join("trust.json")),
@@ -796,32 +800,6 @@ impl Main {
         self.load(shared, wanted, Start::Build)
     }
 
-    /// Hosts the plugin in the other isolation mode (reloaded with its state).
-    pub(crate) fn set_isolation(
-        &mut self,
-        shared: &Shared,
-        isolation: Isolation,
-    ) -> Result<(), String> {
-        let previous = (self.settings.isolation, self.slot.options().isolation);
-        self.settings.isolation = isolation;
-        self.slot.options_mut().isolation = isolation;
-        if self.slot.plugin().is_some()
-            && let Err(error) = self.reload(shared)
-        {
-            // The plugin still runs as it did: the setting says so.
-            (self.settings.isolation, self.slot.options_mut().isolation) = previous;
-            return Err(error);
-        }
-        // The user's choice, remembered on this machine for this plugin (a project can't
-        // make it).
-        if let Some((description, _)) = self.slot.identity() {
-            let identifier = description.identifier();
-            self.trust
-                .set_in_process(&identifier, isolation == Isolation::InProcess);
-        }
-        Ok(())
-    }
-
     /// Loads a placeholder's plugin from its saved path: a user's click, and only for a
     /// bundle in a standard plugin folder or one approved here.
     pub(crate) fn load_placeholder_path(&mut self, shared: &Shared) -> Result<(), String> {
@@ -866,19 +844,6 @@ impl Main {
         self.sync_macros(shared);
         if let Some(editor) = self.editor.as_mut() {
             editor.plugin_changed(&mut self.slot, shared);
-        }
-    }
-
-    fn close_child_editor(&mut self) {
-        if let Some(plugin) = self.slot.plugin_mut() {
-            plugin.close_editor();
-        }
-    }
-
-    pub(crate) fn close_editor(&mut self) {
-        self.bypass_box = None;
-        if let Some(mut editor) = self.editor.take() {
-            editor.close(&mut self.slot);
         }
     }
 

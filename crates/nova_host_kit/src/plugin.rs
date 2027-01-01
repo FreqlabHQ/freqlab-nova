@@ -31,6 +31,18 @@ pub enum Isolation {
     OutOfProcess,
 }
 
+/// Where a plugin's editor shows when it can't be embedded (a plugin out of process, on
+/// macOS, is in a window of its helper's).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum EditorWindow {
+    /// Over the host's editor area, moving with the host's window, so the two read as one.
+    #[default]
+    Attached,
+    /// A window of its own, opened beside the host's and left where the user puts it.
+    Separate,
+}
+
 /// How to load.
 #[derive(Debug, Clone)]
 pub struct LoadOptions {
@@ -469,6 +481,22 @@ impl LoadedPlugin {
                 let _ = (x, y, focus);
                 Ok(())
             }
+        }
+    }
+
+    /// Where a floating editor's window is: its top-left corner (AppKit screen points, y
+    /// up), as [`place_floating_editor`](Self::place_floating_editor) takes it. `None`
+    /// without one open, or when the helper doesn't answer (logged).
+    pub fn floating_editor_position(&mut self) -> Option<(f64, f64)> {
+        match &mut self.instance {
+            #[cfg(unix)]
+            Instance::Remote(plugin) if self.editor == EditorState::Floating => {
+                plugin.editor_position().unwrap_or_else(|error| {
+                    log::debug!("where the floating editor is: {error}");
+                    None
+                })
+            }
+            _ => None,
         }
     }
 

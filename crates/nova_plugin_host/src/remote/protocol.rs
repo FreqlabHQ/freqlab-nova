@@ -53,6 +53,8 @@ pub(crate) enum Request {
         y: f64,
         focus: bool,
     },
+    /// Where the editor's window is ([`Reply::Position`]).
+    EditorPosition,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -79,6 +81,9 @@ pub(crate) enum Reply {
         width: u32,
         height: u32,
     },
+    /// The editor window's top-left corner (as [`Request::PlaceEditor`] takes it), or
+    /// `None` without an editor open.
+    Position(Option<(f64, f64)>),
     Error(String),
 }
 

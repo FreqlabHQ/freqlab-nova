@@ -124,6 +124,13 @@ impl EditorWindow {
         }
     }
 
+    /// The window's top-left corner (AppKit screen points, y up), as [`place`](Self::place)
+    /// takes it.
+    pub fn top_left(&self) -> (f64, f64) {
+        let frame = self.window.frame();
+        (frame.origin.x, frame.origin.y + frame.size.height)
+    }
+
     /// Keeps the window above ordinary windows, as DAWs float their plugin windows.
     pub fn set_floating(&self, floating: bool) {
         self.window.setLevel(if floating {

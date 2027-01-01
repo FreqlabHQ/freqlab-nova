@@ -169,6 +169,7 @@ export function createMockRackClient(
     build: null,
     pinned: false,
     isolation: "out-of-process",
+    editorWindow: "attached",
     latencyMode: { mode: "exact" },
     bypass: false,
     latency: 0,
@@ -394,6 +395,10 @@ export function createMockRackClient(
           ? { ...status.plugin, isolation: mode, editor: mode === "in-process" ? "embedded" : "floating" }
           : null,
       };
+      return ok();
+    },
+    setEditorWindow: (mode) => {
+      status = { ...status, editorWindow: mode };
       return ok();
     },
     setLatency: (mode) => {

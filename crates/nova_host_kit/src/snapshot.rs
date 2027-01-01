@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::binding::Bound;
 use crate::macros::{MAX_REMEMBERED, MAX_REMEMBERED_MAPPINGS, MacroMapping, RememberedMapping};
 use crate::matrix::ChannelMatrix;
-use crate::plugin::Isolation;
+use crate::plugin::{EditorWindow, Isolation};
 use crate::slot::LatencyMode;
 
 const MAGIC: &[u8; 8] = b"NOVAHOST";
@@ -108,6 +108,8 @@ pub struct HostSettings {
     pub plugin: Option<PluginIdentity>,
     /// Where it runs.
     pub isolation: Isolation,
+    /// Where its editor shows when it can't be embedded.
+    pub editor_window: EditorWindow,
     /// The user's input matrix; `None` for the default mix.
     pub input_matrix: Option<ChannelMatrix>,
     /// The user's output matrix; `None` for the default mix.
@@ -374,6 +376,7 @@ mod tests {
                     source: "Installed".into(),
                 }),
                 isolation: Isolation::InProcess,
+                editor_window: EditorWindow::Separate,
                 input_matrix: Some(ChannelMatrix::adapt(2, 1).unwrap()),
                 macros: vec![MacroMapping {
                     index: 3,
@@ -419,6 +422,14 @@ mod tests {
             state.settings.plugin.as_ref().unwrap().identifier(),
             "vst3:ABCD"
         );
+    }
+
+    #[test]
+    fn settings_saved_before_the_editor_window_choice_read_back_attached() {
+        let saved: HostSettings =
+            serde_json::from_str(r#"{ "isolation": "out-of-process", "pinned": true }"#).unwrap();
+        assert_eq!(saved.editor_window, EditorWindow::Attached);
+        assert!(saved.pinned);
     }
 
     #[test]

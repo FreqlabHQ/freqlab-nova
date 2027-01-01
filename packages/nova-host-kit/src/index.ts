@@ -64,6 +64,7 @@ export type {
   ChangeSummary,
   ChannelMatrix,
   Diagnostics,
+  EditorWindow,
   HostedPlugin,
   Isolation,
   Kind,

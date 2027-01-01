@@ -61,8 +61,10 @@ impl Main {
         });
         self.slot
             .set_bypassed(shared.bypass.load(Ordering::Acquire));
+        let editor_window = settings.editor_window;
         self.settings = settings;
         self.settings.isolation = isolation;
+        self.set_editor_window(editor_window);
         self.announce_names = true;
         self.close_child_editor();
         self.slot.unload();

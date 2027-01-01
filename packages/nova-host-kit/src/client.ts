@@ -5,6 +5,7 @@ import type {
   ChangeSummary,
   ChannelMatrix,
   Diagnostics,
+  EditorWindow,
   Isolation,
   LatencyMode,
   MacroInfo,
@@ -73,6 +74,8 @@ export type RackClient = {
   setBypass(on: boolean): Promise<void>;
   /** Hosts the plugin in `mode`, reloaded with its state. */
   setIsolation(mode: Isolation): Promise<void>;
+  /** Where an editor that can't be embedded shows, moving one that is open. */
+  setEditorWindow(mode: EditorWindow): Promise<void>;
   /** Sets how the rack reports latency; a fixed budget is at most 192000 samples. */
   setLatency(mode: LatencyMode): Promise<void>;
   /** The macros, and the hosted parameters they can drive. */
@@ -135,6 +138,7 @@ export function createRackClient(invoke: Invoke): RackClient {
     stay: () => done("rack.stay"),
     setBypass: (on) => done("rack.bypass", { on }),
     setIsolation: (mode) => done("rack.isolation", { mode }),
+    setEditorWindow: (mode) => done("rack.editorWindow", { mode }),
     setLatency: (mode) => done("rack.latency", { mode }),
     macros: () => call("rack.macros"),
     mapMacro: (index, paramId) => done("rack.macros.map", { index, paramId }),

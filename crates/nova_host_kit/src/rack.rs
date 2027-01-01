@@ -21,6 +21,8 @@
 mod commands;
 mod editor;
 mod events;
+#[cfg(target_os = "macos")]
+mod follow;
 mod layout;
 mod params;
 mod ports;

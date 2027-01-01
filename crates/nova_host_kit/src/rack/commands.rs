@@ -23,6 +23,7 @@
 //! | `rack.stay` | | `{ ok }`: stay with the current build (leaves standby, declines the offer) |
 //! | `rack.bypass` | `on` | `{ ok }`: the rack's bypass parameter, as the host would set it |
 //! | `rack.isolation` | `mode` (`in-process`, `out-of-process`) | `{ ok }`: reloads in that mode |
+//! | `rack.editorWindow` | `mode` (`attached`, `separate`) | `{ ok }`: where an editor that can't embed shows: over the rack, moving with it, or in a window of its own |
 //! | `rack.latency` | `mode` (`{ mode: "exact" }`, `{ mode: "exact-when-stopped" }` or `{ mode: "fixed", samples }`) | `{ ok }` |
 //! | `rack.macros` | | `{ macros: [{ index, name, value, paramId, paramName, present, flag }], params }`; `flag` is `null`, `{ kind: "ambiguous", why, candidates: [{ paramId, name }] }` or `{ kind: "clamped", from, to }` |
 //! | `rack.macros.map` | `index`, `paramId` (`null` unmaps) | `{ ok }` |
@@ -52,7 +53,7 @@ use super::layout::RackLayout;
 use super::shared::{Main, Shared, Start, Wanted};
 use crate::catalog::{CatalogQuery, query, vendors};
 use crate::matrix::ChannelMatrix;
-use crate::plugin::{EditorState, Isolation};
+use crate::plugin::{EditorState, EditorWindow, Isolation};
 use crate::slot::LatencyMode;
 use crate::source::PluginSource;
 
@@ -80,6 +81,7 @@ pub const COMMANDS: &[&str] = &[
     "rack.stay",
     "rack.bypass",
     "rack.isolation",
+    "rack.editorWindow",
     "rack.latency",
     "rack.macros",
     "rack.macros.map",
@@ -168,6 +170,7 @@ const CHANGES_SAVED_STATE: &[&str] = &[
     "rack.follow",
     "rack.bypass",
     "rack.isolation",
+    "rack.editorWindow",
     "rack.latency",
     "rack.macros.map",
     "rack.macros.accept",
@@ -336,6 +339,11 @@ fn dispatch(main: &mut Main, shared: &Shared, name: &str, args: &Value) -> Resul
         "rack.isolation" => {
             let mode: Isolation = arg(args, "mode")?;
             main.set_isolation(shared, mode).map(|()| ok())
+        }
+        "rack.editorWindow" => {
+            let mode: EditorWindow = arg(args, "mode")?;
+            main.set_editor_window(mode);
+            Ok(ok())
         }
         "rack.latency" => {
             let mode: LatencyMode = arg(args, "mode")?;
@@ -549,6 +557,7 @@ fn status(main: &mut Main, shared: &Shared) -> Value {
         "build": main.dev.as_ref().map(|dev| dev.build()),
         "pinned": main.settings.pinned,
         "isolation": main.settings.isolation,
+        "editorWindow": main.settings.editor_window,
         "latencyMode": main.settings.latency,
         "bypass": shared.bypass.load(Ordering::Acquire),
         "latency": shared.latency.load(Ordering::Acquire),

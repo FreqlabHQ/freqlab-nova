@@ -482,6 +482,7 @@ fn request_name(request: &Request) -> &'static str {
         Request::OpenEditor { .. } => "open_editor",
         Request::CloseEditor => "close_editor",
         Request::PlaceEditor { .. } => "place_editor",
+        Request::EditorPosition => "editor_position",
     }
 }
 
@@ -603,6 +604,19 @@ impl RemotePlugin {
             .get_mut()
             .call(Request::PlaceEditor { x, y, focus }, &[])
             .map(drop)
+    }
+
+    /// Where the editor's window is: its top-left corner in AppKit screen points (y up), as
+    /// [`place_editor`](Self::place_editor) takes it. `None` without an editor open.
+    ///
+    /// # Errors
+    ///
+    /// As [`place_editor`](Self::place_editor).
+    pub fn editor_position(&mut self) -> Result<Option<(f64, f64)>, HostError> {
+        match self.inner.get_mut().call(Request::EditorPosition, &[])? {
+            (Reply::Position(at), _) => Ok(at),
+            _ => Ok(None),
+        }
     }
 
     /// Ends the helper as a crash would (to try an application's crash handling).

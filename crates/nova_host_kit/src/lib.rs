@@ -73,7 +73,7 @@ pub use idler::Idler;
 pub use macros::MacroBank;
 pub use main_cell::MainCell;
 pub use matrix::ChannelMatrix;
-pub use plugin::{Isolation, LoadOptions, LoadedPlugin};
+pub use plugin::{EditorWindow, Isolation, LoadOptions, LoadedPlugin};
 pub use slot::{LatencyMode, Slot, SlotConfig, SlotError, SlotEvent, StartState};
 pub use snapshot::HostSnapshot;
 pub use source::{PluginSource, SourceEvent};

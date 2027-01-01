@@ -303,6 +303,7 @@ export function RackSettings({ crashTest = false }: { crashTest?: boolean }) {
             watch: status.watch,
             watching: status.watching,
             isolation: status.isolation,
+            editorWindow: status.editorWindow,
             latencyMode: status.latencyMode,
             pinned: status.pinned,
             autoFollow: status.autoFollow,
@@ -353,6 +354,21 @@ export function RackSettings({ crashTest = false }: { crashTest?: boolean }) {
           }
         />
         Run in process (the editor embeds in the rack; a crash takes the DAW down)
+      </label>
+      <label className="nhk-setting">
+        Plugin window
+        <select
+          aria-label="Plugin window"
+          value={settings.editorWindow}
+          disabled={settings.isolation === "in-process"}
+          title="Out of process, macOS shows the plugin's editor in a window of its own"
+          onChange={(event) =>
+            void run((client) => client.setEditorWindow(event.target.value === "separate" ? "separate" : "attached"))
+          }
+        >
+          <option value="attached">Over the rack, moving with it</option>
+          <option value="separate">A window of its own, where you put it</option>
+        </select>
       </label>
       <label className="nhk-setting">
         Latency
@@ -423,12 +439,13 @@ export function EditorArea() {
             placeholder: status.placeholder,
             plugin: status.plugin,
             editorError: status.editor?.error ?? null,
+            editorWindow: status.editorWindow,
           }
         : null,
     ),
   );
   if (!slot) return null;
-  const { crash, lastGood, placeholder, plugin, editorError } = slot;
+  const { crash, lastGood, placeholder, plugin, editorError, editorWindow } = slot;
   if (crash) {
     return (
       <div className="nhk-area nhk-area-error" role="alert">
@@ -491,8 +508,10 @@ export function EditorArea() {
       <div className="nhk-area">
         <h2>{plugin.name}'s editor is in its own window</h2>
         <p className="nhk-muted">
-          It runs in a separate process, so its editor can't be inside the rack on macOS. Run it in process (settings)
-          to embed it.
+          {editorWindow === "attached"
+            ? "It runs in a separate process, so on macOS its editor is a window of its own, kept over the rack as it moves."
+            : "It runs in a separate process, so on macOS its editor is a window of its own, left where you put it."}{" "}
+          Settings choose where it goes; run it in process to embed it.
         </p>
         <button
           type="button"

@@ -10,6 +10,11 @@ export type LayoutClass = "none" | "mono" | "stereo" | "surround" | "unknown";
  * its crashes and hangs. */
 export type Isolation = "in-process" | "out-of-process";
 
+/** Where an editor that can't be embedded shows (a plugin out of process, on macOS):
+ * over the rack, moving with its window, or in a window of its own, beside the rack's and
+ * left where the user puts it. */
+export type EditorWindow = "attached" | "separate";
+
 /** One plugin a source offers. */
 export type CatalogEntry = {
   /** Unique across formats (`clap:com.vendor.plugin`, `au:aufx:dely:appl`). */
@@ -248,6 +253,7 @@ export type RackStatus = {
   /** Sources may not switch the plugin. */
   pinned: boolean;
   isolation: Isolation;
+  editorWindow: EditorWindow;
   latencyMode: LatencyMode;
   bypass: boolean;
   /** The latency the rack reports to its host, in samples, as of its last activation. */

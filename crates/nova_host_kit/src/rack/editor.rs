@@ -5,8 +5,11 @@
 //! resizable editor follows the window, a fixed one is centred in it, a bigger one
 //! scrolls, and the editor's own resize requests resize the window. Out of process on
 //! macOS the hosted editor can't be embedded (no public API shows another process's view)
-//! and floats in the helper's window, kept over the rack's editor area; the area then
-//! shows the WebView's placeholder.
+//! and floats in the helper's window: kept over the rack's editor area
+//! ([`EditorWindow::Attached`](crate::EditorWindow), moved by [`follow`](super::follow) as
+//! the rack's window moves) or opened beside it and left where the user puts it
+//! ([`EditorWindow::Separate`](crate::EditorWindow)). The area then shows the WebView's
+//! placeholder.
 //!
 //! macOS only.
 
@@ -42,7 +45,11 @@ pub(crate) struct Editor;
 impl Editor {
     pub(crate) fn plugin_changed(&mut self, _: &mut crate::slot::Slot, _: &Shared) {}
     pub(crate) fn plugin_leaving(&mut self, _: &mut crate::slot::Slot) {}
-    pub(crate) fn close(&mut self, _: &mut crate::slot::Slot) {}
+    pub(crate) fn set_window_mode(&mut self, _: &mut crate::slot::Slot, _: crate::EditorWindow) {}
+    pub(crate) fn follow(&mut self, _: &mut crate::slot::Slot) {}
+    pub(crate) fn close(&mut self, _: &mut crate::slot::Slot) -> Option<(f64, f64)> {
+        None
+    }
     pub(crate) fn tick(&mut self, _: &mut super::shared::Main, _: &Shared) {}
     pub(crate) fn child_resized(&mut self, _: &mut crate::slot::Slot, _: &Shared, _: u32, _: u32) {}
     pub(crate) fn focus_floating(&mut self, _: &mut crate::slot::Slot) {}
@@ -80,8 +87,9 @@ mod mac {
 
     use super::super::UiSource;
     use super::super::commands::{self, COMMANDS};
+    use super::super::follow;
     use super::super::shared::{Main, Shared};
-    use crate::plugin::{EditorState, Isolation};
+    use crate::plugin::{EditorState, EditorWindow, Isolation};
     use crate::sizing::{self, Chrome, ResizeHints, Size};
     use crate::slot::Slot;
 
@@ -202,6 +210,28 @@ mod mac {
             ))
         }
 
+        /// Where a window of `size` goes beside the rack's window (its top-left corner, as
+        /// [`area_top_left`](Self::area_top_left) gives it): right of it, else left of
+        /// it, else a step in from its corner, on the rack's screen.
+        fn beside(&self, size: Size) -> Option<(f64, f64)> {
+            const GAP: f64 = 8.0;
+            const STEP: f64 = 40.0;
+            let window = self.parent.window()?;
+            let rack = window.frame();
+            let screen = window.screen().map_or(rack, |screen| screen.visibleFrame());
+            let width = f64::from(size.width);
+            let top = rack.origin.y + rack.size.height;
+            let right = rack.origin.x + rack.size.width + GAP;
+            let left = rack.origin.x - GAP - width;
+            Some(if right + width <= screen.origin.x + screen.size.width {
+                (right, top)
+            } else if left >= screen.origin.x {
+                (left, top)
+            } else {
+                (rack.origin.x + STEP, top - STEP)
+            })
+        }
+
         fn remove(&self) {
             self.chrome.removeFromSuperview();
             self.area.removeFromSuperview();
@@ -219,6 +249,13 @@ mod mac {
         child: Option<(Size, ResizeHints)>,
         /// Where the floating editor was last put.
         floating_at: Option<(f64, f64)>,
+        /// Where a floating editor shows.
+        mode: EditorWindow,
+        /// Where the user last left a separate editor window; beside the rack's until then.
+        separate_at: Option<(f64, f64)>,
+        /// The rack, for the follow timer, and whether it follows this editor now.
+        rack: Weak<Shared>,
+        following: bool,
         /// Why the hosted editor didn't open, shown in the editor area.
         error: Option<String>,
         /// The GUI thread's run loop, held while the WebView lives (dropped after it:
@@ -227,7 +264,7 @@ mod mac {
     }
 
     impl Editor {
-        fn new(size: Size) -> Self {
+        fn new(size: Size, rack: Weak<Shared>, main: &Main) -> Self {
             Self {
                 size,
                 views: None,
@@ -236,6 +273,10 @@ mod mac {
                 drawer: false,
                 child: None,
                 floating_at: None,
+                mode: main.settings.editor_window,
+                separate_at: main.separate_at,
+                rack,
+                following: false,
                 error: None,
                 run_loop: None,
             }
@@ -352,6 +393,7 @@ mod mac {
         /// ended. [`plugin_changed`](Self::plugin_changed) opens the editor again, the new
         /// plugin's or, when the load fails, the old one's.
         pub(crate) fn plugin_leaving(&mut self, slot: &mut Slot) {
+            self.remember_separate(slot);
             if let Some(plugin) = slot.plugin_mut() {
                 plugin.close_editor();
             }
@@ -387,11 +429,85 @@ mod mac {
             } else if self.visible {
                 let title = format!("{} — {}", plugin.name(), shared.spec.name);
                 match plugin.open_floating_editor(&title) {
-                    Ok(_) => self.follow_floating(slot, true),
+                    Ok(size) => match self.mode {
+                        EditorWindow::Attached => self.follow_floating(slot, true),
+                        EditorWindow::Separate => self.place_separate(slot, size),
+                    },
                     Err(error) => self.error = Some(error.to_string()),
                 }
             }
             self.relayout();
+        }
+
+        /// Opens a separate editor window where the user left the last one, or beside the
+        /// rack's window.
+        fn place_separate(&mut self, slot: &mut Slot, size: Size) {
+            let at = self
+                .separate_at
+                .or_else(|| self.views.as_ref().and_then(|views| views.beside(size)));
+            if let (Some((x, y)), Some(plugin)) = (at, slot.plugin_mut())
+                && let Err(error) = plugin.place_floating_editor(x, y, true)
+            {
+                log::debug!("rack: couldn't place the editor's window: {error}");
+            }
+        }
+
+        /// Notes where the user left a separate editor window, before it closes.
+        fn remember_separate(&mut self, slot: &mut Slot) {
+            if self.mode == EditorWindow::Separate
+                && let Some(at) = slot
+                    .plugin_mut()
+                    .and_then(|plugin| plugin.floating_editor_position())
+            {
+                self.separate_at = Some(at);
+            }
+        }
+
+        /// Shows a floating editor over the rack or in a window of its own from now on,
+        /// moving one that is open.
+        pub(crate) fn set_window_mode(&mut self, slot: &mut Slot, mode: EditorWindow) {
+            if mode == self.mode {
+                return;
+            }
+            self.remember_separate(slot);
+            self.mode = mode;
+            let open = slot.plugin().and_then(|plugin| plugin.editor_size());
+            if slot
+                .plugin()
+                .is_some_and(|plugin| plugin.editor_state() == EditorState::Floating)
+            {
+                match mode {
+                    EditorWindow::Attached => self.follow_floating(slot, true),
+                    EditorWindow::Separate => {
+                        self.place_separate(slot, open.unwrap_or(Size::new(0, 0)))
+                    }
+                }
+            }
+            self.sync_following(slot);
+        }
+
+        /// The follow timer's tick: an attached floating editor goes where the area now is.
+        pub(crate) fn follow(&mut self, slot: &mut Slot) {
+            if self.visible && self.mode == EditorWindow::Attached {
+                self.follow_floating(slot, false);
+            }
+        }
+
+        /// Runs the follow timer while an attached floating editor is open and shown.
+        fn sync_following(&mut self, slot: &Slot) {
+            let wanted = self.visible
+                && self.mode == EditorWindow::Attached
+                && slot
+                    .plugin()
+                    .is_some_and(|plugin| plugin.editor_state() == EditorState::Floating);
+            if wanted != self.following {
+                self.following = wanted;
+                if wanted {
+                    follow::start(&self.rack);
+                } else {
+                    follow::stop(&self.rack);
+                }
+            }
         }
 
         /// Asks the host for the window an embedded editor needs; a refusal leaves the
@@ -475,8 +591,20 @@ mod mac {
             }
         }
 
+        /// Brings a floating editor to the front: over the area when attached, where it is
+        /// when separate.
         pub(crate) fn focus_floating(&mut self, slot: &mut Slot) {
-            self.follow_floating(slot, true);
+            match self.mode {
+                EditorWindow::Attached => self.follow_floating(slot, true),
+                EditorWindow::Separate => {
+                    if let Some(plugin) = slot.plugin_mut()
+                        && let Some((x, y)) = plugin.floating_editor_position()
+                        && let Err(error) = plugin.place_floating_editor(x, y, true)
+                    {
+                        log::debug!("rack: couldn't raise the editor's window: {error}");
+                    }
+                }
+            }
         }
 
         /// Main-thread housekeeping: the WebView's supervision, an AU view that resized
@@ -499,9 +627,10 @@ mod mac {
                 self.child = Some((now, hints));
                 self.fit_window(shared);
             }
-            if self.visible {
-                self.follow_floating(&mut main.slot, false);
-            }
+            // The follow timer moves it in time with a drag; this catches a host that
+            // moves the window while the timer starts.
+            self.follow(&mut main.slot);
+            self.sync_following(&main.slot);
         }
 
         fn show(&mut self, slot: &mut Slot, shared: &Shared) {
@@ -532,22 +661,37 @@ mod mac {
                 log::debug!("rack: {error}");
             }
             // A floating editor goes with the rack's.
+            self.remember_separate(slot);
             if let Some(plugin) = slot.plugin_mut()
                 && plugin.editor_state() == EditorState::Floating
             {
                 plugin.close_editor();
             }
+            self.sync_following(slot);
         }
 
-        pub(crate) fn close(&mut self, slot: &mut Slot) {
+        /// Closes the editor and the hosted one. Returns where the user left a separate
+        /// editor window, for the next editor to open it there.
+        pub(crate) fn close(&mut self, slot: &mut Slot) -> Option<(f64, f64)> {
+            self.remember_separate(slot);
             if let Some(plugin) = slot.plugin_mut() {
                 plugin.close_editor();
             }
+            self.sync_following(slot);
             self.webview = None;
             if let Some(views) = self.views.take() {
                 views.remove();
             }
             self.run_loop = None;
+            self.separate_at
+        }
+    }
+
+    impl Drop for Editor {
+        fn drop(&mut self) {
+            if self.following {
+                follow::stop(&self.rack);
+            }
         }
     }
 
@@ -670,7 +814,7 @@ mod mac {
                     0 => DEFAULT,
                     packed => unpack(packed),
                 };
-                main.editor = Some(Editor::new(size));
+                main.editor = Some(Editor::new(size, Arc::downgrade(&self.0), main));
                 Ok(())
             })
         }

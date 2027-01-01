@@ -264,6 +264,13 @@ impl Child {
                 let _ = (x, y, focus);
                 done(Reply::Done)
             }
+            Request::EditorPosition => {
+                #[cfg(target_os = "macos")]
+                let at = self.editor.as_ref().map(|window| window.top_left());
+                #[cfg(not(target_os = "macos"))]
+                let at = None;
+                done(Reply::Position(at))
+            }
         }
     }
 

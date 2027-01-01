@@ -500,6 +500,20 @@ describe("the rack", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("crashed");
   });
 
+  it("chooses where an editor that can't embed shows, and the area says where it is", async () => {
+    const client = createMockRackClient();
+    await client.load("clap:com.freqlab.nova-gain");
+    const setEditorWindow = vi.spyOn(client, "setEditorWindow");
+    renderRack(client);
+    await screen.findByText(/kept over the rack as it moves/);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const choice = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Plugin window" });
+    expect(choice.value).toBe("attached");
+    fireEvent.change(choice, { target: { value: "separate" } });
+    await waitFor(() => expect(setEditorWindow).toHaveBeenCalledWith("separate"));
+    await waitFor(() => expect(choice.value).toBe("separate"));
+  });
+
   it("re-renders the editor area only when what it shows changes", async () => {
     const client = createMockRackClient();
     await client.load("clap:com.freqlab.nova-gain");

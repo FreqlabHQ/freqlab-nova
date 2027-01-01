@@ -46,6 +46,7 @@ fn the_commands_that_change_the_saved_state_are_commands() {
         "rack.pin",
         "rack.watch",
         "rack.latency",
+        "rack.editorWindow",
         "rack.bypass",
     ] {
         assert!(CHANGES_SAVED_STATE.contains(&name), "{name}");
@@ -157,6 +158,20 @@ fn a_macro_maps_only_to_a_parameter_the_hosted_plugin_has() {
     assert_eq!(macros["macros"].as_array().map(Vec::len), Some(2));
     assert_eq!(macros["macros"][1]["paramId"], Value::Null);
     assert_eq!(macros["params"], json!([]));
+}
+
+#[test]
+fn the_editor_window_choice_is_kept_and_reported() {
+    let (shared, _, _) = rack(&SPEC, "commands-editor-window");
+    let set = |mode: &str| run_on(&shared, "rack.editorWindow", json!({ "mode": mode }));
+    assert!(set("docked").is_err());
+    assert_eq!(set("separate"), Ok(ok()));
+    assert_eq!(
+        shared.with_main(|main, _| main.settings.editor_window),
+        Some(EditorWindow::Separate)
+    );
+    let status = run_on(&shared, "rack.status", json!({})).unwrap();
+    assert_eq!(status["editorWindow"], "separate");
 }
 
 #[test]
