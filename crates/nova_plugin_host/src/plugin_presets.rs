@@ -71,6 +71,11 @@ pub enum PresetRef {
         /// The file.
         path: PathBuf,
     },
+    /// An LV2 preset, by its URI (in the plugin's bundle or a preset bundle).
+    Lv2 {
+        /// The preset's URI.
+        uri: String,
+    },
 }
 
 impl PluginPreset {

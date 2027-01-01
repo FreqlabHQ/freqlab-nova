@@ -17,6 +17,7 @@ use super::atom::Sequence;
 use super::features::{Features, SEQUENCE_BYTES, supported};
 use super::ffi::{DESCRIPTOR_SYMBOL, Descriptor, DescriptorFunction, Handle};
 use super::node::Lv2Node;
+use super::presets;
 use super::state::{self, Property};
 use super::uris::lv2;
 use super::worker::Worker;
@@ -76,8 +77,10 @@ impl Core {
     }
 
     fn activate(&mut self) {
+        let _paused = self.worker.pause();
+        self.worker.clear();
         if let Some(activate) = self.descriptor().activate {
-            // SAFETY: a live, inactive instance.
+            // SAFETY: a live, inactive instance, its worker paused.
             unsafe { activate(self.handle) };
         }
         self.active = true;
@@ -96,7 +99,8 @@ impl Core {
         if std::mem::take(&mut self.active)
             && let Some(deactivate) = self.descriptor().deactivate
         {
-            // SAFETY: an instance activated earlier.
+            let _paused = self.worker.pause();
+            // SAFETY: an instance activated earlier, its worker paused.
             unsafe { deactivate(self.handle) };
         }
     }
@@ -104,9 +108,9 @@ impl Core {
 
 impl Drop for Core {
     fn drop(&mut self) {
-        self.deactivate();
-        // Its work stops before the instance goes.
+        // Its work stops before the instance is deactivated and goes.
         self.worker.stop();
+        self.deactivate();
         if let Some(cleanup) = self.descriptor().cleanup {
             // SAFETY: the instance, ended once; its features and code outlive the call.
             unsafe { cleanup(self.handle) };
@@ -346,8 +350,11 @@ impl Lv2Instance {
             }
         }
         if !state.properties.is_empty() {
-            // Held while the plugin restores: its block meanwhile is silent.
+            // Held while the plugin restores: its block meanwhile is silent, and its work
+            // waits.
             let core = self.shared.core();
+            let _paused = core.worker.pause();
+            core.worker.clear();
             state::restore_properties(core.descriptor(), core.handle, &state.properties);
         }
         Ok(())
@@ -356,6 +363,48 @@ impl Lv2Instance {
     fn descriptor(&self) -> &Descriptor {
         // SAFETY: static data of the library the instance keeps loaded.
         unsafe { &*self.descriptor }
+    }
+
+    /// The plugin's presets: its own bundle's, then those of preset bundles in the LV2
+    /// folders.
+    pub fn presets(&self) -> Vec<crate::plugin_presets::PluginPreset> {
+        presets::find(
+            &self.plugin.uri,
+            &self.plugin.bundle,
+            &super::lv2_search_paths(),
+        )
+        .iter()
+        .map(presets::Lv2Preset::listed)
+        .collect()
+    }
+
+    /// Loads the preset `uri` names: its port values by symbol.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::InvalidArgument`] when no preset for this plugin has that URI; as
+    /// [`set_param`](Self::set_param) for its values.
+    pub fn load_preset(&mut self, uri: &str) -> Result<(), HostError> {
+        let preset = presets::find(
+            &self.plugin.uri,
+            &self.plugin.bundle,
+            &super::lv2_search_paths(),
+        )
+        .into_iter()
+        .find(|preset| preset.uri == uri)
+        .ok_or_else(|| HostError::InvalidArgument(format!("no preset {uri}")))?;
+        for (symbol, value) in preset.values {
+            let port = self
+                .plugin
+                .ports
+                .iter()
+                .find(|port| port.symbol == symbol && is_parameter(port))
+                .map(|port| port.index);
+            if let Some(port) = port {
+                self.set_param(port, f64::from(value))?;
+            }
+        }
+        Ok(())
     }
 
     /// Whether a node is running the instance.

@@ -3,11 +3,13 @@
 //! that answers goes back to the plugin on the audio thread after its next run.
 //!
 //! Both ways are queues made up front, so scheduling and taking answers never allocate;
-//! the worker thread sleeps until a message comes.
+//! the worker thread sleeps until a message comes. `work` may run beside the plugin's
+//! processing but not beside activating, deactivating, restoring or ending it: the main
+//! thread [`pause`](Worker::pause)s the worker around those.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::{JoinHandle, Thread};
 
 use nova_sync::FrameRing;
@@ -51,6 +53,9 @@ struct Queues {
     responses: FrameRing<()>,
     stop: AtomicBool,
     thread: OnceLock<Thread>,
+    /// Held by the worker thread around each `work` call, and by the main thread while it
+    /// does what `work` mustn't run beside. Never taken on the audio thread.
+    working: Mutex<()>,
 }
 
 unsafe extern "C" fn schedule_work(handle: *mut c_void, size: u32, data: *const c_void) -> u32 {
@@ -133,6 +138,7 @@ impl Worker {
             responses: FrameRing::new(QUEUE_MESSAGES, QUEUE_BYTES),
             stop: AtomicBool::new(false),
             thread: OnceLock::new(),
+            working: Mutex::new(()),
         });
         let schedule = Box::new(Schedule {
             handle: Arc::as_ptr(&queues).cast_mut().cast(),
@@ -218,6 +224,22 @@ impl Worker {
         }
     }
 
+    /// Waits for the `work` running now and holds off the next until the guard goes: for
+    /// the calls `work` mustn't run beside. Main thread only.
+    pub(crate) fn pause(&self) -> MutexGuard<'_, ()> {
+        self.queues
+            .working
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    /// Drops what is queued either way (a fresh activation or state starts without
+    /// work from before). Main thread, paused.
+    pub(crate) fn clear(&self) {
+        self.queues.requests.clear();
+        self.queues.responses.clear();
+    }
+
     /// Stops the thread and waits for it (before the instance goes).
     pub(crate) fn stop(&mut self) {
         self.queues.stop.store(true, Ordering::Release);
@@ -242,6 +264,11 @@ fn run(job: Job) {
         message.clear();
         match job.queues.requests.pop_into(&mut message) {
             Some(frame) if frame.copied => {
+                let _working = job
+                    .queues
+                    .working
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner());
                 // SAFETY: the instance (which outlives this thread: it stops and joins it
                 // first), the queues for answers, and the message's bytes for the call.
                 unsafe {

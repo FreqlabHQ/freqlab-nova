@@ -66,3 +66,16 @@ pub(crate) mod ui {
     pub(crate) const UI: &str = "http://lv2plug.in/ns/extensions/ui#ui";
     pub(crate) const BINARY: &str = "http://lv2plug.in/ns/extensions/ui#binary";
 }
+
+pub(crate) mod pset {
+    pub(crate) const PRESET: &str = "http://lv2plug.in/ns/ext/presets#Preset";
+    pub(crate) const VALUE: &str = "http://lv2plug.in/ns/ext/presets#value";
+}
+
+pub(crate) mod rdfs_label {
+    pub(crate) const LABEL: &str = "http://www.w3.org/2000/01/rdf-schema#label";
+}
+
+pub(crate) mod applies {
+    pub(crate) const APPLIES_TO: &str = "http://lv2plug.in/ns/lv2core#appliesTo";
+}

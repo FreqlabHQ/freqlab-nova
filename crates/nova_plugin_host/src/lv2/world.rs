@@ -119,7 +119,7 @@ pub(crate) fn bundle_plugins(bundle: &Path) -> Vec<Plugin> {
 /// once decoded (checked before the file system is touched, so a name can't make the host
 /// reach anywhere else), and the file it really is (links followed) inside the folder the
 /// bundle really is. A bundle's files are what the host reads and loads.
-fn inside(bundle: &Path, uri: &str) -> Option<PathBuf> {
+pub(crate) fn inside(bundle: &Path, uri: &str) -> Option<PathBuf> {
     let path = file_uri_to_path(uri)?;
     if path
         .components()

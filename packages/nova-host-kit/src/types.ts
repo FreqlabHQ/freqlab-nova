@@ -93,7 +93,8 @@ export type PresetRef =
   | { kind: "clap"; location: "Plugin" | { File: string }; loadKey: string }
   | { kind: "program"; index: number }
   | { kind: "factory"; number: number }
-  | { kind: "file"; path: string };
+  | { kind: "file"; path: string }
+  | { kind: "lv2"; uri: string };
 
 /** One of the hosted plugin's presets. */
 export type PluginPreset = {
