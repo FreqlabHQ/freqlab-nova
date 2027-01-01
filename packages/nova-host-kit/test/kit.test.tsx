@@ -306,6 +306,23 @@ describe("the browser", () => {
     expect(screen.getByRole("button", { name: "Rescan" })).toBeTruthy();
   });
 
+  it("lists each file that couldn't be scanned on a row, with the whole error under it and Retry", async () => {
+    const client = createMockRackClient();
+    const rescan = vi.spyOn(client, "rescan");
+    render(
+      <RackProvider client={client} pollMs={20}>
+        <ScanStatus />
+      </RackProvider>,
+    );
+    await screen.findByText("1 plugin couldn't be scanned");
+    expect(screen.getByText("Crashy")).toBeTruthy();
+    expect(screen.getByText("CLAP")).toBeTruthy();
+    expect(screen.getByText("Crashed while being scanned · left out until retried")).toBeTruthy();
+    expect(screen.getByText("the plugin crashed the scanner (signal 11)")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry Crashy" }));
+    await waitFor(() => expect(rescan).toHaveBeenCalledWith(false, ["/Library/Audio/Plug-Ins/CLAP/Crashy.clap"]));
+  });
+
   it("says so while another instance's scan is waited for", async () => {
     const mock = createMockRackClient();
     const scan = {

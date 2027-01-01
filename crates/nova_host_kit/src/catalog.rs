@@ -122,7 +122,9 @@ pub struct CatalogEntry {
 pub struct CatalogFailure {
     /// The file or bundle that failed.
     pub path: PathBuf,
-    /// Why the scan failed, for the user.
+    /// A few words on why the scan failed, for the user.
+    pub summary: String,
+    /// Why the scan failed, in full.
     pub error: String,
     /// Left out of automatic rescans until the user retries it.
     pub blocked: bool,
@@ -483,6 +485,7 @@ impl Catalog {
             .iter()
             .map(|(path, failure)| CatalogFailure {
                 path: path.clone(),
+                summary: failure.error.summary().to_owned(),
                 error: failure.error.to_string(),
                 blocked: self.list.is_blocked(path),
             })

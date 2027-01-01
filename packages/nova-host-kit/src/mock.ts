@@ -250,7 +250,8 @@ export function createMockRackClient(
         failures: [
           {
             path: "/Library/Audio/Plug-Ins/CLAP/Crashy.clap",
-            error: "the scanner process died (signal 11)",
+            summary: "Crashed while being scanned",
+            error: "the plugin crashed the scanner (signal 11)",
             blocked: true,
           },
         ],

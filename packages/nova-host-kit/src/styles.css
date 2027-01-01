@@ -441,9 +441,60 @@ button:disabled {
 .nhk-error {
   color: var(--nhk-error);
 }
+.nhk-failures {
+  flex-basis: 100%;
+}
+.nhk-failures > summary {
+  color: var(--nhk-text-2);
+  cursor: pointer;
+}
 .nhk-failures ul {
-  margin: 4px 0;
-  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+/* Name, format and reason on one line, Retry at the end; the path and the whole error
+   open under them. */
+.nhk-failure {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: start;
+  padding: 3px 6px;
+  background: var(--nhk-bg-2);
+  border-radius: var(--nhk-radius);
+}
+.nhk-failure summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: baseline;
+  cursor: pointer;
+}
+.nhk-failure-name {
+  font-weight: 600;
+}
+.nhk-failure-details {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 0 2px;
+}
+.nhk-failure-details pre {
+  max-height: 8em;
+  margin: 0;
+  overflow: auto;
+  font-family: var(--nhk-mono);
+  font-size: 11px;
+  color: var(--nhk-text-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.nhk-failure .nhk-button {
+  padding: 0 8px;
 }
 
 .nhk-routing {

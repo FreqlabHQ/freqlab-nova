@@ -74,6 +74,10 @@ Notable changes to Freqlab Nova, in the format of
   reads the saved list first. A second rack, or one opened before the last scan ended, no
   longer scans every plugin again. A rack closed during a scan saves the plugins it
   finished.
+- The plugins a scan couldn't list each take one row in the browser: the name, the
+  format, a few words on what went wrong (`ScanError::summary`, `CatalogFailure::summary`)
+  and Retry, which every failure now has. The path and the whole error open under the
+  row.
 - The rack's plugin browser opens on the rack's kind: instruments in an instrument rack,
   effects in an effect rack, MIDI effects in a MIDI effect rack. The filter can be turned
   off.

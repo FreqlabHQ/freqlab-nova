@@ -5,7 +5,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef,
 
 import { useCatalog, useRack, useRackStatus } from "./context";
 import { useRowWindow } from "./rows";
-import type { CatalogEntry, CatalogQuery, Kind, LayoutClass, ScanProgress } from "./types";
+import type { CatalogEntry, CatalogFailure, CatalogQuery, Kind, LayoutClass, ScanProgress } from "./types";
 
 const FORMATS = ["CLAP", "VST3", "AU", "AUv3"];
 const KINDS: [Kind, string][] = [
@@ -315,6 +315,56 @@ function fileName(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
 }
 
+/** The format a plugin file's extension names. */
+function formatOf(path: string): string {
+  const extension = path.split(".").pop()?.toLowerCase();
+  return extension === "clap" ? "CLAP" : extension === "vst3" ? "VST3" : extension === "appex" ? "AUv3" : "AU";
+}
+
+/** The files a scan couldn't list, each on a row: its name, format, what went wrong, and
+ * Retry. Opening a row shows the file's path and the whole error. */
+function ScanFailures({ failures }: { failures: CatalogFailure[] }) {
+  const { run } = useRack();
+  const count = failures.length;
+  return (
+    <details className="nhk-failures">
+      <summary>{count === 1 ? "1 plugin couldn't be scanned" : `${count} plugins couldn't be scanned`}</summary>
+      <ul>
+        {failures.map((failure) => {
+          const name = fileName(failure.path).replace(/\.[^.]+$/, "");
+          return (
+            <li key={failure.path} className="nhk-failure">
+              <details>
+                <summary>
+                  <span className="nhk-failure-name">{name}</span>
+                  <span className="nhk-format">{formatOf(failure.path)}</span>
+                  <span className="nhk-muted">
+                    {failure.summary}
+                    {failure.blocked ? " · left out until retried" : ""}
+                  </span>
+                </summary>
+                <div className="nhk-failure-details">
+                  <span className="nhk-path">{failure.path}</span>
+                  <pre>{failure.error}</pre>
+                </div>
+              </details>
+              <button
+                type="button"
+                className="nhk-button"
+                aria-label={`Retry ${name}`}
+                title="Scan it again"
+                onClick={() => void run((client) => client.rescan(false, [failure.path]))}
+              >
+                Retry
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </details>
+  );
+}
+
 /** A file being scanned for at least this long is listed, with how long it has taken and
  * Skip. Quicker ones would come and go too fast to read, moving the browser as they did. */
 const SLOW_SCAN_SECONDS = 3;
@@ -404,27 +454,7 @@ export function ScanStatus() {
         </>
       )}
       {scan?.error ? <span className="nhk-error">{scan.error}</span> : null}
-      {catalog?.failures.length ? (
-        <details className="nhk-failures">
-          <summary>{catalog.failures.length} failed</summary>
-          <ul>
-            {catalog.failures.map((failure) => (
-              <li key={failure.path}>
-                <span className="nhk-path">{failure.path}</span>: {failure.error}
-                {failure.blocked ? (
-                  <button
-                    type="button"
-                    className="nhk-button"
-                    onClick={() => void run((client) => client.rescan(false, [failure.path]))}
-                  >
-                    Retry
-                  </button>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        </details>
-      ) : null}
+      {catalog?.failures.length ? <ScanFailures failures={catalog.failures} /> : null}
     </div>
   );
 }

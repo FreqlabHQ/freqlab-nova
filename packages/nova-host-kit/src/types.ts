@@ -93,7 +93,9 @@ export type ScanningFile = {
 /** A file whose scan failed. */
 export type CatalogFailure = {
   path: string;
-  /** Why the scan failed, for the user. */
+  /** A few words on why the scan failed, for the user. */
+  summary: string;
+  /** Why the scan failed, in full. */
   error: string;
   /** Left out of automatic rescans until the user retries it. */
   blocked: boolean;

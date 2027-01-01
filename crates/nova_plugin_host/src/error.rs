@@ -81,6 +81,25 @@ impl ScanError {
             Self::Crashed { .. } | Self::TimedOut { .. } | Self::Skipped
         )
     }
+
+    /// A few words on what went wrong, for a list of failures; [`Display`](fmt::Display)
+    /// gives the whole error.
+    pub fn summary(&self) -> &'static str {
+        match self {
+            Self::NotAPlugin { .. } => "Not a plugin this host loads",
+            Self::MissingBinary { .. } => "Its binary is missing",
+            Self::Load { .. } => "Couldn't be loaded",
+            Self::NoEntry | Self::NoFactory | Self::BadDescriptor { .. } => "Not a valid plugin",
+            Self::IncompatibleVersion { .. } => "Built for a newer CLAP",
+            Self::InitFailed => "Failed to start",
+            Self::Crashed(_) => "Crashed while being scanned",
+            Self::TimedOut { .. } => "Took too long to scan",
+            Self::Skipped => "Skipped",
+            Self::Stopped => "The scan was stopped",
+            Self::Scanner { .. } => "The scanner failed",
+            Self::Io { .. } => "Couldn't be read",
+        }
+    }
 }
 
 impl fmt::Display for ScanError {
@@ -428,6 +447,20 @@ pub fn os_status_text(status: i32) -> String {
 #[cfg(test)]
 mod tests {
     use super::{CrashInfo, HostError, ScanError, os_status_text};
+
+    #[test]
+    fn a_failure_sums_itself_up_in_a_few_words_and_displays_in_full() {
+        let load = ScanError::Load {
+            message: "couldn't load /Library/Audio/Plug-Ins/Components/Old.component".into(),
+        };
+        assert_eq!(load.summary(), "Couldn't be loaded");
+        assert!(load.to_string().ends_with("Old.component"));
+        assert_eq!(
+            ScanError::TimedOut { millis: 30_000 }.summary(),
+            "Took too long to scan"
+        );
+        assert_eq!(ScanError::Skipped.summary(), "Skipped");
+    }
 
     #[test]
     fn a_scan_crash_reads_and_saves_as_its_fields_beside_the_kind() {
