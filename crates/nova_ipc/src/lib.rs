@@ -1,7 +1,11 @@
-//! The pieces a process and its helper process talk through (Unix): shared memory
-//! ([`SharedMemory`]), a wait and wake on a 32-bit word in it ([`wait()`], [`wake()`]), and a
-//! channel of framed messages that can carry file descriptors ([`Channel`]). They know nothing
-//! about plugins or editors.
+//! The pieces a process and its helper process talk through: shared memory
+//! ([`SharedMemory`]), a wait and wake on a 32-bit word in it ([`Signal`]), and a channel of
+//! framed messages that can carry file descriptors or handles ([`Channel`]). They know
+//! nothing about plugins or editors.
+//!
+//! On Windows the channel is two named pipes a helper connects to by name
+//! ([`Listener`]), shared memory is an unnamed section, and a [`Signal`] is an event; what
+//! follows about sockets, futexes and sealing is Linux's and macOS's.
 //!
 //! **Broken pipes.** These run inside other programs (a plugin in a DAW), so a write to a
 //! peer that died must not raise `SIGPIPE`, whose default action ends the whole host:
@@ -36,13 +40,39 @@
 //! limit covers the whole message, and a failure part-way through a message marks the
 //! channel broken instead of leaving it out of step.
 
-#![cfg(unix)]
+#![cfg(any(unix, windows))]
 
+#[cfg(unix)]
 mod channel;
+#[cfg(windows)]
+#[path = "channel_win.rs"]
+mod channel;
+#[cfg(unix)]
 mod quirks;
+#[cfg(unix)]
 mod shared_memory;
+#[cfg(windows)]
+#[path = "shared_memory_win.rs"]
+mod shared_memory;
+mod signal;
+#[cfg(unix)]
 mod wake;
 
+#[cfg(windows)]
+pub use channel::Listener;
 pub use channel::{Channel, Frame, MAX_MESSAGE};
 pub use shared_memory::SharedMemory;
+pub use signal::Signal;
+#[cfg(unix)]
 pub use wake::{prepare, wait, wake, wake_mechanism};
+
+/// Looks up what a wake needs once, before a real-time thread waits (Linux and macOS);
+/// nothing on Windows, whose event calls need no lookup.
+#[cfg(windows)]
+pub fn prepare() {}
+
+/// How a wait waits, for diagnostics: an event's, on Windows.
+#[cfg(windows)]
+pub fn wake_mechanism() -> &'static str {
+    "event"
+}

@@ -14,7 +14,7 @@ use crate::slot::StateOutcome;
 use crate::source::Resolved;
 
 /// A plugin loading in the background, and what swapping it in takes.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(super) struct Loading {
     resolved: Resolved,
     source: String,
@@ -61,7 +61,7 @@ impl Slot {
         source: &str,
         start: StartState,
     ) -> Result<bool, SlotError> {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         if self.options.isolation == Isolation::OutOfProcess {
             self.cancel_load();
             let began = Instant::now();
@@ -93,7 +93,7 @@ impl Slot {
     /// thread now and then). `None` while none has; otherwise what [`load`](Self::load)
     /// would have returned.
     pub fn poll_load(&mut self) -> Option<Result<(), SlotError>> {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             let Loading {
                 resolved,
@@ -107,14 +107,14 @@ impl Slot {
             let loaded = background.finish();
             Some(self.swap_to(&resolved, &source, start, began, loaded))
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         None
     }
 
     /// Abandons a load in the background: the current plugin stays. True when there was
     /// one.
     pub fn cancel_load(&mut self) -> bool {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         if let Some(loading) = self.loading.take() {
             self.log.push(
                 Level::Info,
@@ -127,12 +127,12 @@ impl Slot {
 
     /// The plugin loading in the background, and how long it has taken so far.
     pub fn loading(&self) -> Option<(&PluginDescription, Duration)> {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         return self
             .loading
             .as_ref()
             .map(|loading| (loading.background.description(), loading.began.elapsed()));
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         None
     }
 

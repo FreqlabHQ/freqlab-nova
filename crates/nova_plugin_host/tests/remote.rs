@@ -13,7 +13,7 @@
     clippy::mod_module_files,
     reason = "a module test binaries share has to be a `mod.rs`; clippy exempts tests/ only outside a workspace"
 )]
-#![cfg(unix)]
+#![cfg(any(unix, windows))]
 
 mod common;
 
@@ -39,6 +39,37 @@ fn options() -> RemoteOptions {
     options.envs = vec![("NOVA_REMOTE_EDITOR_OFFSCREEN".into(), "1".into())];
     options.hang_timeout = Duration::from_millis(500);
     options
+}
+
+/// The helper was killed: by `SIGKILL` on Unix; on Windows by `TerminateProcess`, which
+/// a kill is there (an exit code, no signal).
+fn killed(crash: &nova_plugin_host::CrashInfo) -> bool {
+    #[cfg(unix)]
+    return crash.signal == Some(libc::SIGKILL);
+    #[cfg(windows)]
+    return crash.signal.is_none() && crash.code.is_some();
+}
+
+/// The helper aborted: `SIGABRT` on Unix; on Windows the C runtime's exit code 3, or the
+/// fast fail Rust's `abort` raises (`STATUS_STACK_BUFFER_OVERRUN`).
+fn aborted(crash: &nova_plugin_host::CrashInfo) -> bool {
+    #[cfg(unix)]
+    return crash.signal == Some(libc::SIGABRT);
+    #[cfg(windows)]
+    return matches!(crash.code, Some(3) | Some(STACK_BUFFER_OVERRUN));
+}
+
+/// What Windows reports for a process a fast fail ended.
+#[cfg(windows)]
+const STACK_BUFFER_OVERRUN: i32 = 0xC000_0409_u32 as i32;
+
+/// The helper ended abnormally: by a signal on Unix, by an exception (an `NTSTATUS`
+/// error code) on Windows.
+fn abnormal(crash: &nova_plugin_host::CrashInfo) -> bool {
+    #[cfg(unix)]
+    return crash.signal.is_some();
+    #[cfg(windows)]
+    return crash.code.is_some_and(|code| code as u32 >= 0xC000_0000);
 }
 
 fn description(path: &Path, id: &str) -> PluginDescription {
@@ -273,7 +304,7 @@ fn a_killed_helper_is_restarted_with_its_last_state_under_the_same_graph_node() 
     remote.kill();
     let requests = remote.poll();
     assert!(
-        matches!(requests[..], [HostRequest::Crashed(ref crash), HostRequest::Restarted, ..] if crash.signal == Some(libc::SIGKILL)),
+        matches!(requests[..], [HostRequest::Crashed(ref crash), HostRequest::Restarted, ..] if killed(crash)),
         "{requests:?}"
     );
     assert_ne!(remote.process_id(), first);
@@ -382,7 +413,7 @@ fn a_restart_that_fails_leaves_the_crash_it_followed_reported_once() {
     remote.kill();
     let requests = remote.poll();
     assert!(
-        matches!(requests[..], [HostRequest::Crashed(ref crash)] if crash.signal == Some(libc::SIGKILL)),
+        matches!(requests[..], [HostRequest::Crashed(ref crash)] if killed(crash)),
         "{requests:?}"
     );
     assert!(
@@ -391,11 +422,13 @@ fn a_restart_that_fails_leaves_the_crash_it_followed_reported_once() {
     );
     let result = remote.save_state();
     assert!(
-        matches!(result, Err(HostError::Crashed(ref crash)) if crash.signal == Some(libc::SIGKILL)),
+        matches!(result, Err(HostError::Crashed(ref crash)) if killed(crash)),
         "the crash is still the one reported: {result:?}"
     );
 }
 
+/// Stops or watches the helper by its process ID with Unix signals.
+#[cfg(unix)]
 #[test]
 fn a_helper_that_takes_nothing_cannot_hold_the_host_in_a_send() {
     let dir = common::scratch("remote-unread");
@@ -444,7 +477,7 @@ fn crashes_in_every_kind_of_call_are_contained_and_reported() {
     };
     let crashed = |result: Result<_, HostError>, what: &str| match result {
         Err(HostError::Crashed(info)) => {
-            assert!(info.signal.is_some(), "{what}: {info}");
+            assert!(abnormal(&info), "{what}: {info}");
             info
         }
         Err(other) => panic!("{what}: {other}"),
@@ -530,7 +563,7 @@ fn hangs_in_process_and_on_the_main_thread_are_stopped_with_a_typed_error() {
         std::thread::sleep(Duration::from_millis(20));
     };
     assert!(
-        matches!(requests[..], [HostRequest::Crashed(ref info)] if info.signal == Some(libc::SIGKILL)),
+        matches!(requests[..], [HostRequest::Crashed(ref info)] if killed(info)),
         "{requests:?}"
     );
 }
@@ -664,7 +697,7 @@ fn a_save_that_outlasts_the_call_timeout_is_a_hung_helper() {
         asked.elapsed()
     );
     assert!(
-        matches!(requests[..], [HostRequest::Crashed(ref info)] if info.signal == Some(libc::SIGKILL)),
+        matches!(requests[..], [HostRequest::Crashed(ref info)] if killed(info)),
         "{requests:?}"
     );
     assert!(plugin.process_id().is_none());
@@ -689,7 +722,7 @@ fn a_crash_found_while_a_state_is_due_costs_one_restart() {
     // The next call waits for that answer first and finds the helper gone.
     let result = plugin.set_param(0, 0.5);
     assert!(
-        matches!(result, Err(HostError::Crashed(ref info)) if info.signal == Some(libc::SIGABRT)),
+        matches!(result, Err(HostError::Crashed(ref info)) if aborted(info)),
         "{result:?}"
     );
     let second = plugin.process_id();
@@ -707,6 +740,8 @@ fn a_crash_found_while_a_state_is_due_costs_one_restart() {
 
 /// A host that dies can't stop its helper, and a helper whose main thread is stuck in the
 /// plugin never reads the end of the host's stream: it has to notice by itself.
+/// Stops or watches the helper by its process ID with Unix signals.
+#[cfg(unix)]
 #[test]
 fn a_helper_stuck_in_its_plugin_exits_once_its_host_has_died() {
     let dir = common::scratch("remote-orphan");
@@ -742,6 +777,7 @@ fn a_helper_stuck_in_its_plugin_exits_once_its_host_has_died() {
     assert!(!outlived, "the helper outlived its host by ten seconds");
 }
 
+#[cfg(unix)]
 #[test]
 #[ignore = "run by a_helper_stuck_in_its_plugin_exits_once_its_host_has_died"]
 fn dying_host_child() {

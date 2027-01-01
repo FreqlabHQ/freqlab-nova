@@ -11,14 +11,6 @@
     reason = "a test program with its own `main`: a step that fails panics, and each that \
               passes prints its name; what it uses depends on the target"
 )]
-#![cfg_attr(
-    not(unix),
-    allow(
-        dead_code,
-        reason = "on Windows only the editor test runs, in process, until plugins run out of \
-                  process there"
-    )
-)]
 
 #[path = "rack/editor.rs"]
 mod editor;
@@ -119,6 +111,15 @@ fn bundle(dir: &Path, name: &str, binary: &Path) -> PathBuf {
     )
     .unwrap();
     path
+}
+
+/// The library a plugin `bundle` made holds (on Windows the plugin is the library).
+fn binary_of(bundle: &Path, name: &str) -> PathBuf {
+    if cfg!(windows) {
+        bundle.to_path_buf()
+    } else {
+        bundle.join("Contents/MacOS").join(name)
+    }
 }
 
 struct Plugins {
@@ -358,11 +359,7 @@ fn a_project_cannot_choose_code_or_isolation(plugins: &Plugins) {
     // Gain copied somewhere no source knows: a project naming that path loads nothing.
     let elsewhere = plugins.data.parent().unwrap().join("elsewhere");
     std::fs::create_dir_all(&elsewhere).unwrap();
-    let rogue = bundle(
-        &elsewhere,
-        "Rogue",
-        &plugins.gain.join("Contents/MacOS/Nova Gain"),
-    );
+    let rogue = bundle(&elsewhere, "Rogue", &binary_of(&plugins.gain, "Nova Gain"));
     let mut identity = identity(&rogue, "com.freqlab.nova-gain");
     identity.id = "com.rogue.plugin".into();
     let mut rack = rack(plugins, FX);
@@ -814,7 +811,6 @@ fn midi_fx_rack_runs_arp(plugins: &Plugins) {
     println!("ok: the MIDI FX rack refuses Gain and runs Arp at the host's tempo");
 }
 
-#[cfg(unix)]
 fn main() {
     let plugins = setup();
     hosts_gain(&plugins, Isolation::OutOfProcess);
@@ -836,14 +832,4 @@ fn main() {
     }
     let _ = std::fs::remove_dir_all(plugins.data.parent().unwrap());
     println!("rack: all passed");
-}
-
-/// Windows: the editor test, in process; the rest hosts plugins out of process, which
-/// isn't on Windows yet.
-#[cfg(not(unix))]
-fn main() {
-    let plugins = setup();
-    editor::the_window_follows_the_hosted_editor(&plugins);
-    let _ = std::fs::remove_dir_all(plugins.data.parent().unwrap());
-    println!("rack: the editor test passed");
 }

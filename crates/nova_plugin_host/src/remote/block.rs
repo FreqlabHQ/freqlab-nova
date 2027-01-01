@@ -15,7 +15,8 @@ use std::sync::atomic::AtomicU32;
 
 use nova_graph::{Event, EventBuffer, EventKind, Expression, NoteTarget, Transport};
 
-use crate::ipc::SharedMemory;
+use super::protocol::Passed;
+use crate::ipc::{SharedMemory, Signal};
 
 const MAGIC: u32 = u32::from_le_bytes(*b"NvRm");
 const VERSION: u32 = 2;
@@ -155,10 +156,32 @@ impl Layout {
     }
 }
 
-/// A mapped block region and its layout.
+/// The wakes of the control words either side waits on, each process holding its own (an
+/// event each on Windows, nothing on Linux and macOS, whose futex is the word's own).
+pub(crate) struct Signals {
+    /// The host's new block, for the child's audio thread.
+    pub(crate) request: Signal,
+    /// The child's finished block, for the host's audio thread.
+    pub(crate) done: Signal,
+    /// The child serving, for the host's main thread after an attach.
+    pub(crate) ready: Signal,
+}
+
+impl Signals {
+    fn new() -> std::io::Result<Self> {
+        Ok(Self {
+            request: Signal::new()?,
+            done: Signal::new()?,
+            ready: Signal::new()?,
+        })
+    }
+}
+
+/// A mapped block region, its layout and its signals.
 pub(crate) struct Block {
     memory: SharedMemory,
     layout: Layout,
+    signals: Signals,
 }
 
 /// Reads a field the other process writes.
@@ -185,7 +208,11 @@ impl Block {
     /// A new region for this layout (host side).
     pub(crate) fn create(layout: Layout) -> std::io::Result<Self> {
         let memory = SharedMemory::create(layout.len)?;
-        let block = Self { memory, layout };
+        let block = Self {
+            memory,
+            layout,
+            signals: Signals::new()?,
+        };
         let header = block.header();
         // SAFETY: the header is at the start of the region, which nobody else maps yet.
         unsafe {
@@ -198,15 +225,73 @@ impl Block {
         Ok(block)
     }
 
-    /// The region the host sent (child side), checked against the layout the child
-    /// expects.
-    pub(crate) fn attach(memory: SharedMemory, layout: Layout) -> std::io::Result<Self> {
+    /// What the Attach request passes to the child: the region's descriptor on Unix; on
+    /// Windows its section and the signals' events.
+    pub(crate) fn passed(&self) -> Vec<Passed> {
+        #[cfg(unix)]
+        return vec![self.memory.fd()];
+        #[cfg(windows)]
+        return vec![
+            self.memory.handle(),
+            self.signals.request.handle(),
+            self.signals.done.handle(),
+            self.signals.ready.handle(),
+        ];
+    }
+
+    /// The block the host passed with Attach (child side; [`passed`](Self::passed)),
+    /// checked against the layout the child expects.
+    #[cfg(unix)]
+    pub(crate) fn receive(
+        mut passed: Vec<std::os::fd::OwnedFd>,
+        layout: Layout,
+    ) -> std::io::Result<Self> {
+        let fd = passed.pop().ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, "no audio region sent")
+        })?;
+        Self::attach(
+            SharedMemory::from_fd(fd, layout.len)?,
+            layout,
+            Signals::new()?,
+        )
+    }
+
+    /// As on Unix: the section and the three events, in [`passed`](Self::passed)'s order.
+    #[cfg(windows)]
+    pub(crate) fn receive(
+        passed: Vec<std::os::windows::io::OwnedHandle>,
+        layout: Layout,
+    ) -> std::io::Result<Self> {
+        let [memory, request, done, ready]: [_; 4] = passed.try_into().map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "not an audio region and its signals",
+            )
+        })?;
+        let signals = Signals {
+            request: Signal::from_handle(request),
+            done: Signal::from_handle(done),
+            ready: Signal::from_handle(ready),
+        };
+        Self::attach(
+            SharedMemory::from_handle(memory, layout.len)?,
+            layout,
+            signals,
+        )
+    }
+
+    /// A mapped region, checked against the layout the child expects.
+    fn attach(memory: SharedMemory, layout: Layout, signals: Signals) -> std::io::Result<Self> {
         let invalid =
             |what: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, what.to_owned());
         if memory.len() < layout.len {
             return Err(invalid("the audio region is too small"));
         }
-        let block = Self { memory, layout };
+        let block = Self {
+            memory,
+            layout,
+            signals,
+        };
         let header = block.header();
         // SAFETY: the header is inside the region (checked above).
         let (magic, version, inputs, outputs, max_block) = unsafe {
@@ -233,8 +318,14 @@ impl Block {
         Ok(block)
     }
 
+    #[cfg(test)]
     pub(crate) fn memory(&self) -> &SharedMemory {
         &self.memory
+    }
+
+    /// The control words' wakes.
+    pub(crate) fn signals(&self) -> &Signals {
+        &self.signals
     }
 
     pub(crate) fn layout(&self) -> Layout {
@@ -704,203 +795,4 @@ fn decode_transport(wire: &WireTransport) -> Option<Transport> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_kind_of_event_and_the_transport_cross_the_block() {
-        let layout = Layout::new(2, 1, 64);
-        let host = Block::create(layout).unwrap();
-        let fd = host.memory().fd();
-        // SAFETY: a duplicate of a descriptor this test owns.
-        let duplicate = unsafe { std::os::fd::OwnedFd::from_raw_fd(libc::dup(fd)) };
-        use std::os::fd::FromRawFd;
-        let child = Block::attach(
-            SharedMemory::from_fd(duplicate, layout.len).unwrap(),
-            layout,
-        )
-        .unwrap();
-        let mut events = EventBuffer::default();
-        let note = NoteTarget {
-            port: 0,
-            channel: 3,
-            key: 60,
-            note_id: 7,
-        };
-        let kinds = [
-            EventKind::NoteOn {
-                note,
-                velocity: 0.5,
-            },
-            EventKind::NoteOff {
-                note,
-                velocity: 0.25,
-            },
-            EventKind::NoteChoke { note },
-            EventKind::NoteEnd { note },
-            EventKind::NoteExpression {
-                expression: Expression::Tuning,
-                note,
-                value: -2.0,
-            },
-            EventKind::ParamMod {
-                param_id: 4,
-                note,
-                amount: 0.1,
-            },
-            EventKind::ParamGesture {
-                param_id: 4,
-                begin: true,
-            },
-            EventKind::Midi {
-                port: 1,
-                data: [0x90, 60, 100],
-            },
-            EventKind::Midi2 {
-                port: 0,
-                data: [1, 2, 3, 4],
-            },
-        ];
-        for (time, kind) in kinds.iter().enumerate() {
-            events.push(Event {
-                time: time as u32,
-                kind: *kind,
-            });
-        }
-        events.push_sysex(9, 2, &[0xf0, 1, 2, 0xf7]);
-        let transport = Transport {
-            playing: true,
-            tempo: Some(128.0),
-            position_beats: Some(4.5),
-            time_signature: Some((7, 8)),
-            loop_beats: Some((0.0, 16.0)),
-            ..Transport::default()
-        };
-        let inputs = vec![vec![0.5_f32; 64], vec![-0.5; 64]];
-        host.write_request(0..32, &inputs, &events, Some(&transport), true);
-        let (mut read_inputs, mut read_events, mut read_transport) =
-            (vec![vec![0.0; 64]; 2], EventBuffer::default(), None);
-        let (frames, reset) =
-            child.read_request(&mut read_inputs, &mut read_events, &mut read_transport);
-        assert_eq!((frames, reset), (32, true));
-        assert_eq!(read_inputs[1][..32], [-0.5; 32]);
-        assert_eq!(read_transport, Some(transport));
-        let read: Vec<_> = read_events.iter().map(|event| event.kind).collect();
-        assert_eq!(read[..kinds.len()], kinds);
-        let sysex = read_events.iter().last().unwrap();
-        assert_eq!(read_events.sysex(sysex), Some(&[0xf0, 1, 2, 0xf7][..]));
-
-        let outputs = vec![vec![f32::NAN; 64]];
-        child.write_reply(16, &outputs, &read_events);
-        let mut host_outputs = vec![vec![1.0; 64]];
-        let mut back = EventBuffer::default();
-        host.read_reply(0..16, &mut host_outputs, &mut back);
-        assert_eq!(
-            host_outputs[0][..16],
-            [0.0; 16],
-            "non-finite samples never pass"
-        );
-        assert_eq!(back.len(), read_events.len());
-    }
-
-    /// The child is another program and may be broken or hostile: whatever it leaves in
-    /// the region, the host reads a block within its own buffers and the block's bounds.
-    #[test]
-    fn a_reply_of_garbage_is_read_within_bounds() {
-        let layout = Layout::new(1, 2, 64);
-        let host = Block::create(layout).unwrap();
-        let region = host.memory().as_ptr();
-        let mut seed: u64 = 0x0bad_c0de_5eed;
-        let mut next = || {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            seed
-        };
-        for round in 0..200 {
-            // Everything after the handshake words, as a child could scribble it.
-            let from = std::mem::offset_of!(Header, frames);
-            for at in from..layout.len {
-                // SAFETY: inside the region.
-                unsafe { region.add(at).write_volatile(next() as u8) };
-            }
-            let header = host.header();
-            // SAFETY: header fields; no child is attached.
-            unsafe {
-                set(
-                    &raw mut (*header).events_out,
-                    if round % 2 == 0 {
-                        u32::MAX
-                    } else {
-                        next() as u32
-                    },
-                );
-                set(&raw mut (*header).sysex_out, u32::MAX);
-            }
-            // A SysEx event pointing past the pool, one inside it, and events timed far
-            // past the block.
-            let slots = host.at::<WireEvent>(layout.events_out);
-            let sysex = |start: u32, len: u32| WireEvent {
-                time: u32::MAX,
-                kind: kind::SYSEX,
-                data: [start, len, 0, 0],
-                ..WireEvent::default()
-            };
-            // SAFETY: the first slots of the event area.
-            unsafe {
-                slots.write_volatile(sysex(u32::MAX - 2, 8));
-                slots.add(1).write_volatile(sysex(SYSEX as u32 - 4, 8));
-                slots.add(2).write_volatile(sysex(8, 16));
-                slots.add(3).write_volatile(WireEvent {
-                    time: u32::MAX,
-                    kind: kind::PARAM_VALUE,
-                    value: f64::NAN,
-                    ..WireEvent::default()
-                });
-                slots.add(4).write_volatile(WireEvent {
-                    time: 1 << 30,
-                    kind: kind::MIDI,
-                    port: 0,
-                    ..WireEvent::default()
-                });
-            }
-            let mut outputs = vec![vec![0.0_f32; 64]; 3];
-            let mut events = EventBuffer::default();
-            host.read_reply(0..48, &mut outputs, &mut events);
-            assert!(outputs.iter().flatten().all(|sample| sample.is_finite()));
-            assert_eq!(outputs[2], [0.0; 64], "a channel the block doesn't have");
-            assert!(events.len() <= EVENTS);
-            for event in events.iter() {
-                assert!(event.time < 48, "{event:?}");
-                match event.kind {
-                    EventKind::ParamValue { value, .. } => assert!(value.is_finite()),
-                    EventKind::SysEx { .. } => {
-                        assert!(
-                            events
-                                .sysex(event)
-                                .is_some_and(|bytes| bytes.len() <= SYSEX)
-                        );
-                    }
-                    _ => {}
-                }
-            }
-            assert!(
-                events
-                    .iter()
-                    .any(|event| events.sysex(event).is_some_and(|bytes| bytes.len() == 16)),
-                "the SysEx inside the pool is read"
-            );
-        }
-    }
-
-    #[test]
-    fn a_region_for_another_layout_is_refused() {
-        use std::os::fd::FromRawFd;
-        let host = Block::create(Layout::new(2, 2, 64)).unwrap();
-        let other = Layout::new(1, 2, 64);
-        // SAFETY: a duplicate of a descriptor this test owns.
-        let duplicate = unsafe { std::os::fd::OwnedFd::from_raw_fd(libc::dup(host.memory().fd())) };
-        let memory = SharedMemory::from_fd(duplicate, other.len).unwrap();
-        assert!(Block::attach(memory, other).is_err());
-    }
-}
+mod tests;

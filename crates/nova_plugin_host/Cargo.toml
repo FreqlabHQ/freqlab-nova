@@ -47,8 +47,15 @@ serde_json = { workspace = true }
 [target.'cfg(unix)'.dependencies]
 # posix-fd-support: polling the file descriptors plugins register.
 libc = { workspace = true }
+
 # The out-of-process host's channel, shared memory and wait/wake (`ipc`).
+[target.'cfg(any(unix, windows))'.dependencies]
 nova_ipc = { workspace = true }
+
+# The helper watches its host's process, and ends itself without running a stuck
+# plugin's exit handlers.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Diagnostics_Debug", "Win32_System_Threading"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 nova_midi = { workspace = true }

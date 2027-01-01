@@ -3,13 +3,17 @@ name = "nova_ipc"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Freqlab Nova's process-to-process pieces (Unix): framed messages that carry file descriptors, shared memory, and a wait/wake on a word in it"
+description = "Freqlab Nova's process-to-process pieces: framed messages that carry file descriptors or handles, shared memory, and a wait/wake on a word in it"
 license.workspace = true
 repository.workspace = true
 publish = false
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
+
+# Named pipes, sections and events.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_Threading"] }
 
 [lints]
 workspace = true

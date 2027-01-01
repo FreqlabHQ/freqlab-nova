@@ -16,11 +16,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::copies::BundleCopy;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod background;
 use crate::helper::HelperError;
 use crate::sizing::{ResizeHints, Size};
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub use background::BackgroundLoad;
 
 /// Where a hosted plugin runs.
@@ -98,7 +98,7 @@ pub enum EditorState {
 /// Where the plugin runs. What differs between formats is `InProcessPlugin`'s business.
 enum Instance {
     Local(Box<InProcessPlugin>),
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     Remote(nova_plugin_host::RemotePlugin),
 }
 
@@ -117,7 +117,7 @@ pub struct LoadedPlugin {
 /// How the helper is started for `description`: the recursion guard continues in it (a
 /// plugin that hosts plugins there, a rack, reads its chain from the environment), and a
 /// crash restarts it as `options` say.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn remote_options(
     description: &PluginDescription,
     options: &LoadOptions,
@@ -182,7 +182,7 @@ impl LoadedPlugin {
             _copy: copy,
         };
         if options.isolation == Isolation::OutOfProcess {
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             {
                 let remote = nova_plugin_host::RemotePlugin::load(
                     description,
@@ -191,7 +191,7 @@ impl LoadedPlugin {
                 )?;
                 return Ok(Self::from_remote(description, remote));
             }
-            #[cfg(not(unix))]
+            #[cfg(not(any(unix, windows)))]
             return Err(HostError::Unsupported(
                 "out-of-process hosting on this platform",
             ));
@@ -224,7 +224,7 @@ impl LoadedPlugin {
     }
 
     /// An out-of-process plugin its helper has loaded.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     fn from_remote(
         description: &PluginDescription,
         remote: nova_plugin_host::RemotePlugin,
@@ -245,7 +245,7 @@ impl LoadedPlugin {
 
     /// Where it runs.
     pub fn isolation(&self) -> Isolation {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         if matches!(self.instance, Instance::Remote(_)) {
             return Isolation::OutOfProcess;
         }
@@ -256,7 +256,7 @@ impl LoadedPlugin {
     pub fn hosted(&self) -> &dyn HostedPlugin {
         match &self.instance {
             Instance::Local(plugin) => plugin.hosted(),
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             Instance::Remote(plugin) => plugin,
         }
     }
@@ -265,7 +265,7 @@ impl LoadedPlugin {
     pub fn hosted_mut(&mut self) -> &mut dyn HostedPlugin {
         match &mut self.instance {
             Instance::Local(plugin) => plugin.hosted_mut(),
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             Instance::Remote(plugin) => plugin,
         }
     }
@@ -393,7 +393,7 @@ impl LoadedPlugin {
     pub fn tail(&self, sample_rate: f64) -> Option<Tail> {
         match &self.instance {
             Instance::Local(plugin) => plugin.tail(sample_rate),
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             Instance::Remote(_) => None,
         }
     }
@@ -402,7 +402,7 @@ impl LoadedPlugin {
     pub fn thread_violations(&self) -> u32 {
         match &self.instance {
             Instance::Local(plugin) => plugin.thread_violations(),
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             Instance::Remote(_) => 0,
         }
     }
@@ -411,7 +411,7 @@ impl LoadedPlugin {
     pub fn crash(&self) -> Option<CrashInfo> {
         match &self.instance {
             Instance::Local(_) => None,
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             Instance::Remote(plugin) => plugin.crash(),
         }
     }
@@ -420,7 +420,7 @@ impl LoadedPlugin {
     pub fn dropouts(&self) -> (u32, u32) {
         match &self.instance {
             Instance::Local(_) => (0, 0),
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             Instance::Remote(plugin) => plugin.dropouts(),
         }
     }
@@ -430,14 +430,14 @@ impl LoadedPlugin {
     pub fn process_id(&self) -> Option<u32> {
         match &self.instance {
             Instance::Local(_) => Some(std::process::id()),
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             Instance::Remote(plugin) => plugin.process_id(),
         }
     }
 
     /// Ends an out-of-process plugin's helper as a crash would (testing crash handling).
     pub fn kill(&mut self) {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         if let Instance::Remote(plugin) = &mut self.instance {
             plugin.kill();
         }
@@ -447,7 +447,7 @@ impl LoadedPlugin {
     pub fn has_editor(&self) -> bool {
         match &self.instance {
             Instance::Local(plugin) => plugin.has_editor(),
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             Instance::Remote(plugin) => plugin.has_gui(),
         }
     }
@@ -479,7 +479,7 @@ impl LoadedPlugin {
         self.close_editor();
         let opened = match &mut self.instance {
             Instance::Local(plugin) => plugin.open_editor(parent).map(size),
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             Instance::Remote(plugin) => match parent {
                 RawWindowHandle::Xlib(window) if cfg!(target_os = "linux") => {
                     #[allow(
@@ -509,7 +509,7 @@ impl LoadedPlugin {
     pub fn open_floating_editor(&mut self, title: &str) -> Result<Size, HostError> {
         self.close_editor();
         match &mut self.instance {
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             Instance::Remote(plugin) => {
                 let opened = plugin.open_editor(title).map(size)?;
                 self.editor = EditorState::Floating;
@@ -533,7 +533,7 @@ impl LoadedPlugin {
     /// down or doesn't answer.
     pub fn place_floating_editor(&mut self, x: f64, y: f64, focus: bool) -> Result<(), HostError> {
         match &mut self.instance {
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             Instance::Remote(plugin) if self.editor == EditorState::Floating => {
                 plugin.place_editor(x, y, focus)
             }
@@ -549,7 +549,7 @@ impl LoadedPlugin {
     /// without one open, or when the helper doesn't answer (logged).
     pub fn floating_editor_position(&mut self) -> Option<(f64, f64)> {
         match &mut self.instance {
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             Instance::Remote(plugin) if self.editor == EditorState::Floating => {
                 plugin.editor_position().unwrap_or_else(|error| {
                     log::debug!("where the floating editor is: {error}");
@@ -571,7 +571,7 @@ impl LoadedPlugin {
     }
 
     /// The embedded editor out of process (Linux), when one is open.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     fn embedded_remote(&self) -> Option<&nova_plugin_host::RemotePlugin> {
         match &self.instance {
             Instance::Remote(plugin) if self.editor == EditorState::Embedded => Some(plugin),
@@ -581,7 +581,7 @@ impl LoadedPlugin {
 
     /// The embedded editor's current size.
     pub fn editor_size(&self) -> Option<Size> {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         if let Some(remote) = self.embedded_remote() {
             return remote.embedded_editor_size().map(size);
         }
@@ -590,11 +590,11 @@ impl LoadedPlugin {
 
     /// How the embedded editor resizes.
     pub fn resize_hints(&self) -> ResizeHints {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         let remote = self
             .embedded_remote()
             .and_then(nova_plugin_host::RemotePlugin::embedded_editor_hints);
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         let remote = None;
         remote
             .or_else(|| {
@@ -612,11 +612,11 @@ impl LoadedPlugin {
     pub fn adjust_editor_size(&self, wanted: Size) -> Size {
         match &self.instance {
             Instance::Local(plugin) => size(plugin.adjust_editor_size(wanted.width, wanted.height)),
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             Instance::Remote(plugin) if self.editor == EditorState::Embedded => {
                 size(plugin.adjust_embedded_editor_size(wanted.width, wanted.height))
             }
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             Instance::Remote(_) => wanted,
         }
     }
@@ -633,11 +633,11 @@ impl LoadedPlugin {
     pub fn set_editor_size(&mut self, wanted: Size) -> Result<(), HostError> {
         match &mut self.instance {
             Instance::Local(plugin) => plugin.set_editor_size(wanted.width, wanted.height),
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             Instance::Remote(plugin) if self.editor == EditorState::Embedded => plugin
                 .set_embedded_editor_size(wanted.width, wanted.height)
                 .map(drop),
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             Instance::Remote(_) => Err(HostError::Unsupported("sizing a floating editor")),
         }
     }
@@ -650,7 +650,7 @@ impl LoadedPlugin {
         }
         match &mut self.instance {
             Instance::Local(plugin) => plugin.set_editor_scale(scale),
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             Instance::Remote(_) => false,
         }
     }
@@ -662,7 +662,7 @@ impl LoadedPlugin {
         }
         match &mut self.instance {
             Instance::Local(plugin) => plugin.close_editor(),
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             Instance::Remote(plugin) => {
                 if let Err(error) = plugin.close_editor() {
                     log::debug!("closing the floating editor: {error}");

@@ -112,14 +112,31 @@ pub(crate) enum Reply {
     Error(String),
 }
 
+/// What a message passes to the other process besides its bytes: file descriptors on
+/// Unix, handles (duplicated into the helper) on Windows.
+#[cfg(unix)]
+pub(crate) type Passed = std::os::fd::RawFd;
+#[cfg(windows)]
+pub(crate) type Passed = std::os::windows::io::RawHandle;
+
+/// What a received message passed, owned by the receiver.
+#[cfg(unix)]
+pub(crate) fn passed(frame: Frame) -> Vec<std::os::fd::OwnedFd> {
+    frame.fds
+}
+#[cfg(windows)]
+pub(crate) fn passed(frame: Frame) -> Vec<std::os::windows::io::OwnedHandle> {
+    frame.handles
+}
+
 pub(crate) fn send<T: Serialize>(
     channel: &mut Channel,
     message: &T,
     payload: &[u8],
-    fds: &[std::os::fd::RawFd],
+    passed: &[Passed],
 ) -> io::Result<()> {
     let header = serde_json::to_vec(message).map_err(io::Error::other)?;
-    channel.send(&header, payload, fds)
+    channel.send(&header, payload, passed)
 }
 
 pub(crate) fn recv<T: for<'de> Deserialize<'de>>(

@@ -57,7 +57,7 @@ mod host;
 mod host_ext;
 mod instance;
 mod io;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub use nova_ipc as ipc;
 mod known;
 mod library;
@@ -70,7 +70,7 @@ mod plugin_presets;
 mod presets;
 mod processor;
 mod quirks;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub mod remote;
 mod scan;
 mod strings;
@@ -107,7 +107,7 @@ pub use plugin_presets::{
 };
 pub use presets::{DeclaredLocation, Preset, PresetDiscovery, PresetLocation};
 pub use processor::{ClapProcessor, ProcessStatus};
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub use remote::{OnCrash, REMOTE_ARG, RemoteOptions, RemotePlugin, RemoteProcessor};
 pub use scan::{
     DEFAULT_SCAN_TIMEOUT, InProcessScanner, OutOfProcessScanner, SCAN_ARG, ScanControl, Scanner,

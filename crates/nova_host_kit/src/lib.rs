@@ -82,8 +82,11 @@ pub use source::{PluginSource, SourceEvent};
 /// Keeps this code loaded while a thread of its own may still run: inside a plugin (the
 /// rack) a host may unload the library first. In an application it is never unloaded.
 #[cfg_attr(
-    not(unix),
-    allow(dead_code, reason = "background loads are out of process, unix only")
+    not(any(unix, windows)),
+    allow(
+        dead_code,
+        reason = "background loads are out of process, on Unix and Windows"
+    )
 )]
 pub(crate) fn keep_code_loaded() {
     #[cfg(feature = "rack")]

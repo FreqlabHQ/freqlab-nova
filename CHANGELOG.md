@@ -77,6 +77,12 @@ Notable changes to Freqlab Nova, in the format of
 - Closing the rack's window while it hosts a plugin out of process closes the plugin's
   window too. The helper stopped handling window events once the editor closed, so the
   plugin's window stayed on screen, frozen, with the busy cursor.
+- Plugins run out of process on Windows too (`RemotePlugin`, the rack's default isolation):
+  `nova_ipc` talks over two named pipes with random names that only the user's own processes
+  can open, and the host accepts only the helper it started; shared memory is an unnamed
+  section, and each word's wake an event (`Signal`, nothing extra on Linux and macOS). The
+  helper ends with its host, turns off Windows' crash dialogs so a crash is seen at once,
+  and runs its audio thread in the "Pro Audio" MMCSS class.
 - The rack's window works on Windows and Linux as well as macOS: the strip and the hosted
   editor are child windows of the host's (X11 child windows on Linux, with libX11 opened at
   run time), and an in-process plugin's editor embeds as on macOS. On Linux a plugin out of

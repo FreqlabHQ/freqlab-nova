@@ -2,22 +2,34 @@
 //! and processes the host's blocks on an audio thread of its own.
 
 use std::io;
+#[cfg(unix)]
 use std::os::fd::FromRawFd;
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
 use nova_graph::{EventBuffer, Node, ProcessContext, Transport};
 
 use super::block::{Block, Layout};
-use super::protocol::{Reply, Request, recv_if_started_within, send, timed_out};
+use super::protocol::{self, Reply, Request, recv_if_started_within, send, timed_out};
 use crate::HostError;
 use crate::format::{HostedPlugin, InProcessPlugin};
-use crate::ipc::{self, Channel, SharedMemory};
+use crate::ipc::{self, Channel};
 
-/// The descriptor the host hands its channel down on.
+/// The descriptor the host hands its channel down on (Unix).
+#[cfg(unix)]
 pub(crate) const CHANNEL_FD: i32 = 3;
+/// The names of the pipes the host made for the helper (Windows).
+#[cfg(windows)]
+pub(crate) const PIPES_ENV: &str = "NOVA_REMOTE_PIPES";
+/// The host's process ID, which the helper watches to end with it (Windows: a process
+/// there has no parent to ask about).
+#[cfg(windows)]
+pub(crate) const HOST_PROCESS_ENV: &str = "NOVA_REMOTE_HOST";
 /// How long the child's main loop waits for a request before running the plugin's own
 /// main-thread work (timers, editor events).
 const IDLE: Duration = Duration::from_millis(10);
@@ -25,10 +37,12 @@ const IDLE: Duration = Duration::from_millis(10);
 /// in a few writes; it is given far longer than a busy machine keeps it from the next.
 const MESSAGE_TIME: Duration = Duration::from_secs(30);
 /// How often the main loop looks at the size of its stderr file.
+#[cfg(unix)]
 const STDERR_CHECK: Duration = Duration::from_secs(1);
 /// Polls of the request word before the child's audio thread sleeps in the kernel.
 const SPINS: u32 = 2_000;
 /// How often the child looks whether the host that started it is still its parent.
+#[cfg(unix)]
 const HOST_CHECK: Duration = Duration::from_millis(500);
 /// How long the main loop has to end by itself once the host is gone, before the process
 /// is ended under it.
@@ -48,6 +62,7 @@ struct Child {
     audio: Option<Audio>,
     requests: Vec<crate::HostRequest>,
     /// When the size of the stderr file was last looked at.
+    #[cfg(unix)]
     stderr_checked: Instant,
     #[cfg(target_os = "macos")]
     editor: Option<crate::editor_window::EditorWindow>,
@@ -59,14 +74,29 @@ struct Child {
     embedded: bool,
 }
 
-/// Runs the plugin process on the channel at [`CHANNEL_FD`] until the host closes it.
+/// The channel the host handed down: its socket at [`CHANNEL_FD`].
+#[cfg(unix)]
+fn host_channel() -> Option<Channel> {
+    // SAFETY: the host passes its end of a socket pair at this descriptor.
+    let stream = unsafe { UnixStream::from_raw_fd(CHANNEL_FD) };
+    Channel::from_stream(stream).ok()
+}
+
+/// The channel the host made: the pipes [`PIPES_ENV`] names.
+#[cfg(windows)]
+fn host_channel() -> Option<Channel> {
+    let names = std::env::var(PIPES_ENV).ok()?;
+    Channel::connect(&names).ok()
+}
+
+/// Runs the plugin process on the channel the host handed down until the host closes it.
 /// Returns the exit code.
 pub(crate) fn run() -> i32 {
     ipc::prepare();
+    #[cfg(windows)]
+    no_crash_dialogs();
     exit_when_orphaned();
-    // SAFETY: the host passes its end of a socket pair at this descriptor.
-    let stream = unsafe { UnixStream::from_raw_fd(CHANNEL_FD) };
-    let Ok(channel) = Channel::from_stream(stream) else {
+    let Some(channel) = host_channel() else {
         return 1;
     };
     let mut child = Child {
@@ -75,6 +105,7 @@ pub(crate) fn run() -> i32 {
         node: None,
         audio: None,
         requests: Vec::new(),
+        #[cfg(unix)]
         stderr_checked: Instant::now(),
         #[cfg(target_os = "macos")]
         editor: None,
@@ -112,6 +143,7 @@ pub(crate) fn run() -> i32 {
 /// kills a child that doesn't. A host that crashed can't, and a main thread stuck in the
 /// plugin never reads the stream (nor does `stop_audio` return while the audio thread is
 /// stuck in `process`): without this the child would outlive its host for good.
+#[cfg(unix)]
 fn exit_when_orphaned() {
     // SAFETY: `getppid` takes nothing and can't fail.
     let parent = || unsafe { libc::getppid() };
@@ -124,6 +156,62 @@ fn exit_when_orphaned() {
         // SAFETY: `_exit` ends the process without running the plugin's exit handlers,
         // which a stuck plugin could hang in too.
         unsafe { libc::_exit(1) }
+    };
+    // Without the thread the child still serves; it only can't end itself.
+    if let Err(error) = std::thread::Builder::new()
+        .name("nova-host-watch".into())
+        .spawn(watch)
+    {
+        log::warn!(target: "nova_plugin_host::remote", "no host watch thread: {error}");
+    }
+}
+
+/// Windows: a plugin that crashes ends the helper at once, with no error dialog or
+/// reporting keeping the dying process (and its end of the pipes) open, so the host sees
+/// the crash and restarts it.
+#[cfg(windows)]
+fn no_crash_dialogs() {
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SEM_NOOPENFILEERRORBOX, SetErrorMode,
+    };
+    // SAFETY: sets this process's error mode; no pointers.
+    unsafe {
+        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX)
+    };
+}
+
+/// As on Unix, watching the host's process ([`HOST_PROCESS_ENV`]) instead of the parent:
+/// its handle is signalled when it ends, and this process then ends without running the
+/// plugin's exit handlers.
+#[cfg(windows)]
+fn exit_when_orphaned() {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, TerminateProcess,
+        WaitForSingleObject,
+    };
+    let Some(host) = std::env::var(HOST_PROCESS_ENV)
+        .ok()
+        .and_then(|id| id.parse::<u32>().ok())
+    else {
+        return;
+    };
+    // SAFETY: opening a process by ID for waiting only.
+    let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, host) };
+    if process.is_null() {
+        log::warn!(target: "nova_plugin_host::remote", "can't watch the host: {}", io::Error::last_os_error());
+        return;
+    }
+    let process = process as usize;
+    let watch = move || {
+        // SAFETY: the process handle opened above, owned by this thread.
+        unsafe {
+            WaitForSingleObject(process as windows_sys::Win32::Foundation::HANDLE, INFINITE);
+            CloseHandle(process as windows_sys::Win32::Foundation::HANDLE);
+        }
+        std::thread::sleep(ORPHAN_GRACE);
+        // SAFETY: ends this process at once, without the plugin's exit handlers.
+        unsafe { TerminateProcess(GetCurrentProcess(), 1) };
     };
     // Without the thread the child still serves; it only can't end itself.
     if let Err(error) = std::thread::Builder::new()
@@ -164,7 +252,7 @@ impl Child {
     fn answer(
         &mut self,
         request: Request,
-        mut frame: ipc::Frame,
+        frame: ipc::Frame,
     ) -> Result<(Reply, Vec<u8>), HostError> {
         let done = |reply| Ok((reply, Vec::new()));
         match request {
@@ -242,14 +330,8 @@ impl Child {
             }
             Request::Attach => {
                 let (node, layout, sample_rate) = self.node.take().ok_or(HostError::Inactive)?;
-                let fd = frame
-                    .fds
-                    .pop()
-                    .ok_or(HostError::InvalidArgument("no audio region sent".into()))?;
-                let memory = SharedMemory::from_fd(fd, layout.len)
-                    .map_err(|error| HostError::InvalidArgument(error.to_string()))?;
                 let block = Arc::new(
-                    Block::attach(memory, layout)
+                    Block::receive(protocol::passed(frame), layout)
                         .map_err(|error| HostError::InvalidArgument(error.to_string()))?,
                 );
                 let serving = block.clone();
@@ -394,6 +476,7 @@ impl Child {
     /// Between requests: the plugin's own main-thread work and the editor's events.
     fn idle(&mut self) {
         self.poll_plugin();
+        #[cfg(unix)]
         if self.stderr_checked.elapsed() >= STDERR_CHECK {
             self.stderr_checked = Instant::now();
             crate::files::trim_own_stderr();
@@ -416,7 +499,7 @@ impl Child {
         if let Some(audio) = self.audio.take() {
             let control = audio.block.control();
             control.stop.store(1, Ordering::SeqCst);
-            ipc::wake(&control.request);
+            audio.block.signals().request.wake(&control.request);
             // Dropped here, on the main thread: deactivating is a main-thread call.
             drop(audio.thread.join());
         }
@@ -431,6 +514,7 @@ fn serve(block: &Block, mut node: Box<dyn Node>, sample_rate: f64) -> Box<dyn No
         layout.max_block as f64 / sample_rate,
     ));
     let control = block.control();
+    let signals = block.signals();
     let mut inputs = vec![vec![0.0_f32; layout.max_block]; layout.inputs];
     let mut outputs = vec![vec![0.0_f32; layout.max_block]; layout.outputs];
     let (mut events_in, mut events_out) = (EventBuffer::default(), EventBuffer::default());
@@ -440,7 +524,7 @@ fn serve(block: &Block, mut node: Box<dyn Node>, sample_rate: f64) -> Box<dyn No
     control.done.store(last, Ordering::Release);
     control.ready.store(1, Ordering::Release);
     // The host's main thread waits for it after attaching.
-    ipc::wake(&control.ready);
+    signals.ready.wake(&control.ready);
     loop {
         if control.stop.load(Ordering::Acquire) != 0 {
             break;
@@ -457,7 +541,9 @@ fn serve(block: &Block, mut node: Box<dyn Node>, sample_rate: f64) -> Box<dyn No
                 if control.request.load(Ordering::SeqCst) == last
                     && control.stop.load(Ordering::SeqCst) == 0
                 {
-                    ipc::wait(&control.request, last, Duration::from_millis(100));
+                    signals
+                        .request
+                        .wait(&control.request, last, Duration::from_millis(100));
                 }
                 control.child_sleeping.store(0, Ordering::SeqCst);
             }
@@ -483,7 +569,7 @@ fn serve(block: &Block, mut node: Box<dyn Node>, sample_rate: f64) -> Box<dyn No
         block.write_reply(frames, &outputs, &events_out);
         control.done.store(request, Ordering::SeqCst);
         if control.host_sleeping.load(Ordering::SeqCst) != 0 {
-            ipc::wake(&control.done);
+            signals.done.wake(&control.done);
         }
         last = request;
     }
@@ -537,7 +623,26 @@ mod realtime {
         }
     }
 
-    #[cfg(not(target_os = "macos"))]
+    /// Windows: the thread joins MMCSS's "Pro Audio" task, as audio drivers' threads do
+    /// (best effort: without it, it stays a normal thread). The registration lasts as long
+    /// as the thread.
+    #[cfg(windows)]
+    pub(super) fn promote(_period: Duration) {
+        use windows_sys::Win32::System::Threading::AvSetMmThreadCharacteristicsW;
+        let task: Vec<u16> = "Pro Audio".encode_utf16().chain(Some(0)).collect();
+        let mut index = 0;
+        // SAFETY: a NUL-terminated task name and an out-value.
+        let registered = unsafe { AvSetMmThreadCharacteristicsW(task.as_ptr(), &mut index) };
+        if registered.is_null() {
+            log::debug!(
+                target: "nova_plugin_host::remote",
+                "couldn't make the remote audio thread real-time ({})",
+                std::io::Error::last_os_error()
+            );
+        }
+    }
+
+    #[cfg(not(any(target_os = "macos", windows)))]
     pub(super) fn promote(_period: Duration) {
         let param = libc::sched_param { sched_priority: 70 };
         // SAFETY: this thread; refused without the privilege (rtkit or limits), which
@@ -554,6 +659,7 @@ mod realtime {
 }
 
 #[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use std::io::{Read, Write};
 

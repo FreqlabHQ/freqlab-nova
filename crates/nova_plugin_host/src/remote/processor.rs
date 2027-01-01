@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 use nova_graph::{EventBuffer, Node, NodeLayout, ProcessContext, block_chunks};
 
 use super::block::Block;
-use crate::ipc;
 
 /// What the main thread and the audio thread share about one activation.
 pub(super) struct AudioLink {
@@ -121,7 +120,7 @@ impl RemoteProcessor {
         }
         control.request.store(request, Ordering::SeqCst);
         if control.child_sleeping.load(Ordering::SeqCst) != 0 {
-            ipc::wake(&control.request);
+            link.block.signals().request.wake(&control.request);
         }
         let deadline = self.deadline(window.len());
         let started = Instant::now();
@@ -143,7 +142,10 @@ impl RemoteProcessor {
             }
             control.host_sleeping.store(1, Ordering::SeqCst);
             if control.done.load(Ordering::SeqCst) == done {
-                ipc::wait(&control.done, done, deadline - elapsed);
+                link.block
+                    .signals()
+                    .done
+                    .wait(&control.done, done, deadline - elapsed);
             }
             control.host_sleeping.store(0, Ordering::SeqCst);
         }

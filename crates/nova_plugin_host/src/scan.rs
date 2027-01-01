@@ -478,7 +478,7 @@ struct ChildResult {
 /// Does what this process was started for, if it was started as a host's helper, and
 /// returns the exit code to end with; `None` for a normal start. A helper either scans
 /// one file (`--nova-scan-plugin <file> --out <result> [--instantiate]` anywhere in its
-/// arguments, see [`OutOfProcessScanner`]) or, on Unix, serves one plugin to its host
+/// arguments, see [`OutOfProcessScanner`]) or serves one plugin to its host
 /// (`--nova-host-plugin`, see `RemotePlugin`).
 ///
 /// Call it first thing in `main` of a host that is its own helper
@@ -500,7 +500,7 @@ pub fn helper_main() -> Option<i32> {
 )]
 pub fn helper_main_from(args: impl IntoIterator<Item = OsString>) -> Option<i32> {
     let args: Vec<OsString> = args.into_iter().collect();
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     if args.iter().any(|arg| arg == crate::REMOTE_ARG) {
         return Some(crate::remote::child::run());
     }

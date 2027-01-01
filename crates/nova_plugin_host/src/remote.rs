@@ -210,7 +210,7 @@ impl Inner {
         &mut self,
         request: Request,
         payload: &[u8],
-        fds: &[std::os::fd::RawFd],
+        passed: &[protocol::Passed],
         timeout: Duration,
     ) -> Result<(Reply, Vec<u8>), HostError> {
         let name = request_name(&request);
@@ -231,13 +231,15 @@ impl Inner {
         let Some(process) = &mut self.process else {
             return Err(HostError::Crashed(self.crashed.clone().unwrap_or_default()));
         };
-        let result = send(&mut process.channel, &request, payload, fds)
+        let result = send(&mut process.channel, &request, payload, passed)
             .and_then(|()| recv::<Reply>(&mut process.channel, Some(timeout)));
         match result {
             Ok((Reply::Error(message), _)) => Err(HostError::Remote(message)),
             Ok((reply, frame)) => Ok((reply, frame.payload)),
             Err(error) => {
-                let timed_out = timed_out(&error);
+                // A helper that exited without its channel closing (a handle to it left
+                // open elsewhere) crashed; it didn't hang.
+                let timed_out = timed_out(&error) && !self.exited();
                 let crash = self.lost(timed_out);
                 Err(if timed_out {
                     HostError::TimedOut {
@@ -341,9 +343,9 @@ impl Inner {
         // A child that exited by itself left its stop word set; the new one's audio
         // thread would end at once.
         link.block.control().stop.store(0, Ordering::Release);
-        let fd = link.block.memory().fd();
+        let passed = link.block.passed();
         let timeout = self.options.call_timeout;
-        self.call_with(Request::Attach, &[], &[fd], timeout)?;
+        self.call_with(Request::Attach, &[], &passed, timeout)?;
         self.wait_ready(&link)?;
         Ok(Some(latency))
     }
@@ -392,9 +394,16 @@ impl Inner {
                 }
                 Snapshot::Taken
             }
-            Err(error) if timed_out(&error) => Snapshot::StillDue,
+            Err(error) if timed_out(&error) && !self.exited() => Snapshot::StillDue,
             Err(_) => Snapshot::Lost(self.lost(false)),
         }
+    }
+
+    /// Whether the helper process has ended, whatever its channel says.
+    fn exited(&mut self) -> bool {
+        self.process
+            .as_mut()
+            .is_some_and(|process| matches!(process.child.try_wait(), Ok(Some(_))))
     }
 
     /// Looks for the due snapshot's answer without waiting. True while the helper is
@@ -428,7 +437,7 @@ impl Inner {
                     millis: millis(timeout),
                 });
             }
-            ipc::wait(ready, 0, timeout - elapsed);
+            link.block.signals().ready.wait(ready, 0, timeout - elapsed);
         }
         Ok(())
     }
@@ -860,7 +869,7 @@ impl Inner {
     ) -> Result<Arc<AudioLink>, HostError> {
         let layout = Layout::new(inputs as usize, outputs as usize, max_block as usize);
         let block = Block::create(layout).map_err(io_error)?;
-        let fd = block.memory().fd();
+        let passed = block.passed();
         let link = Arc::new(AudioLink {
             block,
             attached: AtomicBool::new(true),
@@ -872,7 +881,7 @@ impl Inner {
             automated: AtomicBool::new(false),
         });
         let timeout = self.options.call_timeout;
-        self.call_with(Request::Attach, &[], &[fd], timeout)?;
+        self.call_with(Request::Attach, &[], &passed, timeout)?;
         self.wait_ready(&link)?;
         Ok(link)
     }
@@ -922,7 +931,7 @@ impl Drop for Inner {
         }
         if let Some(process) = self.process.take() {
             // Closing the socket ends the helper; a stuck one is killed after a moment.
-            let _ = process.channel.stream().shutdown(std::net::Shutdown::Both);
+            let _ = process.channel.shutdown();
             process.end(false);
         }
     }
