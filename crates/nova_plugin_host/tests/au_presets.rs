@@ -71,3 +71,48 @@ fn native_au_loads_every_exported_aupreset() {
         );
     }
 }
+
+#[test]
+fn a_preset_file_must_be_a_dictionary_naming_this_unit() {
+    let Some((project, name)) = EXAMPLES.first().copied() else {
+        return;
+    };
+    let Some(bundle) = common::native_bundle(project, name, "component") else {
+        return;
+    };
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples")
+        .join(project)
+        .join("src-plugin");
+    let plugin = PluginExport::load(&dir).unwrap().remove(0);
+    let mut instance = AuInstance::from_bundle(&bundle, None).unwrap();
+    let file = aupreset::write(&plugin, &plugin.presets[0]).unwrap();
+    instance.load_preset_file(&file).expect("its own preset");
+
+    let xml = |value: plist::Value| {
+        let mut bytes = Vec::new();
+        value.to_writer_xml(&mut bytes).unwrap();
+        bytes
+    };
+    let array = xml(plist::Value::Array(vec![plist::Value::Integer(1.into())]));
+    let refused = instance.load_preset_file(&array).unwrap_err().to_string();
+    assert!(refused.contains("no dictionary"), "{refused}");
+    assert!(instance.load_state(&array).is_err(), "a state too");
+
+    let mut other = plist::Value::from_reader(std::io::Cursor::new(&file)).unwrap();
+    let dictionary = other.as_dictionary_mut().unwrap();
+    dictionary.insert("subtype".into(), plist::Value::Integer(0x5858_5858.into()));
+    let refused = instance
+        .load_preset_file(&xml(other))
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("another unit"), "{refused}");
+
+    let mut unnamed = plist::Value::from_reader(std::io::Cursor::new(&file)).unwrap();
+    unnamed.as_dictionary_mut().unwrap().remove("manufacturer");
+    let refused = instance
+        .load_preset_file(&xml(unnamed))
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("names no unit"), "{refused}");
+}

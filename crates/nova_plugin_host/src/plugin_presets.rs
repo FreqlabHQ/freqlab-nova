@@ -105,18 +105,36 @@ impl PluginPreset {
     }
 }
 
-/// Reads a preset file for loading, refusing one past [`MAX_PRESET_FILE`].
-pub(crate) fn read_preset_file(path: &Path) -> Result<Vec<u8>, crate::HostError> {
+/// Reads a preset file for loading: a regular file, of at most [`MAX_PRESET_FILE`] bytes
+/// however it changes while it is read.
+///
+/// # Errors
+///
+/// [`HostError::State`](crate::HostError::State) when it can't be read or isn't a regular
+/// file; [`HostError::InvalidArgument`](crate::HostError::InvalidArgument) when it is
+/// bigger than a preset may be.
+pub fn read_preset_file(path: &Path) -> Result<Vec<u8>, crate::HostError> {
+    use std::io::Read;
     let unreadable =
         |error: std::io::Error| crate::HostError::State(format!("{}: {error}", path.display()));
-    let size = std::fs::metadata(path).map_err(unreadable)?.len();
-    if size > MAX_PRESET_FILE {
-        return Err(crate::HostError::InvalidArgument(format!(
-            "{} is {size} bytes, more than a preset may be",
+    let file = std::fs::File::open(path).map_err(unreadable)?;
+    if !file.metadata().map_err(unreadable)?.is_file() {
+        return Err(crate::HostError::State(format!(
+            "{} isn't a file",
             path.display()
         )));
     }
-    std::fs::read(path).map_err(unreadable)
+    let mut bytes = Vec::new();
+    file.take(MAX_PRESET_FILE + 1)
+        .read_to_end(&mut bytes)
+        .map_err(unreadable)?;
+    if bytes.len() as u64 > MAX_PRESET_FILE {
+        return Err(crate::HostError::InvalidArgument(format!(
+            "{} is bigger than a preset may be",
+            path.display()
+        )));
+    }
+    Ok(bytes)
 }
 
 /// `plugin`'s preset files in its format's standard folders: `.vstpreset` for VST3,
@@ -294,6 +312,23 @@ mod tests {
             matches!(&found[0].preset, PresetRef::File { path } if path.ends_with("Booth.vstpreset"))
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn only_a_regular_file_of_a_presets_size_is_read() {
+        let dir = std::env::temp_dir().join(format!("nova-preset-read-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.vstpreset");
+        std::fs::write(&file, b"state").unwrap();
+        assert_eq!(read_preset_file(&file).unwrap(), b"state");
+        assert!(read_preset_file(&dir).is_err(), "a folder");
+        assert!(read_preset_file(&dir.join("missing.vstpreset")).is_err());
+        let big = dir.join("big.vstpreset");
+        let handle = std::fs::File::create(&big).unwrap();
+        handle.set_len(MAX_PRESET_FILE + 1).unwrap();
+        let refused = read_preset_file(&big).unwrap_err().to_string();
+        assert!(refused.contains("bigger than a preset"), "{refused}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

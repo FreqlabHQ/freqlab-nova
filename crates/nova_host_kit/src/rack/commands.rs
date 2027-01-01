@@ -192,11 +192,18 @@ const CHANGES_SAVED_STATE: &[&str] = &[
     "rack.matrix.set",
 ];
 
-/// The commands that decide what code runs on this machine and how far it is trusted:
-/// loading a bundle by path (which approves it), in-process hosting, and ending the
-/// helper process. They stand for a click by the local user, which only holds while the
+/// The commands that decide what code runs on this machine and how far it is trusted
+/// (loading a bundle by path, which approves it; in-process hosting; ending the helper
+/// process), and those that replace or delete the user's presets. They stand for a click by the local user, which only holds while the
 /// editor's script can't be steered from outside ([`RackSpec::network`](super::RackSpec)).
-const LOCAL_USER_ONLY: &[&str] = &["rack.watch.bundle", "rack.isolation", "rack.kill"];
+const LOCAL_USER_ONLY: &[&str] = &[
+    "rack.watch.bundle",
+    "rack.isolation",
+    "rack.kill",
+    // They replace or delete what the user saved.
+    "rack.presets.save",
+    "rack.presets.delete",
+];
 
 fn allowed(network: &super::RackNetwork, name: &str) -> Result<(), String> {
     if network.lets_script_connect() && LOCAL_USER_ONLY.contains(&name) {

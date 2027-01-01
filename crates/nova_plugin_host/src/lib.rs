@@ -102,7 +102,9 @@ pub use params::ParamInfo;
 pub use paths::{
     all_search_paths, clap_path, default_search_paths, find_plugins, vst3_search_paths,
 };
-pub use plugin_presets::{MAX_PRESET_FILE, PluginPreset, PresetRef, preset_files};
+pub use plugin_presets::{
+    MAX_PRESET_FILE, PluginPreset, PresetRef, preset_files, read_preset_file,
+};
 pub use presets::{DeclaredLocation, Preset, PresetDiscovery, PresetLocation};
 pub use processor::{ClapProcessor, ProcessStatus};
 #[cfg(unix)]

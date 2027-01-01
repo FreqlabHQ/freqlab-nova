@@ -9,8 +9,6 @@
 use std::io;
 use std::path::PathBuf;
 
-use nova_plugin_host::MAX_PRESET_FILE;
-
 /// A preset name longer than this (in characters) is refused.
 pub const MAX_PRESET_NAME: usize = 120;
 
@@ -69,17 +67,13 @@ impl UserPresets {
     ///
     /// # Errors
     ///
-    /// As [`save`](Self::save), and [`io::ErrorKind::InvalidData`] for a file bigger than
-    /// [`MAX_PRESET_FILE`].
+    /// As [`save`](Self::save), and [`io::ErrorKind::InvalidData`] for a file that can't
+    /// be read or is bigger than a preset may be
+    /// ([`read_preset_file`](nova_plugin_host::read_preset_file)).
     pub fn read(&self, plugin: &str, name: &str) -> io::Result<Vec<u8>> {
         let path = self.file(plugin, name)?;
-        if std::fs::metadata(&path)?.len() > MAX_PRESET_FILE {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("{name} is bigger than a preset may be"),
-            ));
-        }
-        std::fs::read(path)
+        nova_plugin_host::read_preset_file(&path)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))
     }
 
     /// Deletes `plugin`'s preset `name`.

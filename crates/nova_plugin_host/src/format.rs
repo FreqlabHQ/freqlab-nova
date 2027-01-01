@@ -321,9 +321,7 @@ impl HostedPlugin for crate::au::AuInstance {
         match preset {
             PresetRef::Factory { number } => self.load_factory_preset(*number),
             // An `.aupreset` is the unit's class info, as a property list.
-            PresetRef::File { path } => {
-                crate::au::AuInstance::load_state(self, &read_preset_file(path)?)
-            }
+            PresetRef::File { path } => self.load_preset_file(&read_preset_file(path)?),
             _ => Err(other_format()),
         }
     }

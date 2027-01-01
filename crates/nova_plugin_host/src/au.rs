@@ -39,6 +39,7 @@ mod processor;
 mod render;
 mod v3;
 
+mod class_info;
 use components::*;
 pub use components::{
     AuComponentInfo, AuDescription, bundle_components, default_search_paths, register_bundle,
@@ -445,7 +446,30 @@ impl AuInstance {
     /// [`HostError::State`] if the bytes aren't a property list; [`HostError::Status`] if
     /// the unit refuses it.
     pub fn load_state(&mut self, bytes: &[u8]) -> Result<(), HostError> {
+        self.load_class_info(bytes, false)
+    }
+
+    /// Loads an `.aupreset` file's bytes: the class info of this unit, refused when it
+    /// names no unit or another.
+    ///
+    /// # Errors
+    ///
+    /// As [`load_state`](Self::load_state).
+    pub fn load_preset_file(&mut self, bytes: &[u8]) -> Result<(), HostError> {
+        self.load_class_info(bytes, true)
+    }
+
+    /// Sets the class info `bytes` hold, checked first ([`class_info::check_class_info`]).
+    fn load_class_info(&mut self, bytes: &[u8], named: bool) -> Result<(), HostError> {
         let list = v3::plist_from_bytes(bytes)?;
+        // SAFETY: the list was just created; it is released on every path below.
+        let checked =
+            unsafe { class_info::check_class_info(list, &self.info().description, named) };
+        if let Err(refused) = checked {
+            // SAFETY: created above.
+            unsafe { CFRelease(list) };
+            return Err(refused);
+        }
         let code = self.initialized_call(|| {
             set(
                 self.raw(),
