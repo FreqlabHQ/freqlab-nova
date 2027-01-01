@@ -3182,6 +3182,7 @@ dependencies = [
  "nova_files",
  "nova_format_runtime",
  "nova_graph",
+ "nova_gui_host",
  "nova_midi",
  "nova_plugin_api",
  "nova_plugin_host",
@@ -3195,6 +3196,7 @@ dependencies = [
  "serde",
  "serde_json",
  "windows-sys 0.59.0",
+ "x11-dl",
 ]
 
 [[package]]

@@ -339,7 +339,7 @@ impl ClapInstance {
 }
 
 /// How an editor resizes (CLAP `clap_gui_resize_hints`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct GuiResizeHints {
     /// Whether the width can change.
     pub horizontal: bool,

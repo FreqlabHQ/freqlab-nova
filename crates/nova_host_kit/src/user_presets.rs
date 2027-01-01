@@ -96,8 +96,9 @@ impl UserPresets {
                 }
             })
             .collect();
-        // `.` and `..` alone would name this folder or the one above.
-        self.root.join(format!("plugin-{safe}"))
+        // The prefix keeps `.` and `..` from naming this folder or the one above; the
+        // suffix keeps a trailing dot, which Windows drops from a folder's name.
+        self.root.join(format!("plugin-{safe}-"))
     }
 
     fn file(&self, plugin: &str, name: &str) -> io::Result<PathBuf> {

@@ -136,11 +136,13 @@ fn a_bundle_or_isolation_that_fails_to_load_changes_nothing() {
 }
 
 /// What the rack's status says is loading.
+#[cfg(unix)]
 fn loading(shared: &Shared) -> serde_json::Value {
     shared.with_main(|main, _| main.loading_status()).unwrap()
 }
 
 /// Runs main-thread callbacks until nothing is loading.
+#[cfg(unix)]
 fn settle(shared: &Shared) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while !loading(shared).is_null() {
@@ -153,6 +155,8 @@ fn settle(shared: &Shared) {
     }
 }
 
+/// Out of process: plugins run in a helper on Unix only.
+#[cfg(unix)]
 #[test]
 fn a_pick_shows_it_loads_and_out_of_process_loads_in_the_background() {
     use crate::plugin::EditorState;
@@ -221,6 +225,8 @@ fn a_pick_shows_it_loads_and_out_of_process_loads_in_the_background() {
         .unwrap();
 }
 
+/// Out of process: plugins run in a helper on Unix only.
+#[cfg(unix)]
 #[test]
 fn a_hosting_policy_decides_where_plugins_run_and_windows_show() {
     use crate::hooks::FixedHosting;
@@ -272,6 +278,8 @@ fn a_hosting_policy_decides_where_plugins_run_and_windows_show() {
         .unwrap();
 }
 
+/// Out of process: plugins run in a helper on Unix only.
+#[cfg(unix)]
 #[test]
 fn a_roll_back_runs_where_the_hosting_policy_says() {
     use crate::hooks::FixedHosting;
@@ -304,6 +312,8 @@ fn a_roll_back_runs_where_the_hosting_policy_says() {
         .unwrap();
 }
 
+/// Out of process: plugins run in a helper on Unix only.
+#[cfg(unix)]
 #[test]
 fn a_placeholder_runs_in_process_only_as_the_plugin_scanned_at_its_path() {
     use crate::slot::Placeholder;

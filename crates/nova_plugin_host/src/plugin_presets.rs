@@ -94,6 +94,13 @@ impl PluginPreset {
     }
 
     /// A program or factory preset named `name`, reached through `preset`.
+    #[cfg_attr(
+        not(any(feature = "vst3", target_os = "macos")),
+        allow(
+            dead_code,
+            reason = "VST3 programs and Audio Unit factory presets use it"
+        )
+    )]
     pub(crate) fn factory(name: String, preset: PresetRef) -> Self {
         Self {
             name,

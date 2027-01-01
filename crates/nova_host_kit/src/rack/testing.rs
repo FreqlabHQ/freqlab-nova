@@ -41,6 +41,7 @@ pub(crate) static SPEC: RackSpec = RackSpec {
     macro_ids: &MACROS,
     bypass_id: BYPASS,
     ui: UiSource::DevServer("http://127.0.0.1:1"),
+    editor_helper: &[],
     product: "Nova Rack Unit Test",
     setup: None,
     network: RackNetwork::OFFLINE,

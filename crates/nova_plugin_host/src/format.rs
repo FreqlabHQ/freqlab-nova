@@ -12,7 +12,9 @@ use crate::gui::{GuiApi, GuiResizeHints};
 use crate::host::{HostInfo, HostRequest};
 use crate::instance::{ClapInstance, Tail};
 use crate::params::ParamInfo;
-use crate::plugin_presets::{PluginPreset, PresetRef, read_preset_file};
+#[cfg(any(feature = "vst3", target_os = "macos"))]
+use crate::plugin_presets::read_preset_file;
+use crate::plugin_presets::{PluginPreset, PresetRef};
 
 /// A hosted plugin of any format, main-thread half. Values are in the format's own
 /// units: CLAP's and AU's plain values, VST3's normalised ones (see each

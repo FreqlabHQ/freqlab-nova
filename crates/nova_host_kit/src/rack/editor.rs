@@ -11,7 +11,9 @@
 //! ([`EditorWindow::Separate`](crate::EditorWindow)). The area then shows the WebView's
 //! placeholder.
 //!
-//! macOS only.
+//! The native views are each platform's ([`views`]): `NSView`s on macOS, child windows
+//! on Windows, X11 child windows on Linux. On Linux a plugin out of process is embedded
+//! too: X11 lets the helper's editor be a child of the rack's window.
 
 use std::sync::Arc;
 
@@ -19,14 +21,24 @@ use nova_plugin_api::PluginGuiExtension;
 
 use super::shared::Shared;
 
-#[cfg(target_os = "macos")]
-pub(crate) use mac::Editor;
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+pub(crate) use gui::Editor;
 
-/// The rack's GUI extension (macOS).
+#[cfg(target_os = "macos")]
+#[path = "editor/views_mac.rs"]
+mod views;
+#[cfg(windows)]
+#[path = "editor/views_win.rs"]
+mod views;
+#[cfg(target_os = "linux")]
+#[path = "editor/views_x11.rs"]
+mod views;
+
+/// The rack's GUI extension (macOS, Windows, Linux).
 pub(crate) fn extension(shared: &Arc<Shared>) -> Option<Arc<dyn PluginGuiExtension>> {
-    #[cfg(target_os = "macos")]
-    return Some(Arc::new(mac::RackGui(shared.clone())));
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+    return Some(Arc::new(gui::RackGui(shared.clone())));
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     {
         let _ = shared;
         None
@@ -34,13 +46,13 @@ pub(crate) fn extension(shared: &Arc<Shared>) -> Option<Arc<dyn PluginGuiExtensi
 }
 
 /// Elsewhere there is no editor; the main side still asks these of it.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 pub(crate) struct Editor;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 #[allow(
     dead_code,
-    reason = "the commands that call the rest are the macOS editor's; not `expect`, as no build here checks which"
+    reason = "the commands that call the rest are the editor's; not `expect`, as no build here checks which"
 )]
 impl Editor {
     pub(crate) fn plugin_changed(&mut self, _: &mut crate::slot::Slot, _: &Shared) {}
@@ -59,9 +71,8 @@ impl Editor {
     }
 }
 
-#[cfg(target_os = "macos")]
-mod mac {
-    use std::ptr::NonNull;
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+mod gui {
     use std::rc::Rc;
     use std::sync::atomic::Ordering;
     use std::sync::{Arc, Weak};
@@ -78,17 +89,13 @@ mod mac {
     use nova_webview_editor::{
         FrontendSource, ParentWindowHandle, WebViewSession, WebViewSessionConfig,
     };
-    use objc2::MainThreadMarker;
-    use objc2::rc::Retained;
-    use objc2_app_kit::{NSScreen, NSScrollView, NSView};
-    use objc2_foundation::{NSPoint, NSRect, NSSize};
-    use raw_window_handle::{AppKitWindowHandle, RawWindowHandle};
     use serde_json::{Value, json};
 
     use super::super::UiSource;
     use super::super::commands::{self, COMMANDS};
     use super::super::follow;
     use super::super::shared::{Main, Shared};
+    use super::views::Views;
     use crate::plugin::{EditorState, EditorWindow, Isolation};
     use crate::sizing::{self, Chrome, ResizeHints, Size};
     use crate::slot::Slot;
@@ -98,7 +105,14 @@ mod mac {
     /// The smallest window the strip and the drawers still work in.
     const MIN: Size = Size::new(360, 240);
     const MAX: Size = Size::new(8192, 8192);
-    const CHROME: Chrome = Chrome::DEFAULT;
+    pub(super) const CHROME: Chrome = Chrome::DEFAULT;
+    /// The window system this platform's hosts embed in.
+    #[cfg(target_os = "macos")]
+    const API: GuiApi = GuiApi::Cocoa;
+    #[cfg(windows)]
+    const API: GuiApi = GuiApi::Win32;
+    #[cfg(target_os = "linux")]
+    const API: GuiApi = GuiApi::X11;
     /// The strip's colour before its page draws: the host kit UI's `--nhk-bg`.
     const STRIP_BACKGROUND: (u8, u8, u8) = (0x17, 0x19, 0x1d);
 
@@ -108,134 +122,6 @@ mod mac {
 
     fn unpack(packed: u64) -> Size {
         Size::new((packed >> 32) as u32, packed as u32)
-    }
-
-    fn rect(x: f64, y: f64, width: f64, height: f64) -> NSRect {
-        NSRect::new(NSPoint::new(x, y), NSSize::new(width, height))
-    }
-
-    /// The screen area a window may take, without menu bar and Dock: the screen the
-    /// editor's window is on, or the main screen before it is in one.
-    fn screen(views: Option<&Views>) -> Option<Size> {
-        let mtm = MainThreadMarker::new()?;
-        let screen = views
-            .and_then(|views| views.parent.window())
-            .and_then(|window| window.screen())
-            .or_else(|| NSScreen::mainScreen(mtm))?;
-        let frame = screen.visibleFrame();
-        Some(Size::new(frame.size.width as u32, frame.size.height as u32))
-    }
-
-    /// The native views, in the host's view: the area holding the hosted editor (a scroll
-    /// view whose document holds the editor's own view) and, above it, the strip.
-    struct Views {
-        /// The host's view, kept alive while the rack's views are in it.
-        parent: Retained<NSView>,
-        chrome: Retained<NSView>,
-        area: Retained<NSScrollView>,
-        document: Retained<NSView>,
-        holder: Retained<NSView>,
-    }
-
-    impl Views {
-        fn new(ns_view: usize) -> Option<Self> {
-            let mtm = MainThreadMarker::new()?;
-            // SAFETY: the host's NSView, alive while the editor is (CLAP's gui contract).
-            let parent = unsafe { Retained::retain(ns_view as *mut NSView) }?;
-            let zero = rect(0.0, 0.0, 10.0, 10.0);
-            let area = NSScrollView::initWithFrame(mtm.alloc(), zero);
-            area.setHasVerticalScroller(true);
-            area.setHasHorizontalScroller(true);
-            area.setAutohidesScrollers(true);
-            area.setDrawsBackground(false);
-            let document = NSView::initWithFrame(mtm.alloc(), zero);
-            area.setDocumentView(Some(&document));
-            let holder = NSView::initWithFrame(mtm.alloc(), zero);
-            document.addSubview(&holder);
-            let chrome = NSView::initWithFrame(mtm.alloc(), zero);
-            parent.addSubview(&area);
-            // Added last: above the hosted editor, so an open drawer covers it.
-            parent.addSubview(&chrome);
-            Some(Self {
-                parent,
-                chrome,
-                area,
-                document,
-                holder,
-            })
-        }
-
-        fn holder_handle(&self) -> RawWindowHandle {
-            RawWindowHandle::AppKit(AppKitWindowHandle::new(NonNull::from(&*self.holder).cast()))
-        }
-
-        /// Lays the views out for a window of `window`'s size: the strip on top (the whole
-        /// window while `full`), the hosted editor placed in the area below.
-        fn layout(&self, window: Size, full: bool, child: Option<Size>) -> sizing::Placement {
-            let (w, h) = (f64::from(window.width), f64::from(window.height));
-            let strip = f64::from(CHROME.height).min(h);
-            if full {
-                self.chrome.setFrame(rect(0.0, 0.0, w, h));
-            } else {
-                self.chrome.setFrame(rect(0.0, h - strip, w, strip));
-            }
-            self.area.setHidden(full || child.is_none());
-            let area = sizing::area_in(window, CHROME);
-            self.area
-                .setFrame(rect(0.0, 0.0, w, f64::from(area.height)));
-            let child = child.unwrap_or_default();
-            let placement = sizing::place(area, child);
-            let doc = Size::new(area.width.max(child.width), area.height.max(child.height));
-            self.document
-                .setFrameSize(NSSize::new(f64::from(doc.width), f64::from(doc.height)));
-            // The document isn't flipped: y counts up from its bottom.
-            let y = doc.height - placement.y - child.height;
-            self.holder.setFrame(rect(
-                f64::from(placement.x),
-                f64::from(y),
-                f64::from(child.width),
-                f64::from(child.height),
-            ));
-            placement
-        }
-
-        /// The area's top-left corner in screen points (AppKit's: y up).
-        fn area_top_left(&self) -> Option<(f64, f64)> {
-            let window = self.area.window()?;
-            let in_window = self.area.convertRect_toView(self.area.bounds(), None);
-            let on_screen = window.convertRectToScreen(in_window);
-            Some((
-                on_screen.origin.x,
-                on_screen.origin.y + on_screen.size.height,
-            ))
-        }
-
-        /// Where a window of `size` goes beside the rack's window (its top-left corner, as
-        /// [`area_top_left`](Self::area_top_left) gives it): right of it, else left of
-        /// it, else a step in from its corner, on the rack's screen.
-        fn beside(&self, size: Size) -> Option<(f64, f64)> {
-            const GAP: f64 = 8.0;
-            const STEP: f64 = 40.0;
-            let window = self.parent.window()?;
-            let rack = window.frame();
-            let screen = window.screen().map_or(rack, |screen| screen.visibleFrame());
-            let width = f64::from(size.width);
-            let top = rack.origin.y + rack.size.height;
-            let right = rack.origin.x + rack.size.width + GAP;
-            let left = rack.origin.x - GAP - width;
-            Some(if right + width <= screen.origin.x + screen.size.width {
-                (right, top)
-            } else if left >= screen.origin.x {
-                (left, top)
-            } else {
-                (rack.origin.x + STEP, top - STEP)
-            })
-        }
-
-        fn remove(&self) {
-            self.chrome.removeFromSuperview();
-            self.area.removeFromSuperview();
-        }
     }
 
     /// The open editor (main thread).
@@ -326,62 +212,66 @@ mod mac {
             &mut self,
             shared: &Arc<Shared>,
             main: &mut Main,
-            ns_view: usize,
+            window: HostWindow,
         ) -> PluginResult<()> {
             if self.run_loop.is_none() {
                 self.run_loop = Some(novonotes_run_loop::RunLoop::init().map_err(|error| {
                     PluginError::Message(format!("no run loop for the editor: {error:?}").into())
                 })?);
             }
-            let views = Views::new(ns_view).ok_or(PluginError::InvalidState)?;
-            let chrome = NonNull::new(Retained::as_ptr(&views.chrome) as *mut std::ffi::c_void)
-                .ok_or(PluginError::InvalidState)?;
-            let parent = ParentWindowHandle::try_from(
-                HostWindow::cocoa(chrome.as_ptr()).ok_or(PluginError::InvalidState)?,
-            )?;
+            let views = Views::new(window).ok_or(PluginError::InvalidState)?;
+            let parent =
+                ParentWindowHandle::try_from(views.strip().ok_or(PluginError::InvalidState)?)?;
             self.views = Some(views);
             let handler = Rc::new(CommandHandler::new());
             register(&handler, Arc::downgrade(shared));
             let devtools = cfg!(debug_assertions)
                 || std::env::var_os("NOVA_DEVTOOLS").is_some_and(|value| value == "1");
-            let webview = WebViewSession::create(
-                WebViewSessionConfig {
-                    plugin_id: shared.spec.plugin_id,
-                    initial_size: GuiSize {
-                        width: self.size.width,
-                        height: self.size.height,
-                    },
-                    host_size_unit: shared.host_gui.size_unit(),
-                    window: nova_webview_editor::GuiWindow::Embedded(parent),
-                    frontend: frontend(shared.spec.ui),
-                    devtools,
-                    product_name: shared.spec.name,
-                    context_menu: devtools,
-                    allowed_origins: shared
-                        .spec
-                        .network
-                        .connect
-                        .iter()
-                        .map(|o| o.to_string())
-                        .collect(),
-                    image_origins: shared
-                        .spec
-                        .network
-                        .images
-                        .iter()
-                        .map(|o| o.to_string())
-                        .collect(),
-                    schemes: Vec::new(),
-                    keyboard_routing: KeyboardRouting::new(
-                        KeyEventDestination::WebView,
-                        AcceleratorDestination::WebView(
-                            WebViewAcceleratorDelivery::PlatformDefault,
-                        ),
-                    ),
-                    background: Some(STRIP_BACKGROUND),
-                    initial_data: None,
+            let config = WebViewSessionConfig {
+                plugin_id: shared.spec.plugin_id,
+                initial_size: GuiSize {
+                    width: self.size.width,
+                    height: self.size.height,
                 },
+                host_size_unit: shared.host_gui.size_unit(),
+                window: nova_webview_editor::GuiWindow::Embedded(parent),
+                frontend: frontend(shared.spec.ui),
+                devtools,
+                product_name: shared.spec.name,
+                context_menu: devtools,
+                allowed_origins: shared
+                    .spec
+                    .network
+                    .connect
+                    .iter()
+                    .map(|o| o.to_string())
+                    .collect(),
+                image_origins: shared
+                    .spec
+                    .network
+                    .images
+                    .iter()
+                    .map(|o| o.to_string())
+                    .collect(),
+                schemes: Vec::new(),
+                keyboard_routing: KeyboardRouting::new(
+                    KeyEventDestination::WebView,
+                    AcceleratorDestination::WebView(WebViewAcceleratorDelivery::PlatformDefault),
+                ),
+                background: Some(STRIP_BACKGROUND),
+                initial_data: None,
+            };
+            #[cfg(not(target_os = "linux"))]
+            let webview = WebViewSession::create(config, handler)?;
+            #[cfg(target_os = "linux")]
+            let webview = WebViewSession::create_with_backend(
+                config,
                 handler,
+                Rc::new(
+                    nova_webview_editor::nova_webview::remote::HelperBackend::new(helper_program(
+                        shared.spec.editor_helper,
+                    )),
+                ),
             )?;
             self.webview = Some(webview);
             self.plugin_changed(&mut main.slot, shared);
@@ -519,7 +409,7 @@ mod mac {
             let Some((child, _)) = self.child else {
                 return;
             };
-            let wanted = sizing::window_for(child, CHROME, screen(self.views.as_ref()));
+            let wanted = sizing::window_for(child, CHROME, Views::screen(self.views.as_ref()));
             if wanted != self.size {
                 shared.gui_size.store(pack(wanted), Ordering::Release);
                 match shared.host_gui.request_resize(GuiSize {
@@ -643,11 +533,9 @@ mod mac {
             {
                 log::debug!("rack: {error}");
             }
-            if let Some(views) = &self.views {
-                views.chrome.setHidden(false);
-            }
             let floating = slot.plugin().is_some_and(|p| {
                 p.isolation() == Isolation::OutOfProcess
+                    && !p.can_embed_editor()
                     && p.editor_state() != EditorState::Floating
             });
             if floating {
@@ -695,6 +583,30 @@ mod mac {
             if self.following {
                 follow::stop(&self.rack);
             }
+        }
+    }
+
+    /// The program the WebView runs in on Linux: `NOVA_WEBVIEW_HELPER` when set
+    /// (development), else the one `nova build` embedded, else `nova-webview-helper`
+    /// beside the plugin's binary (cargo's target folder).
+    #[cfg(target_os = "linux")]
+    fn helper_program(embedded: &'static [u8]) -> nova_gui_host::helper::HelperProgram {
+        use nova_gui_host::helper::HelperProgram;
+        const NAME: &str = "nova-webview-helper";
+        if let Some(path) = std::env::var_os("NOVA_WEBVIEW_HELPER").filter(|path| !path.is_empty())
+        {
+            return HelperProgram::Path(path.into());
+        }
+        let beside = crate::helper::own_binary()
+            .and_then(|binary| binary.parent().map(|folder| folder.join(NAME)));
+        match beside {
+            Some(beside) if embedded.is_empty() => HelperProgram::Path(beside),
+            // With nothing embedded and no folder to look in, the empty program reports as
+            // absent; a bare name would be looked up on `PATH`.
+            _ => HelperProgram::Embedded {
+                name: NAME,
+                bytes: embedded,
+            },
         }
     }
 
@@ -760,14 +672,14 @@ mod mac {
 
     impl PluginGuiApiSupportExtension for RackGui {
         fn is_api_supported(&self, api: GuiApi, is_floating: bool) -> bool {
-            api == GuiApi::Cocoa && !is_floating
+            api == API && !is_floating
         }
     }
 
     impl PluginGuiQueryExtension for RackGui {
         fn preferred_api(&self) -> Option<GuiConfig> {
             Some(GuiConfig {
-                api: GuiApi::Cocoa,
+                api: API,
                 is_floating: false,
             })
         }
@@ -808,8 +720,8 @@ mod mac {
 
     impl PluginGuiMainThreadExtension for RackGui {
         fn create(&self, configuration: GuiConfig) -> PluginResult<()> {
-            if configuration.api != GuiApi::Cocoa || configuration.is_floating {
-                return Err(PluginError::Message("embedded Cocoa editors only".into()));
+            if configuration.api != API || configuration.is_floating {
+                return Err(PluginError::Message("embedded editors only".into()));
             }
             self.on_main(|main, shared| {
                 main.close_editor();
@@ -847,13 +759,10 @@ mod mac {
         }
 
         fn set_parent(&self, window: HostWindow) -> PluginResult<()> {
-            let HostWindow::Cocoa { ns_view } = window else {
-                return Err(PluginError::Message("a Cocoa parent only".into()));
-            };
             let shared = self.0.clone();
             self.on_main(|main, _| {
                 let mut editor = main.editor.take().ok_or(PluginError::InvalidState)?;
-                let attached = editor.attach(&shared, main, ns_view.get());
+                let attached = editor.attach(&shared, main, window);
                 main.editor = Some(editor);
                 attached
             })

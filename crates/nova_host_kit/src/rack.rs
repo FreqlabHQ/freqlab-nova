@@ -23,6 +23,16 @@ mod editor;
 mod events;
 #[cfg(target_os = "macos")]
 mod follow;
+/// Elsewhere a floating editor is moved at the editor's own tick.
+#[cfg(not(target_os = "macos"))]
+mod follow {
+    use std::sync::Weak;
+
+    use super::shared::Shared;
+
+    pub(crate) fn start(_rack: &Weak<Shared>) {}
+    pub(crate) fn stop(_rack: &Weak<Shared>) {}
+}
 mod layout;
 mod params;
 mod ports;
@@ -138,6 +148,10 @@ pub struct RackSpec {
     pub bypass_id: u32,
     /// Where the editor page comes from.
     pub ui: UiSource,
+    /// Linux: the program the editor's WebView runs in, as `nova build` embeds it
+    /// (`include_bytes!(concat!(env!("OUT_DIR"), "/nova-webview-helper"))`). Empty, the
+    /// editor finds it through `NOVA_WEBVIEW_HELPER` or beside the plugin's binary.
+    pub editor_helper: &'static [u8],
     /// The folder name the rack keeps its plugin list, favourites and shadow copies under
     /// (see [`crate::helper::data_dir`]); racks of one product share it.
     pub product: &'static str,

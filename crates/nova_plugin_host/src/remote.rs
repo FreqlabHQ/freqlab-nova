@@ -25,6 +25,7 @@
 
 pub(crate) mod block;
 pub(crate) mod child;
+mod editor;
 mod options;
 mod process;
 mod processor;
@@ -110,6 +111,8 @@ struct Inner {
     /// The block the helper has been working on, and since when.
     stall: Option<(u32, Instant)>,
     reports: Vec<HostRequest>,
+    /// The editor embedded in the host's window, while it is open.
+    embedded: Option<editor::Embedded>,
 }
 
 impl Inner {
@@ -142,6 +145,7 @@ impl Inner {
             restarting: false,
             stall: None,
             reports: Vec::new(),
+            embedded: None,
         };
         // A failed first load is the caller's error, not a crash to recover from.
         plugin.restarting = true;
@@ -152,6 +156,8 @@ impl Inner {
     }
 
     fn start(&mut self) -> Result<(), HostError> {
+        // A new helper has no editor open.
+        self.embedded = None;
         self.process = Some(Process::spawn(&self.options)?);
         let reply = self.call_with(
             Request::Load {
@@ -483,6 +489,9 @@ fn request_name(request: &Request) -> &'static str {
         Request::CloseEditor => "close_editor",
         Request::PlaceEditor { .. } => "place_editor",
         Request::EditorPosition => "editor_position",
+        Request::EmbedEditor { .. } => "embed_editor",
+        Request::SetEditorSize { .. } => "set_editor_size",
+        Request::AdjustEditorSize { .. } => "adjust_editor_size",
         Request::Presets => "presets",
         Request::LoadPreset(_) => "load_preset",
     }
@@ -569,62 +578,6 @@ impl RemotePlugin {
     /// [`RemoteOptions::call_timeout`], or [`HostError::Crashed`] if it dies.
     pub fn set_offline(&mut self, offline: bool) -> Result<(), HostError> {
         self.inner.get_mut().set_offline(offline)
-    }
-
-    /// Opens the plugin's editor in a window the helper owns, titled `title`; returns its
-    /// size. The user closing it is reported as [`HostRequest::GuiClosed`].
-    ///
-    /// # Errors
-    ///
-    /// [`HostError::TimedOut`] if the helper doesn't answer within
-    /// [`RemoteOptions::call_timeout`], [`HostError::Crashed`] if it is down or dies, and
-    /// [`HostError::Remote`] for the helper's own error.
-    pub fn open_editor(&mut self, title: &str) -> Result<(u32, u32), HostError> {
-        self.inner.get_mut().open_editor(title)
-    }
-
-    /// Closes the editor's window, if open.
-    ///
-    /// # Errors
-    ///
-    /// [`HostError::TimedOut`] if the helper doesn't answer within
-    /// [`RemoteOptions::call_timeout`], [`HostError::Crashed`] if it is down or dies, and
-    /// [`HostError::Remote`] for the helper's own error.
-    pub fn close_editor(&mut self) -> Result<(), HostError> {
-        self.inner
-            .get_mut()
-            .call(Request::CloseEditor, &[])
-            .map(drop)
-    }
-
-    /// Moves the editor's window (see [`open_editor`](Self::open_editor)) so its top-left
-    /// corner is at `x`, `y` in AppKit screen points (y up), bringing it to the front when
-    /// `focus`: a host keeps it over its own window this way, since another process's
-    /// window can't be a child of its own.
-    ///
-    /// # Errors
-    ///
-    /// [`HostError::TimedOut`] if the helper doesn't answer within
-    /// [`RemoteOptions::call_timeout`], [`HostError::Crashed`] if it is down or dies, and
-    /// [`HostError::Remote`] for the helper's own error.
-    pub fn place_editor(&mut self, x: f64, y: f64, focus: bool) -> Result<(), HostError> {
-        self.inner
-            .get_mut()
-            .call(Request::PlaceEditor { x, y, focus }, &[])
-            .map(drop)
-    }
-
-    /// Where the editor's window is: its top-left corner in AppKit screen points (y up), as
-    /// [`place_editor`](Self::place_editor) takes it. `None` without an editor open.
-    ///
-    /// # Errors
-    ///
-    /// As [`place_editor`](Self::place_editor).
-    pub fn editor_position(&mut self) -> Result<Option<(f64, f64)>, HostError> {
-        match self.inner.get_mut().call(Request::EditorPosition, &[])? {
-            (Reply::Position(at), _) => Ok(at),
-            _ => Ok(None),
-        }
     }
 
     /// Ends the helper as a crash would (to try an application's crash handling).
@@ -794,18 +747,6 @@ impl Inner {
             self.call(Request::SetOffline(offline), &[])?;
         }
         Ok(())
-    }
-
-    fn open_editor(&mut self, title: &str) -> Result<(u32, u32), HostError> {
-        match self.call(
-            Request::OpenEditor {
-                title: title.into(),
-            },
-            &[],
-        )? {
-            (Reply::Editor { width, height }, _) => Ok((width, height)),
-            _ => Err(HostError::Remote("unexpected answer to open_editor".into())),
-        }
     }
 
     fn kill(&mut self) {

@@ -28,6 +28,8 @@ rack = [
     "dep:objc2",
     "dep:objc2-app-kit",
     "dep:objc2-foundation",
+    "dep:nova_gui_host",
+    "dep:x11-dl",
 ]
 
 [dependencies]
@@ -46,13 +48,14 @@ nova_plugin_api = { workspace = true, optional = true }
 # The rack is a plugin: `keep_library_loaded` for threads a host's unload mustn't cut short,
 # and (macOS) `MainTimer`, which moves an attached floating editor with the rack's window.
 nova_format_runtime = { workspace = true, optional = true }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-# The rack's editor (macOS only): the WebView strip and the hosted editor side by side in
-# the host's view.
+# The rack's editor: the WebView strip and the hosted editor side by side in the host's
+# window.
 nova_webview_editor = { workspace = true, optional = true }
 # The WebView's command dispatch runs on the GUI thread's run loop.
 novonotes_run_loop = { workspace = true, optional = true }
+
+# The rack editor's views: NSViews.
+[target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { workspace = true, optional = true }
 objc2-app-kit = { workspace = true, optional = true, features = ["std", "NSResponder", "NSView", "NSWindow", "NSScrollView", "NSClipView", "NSScreen", "NSGraphics"] }
 objc2-foundation = { workspace = true, optional = true, features = ["std", "NSGeometry", "NSArray"] }
@@ -62,13 +65,24 @@ objc2-foundation = { workspace = true, optional = true, features = ["std", "NSGe
 libc = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-# GetModuleFileNameW: the hosting DLL's own path, to find the helper in its bundle.
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
+# GetModuleFileNameW: the hosting DLL's own path, to find the helper in its bundle; the
+# rack editor's views are child windows.
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"] }
+
+# The rack editor's views: X11 child windows, with libX11 opened at run time and the
+# editor host's error trap.
+[target.'cfg(target_os = "linux")'.dependencies]
+nova_gui_host = { workspace = true, optional = true }
+x11-dl = { workspace = true, optional = true }
 
 [dev-dependencies]
 clap-sys = { workspace = true }
 nova_alloc_check = { workspace = true }
 nova_plugin_api = { workspace = true, features = ["testing"] }
+
+# The sized-editor fixture's X11 editor, and the rack test's host window.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+x11-dl = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2 = { workspace = true }

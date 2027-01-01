@@ -285,6 +285,7 @@ pub struct Slot {
     /// before its copy goes.
     made_copies: std::collections::HashMap<PathBuf, BundleCopy>,
     /// A plugin loading out of process in the background ([`Slot::begin_load`]).
+    #[cfg(unix)]
     loading: Option<load::Loading>,
 }
 
@@ -342,6 +343,7 @@ impl Slot {
             build_copies: None,
             current_copy: None,
             made_copies: std::collections::HashMap::new(),
+            #[cfg(unix)]
             loading: None,
         }
     }

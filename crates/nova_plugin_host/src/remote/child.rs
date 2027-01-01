@@ -55,6 +55,8 @@ struct Child {
     /// an editor open (see [`idle`](Self::idle)).
     #[cfg(target_os = "macos")]
     windowed: bool,
+    /// The editor is open in the host's window ([`Request::EmbedEditor`]).
+    embedded: bool,
 }
 
 /// Runs the plugin process on the channel at [`CHANNEL_FD`] until the host closes it.
@@ -78,6 +80,7 @@ pub(crate) fn run() -> i32 {
         editor: None,
         #[cfg(target_os = "macos")]
         windowed: false,
+        embedded: false,
     };
     loop {
         match next_request(&mut child.channel) {
@@ -181,6 +184,17 @@ impl Child {
             Request::SetOffline(offline) => {
                 self.plugin()?.set_offline(offline)?;
                 done(Reply::Done)
+            }
+            Request::EmbedEditor { parent } => self.embed_editor(parent),
+            Request::SetEditorSize { width, height } => {
+                let loaded = self.loaded_mut()?;
+                loaded.set_editor_size(width, height)?;
+                let (width, height) = loaded.editor_size().unwrap_or((width, height));
+                done(Reply::Editor { width, height })
+            }
+            Request::AdjustEditorSize { width, height } => {
+                let (width, height) = self.loaded_mut()?.adjust_editor_size(width, height);
+                done(Reply::Editor { width, height })
             }
             Request::Presets => done(Reply::Presets(self.plugin()?.presets())),
             Request::LoadPreset(preset) => {
@@ -301,7 +315,49 @@ impl Child {
         Err(HostError::Unsupported("remote editors on this platform"))
     }
 
+    /// The loaded plugin, for the editor's calls.
+    fn loaded_mut(&mut self) -> Result<&mut InProcessPlugin, HostError> {
+        self.loaded
+            .as_mut()
+            .ok_or(HostError::InvalidArgument("no plugin loaded".into()))
+    }
+
+    /// Opens the editor in the host's X11 window `parent`: an X11 window can be the child
+    /// of another process's, so the plugin takes it as its parent as it would its own.
+    #[cfg(target_os = "linux")]
+    fn embed_editor(&mut self, parent: u64) -> Result<(Reply, Vec<u8>), HostError> {
+        self.close_editor();
+        let handle = raw_window_handle::RawWindowHandle::Xlib(
+            raw_window_handle::XlibWindowHandle::new(parent as std::ffi::c_ulong),
+        );
+        let loaded = self.loaded_mut()?;
+        let (width, height) = loaded.open_editor(handle)?;
+        let hints = loaded.editor_resize_hints();
+        self.embedded = true;
+        Ok((
+            Reply::Embedded {
+                width,
+                height,
+                hints,
+            },
+            Vec::new(),
+        ))
+    }
+
+    /// Elsewhere another process's window can't be an editor's parent.
+    #[cfg(not(target_os = "linux"))]
+    fn embed_editor(&mut self, _parent: u64) -> Result<(Reply, Vec<u8>), HostError> {
+        Err(HostError::Unsupported(
+            "embedding a remote editor on this platform",
+        ))
+    }
+
     fn close_editor(&mut self) {
+        if std::mem::take(&mut self.embedded)
+            && let Some(loaded) = &mut self.loaded
+        {
+            loaded.close_editor();
+        }
         #[cfg(target_os = "macos")]
         if let Some(window) = self.editor.take() {
             if let Some(loaded) = &mut self.loaded {

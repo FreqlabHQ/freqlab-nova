@@ -55,6 +55,20 @@ pub(crate) enum Request {
     },
     /// Where the editor's window is ([`Reply::Position`]).
     EditorPosition,
+    /// Embeds the editor in the host's X11 window `parent` ([`Reply::Embedded`]).
+    EmbedEditor {
+        parent: u64,
+    },
+    /// Sizes the embedded editor ([`Reply::Editor`]: the size it took).
+    SetEditorSize {
+        width: u32,
+        height: u32,
+    },
+    /// The size nearest to this the editor takes ([`Reply::Editor`]).
+    AdjustEditorSize {
+        width: u32,
+        height: u32,
+    },
     /// The plugin's own presets ([`Reply::Presets`]).
     Presets,
     /// Loads one.
@@ -89,6 +103,12 @@ pub(crate) enum Reply {
     /// `None` without an editor open.
     Position(Option<(f64, f64)>),
     Presets(Vec<crate::PluginPreset>),
+    /// An editor embedded: its size, and how it resizes (`None`: one size).
+    Embedded {
+        width: u32,
+        height: u32,
+        hints: Option<crate::GuiResizeHints>,
+    },
     Error(String),
 }
 

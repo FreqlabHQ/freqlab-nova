@@ -1,0 +1,171 @@
+//! A remote plugin's editor: in a window the helper owns (macOS, where another process's
+//! view can't be embedded), which the host keeps over its own or leaves where the user puts
+//! it; or, on Linux, embedded in the host's X11 window, which the helper's plugin takes as
+//! its parent.
+
+use super::protocol::{Reply, Request};
+use super::{Inner, RemotePlugin};
+use crate::{GuiResizeHints, HostError};
+
+/// An editor embedded in the host's window: its size and how it resizes, as the helper
+/// last said.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Embedded {
+    size: (u32, u32),
+    hints: Option<GuiResizeHints>,
+}
+
+impl RemotePlugin {
+    /// Opens the plugin's editor in a window the helper owns, titled `title`; returns its
+    /// size. The user closing it is reported as [`HostRequest::GuiClosed`].
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::TimedOut`] if the helper doesn't answer within
+    /// [`RemoteOptions::call_timeout`], [`HostError::Crashed`] if it is down or dies, and
+    /// [`HostError::Remote`] for the helper's own error.
+    pub fn open_editor(&mut self, title: &str) -> Result<(u32, u32), HostError> {
+        self.inner.get_mut().open_editor(title)
+    }
+
+    /// Closes the editor's window, if open.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::TimedOut`] if the helper doesn't answer within
+    /// [`RemoteOptions::call_timeout`], [`HostError::Crashed`] if it is down or dies, and
+    /// [`HostError::Remote`] for the helper's own error.
+    pub fn close_editor(&mut self) -> Result<(), HostError> {
+        let inner = self.inner.get_mut();
+        inner.embedded = None;
+        inner.call(Request::CloseEditor, &[]).map(drop)
+    }
+
+    /// Embeds the editor in the host's X11 window `parent` (Linux: an X11 window can be
+    /// the child of another process's); returns its size. An editor already open is
+    /// closed first.
+    ///
+    /// # Errors
+    ///
+    /// The helper's refusal ([`HostError::Remote`]: no editor, one that can't be embedded,
+    /// another platform), [`HostError::TimedOut`] or [`HostError::Crashed`].
+    pub fn embed_editor(&mut self, parent: u64) -> Result<(u32, u32), HostError> {
+        let inner = self.inner.get_mut();
+        inner.embedded = None;
+        let timeout = inner.options.load_timeout;
+        match inner.call_with(Request::EmbedEditor { parent }, &[], &[], timeout)? {
+            (
+                Reply::Embedded {
+                    width,
+                    height,
+                    hints,
+                },
+                _,
+            ) => {
+                inner.embedded = Some(Embedded {
+                    size: (width, height),
+                    hints,
+                });
+                Ok((width, height))
+            }
+            _ => Err(HostError::Remote(
+                "unexpected answer to embed_editor".into(),
+            )),
+        }
+    }
+
+    /// The embedded editor's size, as the helper last said; `None` without one.
+    pub fn embedded_editor_size(&self) -> Option<(u32, u32)> {
+        self.inner.borrow().embedded.map(|embedded| embedded.size)
+    }
+
+    /// How the embedded editor resizes; `None` when it has one size or none is open.
+    pub fn embedded_editor_hints(&self) -> Option<GuiResizeHints> {
+        self.inner
+            .borrow()
+            .embedded
+            .and_then(|embedded| embedded.hints)
+    }
+
+    /// Sizes the embedded editor; returns the size it took.
+    ///
+    /// # Errors
+    ///
+    /// The plugin's refusal ([`HostError::Remote`]), [`HostError::TimedOut`] or
+    /// [`HostError::Crashed`].
+    pub fn set_embedded_editor_size(
+        &mut self,
+        width: u32,
+        height: u32,
+    ) -> Result<(u32, u32), HostError> {
+        let inner = self.inner.get_mut();
+        match inner.call(Request::SetEditorSize { width, height }, &[])? {
+            (Reply::Editor { width, height }, _) => {
+                if let Some(embedded) = &mut inner.embedded {
+                    embedded.size = (width, height);
+                }
+                Ok((width, height))
+            }
+            _ => Err(HostError::Remote(
+                "unexpected answer to set_editor_size".into(),
+            )),
+        }
+    }
+
+    /// The size nearest to `width` × `height` the embedded editor takes; the size asked
+    /// for when the helper doesn't say.
+    pub fn adjust_embedded_editor_size(&self, width: u32, height: u32) -> (u32, u32) {
+        self.ask(
+            Request::AdjustEditorSize { width, height },
+            |reply| match reply {
+                Reply::Editor { width, height } => Some((width, height)),
+                _ => None,
+            },
+        )
+        .unwrap_or((width, height))
+    }
+
+    /// Moves the editor's window (see [`open_editor`](Self::open_editor)) so its top-left
+    /// corner is at `x`, `y` in AppKit screen points (y up), bringing it to the front when
+    /// `focus`: a host keeps it over its own window this way, since another process's
+    /// window can't be a child of its own.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::TimedOut`] if the helper doesn't answer within
+    /// [`RemoteOptions::call_timeout`], [`HostError::Crashed`] if it is down or dies, and
+    /// [`HostError::Remote`] for the helper's own error.
+    pub fn place_editor(&mut self, x: f64, y: f64, focus: bool) -> Result<(), HostError> {
+        self.inner
+            .get_mut()
+            .call(Request::PlaceEditor { x, y, focus }, &[])
+            .map(drop)
+    }
+
+    /// Where the editor's window is: its top-left corner in AppKit screen points (y up), as
+    /// [`place_editor`](Self::place_editor) takes it. `None` without an editor open.
+    ///
+    /// # Errors
+    ///
+    /// As [`place_editor`](Self::place_editor).
+    pub fn editor_position(&mut self) -> Result<Option<(f64, f64)>, HostError> {
+        match self.inner.get_mut().call(Request::EditorPosition, &[])? {
+            (Reply::Position(at), _) => Ok(at),
+            _ => Ok(None),
+        }
+    }
+}
+
+impl Inner {
+    pub(super) fn open_editor(&mut self, title: &str) -> Result<(u32, u32), HostError> {
+        match self.call(
+            Request::OpenEditor {
+                title: title.into(),
+            },
+            &[],
+        )? {
+            (Reply::Editor { width, height }, _) => Ok((width, height)),
+            _ => Err(HostError::Remote("unexpected answer to open_editor".into())),
+        }
+    }
+}

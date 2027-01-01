@@ -24,8 +24,7 @@ use clap_sys::events::{
     clap_output_events,
 };
 use clap_sys::ext::gui::{
-    CLAP_EXT_GUI, CLAP_WINDOW_API_COCOA, clap_gui_resize_hints, clap_host_gui, clap_plugin_gui,
-    clap_window,
+    CLAP_EXT_GUI, clap_gui_resize_hints, clap_host_gui, clap_plugin_gui, clap_window,
 };
 use clap_sys::ext::params::{
     CLAP_EXT_PARAMS, CLAP_PARAM_IS_AUTOMATABLE, clap_param_info, clap_plugin_params,
@@ -248,7 +247,7 @@ unsafe extern "C" fn gui_supported(
     floating: bool,
 ) -> bool {
     // SAFETY: a NUL-terminated API name.
-    !floating && unsafe { CStr::from_ptr(api) } == CLAP_WINDOW_API_COCOA
+    !floating && unsafe { CStr::from_ptr(api) } == view::API
 }
 unsafe extern "C" fn gui_preferred(
     _: *const clap_plugin,
@@ -257,7 +256,7 @@ unsafe extern "C" fn gui_preferred(
 ) -> bool {
     // SAFETY: the host's out pointers.
     unsafe {
-        *api = CLAP_WINDOW_API_COCOA.as_ptr();
+        *api = view::API.as_ptr();
         *floating = false;
     }
     true
@@ -336,8 +335,9 @@ unsafe extern "C" fn gui_set_parent(
     plugin: *const clap_plugin,
     window: *const clap_window,
 ) -> bool {
-    // SAFETY: main thread; the host's window.
-    let (plugin, parent) = unsafe { (this(plugin), (*window).specific.cocoa) };
+    // SAFETY: main thread; the host's window, of the platform's API (the only one this
+    // editor takes).
+    let (plugin, parent) = unsafe { (this(plugin), view::parent(&*window)) };
     let (width, height) = plugin.size.get();
     plugin.view.set(view::add(parent, width, height));
     !plugin.view.get().is_null()
@@ -472,12 +472,23 @@ pub static clap_entry: clap_plugin_entry = clap_plugin_entry {
 /// The editor: an empty NSView of the editor's size in the host's view.
 #[cfg(target_os = "macos")]
 mod view {
-    use std::ffi::c_void;
+    use std::ffi::{CStr, c_void};
 
+    use clap_sys::ext::gui::{CLAP_WINDOW_API_COCOA, clap_window};
     use objc2::MainThreadMarker;
     use objc2::rc::Retained;
     use objc2_app_kit::NSView;
     use objc2_foundation::{NSPoint, NSRect, NSSize};
+
+    pub(super) const API: &CStr = CLAP_WINDOW_API_COCOA;
+
+    /// # Safety
+    ///
+    /// `window` is a Cocoa window.
+    pub(super) unsafe fn parent(window: &clap_window) -> *mut c_void {
+        // SAFETY: a Cocoa window, as the caller promises.
+        unsafe { window.specific.cocoa }
+    }
 
     pub(super) fn add(parent: *mut c_void, width: u32, height: u32) -> *mut c_void {
         let Some(mtm) = MainThreadMarker::new() else {
@@ -511,9 +522,157 @@ mod view {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+/// The editor: an empty child window of the editor's size in the host's window.
+#[cfg(windows)]
 mod view {
-    use std::ffi::c_void;
+    use std::ffi::{CStr, c_void};
+
+    use clap_sys::ext::gui::{CLAP_WINDOW_API_WIN32, clap_window};
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, IsWindow, MoveWindow, WS_CHILD, WS_VISIBLE,
+    };
+
+    pub(super) const API: &CStr = CLAP_WINDOW_API_WIN32;
+
+    /// # Safety
+    ///
+    /// `window` is a Win32 window.
+    pub(super) unsafe fn parent(window: &clap_window) -> *mut c_void {
+        // SAFETY: a Win32 window, as the caller promises.
+        unsafe { window.specific.win32 }
+    }
+
+    pub(super) fn add(parent: *mut c_void, width: u32, height: u32) -> *mut c_void {
+        let class: Vec<u16> = "STATIC".encode_utf16().chain(Some(0)).collect();
+        // SAFETY: the host's window; a NUL-terminated system class name.
+        unsafe {
+            CreateWindowExW(
+                0,
+                class.as_ptr(),
+                std::ptr::null(),
+                WS_CHILD | WS_VISIBLE,
+                0,
+                0,
+                width as i32,
+                height as i32,
+                parent as HWND,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        }
+    }
+
+    pub(super) fn resize(view: *mut c_void, width: u32, height: u32) {
+        if !view.is_null() {
+            // SAFETY: the window `add` made.
+            unsafe { MoveWindow(view as HWND, 0, 0, width as i32, height as i32, 1) };
+        }
+    }
+
+    pub(super) fn remove(view: *mut c_void) {
+        // SAFETY: the window `add` made, destroyed if it still exists.
+        unsafe {
+            if !view.is_null() && IsWindow(view as HWND) != 0 {
+                DestroyWindow(view as HWND);
+            }
+        }
+    }
+}
+
+/// The editor: an empty X11 child window of the editor's size in the host's window, on a
+/// display connection of its own.
+#[cfg(target_os = "linux")]
+mod view {
+    use std::ffi::{CStr, c_void};
+
+    use clap_sys::ext::gui::{CLAP_WINDOW_API_X11, clap_window};
+    use x11_dl::xlib::{self, Xlib};
+
+    pub(super) const API: &CStr = CLAP_WINDOW_API_X11;
+
+    struct View {
+        xlib: Xlib,
+        display: *mut xlib::Display,
+        window: xlib::Window,
+    }
+
+    /// # Safety
+    ///
+    /// `window` is an X11 window.
+    pub(super) unsafe fn parent(window: &clap_window) -> *mut c_void {
+        // SAFETY: an X11 window, as the caller promises; its ID travels as a pointer here.
+        unsafe { window.specific.x11 as usize as *mut c_void }
+    }
+
+    pub(super) fn add(parent: *mut c_void, width: u32, height: u32) -> *mut c_void {
+        let Ok(xlib) = Xlib::open() else {
+            return std::ptr::null_mut();
+        };
+        // SAFETY: null opens the host's display; the window is made in the host's.
+        unsafe {
+            let display = (xlib.XOpenDisplay)(std::ptr::null());
+            if display.is_null() {
+                return std::ptr::null_mut();
+            }
+            let window = (xlib.XCreateSimpleWindow)(
+                display,
+                parent as usize as xlib::Window,
+                0,
+                0,
+                width.max(1),
+                height.max(1),
+                0,
+                0,
+                0,
+            );
+            (xlib.XMapWindow)(display, window);
+            (xlib.XFlush)(display);
+            Box::into_raw(Box::new(View {
+                xlib,
+                display,
+                window,
+            }))
+            .cast()
+        }
+    }
+
+    pub(super) fn resize(view: *mut c_void, width: u32, height: u32) {
+        // SAFETY: the view `add` made, or null.
+        if let Some(view) = unsafe { (view as *const View).as_ref() } {
+            // SAFETY: the view's own connection and window.
+            unsafe {
+                (view.xlib.XResizeWindow)(view.display, view.window, width.max(1), height.max(1));
+                (view.xlib.XFlush)(view.display);
+            }
+        }
+    }
+
+    pub(super) fn remove(view: *mut c_void) {
+        if view.is_null() {
+            return;
+        }
+        // SAFETY: the view `add` made, owned here.
+        let view = unsafe { Box::from_raw(view as *mut View) };
+        // SAFETY: the view's own connection and window, closed after.
+        unsafe {
+            (view.xlib.XDestroyWindow)(view.display, view.window);
+            (view.xlib.XCloseDisplay)(view.display);
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
+mod view {
+    use std::ffi::{CStr, c_void};
+
+    use clap_sys::ext::gui::clap_window;
+
+    pub(super) const API: &CStr = c"none";
+    pub(super) unsafe fn parent(_: &clap_window) -> *mut c_void {
+        std::ptr::null_mut()
+    }
     pub(super) fn add(_: *mut c_void, _: u32, _: u32) -> *mut c_void {
         std::ptr::null_mut()
     }

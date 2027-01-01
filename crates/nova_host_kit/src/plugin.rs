@@ -457,17 +457,20 @@ impl LoadedPlugin {
         self.editor
     }
 
-    /// Whether the editor can be embedded in the host's window (in process; out of process
-    /// only where windows cross processes, which on macOS they don't).
+    /// Whether the editor can be embedded in the host's window: in process, and out of
+    /// process on Linux, where an X11 window can be the child of another process's (on
+    /// macOS and Windows it floats in a window of the helper's).
     pub fn can_embed_editor(&self) -> bool {
-        self.isolation() == Isolation::InProcess
+        self.isolation() == Isolation::InProcess || cfg!(target_os = "linux")
     }
 
-    /// Embeds the editor in `parent` (in process); returns its size.
+    /// Embeds the editor in `parent`; returns its size. Out of process (Linux) the helper's
+    /// plugin takes `parent`, an X11 window, as its parent.
     ///
     /// # Errors
     ///
-    /// - [`HostError::Unsupported`]: out of process, or the plugin has no editor.
+    /// - [`HostError::Unsupported`]: out of process on macOS or Windows, or the plugin has
+    ///   no editor.
     /// - [`HostError::InvalidArgument`]: the editor can't be embedded in a window of
     ///   `parent`'s kind.
     /// - [`HostError::Refused`] or [`HostError::Status`]: the plugin refused to create,
@@ -477,9 +480,19 @@ impl LoadedPlugin {
         let opened = match &mut self.instance {
             Instance::Local(plugin) => plugin.open_editor(parent).map(size),
             #[cfg(unix)]
-            Instance::Remote(_) => Err(HostError::Unsupported(
-                "embedding an out-of-process editor on this platform",
-            )),
+            Instance::Remote(plugin) => match parent {
+                RawWindowHandle::Xlib(window) if cfg!(target_os = "linux") => {
+                    #[allow(
+                        clippy::unnecessary_cast,
+                        reason = "an X11 window ID is a C `unsigned long`, 32 bits on some targets"
+                    )]
+                    let window = window.window as u64;
+                    plugin.embed_editor(window).map(size)
+                }
+                _ => Err(HostError::Unsupported(
+                    "embedding an out-of-process editor on this platform",
+                )),
+            },
         };
         if opened.is_ok() {
             self.editor = EditorState::Embedded;
@@ -557,15 +570,37 @@ impl LoadedPlugin {
         }
     }
 
+    /// The embedded editor out of process (Linux), when one is open.
+    #[cfg(unix)]
+    fn embedded_remote(&self) -> Option<&nova_plugin_host::RemotePlugin> {
+        match &self.instance {
+            Instance::Remote(plugin) if self.editor == EditorState::Embedded => Some(plugin),
+            _ => None,
+        }
+    }
+
     /// The embedded editor's current size.
     pub fn editor_size(&self) -> Option<Size> {
+        #[cfg(unix)]
+        if let Some(remote) = self.embedded_remote() {
+            return remote.embedded_editor_size().map(size);
+        }
         self.embedded()?.editor_size().map(size)
     }
 
     /// How the embedded editor resizes.
     pub fn resize_hints(&self) -> ResizeHints {
-        self.embedded()
-            .and_then(InProcessPlugin::editor_resize_hints)
+        #[cfg(unix)]
+        let remote = self
+            .embedded_remote()
+            .and_then(nova_plugin_host::RemotePlugin::embedded_editor_hints);
+        #[cfg(not(unix))]
+        let remote = None;
+        remote
+            .or_else(|| {
+                self.embedded()
+                    .and_then(InProcessPlugin::editor_resize_hints)
+            })
             .map_or(ResizeHints::FIXED, |hints| ResizeHints {
                 horizontal: hints.horizontal,
                 vertical: hints.vertical,
@@ -577,6 +612,10 @@ impl LoadedPlugin {
     pub fn adjust_editor_size(&self, wanted: Size) -> Size {
         match &self.instance {
             Instance::Local(plugin) => size(plugin.adjust_editor_size(wanted.width, wanted.height)),
+            #[cfg(unix)]
+            Instance::Remote(plugin) if self.editor == EditorState::Embedded => {
+                size(plugin.adjust_embedded_editor_size(wanted.width, wanted.height))
+            }
             #[cfg(unix)]
             Instance::Remote(_) => wanted,
         }
@@ -594,6 +633,10 @@ impl LoadedPlugin {
     pub fn set_editor_size(&mut self, wanted: Size) -> Result<(), HostError> {
         match &mut self.instance {
             Instance::Local(plugin) => plugin.set_editor_size(wanted.width, wanted.height),
+            #[cfg(unix)]
+            Instance::Remote(plugin) if self.editor == EditorState::Embedded => plugin
+                .set_embedded_editor_size(wanted.width, wanted.height)
+                .map(drop),
             #[cfg(unix)]
             Instance::Remote(_) => Err(HostError::Unsupported("sizing a floating editor")),
         }

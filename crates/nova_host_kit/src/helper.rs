@@ -265,7 +265,7 @@ pub fn locate_helper() -> Result<PathBuf, HelperError> {
 
 /// The library or executable this code was linked into (a plugin's own binary, not the
 /// DAW's).
-fn own_binary() -> Option<PathBuf> {
+pub(crate) fn own_binary() -> Option<PathBuf> {
     #[cfg(unix)]
     {
         let mut info = std::mem::MaybeUninit::<libc::Dl_info>::zeroed();

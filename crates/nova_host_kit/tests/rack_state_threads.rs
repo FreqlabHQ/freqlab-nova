@@ -50,6 +50,7 @@ static SPECS: [RackSpec; 1] = [RackSpec {
     macro_ids: &MACROS,
     bypass_id: BYPASS,
     ui: UiSource::DevServer("http://127.0.0.1:1"),
+    editor_helper: &[],
     product: "Nova Rack State Threads Test",
     setup: None,
     network: RackNetwork {

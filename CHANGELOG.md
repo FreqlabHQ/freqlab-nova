@@ -77,6 +77,13 @@ Notable changes to Freqlab Nova, in the format of
 - Closing the rack's window while it hosts a plugin out of process closes the plugin's
   window too. The helper stopped handling window events once the editor closed, so the
   plugin's window stayed on screen, frozen, with the busy cursor.
+- The rack's window works on Windows and Linux as well as macOS: the strip and the hosted
+  editor are child windows of the host's (X11 child windows on Linux, with libX11 opened at
+  run time), and an in-process plugin's editor embeds as on macOS. On Linux a plugin out of
+  process embeds too: X11 lets the helper's editor be a child of the rack's window
+  (`RemotePlugin::embed_editor`). `RackSpec::editor_helper` carries the Linux WebView
+  helper `nova build` embeds; the X11 error trap the editor host's notice used is shared as
+  `nova_gui_host::x11_trap`.
 - Presets for hosted plugins, whatever their format (`HostedPlugin::presets`,
   `load_preset`, `PluginPreset`, `PresetRef`, `preset_files`): CLAP preset discovery, VST3
   programs and `.vstpreset` files, Audio Unit factory presets and `.aupreset` files, in
