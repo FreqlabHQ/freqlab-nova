@@ -399,6 +399,9 @@ mod mac {
             }
             self.child = None;
             self.floating_at = None;
+            // The page takes the whole window, to show the new plugin loading.
+            self.relayout();
+            self.sync_following(slot);
         }
 
         /// (Re)opens the hosted plugin's editor after a load, swap or unload, and resizes
