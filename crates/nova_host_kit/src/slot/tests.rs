@@ -318,7 +318,7 @@ fn a_mix_adds_the_dry_input_in_time_with_the_plugin_and_bypass_stays_dry() {
 }
 
 #[test]
-fn a_bundle_another_slot_loaded_in_process_loads_from_a_copy() {
+fn a_bundle_rebuilt_since_another_slot_loaded_it_loads_from_a_copy() {
     let dir = scratch("second-slot");
     let gain = example(&dir, &GAIN);
     let mut first = effect_slot(Isolation::InProcess, LatencyMode::Exact);
@@ -326,18 +326,48 @@ fn a_bundle_another_slot_loaded_in_process_loads_from_a_copy() {
     first
         .load(&resolved(&gain), "test", StartState::Fresh)
         .unwrap();
-    let mut second = effect_slot(Isolation::InProcess, LatencyMode::Exact);
-    second.options_mut().shadow_dir = Some(dir.join("second"));
-    second
-        .load(&resolved(&gain), "test", StartState::Fresh)
-        .unwrap();
+    let load = |name: &str| {
+        let mut slot = effect_slot(Isolation::InProcess, LatencyMode::Exact);
+        slot.options_mut().shadow_dir = Some(dir.join(name));
+        slot.load(&resolved(&gain), "test", StartState::Fresh)
+            .unwrap();
+        slot
+    };
     let copies = |name: &str| std::fs::read_dir(dir.join(name)).map_or(0, Iterator::count);
+    let _second = load("second");
     assert_eq!(copies("first"), 0, "the first load uses the bundle itself");
     assert_eq!(
         copies("second"),
-        1,
-        "the library is loaded already: a rebuild at its path would come back as the old code"
+        0,
+        "unchanged: the library loaded already is the same"
     );
+    // A rebuild: the bundle's files are newer.
+    let newest = std::time::SystemTime::now() + Duration::from_secs(60);
+    for file in bundle_files(&gain.path) {
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(newest)
+            .unwrap();
+    }
+    let _third = load("third");
+    assert_eq!(
+        copies("third"),
+        1,
+        "the library at its path is the old build: the new one loads from a copy"
+    );
+}
+
+/// Every file in a bundle (a file, or a folder of them).
+fn bundle_files(path: &std::path::Path) -> Vec<std::path::PathBuf> {
+    if !path.is_dir() {
+        return vec![path.to_path_buf()];
+    }
+    std::fs::read_dir(path)
+        .unwrap()
+        .flat_map(|entry| bundle_files(&entry.unwrap().path()))
+        .collect()
 }
 
 #[test]

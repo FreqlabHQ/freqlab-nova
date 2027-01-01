@@ -21,21 +21,60 @@ use std::time::SystemTime;
 
 use crate::lock::{lock, lock_options, try_lock};
 
-/// Bundles loaded in this process, by their own path: a library stays loaded for the
-/// process's life, so every later load of the path, by any slot or rack in the process,
-/// must come from a fresh copy to get code rebuilt since.
-static LOADED_IN_PROCESS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
-
-/// Whether `bundle` was loaded in this process before.
-pub(crate) fn loaded_in_process(bundle: &Path) -> bool {
-    lock(&LOADED_IN_PROCESS).iter().any(|path| path == bundle)
+/// When a bundle's files were last written and how big they are together: a rebuild
+/// changes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    modified: SystemTime,
+    bytes: u64,
 }
 
-/// Notes that `bundle` is loaded in this process (see [`loaded_in_process`]).
+impl Stamp {
+    /// `bundle`'s stamp (a file, or every file in a bundle folder); `None` when it can't
+    /// be read.
+    fn of(bundle: &Path) -> Option<Self> {
+        let metadata = std::fs::symlink_metadata(bundle).ok()?;
+        if !metadata.is_dir() {
+            return Some(Self {
+                modified: metadata.modified().ok()?,
+                bytes: metadata.len(),
+            });
+        }
+        let mut stamp = Self {
+            modified: SystemTime::UNIX_EPOCH,
+            bytes: 0,
+        };
+        for entry in std::fs::read_dir(bundle).ok()? {
+            let inner = Self::of(&entry.ok()?.path())?;
+            stamp.modified = stamp.modified.max(inner.modified);
+            stamp.bytes += inner.bytes;
+        }
+        Some(stamp)
+    }
+}
+
+/// Bundles loaded in this process from their own path, as they were then: the library
+/// stays loaded for the process's life, and the same path loads it again.
+static LOADED_IN_PROCESS: Mutex<Vec<(PathBuf, Option<Stamp>)>> = Mutex::new(Vec::new());
+
+/// Whether `bundle` changed since this process loaded it from its own path (by any slot or
+/// rack): loading the path again would bring back the old code, so a fresh copy must be
+/// loaded instead. False for a bundle the process hasn't loaded.
+pub(crate) fn changed_since_loaded(bundle: &Path) -> bool {
+    let loaded = lock(&LOADED_IN_PROCESS);
+    let Some((_, then)) = loaded.iter().find(|(path, _)| path == bundle) else {
+        return false;
+    };
+    // A bundle that can't be read either time is taken as changed: a copy is always right.
+    then.is_none() || *then != Stamp::of(bundle)
+}
+
+/// Notes that `bundle` was loaded in this process. Only the first load of a path counts:
+/// later ones from the same path get that library, and the others come from copies.
 pub(crate) fn note_loaded_in_process(bundle: &Path) {
     let mut loaded = lock(&LOADED_IN_PROCESS);
-    if !loaded.iter().any(|path| path == bundle) {
-        loaded.push(bundle.to_path_buf());
+    if !loaded.iter().any(|(path, _)| path == bundle) {
+        loaded.push((bundle.to_path_buf(), Stamp::of(bundle)));
     }
 }
 

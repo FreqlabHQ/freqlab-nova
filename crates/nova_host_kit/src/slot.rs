@@ -254,6 +254,8 @@ pub struct Slot {
     retiring: Vec<Retiring>,
     /// Events from loads, handed out by the next poll.
     pending: Vec<SlotEvent>,
+    /// Bundles this slot loaded in process before (see `load`).
+    loaded_paths: std::collections::HashSet<std::path::PathBuf>,
     /// The user's matrices; `None` uses the default mix for the plugin's buses.
     input_matrix: Option<ChannelMatrix>,
     output_matrix: Option<ChannelMatrix>,
@@ -328,6 +330,7 @@ impl Slot {
             active: None,
             retiring: Vec::new(),
             pending: Vec::new(),
+            loaded_paths: std::collections::HashSet::new(),
             input_matrix: None,
             output_matrix: None,
             bypassed: false,
