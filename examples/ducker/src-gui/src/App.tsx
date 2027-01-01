@@ -1,6 +1,15 @@
 // Knobs, a sidechain-listen toggle and input/output meters.
-import { Glyph, Knob, Meter, ParamPanel, Toggle, usePluginInfo, useVersionLabel } from "@freqlab/nova-react";
-import { useState } from "react";
+import {
+  Glyph,
+  Knob,
+  Meter,
+  ParamPanel,
+  Toggle,
+  oneOf,
+  useEditorState,
+  usePluginInfo,
+  useVersionLabel,
+} from "@freqlab/nova-react";
 
 import type { ParamKey, SignalKey } from "./nova.generated";
 
@@ -22,10 +31,13 @@ function LevelMeter({ signal, label }: { signal: SignalKey; label: string }) {
   );
 }
 
+const asView = oneOf(["main", "params"]);
+
 export function App() {
   const { plugin, ready } = usePluginInfo();
   const version = useVersionLabel();
-  const [view, setView] = useState<"main" | "params">("main");
+  // Saved with the session, so the editor reopens on the view it was left on.
+  const [view, setView] = useEditorState("view", "main", asView);
   return (
     <div className="nova-editor" data-ready={ready ? "true" : "false"}>
       <header className="nova-topbar">

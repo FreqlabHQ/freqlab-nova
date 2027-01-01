@@ -2,7 +2,7 @@
 // then drag them back out onto a track or show them in the file manager.
 import { reportFailure } from "@freqlab/nova-core";
 import { useFileDrop, useNova } from "@freqlab/nova-react";
-import { useRef, useState, type PointerEvent } from "react";
+import { useRef, useState, type DragEvent, type PointerEvent } from "react";
 
 /** How far the pointer moves with the button held before a drag starts, in CSS pixels. */
 const DRAG_DISTANCE = 4;
@@ -10,7 +10,15 @@ const DRAG_DISTANCE = 4;
 export function Files() {
   const client = useNova();
   const [files, setFiles] = useState<string[]>([]);
-  const [status, setStatus] = useState("Drop files anywhere on the editor.");
+  const [status, setStatus] = useState("Nothing dropped yet.");
+  // Files held over the drop zone: it lights up. The drop itself is taken anywhere on the editor.
+  const [over, setOver] = useState(false);
+  const onDragOver = (event: DragEvent) => {
+    if (event.dataTransfer.types.includes("Files")) setOver(true);
+  };
+  const onDragLeave = (event: DragEvent) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false);
+  };
 
   useFileDrop((drop) => {
     setFiles((shown) => [...new Set([...drop.paths, ...shown])]);
@@ -47,9 +55,20 @@ export function Files() {
           Show preset folder
         </button>
       </div>
-      {files.map((path) => (
-        <FileRow key={path} path={path} onStatus={setStatus} />
-      ))}
+      <div
+        className="file-drop"
+        data-over={over || undefined}
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
+        onDrop={() => setOver(false)}
+      >
+        {files.length === 0 ? (
+          <span className="nova-meta">Drop files here (or anywhere on the editor), or use Choose…</span>
+        ) : (
+          files.map((path) => <FileRow key={path} path={path} onStatus={setStatus} />)
+        )}
+      </div>
+      {files.length > 0 && <span className="nova-meta">Drag a ⠿ name out onto a track or into a folder.</span>}
     </section>
   );
 }

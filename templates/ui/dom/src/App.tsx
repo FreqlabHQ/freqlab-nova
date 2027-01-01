@@ -1,7 +1,6 @@
 // HTML, CSS and a 2D canvas; no WebGL.
 import type { PluginInfo } from "@freqlab/nova-core";
-import { Glyph, ParamPanel, usePluginInfo, useVersionLabel } from "@freqlab/nova-react";
-import { useState } from "react";
+import { Glyph, ParamPanel, oneOf, useEditorState, usePluginInfo, useVersionLabel } from "@freqlab/nova-react";
 
 import { Controls } from "./components/Controls";
 import { Keys } from "./components/Keys";
@@ -12,10 +11,13 @@ import { plugin } from "./nova.generated";
 // Widened: the generated `plugin` is an exact type, and this file serves every kind.
 const declared: PluginInfo = plugin;
 
+const asView = oneOf(["main", "params"]);
+
 export function App() {
   const { plugin: hello } = usePluginInfo();
   const version = useVersionLabel();
-  const [view, setView] = useState<"main" | "params">("main");
+  // Saved with the session, so the editor reopens on the view it was left on.
+  const [view, setView] = useEditorState("view", "main", asView);
   return (
     <div className="nova-editor">
       <header className="nova-topbar">

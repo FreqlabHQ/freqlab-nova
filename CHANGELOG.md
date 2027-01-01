@@ -35,7 +35,8 @@ Notable changes to Freqlab Nova, in the format of
   element under them, while the page's own drag events show where a drag is.
 - `client.dragFiles(paths)` drags files out of the editor to other apps, such as a rendered
   sample onto a DAW's track. The gain example's Test tab takes dropped files, drags them
-  back out and shows them in the file manager.
+  back out and shows them in the file manager, with a drop zone that lights up while files
+  are held over it.
 - DSP building blocks: pitch detection (`PitchDetector`, YIN), pitch shifting
   (`SpectralPitchShifter`, an exact phase vocoder; `PitchShifter`, a cheap low-latency
   delay line), a vowel formant filter (`FormantFilter`), granular synthesis from live input
@@ -45,6 +46,9 @@ Notable changes to Freqlab Nova, in the format of
 - `client.revealPath(path)` and `nova::plugin::paths::reveal` show a folder, or a file in
   its folder, in Finder, Explorer or the desktop's file manager. The editor may show a
   path the user chose in a dialog, or one in the plugin's own folders.
+- `oneOf(values)` in `@freqlab/nova-react` checks a saved value against a list, for
+  `useEditorState` and `useData`. The templates and examples keep their editor's view
+  with the session, so an editor reopens on the view it was left on.
 
 ### Fixed
 

@@ -7,7 +7,9 @@ import {
   ParamPanel,
   PianoKeyboard,
   Scope,
+  oneOf,
   useCpuLoad,
+  useEditorState,
   useMessage,
   useNova,
   usePluginInfo,
@@ -67,10 +69,13 @@ function Voices() {
   );
 }
 
+const asView = oneOf(["synth", "params"]);
+
 export function App() {
   const { plugin, ready } = usePluginInfo();
   const version = useVersionLabel();
-  const [view, setView] = useState<"synth" | "params">("synth");
+  // Saved with the session, so the editor reopens on the view it was left on.
+  const [view, setView] = useEditorState("view", "synth", asView);
   return (
     <div className="nova-editor" data-ready={ready ? "true" : "false"}>
       <header className="nova-topbar">

@@ -330,6 +330,16 @@ const newMeterLevel = (): MeterLevel => ({ current: 0, peak: 0, held: 0 });
  */
 export type SavedValueParser<T> = (saved: unknown) => T | undefined;
 
+/**
+ * A `SavedValueParser` that takes only one of `values`, such as the editor's views: make
+ * `const asView = oneOf(["main", "params"])` once, outside the component, and pass it to
+ * `useEditorState("view", "main", asView)`.
+ */
+export function oneOf<const T extends string | number | boolean>(values: readonly T[]): SavedValueParser<T> {
+  const allowed: readonly unknown[] = values;
+  return (saved) => (allowed.includes(saved) ? (saved as T) : undefined);
+}
+
 /** `saved` as the hook's value: checked by `parse` when there is one, else trusted. */
 function useSavedValue<T>(saved: unknown, fallback: T, parse: SavedValueParser<T> | undefined): T {
   const value = useMemo(() => (parse && saved !== undefined ? parse(saved) : (saved as T | undefined)), [saved, parse]);

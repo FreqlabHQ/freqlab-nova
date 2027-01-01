@@ -1,6 +1,6 @@
 // The Nova default layout: a light frame, the scene in a dark scope, controls below.
-import { Glyph, Knob, ParamPanel, usePluginInfo, useVersionLabel } from "@freqlab/nova-react";
-import { Suspense, lazy, useState } from "react";
+import { Glyph, Knob, ParamPanel, oneOf, useEditorState, usePluginInfo, useVersionLabel } from "@freqlab/nova-react";
+import { Suspense, lazy } from "react";
 
 import { Diagnostics } from "./components/Diagnostics";
 import { Files } from "./components/Files";
@@ -14,11 +14,13 @@ const VIEWS: [View, string][] = [
   ["params", "Parameters"],
   ["test", "Test"],
 ];
+const asView = oneOf(VIEWS.map(([value]) => value));
 
 export function App() {
   const { plugin } = usePluginInfo();
   const version = useVersionLabel();
-  const [view, setView] = useState<View>("scene");
+  // Saved with the session, so the editor reopens on the view it was left on.
+  const [view, setView] = useEditorState<View>("view", "scene", asView);
   return (
     <div className="nova-editor">
       <header className="nova-topbar">
@@ -51,8 +53,8 @@ export function App() {
       )}
       {view === "test" && (
         <div className="nova-sheet">
-          <Diagnostics />
           <Files />
+          <Diagnostics />
         </div>
       )}
       <footer className="nova-controls">

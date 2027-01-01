@@ -15,12 +15,29 @@
   height: 100%;
 }
 
+/* Where files are dropped; lit while files are held over it. */
+.file-drop {
+  margin: 4px 0 10px;
+  padding: 10px 12px;
+  border: 1px dashed var(--nova-border);
+  border-radius: var(--nova-radius);
+}
+
+.file-drop[data-over] {
+  border-color: var(--nova-oxblood);
+  background: var(--nova-bg);
+}
+
 .file-row {
   gap: 8px;
 }
 
 /* Pressed and moved to drag the file out: no text selection or scrolling on the way. */
 .file-handle {
+  padding: 2px 8px;
+  border: 1px solid var(--nova-border);
+  border-radius: var(--nova-radius);
+  background: var(--nova-elevated);
   cursor: grab;
   user-select: none;
   touch-action: none;

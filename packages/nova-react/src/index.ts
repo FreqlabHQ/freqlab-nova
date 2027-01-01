@@ -16,6 +16,7 @@ export {
   type ParamHandle,
   type PluginInfoState,
   type SavedValueParser,
+  oneOf,
   useABCompare,
   useAnimationFrame,
   useBypass,

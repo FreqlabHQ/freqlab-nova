@@ -24,6 +24,7 @@ import {
   BUTTON_KEYS,
   Knob,
   NovaProvider,
+  oneOf,
   ParamPanel,
   useABCompare,
   useAnimationFrame,
@@ -530,8 +531,7 @@ describe("re-render discipline", () => {
 
   it("a saved value its parser refuses gives the fallback", async () => {
     const { client, push } = await connectWithPushes(bindings);
-    const views = ["list", "grid"];
-    const asView = (saved: unknown) => (views.includes(saved as string) ? (saved as string) : undefined);
+    const asView = oneOf(["list", "grid"]);
     const { result } = renderHook(() => useEditorState("view", "list", asView), {
       wrapper: ({ children }) => <NovaProvider client={client}>{children}</NovaProvider>,
     });
@@ -539,6 +539,8 @@ describe("re-render discipline", () => {
     expect(result.current[0]).toBe("grid");
     // As a session saved by a version that had a third view.
     act(() => push({ type: "editor-state", state: { view: { kind: "tree" } } }));
+    expect(result.current[0]).toBe("list");
+    act(() => push({ type: "editor-state", state: { view: "tree" } }));
     expect(result.current[0]).toBe("list");
     client.dispose();
   });
