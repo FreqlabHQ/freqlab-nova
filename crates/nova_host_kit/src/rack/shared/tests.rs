@@ -303,3 +303,44 @@ fn a_roll_back_runs_where_the_hosting_policy_says() {
         })
         .unwrap();
 }
+
+#[test]
+fn a_placeholder_runs_in_process_only_as_the_plugin_scanned_at_its_path() {
+    use crate::slot::Placeholder;
+
+    let (shared, _, _) = rack(&SPEC, "claimed-placeholder");
+    let scanned = mutant(&scratch("claimed-placeholder-bundle"), 1);
+    let placeholder = |description: nova_plugin_host::PluginDescription| Placeholder {
+        description,
+        version: "1".into(),
+        state: Vec::new(),
+        reason: "missing".into(),
+    };
+    shared
+        .with_main(|main, shared| {
+            main.slot.options_mut().helper = Ok(helper());
+            main.trust.approve_bundle(&scanned.path);
+            assert_eq!(main.settings.isolation, Isolation::InProcess, "the spec's");
+
+            // A project's claim the plugin list doesn't back runs out of process.
+            main.slot
+                .set_placeholder(Some(placeholder(scanned.clone())));
+            main.load_placeholder_path(shared).expect("loads");
+            assert_eq!(
+                main.slot.plugin().map(|plugin| plugin.isolation()),
+                Some(Isolation::OutOfProcess)
+            );
+
+            // The plugin scanned at that path, as claimed, runs where the setting says.
+            main.unload(shared);
+            main.installed.catalog_mut().add(scanned.clone());
+            main.slot
+                .set_placeholder(Some(placeholder(scanned.clone())));
+            main.load_placeholder_path(shared).expect("loads");
+            assert_eq!(
+                main.slot.plugin().map(|plugin| plugin.isolation()),
+                Some(Isolation::InProcess)
+            );
+        })
+        .unwrap();
+}

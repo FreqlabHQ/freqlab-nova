@@ -723,7 +723,7 @@ impl Main {
             description: placeholder.description.clone(),
             version: placeholder.version.clone(),
         };
-        self.place_next_load(&resolved.description);
+        self.place_claimed_load(&resolved.description);
         self.slot
             .load(&resolved, "user", StartState::Bytes(placeholder.state))
             .map_err(|error| error.to_string())

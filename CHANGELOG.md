@@ -77,6 +77,9 @@ Notable changes to Freqlab Nova, in the format of
 - Closing the rack's window while it hosts a plugin out of process closes the plugin's
   window too. The helper stopped handling window events once the editor closed, so the
   plugin's window stayed on screen, frozen, with the busy cursor.
+- A placeholder loaded from its saved file runs in process only when the scanned plugin
+  list has that plugin at that path: a project's description of it is no longer enough
+  for the in-process setting or a hosting policy to apply.
 - A product decides where its rack runs plugins and shows their editors, or leaves it to
   the user: `RackSetup::hosting` takes a `HostingPolicy` (`FixedHosting` for every plugin,
   or a closure per plugin, an allow-list or a store's verdict). A setting the product

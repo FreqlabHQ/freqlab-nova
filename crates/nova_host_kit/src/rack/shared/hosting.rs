@@ -24,6 +24,26 @@ impl Main {
         self.slot.options_mut().isolation = isolation;
     }
 
+    /// [`place_next_load`](Self::place_next_load) for a plugin only a project describes (a
+    /// placeholder's saved file). The description is the project's claim: it counts only
+    /// when the scanned plugin list has that plugin at that path, and otherwise the plugin
+    /// runs out of process, whatever the policy or the session's setting would allow a
+    /// plugin with that identifier.
+    pub(super) fn place_claimed_load(&mut self, claimed: &PluginDescription) {
+        let identifier = claimed.identifier();
+        let scanned = self
+            .installed
+            .catalog()
+            .plugins()
+            .iter()
+            .any(|plugin| plugin.path == claimed.path && plugin.identifier() == identifier);
+        if scanned {
+            self.place_next_load(claimed);
+        } else {
+            self.slot.options_mut().isolation = Isolation::OutOfProcess;
+        }
+    }
+
     /// Whether the user may choose where the hosted plugin runs.
     pub(crate) fn isolation_is_a_choice(&self) -> bool {
         self.slot
