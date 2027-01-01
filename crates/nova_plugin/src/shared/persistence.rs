@@ -103,9 +103,11 @@ pub(crate) enum Restore {
 }
 
 impl Shared {
-    /// `[main-thread]` Replaces the editor's own state (a JSON object) and marks the
-    /// session changed. Nova's settings in it are Nova's, not the editor's: they stay, and
-    /// the editor can't write them through `state`.
+    /// `[main-thread]` Replaces the editor's own state (a JSON object). Nova's settings in
+    /// it are Nova's, not the editor's: they stay, and the editor can't write them through
+    /// `state`. Like the window's size, it doesn't mark the session changed: it is how the
+    /// editor was left (a view, a scroll position), saved with the session's next save, and
+    /// a host shouldn't ask to save a project that was only looked at.
     #[cfg(any(feature = "editor", feature = "native-editor"))]
     pub(crate) fn replace_editor_state(&self, mut state: serde_json::Value) {
         {
@@ -119,7 +121,6 @@ impl Shared {
                 current[NOVA_EDITOR_KEY] = nova;
             }
         }
-        self.host.state.mark_dirty();
     }
 
     /// `[main-thread]` Records the editor's size in `editor.nova.window` when the user
@@ -673,5 +674,33 @@ mod tests {
             0.0,
             "a project restores everything"
         );
+    }
+
+    #[cfg(any(feature = "editor", feature = "native-editor"))]
+    #[test]
+    fn the_editors_own_state_is_saved_without_marking_the_session_changed() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        #[derive(Default)]
+        struct Marks(AtomicU32);
+        impl nova_plugin_api::HostState for Marks {
+            fn mark_dirty(&self) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        let marks = Arc::new(Marks::default());
+        let first = Shared::bare(&INFO, Arc::new(NoHost), marks.clone(), Arc::new(NoHost));
+        // The user switched to another view: a host shouldn't ask to save for that.
+        first.replace_editor_state(serde_json::json!({ "view": "test" }));
+        assert_eq!(marks.0.load(Ordering::Relaxed), 0);
+        // The next save still has it, and a reopened session gets it back.
+        let saved = first.save_state_bytes().unwrap();
+        let reopened = shared();
+        reopened
+            .restore_state_bytes(&saved, Restore::Session)
+            .unwrap();
+        assert_eq!(reopened.editor.state.lock()["view"], "test");
+        // Plugin data is the plugin's state: changing it marks the session.
+        crate::midi_ci::CiState::set_data(&*first, DataMap::new());
+        assert_eq!(marks.0.load(Ordering::Relaxed), 1);
     }
 }

@@ -610,8 +610,8 @@ const nova = useNova();
 const [learning, setLearning] = useState<string | null>(null); // a parameter key
 useMidiInput(([status, controller]) => {
   if (learning && (status & 0xf0) === 0xb0) {
-    nova.setEditorState({ [`cc${controller}`]: learning }); // saved with the session
-    nova.sendMessage("learn", [controller]); // tell the DSP
+    // Plugin data: saved with the session, and the DSP gets it (`Dsp::prepare_data`).
+    nova.setData({ [`cc${controller}`]: learning });
     setLearning(null);
   }
 });

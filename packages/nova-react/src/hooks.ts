@@ -347,8 +347,10 @@ function useSavedValue<T>(saved: unknown, fallback: T, parse: SavedValueParser<T
 }
 
 /**
- * One key of the editor's own state, saved with the session. A session saved by another
- * version of the plugin holds whatever that version wrote: give `parse` to check it.
+ * One key of the editor's own state, saved with the session, such as the open view. It
+ * doesn't mark the session changed: keep what the user would mind losing in plugin data
+ * (`useData`). A session saved by another version of the plugin holds whatever that
+ * version wrote: give `parse` to check it.
  */
 export function useEditorState<T>(key: string, fallback: T, parse?: SavedValueParser<T>): [T, (value: T) => void] {
   const client = useNova();

@@ -217,6 +217,8 @@ struct nova_editor_host {
     bool (*data_changed)(const nova_editor_host *host);
     /* The editor's own state (a JSON object saved with the session), as `data`. */
     size_t (*editor_state)(const nova_editor_host *host, char *buffer, size_t capacity);
+    /* Saved without marking the session changed: keep what the user would mind losing in
+     * the plugin data (`set_data`). */
     bool (*set_editor_state)(const nova_editor_host *host, const char *json);
 
     /* Asks the host for `size` (kept within plugin.toml's limits). True when the host

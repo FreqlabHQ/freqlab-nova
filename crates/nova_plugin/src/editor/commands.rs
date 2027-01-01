@@ -655,7 +655,8 @@ pub(crate) fn register(handler: &Rc<WxpCommandHandler>, deps: CommandDependencie
         });
     }
     {
-        // The user's editor zoom, saved with the session (`editor.nova.userScale`).
+        // The user's editor zoom, saved with the session (`editor.nova.userScale`) without
+        // marking it changed, as the window's size is.
         let session = session.clone();
         handler.register_sync("nova.window.setUserScale", move |ctx| {
             let scale = ctx.arg::<f64>("scale").map_err(|e| e.to_string())?;
@@ -672,7 +673,6 @@ pub(crate) fn register(handler: &Rc<WxpCommandHandler>, deps: CommandDependencie
                 "userScale",
                 json!(scale),
             );
-            session.shared.host.state.mark_dirty();
             Ok::<_, String>(json!({ "scale": scale }))
         });
     }

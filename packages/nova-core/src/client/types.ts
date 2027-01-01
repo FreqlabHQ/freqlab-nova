@@ -54,7 +54,7 @@ export type NovaState = {
   runtime: HelloResponse["runtime"] | undefined;
   /** Every parameter's value, text and position, by key; defaults until the plugin answers. */
   params: Record<string, ParamState>;
-  /** Editor state saved with the session (`setEditorState`). */
+  /** Editor state saved with the session (`setEditorState`), such as the open view. */
   editorState: Record<string, unknown>;
   /** Plugin data: non-parameter state the DSP also sees (`Dsp::prepare_data`). */
   data: Record<string, unknown>;
@@ -188,7 +188,9 @@ export type NovaClient<B extends GeneratedBindings = GeneratedBindings> = {
   /** Hands a click on a parameter's control to the host (`controlClicks`); the host reads
    * the modifier keys itself. Resolves true when it took the click. */
   controlClick(key: ParamKey<B>, secondary: boolean): Promise<boolean>;
-  /** Saved with the session; merged into the current editor state. */
+  /** Merged into the current editor state and saved with the session. It doesn't mark the
+   * session changed, so a host won't ask to save for a view switch: keep what the user
+   * would mind losing in plugin data (`setData`). */
   setEditorState(patch: Record<string, unknown>): void;
   /**
    * Plugin data: saved with the session and passed to the DSP's `prepare_data`. Merged into

@@ -390,7 +390,8 @@ impl EditorContext {
     }
 
     /// Replaces the editor's own state (a JSON object; anything else is ignored). Nova's
-    /// own settings in it are kept.
+    /// own settings in it are kept. It is saved with the session without marking it
+    /// changed: keep what the user would mind losing in the plugin data (`set_data`).
     pub fn set_editor_state(&self, state: serde_json::Value) {
         if !state.is_object() {
             log::warn!("native editor: editor state must be a JSON object; ignored");

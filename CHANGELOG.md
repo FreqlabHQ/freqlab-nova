@@ -52,6 +52,10 @@ Notable changes to Freqlab Nova, in the format of
 
 ### Fixed
 
+- Switching the editor's view or zoom no longer marks the project changed, so a host
+  doesn't ask to save a project that was only looked at. The editor's own state
+  (`setEditorState`, `useEditorState`) and its zoom are still saved with the project, as
+  its size already was; plugin data and parameters mark it changed as before.
 - Plugins built with the wrapper's VST3 tell the host about renamed parameters after a
   state load returns, not during it: Ableton Live ignores a rename sent from inside
   `setState`, as Nova's native VST3 backend already allowed for.
