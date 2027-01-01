@@ -2,7 +2,9 @@
 //! stores by key when saved and asks back for when restored.
 //!
 //! Keys and types are kept as URIs (the numbers they map to last one session), values as
-//! base64. Only plain, portable values are asked for, as a project needs.
+//! base64. Only plain, portable values are kept (no pointers, nothing tied to this
+//! machine), as a project needs: a plugin storing anything else is told so, and a saved
+//! state claiming otherwise has those values dropped.
 
 use std::ffi::c_void;
 
@@ -57,8 +59,10 @@ unsafe extern "C" fn store(
     value_type: u32,
     flags: u32,
 ) -> u32 {
-    /// `LV2_STATE_ERR_NO_SPACE`, and `LV2_STATE_ERR_UNKNOWN` for a bad call.
+    /// `LV2_STATE_ERR_NO_SPACE`, `LV2_STATE_ERR_BAD_FLAGS`, and `LV2_STATE_ERR_UNKNOWN` for a
+    /// bad call.
     const NO_SPACE: u32 = 5;
+    const BAD_FLAGS: u32 = 3;
     const UNKNOWN: u32 = 1;
     // SAFETY: the collector `save_properties` passed as the handle, alive for the call.
     let Some(collector) = (unsafe { handle.cast::<Collector>().as_mut() }) else {
@@ -66,6 +70,9 @@ unsafe extern "C" fn store(
     };
     if value.is_null() && size > 0 {
         return UNKNOWN;
+    }
+    if !plain(flags) {
+        return BAD_FLAGS;
     }
     if collector.properties.len() >= MAX_PROPERTIES || collector.bytes + size > MAX_BYTES {
         return NO_SPACE;
@@ -117,9 +124,39 @@ pub(crate) fn save_properties(descriptor: &Descriptor, handle: Handle) -> Vec<Pr
         .collect()
 }
 
+/// Whether a value is plain, portable data (`LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE`).
+fn plain(flags: u32) -> bool {
+    flags & STATE_POD_PORTABLE == STATE_POD_PORTABLE
+}
+
+/// A value's bytes, 8-byte aligned (a plugin reads an integer or a double in place) with
+/// at least one zeroed word after them, so even an empty value has a valid address.
+struct Aligned {
+    words: Vec<u64>,
+    len: usize,
+}
+
+impl Aligned {
+    fn new(bytes: &[u8]) -> Self {
+        let mut words = vec![0_u64; bytes.len().div_ceil(8) + 1];
+        // SAFETY: the words' own memory, at least `bytes.len()` bytes long.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                bytes.as_ptr(),
+                words.as_mut_ptr().cast::<u8>(),
+                bytes.len(),
+            )
+        };
+        Self {
+            words,
+            len: bytes.len(),
+        }
+    }
+}
+
 /// What `restore` asks: each property by its key's number now.
 struct Table {
-    entries: Vec<(u32, u32, u32, Vec<u8>)>,
+    entries: Vec<(u32, u32, u32, Aligned)>,
 }
 
 unsafe extern "C" fn retrieve(
@@ -133,14 +170,14 @@ unsafe extern "C" fn retrieve(
     let Some(table) = (unsafe { handle.cast::<Table>().as_ref() }) else {
         return std::ptr::null();
     };
-    let Some((_, kind, property_flags, bytes)) = table.entries.iter().find(|entry| entry.0 == key)
+    let Some((_, kind, property_flags, value)) = table.entries.iter().find(|entry| entry.0 == key)
     else {
         return std::ptr::null();
     };
     // SAFETY: out-values the plugin passes (each may be null).
     unsafe {
         if !size.is_null() {
-            *size = bytes.len();
+            *size = value.len;
         }
         if !value_type.is_null() {
             *value_type = *kind;
@@ -149,7 +186,7 @@ unsafe extern "C" fn retrieve(
             *flags = *property_flags;
         }
     }
-    bytes.as_ptr().cast()
+    value.words.as_ptr().cast()
 }
 
 /// Gives the plugin its properties back. The caller keeps the plugin from processing
@@ -161,12 +198,14 @@ pub(crate) fn restore_properties(descriptor: &Descriptor, handle: Handle, proper
     let table = Table {
         entries: properties
             .iter()
+            .filter(|property| plain(property.flags))
             .filter_map(|property| {
+                let bytes = STANDARD.decode(&property.value).ok()?;
                 Some((
                     map(&property.key),
                     map(&property.kind),
                     property.flags,
-                    STANDARD.decode(&property.value).ok()?,
+                    Aligned::new(&bytes),
                 ))
             })
             .collect(),
@@ -184,5 +223,55 @@ pub(crate) fn restore_properties(descriptor: &Descriptor, handle: Handle, proper
     };
     if status != 0 {
         log::warn!(target: "nova_plugin_host::lv2", "the plugin's state didn't restore ({status})");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_value_that_isnt_plain_and_portable_isnt_kept() {
+        let mut collector = Collector::default();
+        let handle = (&mut collector as *mut Collector).cast::<c_void>();
+        let value = 7_i32;
+        let data = (&value as *const i32).cast();
+        // SAFETY: the collector and four readable bytes, as a plugin would store them.
+        unsafe {
+            assert_eq!(store(handle, 1, data, 4, 2, STATE_POD_PORTABLE), 0);
+            assert_eq!(store(handle, 2, data, 4, 2, 1), 3, "not portable");
+            assert_eq!(store(handle, 3, data, 4, 2, 0), 3, "a pointer, say");
+        }
+        assert_eq!(collector.properties.len(), 1);
+    }
+
+    #[test]
+    fn restored_values_are_aligned_and_an_empty_one_has_an_address() {
+        let mut table = Table {
+            entries: vec![
+                (1, 2, STATE_POD_PORTABLE, Aligned::new(&[1, 2, 3])),
+                (4, 2, STATE_POD_PORTABLE, Aligned::new(&[])),
+            ],
+        };
+        let handle = (&mut table as *mut Table).cast::<c_void>();
+        for (key, length) in [(1, 3), (4, 0)] {
+            let (mut size, mut kind, mut flags) = (usize::MAX, 0, 0);
+            // SAFETY: the table and out-values, as a plugin would ask.
+            let value = unsafe { retrieve(handle, key, &mut size, &mut kind, &mut flags) };
+            assert!(!value.is_null());
+            assert_eq!(value as usize % 8, 0, "aligned for any number");
+            assert_eq!(size, length);
+        }
+        // SAFETY: as above; a key the state hasn't.
+        let missing = unsafe {
+            retrieve(
+                handle,
+                9,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        assert!(missing.is_null());
     }
 }
