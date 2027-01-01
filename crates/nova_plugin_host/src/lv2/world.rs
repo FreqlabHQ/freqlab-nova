@@ -1,7 +1,7 @@
 //! LV2 plugins found in bundles: each bundle's `manifest.ttl` names its plugins and the
 //! files that describe them, which are read only for the plugins the host looks at.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use super::store::{Node, Store, file_uri_to_path};
 use super::uris::{atom, doap, foaf, lv2, midi, props, rdf, rdfs, ui};
@@ -103,8 +103,7 @@ pub(crate) fn bundle_plugins(bundle: &Path) -> Vec<Plugin> {
         let more: Vec<PathBuf> = store
             .objects(&subject, rdfs::SEE_ALSO)
             .filter_map(Node::uri)
-            .filter_map(file_uri_to_path)
-            .filter(|path| path.starts_with(bundle))
+            .filter_map(|uri| inside(bundle, uri))
             .collect();
         for file in more {
             store.read(&file);
@@ -116,13 +115,28 @@ pub(crate) fn bundle_plugins(bundle: &Path) -> Vec<Plugin> {
     plugins
 }
 
+/// The file `uri` names, if it is in `bundle`: no `..` or `.` once decoded, and the file
+/// it really is (links followed) inside the folder the bundle really is. A bundle's files
+/// are what the host reads and loads, so nothing it names may lead elsewhere.
+fn inside(bundle: &Path, uri: &str) -> Option<PathBuf> {
+    let path = file_uri_to_path(uri)?;
+    if path
+        .components()
+        .any(|part| matches!(part, Component::ParentDir | Component::CurDir))
+    {
+        return None;
+    }
+    let real = path.canonicalize().ok()?;
+    let root = bundle.canonicalize().ok()?;
+    real.starts_with(&root).then_some(path)
+}
+
 fn describe(store: &Store, subject: &Node, bundle: &Path) -> Option<Plugin> {
     let uri = subject.uri()?.to_owned();
     let binary = store
         .object(subject, lv2::BINARY)
         .and_then(Node::uri)
-        .and_then(file_uri_to_path)
-        .filter(|path| path.starts_with(bundle))?;
+        .and_then(|uri| inside(bundle, uri))?;
     let text = |node: &Node, predicate: &str| {
         store
             .object(node, predicate)
@@ -165,8 +179,7 @@ fn describe(store: &Store, subject: &Node, bundle: &Path) -> Option<Plugin> {
                 .object(node, ui::BINARY)
                 .or_else(|| store.object(node, lv2::BINARY))
                 .and_then(Node::uri)
-                .and_then(file_uri_to_path)
-                .filter(|path| path.starts_with(bundle))?;
+                .and_then(|uri| inside(bundle, uri))?;
             Some(Ui {
                 uri: node.uri()?.to_owned(),
                 kind,

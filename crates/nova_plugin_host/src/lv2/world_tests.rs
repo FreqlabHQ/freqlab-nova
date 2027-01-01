@@ -52,6 +52,9 @@ fn bundle(root: &Path, name: &str, manifest: &str, description: &str) -> PathBuf
     std::fs::create_dir_all(&bundle).unwrap();
     std::fs::write(bundle.join("manifest.ttl"), manifest).unwrap();
     std::fs::write(bundle.join("amp.ttl"), description).unwrap();
+    // The binaries it names exist: only real files inside the bundle count.
+    std::fs::write(bundle.join("amp.so"), b"").unwrap();
+    std::fs::write(bundle.join("amp_ui.so"), b"").unwrap();
     bundle
 }
 
@@ -127,4 +130,28 @@ fn a_bundle_names_nothing_outside_itself() {
         "",
     );
     assert!(bundle_plugins(&pointing).is_empty());
+}
+
+#[test]
+fn escaped_dots_and_links_dont_lead_out_of_a_bundle() {
+    let dir = PrivateTempDir::new("nova-lv2-escapes").unwrap();
+    std::fs::create_dir_all(dir.path().join("elsewhere")).unwrap();
+    std::fs::write(dir.path().join("elsewhere/amp.so"), b"").unwrap();
+    // `%2E%2E` survives resolving the URI and decodes to `..`.
+    let escaped = bundle(
+        dir.path(),
+        "escaped.lv2",
+        &MANIFEST.replace("<amp.so>", "<%2E%2E/elsewhere/amp.so>"),
+        &amp_ttl(1),
+    );
+    assert!(bundle_plugins(&escaped).is_empty());
+    // A link inside the bundle to a file outside it.
+    #[cfg(unix)]
+    {
+        let linked = bundle(dir.path(), "linked.lv2", MANIFEST, &amp_ttl(1));
+        std::fs::remove_file(linked.join("amp.so")).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("elsewhere/amp.so"), linked.join("amp.so"))
+            .unwrap();
+        assert!(bundle_plugins(&linked).is_empty());
+    }
 }
