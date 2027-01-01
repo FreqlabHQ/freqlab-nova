@@ -12,9 +12,16 @@ impl Main {
     }
 
     /// Where `plugin` runs: as the product's policy decides, or as the user chose.
-    pub(super) fn isolation_for(&self, plugin: &PluginDescription) -> Isolation {
+    fn isolation_for(&self, plugin: &PluginDescription) -> Isolation {
         self.decided_isolation(plugin)
             .unwrap_or(self.settings.isolation)
+    }
+
+    /// Sets where the slot's next load of `plugin` runs. Every load the rack makes goes
+    /// through here first, so none escapes the product's policy.
+    pub(super) fn place_next_load(&mut self, plugin: &PluginDescription) {
+        let isolation = self.isolation_for(plugin);
+        self.slot.options_mut().isolation = isolation;
     }
 
     /// Whether the user may choose where the hosted plugin runs.

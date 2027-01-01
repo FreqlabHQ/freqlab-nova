@@ -271,3 +271,35 @@ fn a_hosting_policy_decides_where_plugins_run_and_windows_show() {
         })
         .unwrap();
 }
+
+#[test]
+fn a_roll_back_runs_where_the_hosting_policy_says() {
+    use crate::hooks::FixedHosting;
+
+    let (shared, _, _) = rack(&SPEC, "policy-rollback");
+    let dir = scratch("policy-rollback-bundle");
+    let first = mutant(&dir, 1).path;
+    let second = mutant(&dir, 2).path;
+    shared
+        .with_main(|main, shared| {
+            main.slot.options_mut().helper = Ok(helper());
+            main.watch_bundle(shared, first).expect("build 1 loads");
+            main.watch_bundle(shared, second).expect("build 2 loads");
+            assert!(main.slot.last_good().is_some(), "build 1 to roll back to");
+            assert_eq!(
+                main.slot.plugin().map(|plugin| plugin.isolation()),
+                Some(Isolation::InProcess)
+            );
+            main.hosting = Some(Arc::new(FixedHosting {
+                isolation: Some(Isolation::OutOfProcess),
+                editor_window: None,
+            }));
+            main.roll_back(shared).expect("rolled back");
+            assert_eq!(
+                main.slot.plugin().map(|plugin| plugin.isolation()),
+                Some(Isolation::OutOfProcess),
+                "the policy, not the setting the slot had"
+            );
+        })
+        .unwrap();
+}

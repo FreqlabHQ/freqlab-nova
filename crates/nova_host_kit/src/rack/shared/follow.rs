@@ -32,6 +32,10 @@ impl Main {
     /// Loads the last build that worked again, with its state and mapping.
     pub(crate) fn roll_back(&mut self, shared: &Shared) -> Result<(), String> {
         let before = self.slot.profile();
+        if let Some(good) = self.slot.last_good() {
+            let plugin = good.resolved.description.clone();
+            self.place_next_load(&plugin);
+        }
         self.slot
             .roll_back()
             .map_err(|error| error.to_string())
