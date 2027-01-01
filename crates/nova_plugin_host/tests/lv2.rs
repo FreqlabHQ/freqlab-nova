@@ -149,7 +149,7 @@ fn parent() -> raw_window_handle::RawWindowHandle {
     ));
     #[cfg(windows)]
     return raw_window_handle::RawWindowHandle::Win32(raw_window_handle::Win32WindowHandle::new(
-        std::num::NonZeroIsize::new(8).unwrap(),
+        std::num::NonZeroIsize::MAX,
     ));
     #[cfg(not(any(target_os = "macos", windows)))]
     raw_window_handle::RawWindowHandle::Xlib(raw_window_handle::XlibWindowHandle::new(8))
