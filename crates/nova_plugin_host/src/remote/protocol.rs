@@ -55,6 +55,10 @@ pub(crate) enum Request {
     },
     /// Where the editor's window is ([`Reply::Position`]).
     EditorPosition,
+    /// The plugin's own presets ([`Reply::Presets`]).
+    Presets,
+    /// Loads one.
+    LoadPreset(crate::PresetRef),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -84,6 +88,7 @@ pub(crate) enum Reply {
     /// The editor window's top-left corner (as [`Request::PlaceEditor`] takes it), or
     /// `None` without an editor open.
     Position(Option<(f64, f64)>),
+    Presets(Vec<crate::PluginPreset>),
     Error(String),
 }
 

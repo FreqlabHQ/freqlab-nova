@@ -322,6 +322,24 @@ impl LoadedPlugin {
         self.hosted_mut().load_state(bytes)
     }
 
+    /// The plugin's own presets, then its preset files in the format's folders, for a
+    /// browser. Out of process its own are asked of the helper.
+    pub fn presets(&mut self) -> Vec<nova_plugin_host::PluginPreset> {
+        let mut presets = self.hosted_mut().presets();
+        presets.extend(nova_plugin_host::preset_files(&self.description));
+        presets
+    }
+
+    /// Loads a preset [`presets`](Self::presets) listed.
+    ///
+    /// # Errors
+    ///
+    /// As [`HostedPlugin::load_preset`]; out of process also [`HostError::Crashed`] or
+    /// [`HostError::TimedOut`] when the helper is down or doesn't answer.
+    pub fn load_preset(&mut self, preset: &nova_plugin_host::PresetRef) -> Result<(), HostError> {
+        self.hosted_mut().load_preset(preset)
+    }
+
     /// Asks for audio port layouts, all or none (inactive only); ports not named keep
     /// theirs. Read [`port_shapes`](Self::port_shapes) after for what the plugin took.
     ///

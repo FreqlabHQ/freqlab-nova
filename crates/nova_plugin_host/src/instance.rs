@@ -52,7 +52,9 @@ pub(crate) struct PluginHandle {
     pub(crate) plugin: *const clap_plugin,
     pub(crate) shared: Box<HostShared>,
     _host: Box<HostBox>,
-    _library: ClapLibrary,
+    /// The library the plugin came from, kept loaded while it lives; preset discovery
+    /// reads it too.
+    pub(crate) library: ClapLibrary,
     pub(crate) active: AtomicBool,
     pub(crate) processing: AtomicBool,
     /// The processor was dropped off the main thread: deactivating (a main-thread call)
@@ -256,7 +258,7 @@ impl ClapInstance {
             plugin,
             shared,
             _host: host,
-            _library: library.clone(),
+            library: library.clone(),
             active: AtomicBool::new(false),
             processing: AtomicBool::new(false),
             deactivation_owed: AtomicBool::new(false),

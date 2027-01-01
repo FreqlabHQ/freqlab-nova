@@ -11,6 +11,11 @@
 //! | `rack.catalog.favourite` | `identifier`, `favourite` | `{ ok }` |
 //! | `rack.load` | `identifier`, `source?` | `{ ok }` once it is loading, or an error known at once: out of process it loads in the background, in process once the editor has drawn that it loads; the status's `loading` says so meanwhile, and a later failure lands in its `error` |
 //! | `rack.load.cancel` | | `{ cancelled }`: gives up the plugin loading; the current one stays |
+//! | `rack.presets` | | `{ plugin, user, current, canSave }`: the hosted plugin's presets (its own, then its preset files; each `{ name, category, creator, factory, preset }`), the user's preset names, the one loaded last, and whether user presets can be kept |
+//! | `rack.presets.load` | `preset` (a `preset` from `rack.presets`) | `{ ok }`: only a preset the list gave |
+//! | `rack.presets.loadUser` | `name` | `{ ok }`: the user's preset into the hosted plugin |
+//! | `rack.presets.save` | `name` | `{ ok }`: the hosted plugin's state as the user's preset `name` |
+//! | `rack.presets.delete` | `name` | `{ ok }` |
 //! | `rack.reload` / `rack.unload` | | `{ ok }` |
 //! | `rack.rollback` | | `{ ok }`: loads the last build that worked again, with its state and mapping |
 //! | `rack.changes` | | what the last new build changed ([`ChangeSummary`](crate::changes::ChangeSummary)), or `null` |
@@ -69,6 +74,11 @@ pub const COMMANDS: &[&str] = &[
     "rack.catalog.favourite",
     "rack.load",
     "rack.load.cancel",
+    "rack.presets",
+    "rack.presets.load",
+    "rack.presets.loadUser",
+    "rack.presets.save",
+    "rack.presets.delete",
     "rack.reload",
     "rack.unload",
     "rack.rollback",
@@ -161,6 +171,8 @@ fn ok() -> Value {
 /// commands, so an edit made in the rack's editor is never lost on close.
 const CHANGES_SAVED_STATE: &[&str] = &[
     "rack.load",
+    "rack.presets.load",
+    "rack.presets.loadUser",
     "rack.reload",
     "rack.unload",
     "rack.rollback",
@@ -291,6 +303,23 @@ fn dispatch(main: &mut Main, shared: &Shared, name: &str, args: &Value) -> Resul
             Ok(ok())
         }
         "rack.load.cancel" => Ok(json!({ "cancelled": main.cancel_load(shared) })),
+        "rack.presets" => main.preset_list(),
+        "rack.presets.load" => {
+            let preset: nova_plugin_host::PresetRef = arg(args, "preset")?;
+            main.load_plugin_preset(&preset).map(|()| ok())
+        }
+        "rack.presets.loadUser" => {
+            let name: String = arg(args, "name")?;
+            main.load_user_preset(&name).map(|()| ok())
+        }
+        "rack.presets.save" => {
+            let name: String = arg(args, "name")?;
+            main.save_user_preset(&name).map(|()| ok())
+        }
+        "rack.presets.delete" => {
+            let name: String = arg(args, "name")?;
+            main.delete_user_preset(&name).map(|()| ok())
+        }
         "rack.reload" => main.reload(shared).map(|()| ok()),
         "rack.rollback" => main.roll_back(shared).map(|()| ok()),
         "rack.changes" => serde_json::to_value(&main.changes).map_err(|e| e.to_string()),
@@ -567,6 +596,7 @@ fn status(main: &mut Main, shared: &Shared) -> Value {
         "notes": shared.note_activity.swap(false, Ordering::AcqRel),
         "scan": main.installed.catalog().progress(),
         "loading": main.loading_status(),
+        "preset": main.presets.current(),
         "editor": main.editor.as_ref().map(|editor| editor.status()),
     })
 }

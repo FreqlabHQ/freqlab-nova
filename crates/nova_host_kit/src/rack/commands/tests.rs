@@ -239,3 +239,56 @@ fn a_rack_with_network_access_refuses_the_local_users_commands() {
         Some(crate::plugin::Isolation::InProcess)
     );
 }
+
+#[test]
+fn presets_are_saved_listed_loaded_and_deleted_and_only_listed_ones_load() {
+    use crate::testing::{helper, mutant, scratch};
+
+    let (shared, _, _) = rack(&SPEC, "commands-presets");
+    let bundle = mutant(&scratch("commands-presets-bundle"), 1).path;
+    assert!(
+        run_on(&shared, "rack.presets", json!({})).is_err(),
+        "no plugin"
+    );
+    shared
+        .with_main(|main, shared| {
+            main.slot.options_mut().helper = Ok(helper());
+            main.watch_bundle(shared, bundle).expect("loads");
+        })
+        .unwrap();
+    let list = |shared: &Shared| run_on(shared, "rack.presets", json!({})).unwrap();
+    let listed = list(&shared);
+    assert_eq!(listed["plugin"], json!([]), "{listed}");
+    assert_eq!(listed["user"], json!([]));
+    assert_eq!(listed["canSave"], true);
+
+    assert_eq!(
+        run_on(&shared, "rack.presets.save", json!({ "name": "Bright" })),
+        Ok(ok())
+    );
+    assert!(run_on(&shared, "rack.presets.save", json!({ "name": "../up" })).is_err());
+    assert_eq!(list(&shared)["user"], json!(["Bright"]));
+    let status = run_on(&shared, "rack.status", json!({})).unwrap();
+    assert_eq!(status["preset"], "Bright");
+    assert_eq!(
+        run_on(
+            &shared,
+            "rack.presets.loadUser",
+            json!({ "name": "Bright" })
+        ),
+        Ok(ok())
+    );
+    assert!(run_on(&shared, "rack.presets.loadUser", json!({ "name": "Dull" })).is_err());
+
+    // A file the list didn't give is never handed to the plugin.
+    let foreign = json!({ "preset": { "kind": "file", "path": "/etc/hosts" } });
+    let refused = run_on(&shared, "rack.presets.load", foreign).unwrap_err();
+    assert!(refused.contains("isn't one of this plugin's"), "{refused}");
+
+    assert_eq!(
+        run_on(&shared, "rack.presets.delete", json!({ "name": "Bright" })),
+        Ok(ok())
+    );
+    assert_eq!(list(&shared)["user"], json!([]));
+    assert_eq!(list(&shared)["current"], json!(null));
+}

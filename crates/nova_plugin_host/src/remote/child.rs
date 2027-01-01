@@ -182,6 +182,11 @@ impl Child {
                 self.plugin()?.set_offline(offline)?;
                 done(Reply::Done)
             }
+            Request::Presets => done(Reply::Presets(self.plugin()?.presets())),
+            Request::LoadPreset(preset) => {
+                self.plugin()?.load_preset(&preset)?;
+                done(Reply::Done)
+            }
             Request::ParamToText(id, value) => {
                 done(Reply::Text(self.plugin()?.param_to_text(id, value)))
             }

@@ -24,7 +24,7 @@ use nova_alloc_check::{CheckingAllocator, assert_no_alloc};
 use nova_graph::{Event, EventBuffer, EventKind, Node, NoteTarget, ProcessContext, Transport};
 use nova_plugin_host::{
     ClapInstance, HostError, HostInfo, HostRequest, HostedPlugin, OnCrash, PluginDescription,
-    RemoteOptions, RemotePlugin, scan_file,
+    PresetLocation, PresetRef, RemoteOptions, RemotePlugin, scan_file,
 };
 
 #[global_allocator]
@@ -771,4 +771,38 @@ fn dying_host_child() {
         std::process::abort();
     });
     let _ = plugin.load_state(&1.0_f64.to_le_bytes());
+}
+
+#[test]
+fn a_remote_plugins_presets_are_listed_and_loaded_by_its_helper() {
+    let dir = common::scratch("remote-presets");
+    let path = common::synth(&dir);
+    let mut remote =
+        RemotePlugin::load(&description(&path, SYNTH), &HostInfo::default(), options()).unwrap();
+    let presets = remote.presets();
+    let names: Vec<&str> = presets.iter().map(|preset| preset.name.as_str()).collect();
+    assert_eq!(names, ["Warm Pad", "Pluck", "Sub Bass"], "{presets:?}");
+    assert!(presets.iter().all(|preset| preset.factory));
+    let bass = presets[2].preset.clone();
+    assert_eq!(
+        bass,
+        PresetRef::Clap {
+            location: PresetLocation::Plugin,
+            load_key: "03-sub-bass".into()
+        }
+    );
+    remote.load_preset(&bass).unwrap();
+    let state = String::from_utf8(remote.save_state().unwrap()).unwrap();
+    assert!(state.contains("\"cutoff\":600.0"), "{state}");
+    // Another format's preset, and a file that isn't there, are refused.
+    assert!(
+        remote
+            .load_preset(&PresetRef::Program { index: 0 })
+            .is_err()
+    );
+    let missing = PresetRef::Clap {
+        location: PresetLocation::Plugin,
+        load_key: "no-such-preset".into(),
+    };
+    assert!(remote.load_preset(&missing).is_err());
 }

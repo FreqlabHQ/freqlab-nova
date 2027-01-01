@@ -483,6 +483,8 @@ fn request_name(request: &Request) -> &'static str {
         Request::CloseEditor => "close_editor",
         Request::PlaceEditor { .. } => "place_editor",
         Request::EditorPosition => "editor_position",
+        Request::Presets => "presets",
+        Request::LoadPreset(_) => "load_preset",
     }
 }
 
@@ -744,6 +746,27 @@ impl HostedPlugin for RemotePlugin {
     }
     fn set_offline(&mut self, offline: bool) -> Result<(), HostError> {
         RemotePlugin::set_offline(self, offline)
+    }
+    /// Asked of the helper, which runs the plugin's preset discovery: it may crawl many
+    /// files, so it has as long as a load.
+    fn presets(&mut self) -> Vec<crate::PluginPreset> {
+        let inner = self.inner.get_mut();
+        let timeout = inner.options.load_timeout;
+        match inner.call_with(Request::Presets, &[], &[], timeout) {
+            Ok((Reply::Presets(presets), _)) => presets,
+            Ok(_) => Vec::new(),
+            Err(error) => {
+                log::warn!(target: "nova_plugin_host::remote", "{}: presets: {error}", inner.name);
+                Vec::new()
+            }
+        }
+    }
+    fn load_preset(&mut self, preset: &crate::PresetRef) -> Result<(), HostError> {
+        let inner = self.inner.get_mut();
+        let timeout = inner.options.load_timeout;
+        inner
+            .call_with(Request::LoadPreset(preset.clone()), &[], &[], timeout)
+            .map(drop)
     }
 }
 

@@ -64,6 +64,7 @@ pub mod source;
 #[cfg(feature = "plugin-api")]
 pub mod transport;
 pub mod trust;
+pub mod user_presets;
 pub mod watch;
 
 pub use binding::{Binding, SlotState};

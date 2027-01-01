@@ -12,6 +12,7 @@ use crate::gui::{GuiApi, GuiResizeHints};
 use crate::host::{HostInfo, HostRequest};
 use crate::instance::{ClapInstance, Tail};
 use crate::params::ParamInfo;
+use crate::plugin_presets::{PluginPreset, PresetRef, read_preset_file};
 
 /// A hosted plugin of any format, main-thread half. Values are in the format's own
 /// units: CLAP's and AU's plain values, VST3's normalised ones (see each
@@ -92,6 +93,28 @@ pub trait HostedPlugin {
     /// real-time requirement, an Audio Unit that doesn't take `OfflineRender`); out of
     /// process, the helper's errors.
     fn set_offline(&mut self, offline: bool) -> Result<(), HostError>;
+    /// The plugin's own presets, for a browser: CLAP preset discovery, VST3 programs,
+    /// Audio Unit factory presets ([`preset_files`](crate::preset_files) lists the preset
+    /// files in the format's folders). None by default.
+    fn presets(&mut self) -> Vec<PluginPreset> {
+        Vec::new()
+    }
+    /// Loads a preset that [`presets`](Self::presets) or
+    /// [`preset_files`](crate::preset_files) listed.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::Unsupported`] for a preset of another format or one the plugin can't
+    /// load; a file that can't be read or is too big; the plugin's refusal.
+    fn load_preset(&mut self, preset: &PresetRef) -> Result<(), HostError> {
+        let _ = preset;
+        Err(HostError::Unsupported("presets"))
+    }
+}
+
+/// The error for a preset of another format than the plugin's.
+fn other_format() -> HostError {
+    HostError::Unsupported("a preset of another format")
 }
 
 impl HostedPlugin for ClapInstance {
@@ -151,6 +174,25 @@ impl HostedPlugin for ClapInstance {
         }
         crate::error::accepted(ClapInstance::set_offline(self, offline), "render.set")
     }
+    fn presets(&mut self) -> Vec<PluginPreset> {
+        let id = &self.descriptor().id;
+        self.handle
+            .library
+            .discover_presets()
+            .presets
+            .into_iter()
+            .filter(|preset| preset.plugin_ids.is_empty() || preset.plugin_ids.contains(id))
+            .map(PluginPreset::from_clap)
+            .collect()
+    }
+    fn load_preset(&mut self, preset: &PresetRef) -> Result<(), HostError> {
+        match preset {
+            PresetRef::Clap { location, load_key } => {
+                ClapInstance::load_preset(self, location, load_key)
+            }
+            _ => Err(other_format()),
+        }
+    }
 }
 
 #[cfg(feature = "vst3")]
@@ -201,6 +243,20 @@ impl HostedPlugin for crate::vst3::Vst3Instance {
     fn set_offline(&mut self, offline: bool) -> Result<(), HostError> {
         crate::vst3::Vst3Instance::set_offline(self, offline);
         Ok(())
+    }
+    fn presets(&mut self) -> Vec<PluginPreset> {
+        self.programs()
+            .into_iter()
+            .enumerate()
+            .map(|(index, name)| PluginPreset::factory(name, PresetRef::Program { index }))
+            .collect()
+    }
+    fn load_preset(&mut self, preset: &PresetRef) -> Result<(), HostError> {
+        match preset {
+            PresetRef::Program { index } => self.select_program(*index),
+            PresetRef::File { path } => self.load_preset_file(&read_preset_file(path)?),
+            _ => Err(other_format()),
+        }
     }
 }
 
@@ -254,6 +310,22 @@ impl HostedPlugin for crate::au::AuInstance {
             crate::au::AuInstance::set_offline(self, offline),
             "kAudioUnitProperty_OfflineRender",
         )
+    }
+    fn presets(&mut self) -> Vec<PluginPreset> {
+        self.factory_presets()
+            .into_iter()
+            .map(|(number, name)| PluginPreset::factory(name, PresetRef::Factory { number }))
+            .collect()
+    }
+    fn load_preset(&mut self, preset: &PresetRef) -> Result<(), HostError> {
+        match preset {
+            PresetRef::Factory { number } => self.load_factory_preset(*number),
+            // An `.aupreset` is the unit's class info, as a property list.
+            PresetRef::File { path } => {
+                crate::au::AuInstance::load_state(self, &read_preset_file(path)?)
+            }
+            _ => Err(other_format()),
+        }
     }
 }
 

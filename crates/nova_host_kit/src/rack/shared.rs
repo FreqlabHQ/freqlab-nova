@@ -35,6 +35,7 @@ mod hosting;
 mod loading;
 mod macro_cell;
 mod macro_sync;
+mod presets;
 mod session;
 #[cfg(test)]
 mod tests;
@@ -368,6 +369,8 @@ pub(crate) struct Main {
     /// Where the strip's bypass button is (`[x, y, width, height]` from the editor's
     /// top-left corner), as the page reports it, for the host's "parameter under the mouse".
     pub(crate) bypass_box: Option<[f64; 4]>,
+    /// The hosted plugin's presets and the user's ([`presets`]).
+    pub(crate) presets: presets::RackPresets,
     /// This machine's approvals (in-process plugins, bundles outside the plugin folders).
     pub(crate) trust: LocalTrust,
     /// The restore this side's bypass and macro values come from ([`Restores`]).
@@ -538,6 +541,7 @@ impl Main {
             separate_at: None,
             loading: None,
             bypass_box: None,
+            presets: presets::RackPresets::new(data.as_deref()),
             trust: match &data {
                 Some(dir) => LocalTrust::load(dir.join("trust.json")),
                 None => LocalTrust::in_memory(),
@@ -631,6 +635,7 @@ impl Main {
 
     /// After a successful load: macros, names, the recent list, watching, the editor.
     fn loaded(&mut self, shared: &Shared, rebinding: Rebinding<'_>) {
+        self.presets.plugin_changed();
         let key = self.mapping_key();
         let Some(plugin) = self.slot.plugin() else {
             return;
