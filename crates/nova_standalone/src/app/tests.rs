@@ -631,10 +631,7 @@ fn ports_are_routed_to_the_device_channels_chosen_and_one_routed_off_is_switched
     let MenuEntry::Submenu { entries: aux, .. } = &outputs[1] else {
         panic!("a port submenu");
     };
-    assert_eq!(
-        titles(aux),
-        vec!["✓ Automatic (3–4)", "Off", "-", "1–2"]
-    );
+    assert_eq!(titles(aux), vec!["✓ Automatic (3–4)", "Off", "-", "1–2"]);
 
     app.perform_menu_action(action_named(aux, "1–2"));
     assert_eq!(app.layout().output_routes, vec![Some(0), Some(0)]);

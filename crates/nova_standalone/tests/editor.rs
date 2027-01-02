@@ -1,5 +1,6 @@
 //! The plugin's editor in the app's window: a size the user drags the window to that the
-//! editor refuses leaves the editor at its own size, and the window snaps back to it.
+//! editor refuses leaves the editor at its own size, and the window snaps back to it; a
+//! move to a screen of another scale reaches it.
 
 #[cfg(any(target_os = "macos", windows))]
 use std::ptr::NonNull;
@@ -55,7 +56,13 @@ fn a_size_the_editor_refuses_snaps_the_window_back_to_the_editors_size() {
     faults.editor.fail_set_size.store(false, Ordering::Relaxed);
     assert_eq!(app.editor_resized(dragged), Some(dragged));
 
+    // A move to a screen of another scale reaches the editor, except on macOS, where the
+    // system scales it.
+    assert_eq!(app.editor_scale_changed(1.5), !cfg!(target_os = "macos"));
+    assert!(!app.editor_scale_changed(f64::NAN));
+
     app.close_editor();
+    assert!(!app.editor_scale_changed(1.5), "no editor open");
     app.shutdown();
     let _ = std::fs::remove_dir_all(&settings);
 }

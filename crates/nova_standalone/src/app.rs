@@ -702,6 +702,26 @@ impl App {
         Some(size)
     }
 
+    /// The window moved to a screen of another scale (Windows' DPI): the editor is told,
+    /// as a plugin host tells it, with `--dpi-scale` on top. True when the editor took it;
+    /// on macOS the system scales the editor itself and it isn't told.
+    pub fn editor_scale_changed(&mut self, scale: f64) -> bool {
+        let Some(gui) = self.gui.as_ref().filter(|_| self.gui_open) else {
+            return false;
+        };
+        if host_scale_is_refused() || !(scale.is_finite() && scale > 0.0) {
+            return false;
+        }
+        let scale = scale * self.options.dpi_scale.unwrap_or(1.0);
+        match gui.main_thread().set_scale(scale) {
+            Ok(()) => true,
+            Err(error) => {
+                log::debug!("the editor follows the system's scale, not the window's: {error}");
+                false
+            }
+        }
+    }
+
     /// Whether the editor is open and lets the user resize its window.
     pub fn editor_can_resize(&self) -> bool {
         self.gui_open

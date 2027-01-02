@@ -110,6 +110,8 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   MIDI outputs, and MIDI 2.0 as MIDI 2.0 on macOS (with per-note expressions and 16-bit
   velocities). It passes the audio device's workgroup to the plugin (macOS) and logs the
   plugin's latency.
+- The Windows standalone app tells the plugin's editor its new scale when the window moves
+  to a screen of another DPI.
 - Every Windows binary Nova builds carries version information (product, company,
   version and copyright, in Explorer's Properties > Details), with both backends.
 - `nova bundle --symbols` keeps the release binaries' debug symbols (`.dSYM`, `.debug` or

@@ -430,6 +430,10 @@ unsafe extern "system" fn main_procedure(
             LRESULT(0)
         }
         WM_DPICHANGED => {
+            // The new DPI is in wparam's low word (96 is 100%). The editor takes its scale
+            // first, so the resize the suggested rectangle brings finds it at that scale.
+            let scale = f64::from((wparam.0 & 0xFFFF) as u16) / 96.0;
+            with_app(|app| app.editor_scale_changed(scale));
             // SAFETY: WM_DPICHANGED's lparam is the suggested window rectangle.
             let suggested = unsafe { *(lparam.0 as *const RECT) };
             move_to(window, suggested);
