@@ -604,7 +604,7 @@ fn build_menus(
         ],
     );
     for &kind in AppMenu::BAR.iter().filter(|kind| menus.contains(kind)) {
-        let (holder, _) = super::app_menus::holder(mtm, kind, ProtocolObject::from_ref(delegate));
+        let holder = super::app_menus::holder(mtm, kind, ProtocolObject::from_ref(delegate));
         bar.addItem(&holder);
     }
     let mute = item(
@@ -645,7 +645,7 @@ fn build_menus(
     if !port_menus.is_empty() {
         audio.push(separator());
         for kind in port_menus {
-            audio.push(super::app_menus::holder(mtm, kind, ProtocolObject::from_ref(delegate)).0);
+            audio.push(super::app_menus::holder(mtm, kind, ProtocolObject::from_ref(delegate)));
         }
     }
     audio.extend([

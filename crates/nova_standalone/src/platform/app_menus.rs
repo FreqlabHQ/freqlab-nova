@@ -33,7 +33,7 @@ pub(super) fn holder(
     mtm: MainThreadMarker,
     kind: AppMenu,
     delegate: &ProtocolObject<dyn NSMenuDelegate>,
-) -> (Retained<NSMenuItem>, Retained<NSMenu>) {
+) -> Retained<NSMenuItem> {
     let title = NSString::from_str(kind.title());
     let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &title);
     menu.setDelegate(Some(delegate));
@@ -43,11 +43,11 @@ pub(super) fn holder(
     MENUS.with(|menus| {
         menus.borrow_mut().push(Filled {
             kind: Some(kind),
-            menu: menu.clone(),
+            menu,
             actions: Vec::new(),
         });
     });
-    (holder, menu)
+    holder
 }
 
 /// Which of our menus `menu` is, if any.
