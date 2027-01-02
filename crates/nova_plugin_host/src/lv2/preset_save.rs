@@ -237,14 +237,16 @@ fn file_name(name: &str) -> String {
         .collect()
 }
 
-/// Removes the bundle a saved preset is in, when it is directly in `folder` and holds
-/// that preset alone.
+/// Removes a preset bundle [`write`] made for `plugin_uri`: one directly in `folder` that
+/// holds the preset's file and its manifest and nothing else, whose manifest names that
+/// preset alone (no plugin) and says it applies to this plugin. Its two files go, then
+/// the (empty) folder.
 ///
 /// # Errors
 ///
-/// [`HostError::Unsupported`] for a preset elsewhere (the plugin's own, or one in a
-/// bundle of several); [`HostError::State`] when the bundle can't be removed.
-pub(crate) fn delete(folder: &Path, uri: &str) -> Result<(), HostError> {
+/// [`HostError::Unsupported`] for any other preset (the plugin's own, one in a bundle of
+/// more, another plugin's); [`HostError::State`] when it can't be removed.
+pub(crate) fn delete(folder: &Path, plugin_uri: &str, uri: &str) -> Result<(), HostError> {
     let elsewhere = || HostError::Unsupported("deleting a preset that isn't a user preset");
     let file = super::store::file_uri_to_path(uri).ok_or_else(elsewhere)?;
     let bundle = file.parent().ok_or_else(elsewhere)?;
@@ -254,15 +256,42 @@ pub(crate) fn delete(folder: &Path, uri: &str) -> Result<(), HostError> {
     if real_bundle.parent() != Some(real_folder.as_path()) {
         return Err(elsewhere());
     }
-    let mut store = Store::default();
-    store.read(&bundle.join("manifest.ttl"));
-    let preset_type = Node::Uri(pset::PRESET.into());
-    let presets: Vec<&Node> = store.subjects(rdf::TYPE, &preset_type).collect();
-    if presets != [&Node::Uri(uri.to_owned())] {
+    let manifest = bundle.join("manifest.ttl");
+    // Exactly the two files a saved preset's bundle has, no links, nothing else.
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(bundle)
+        .map_err(|_| elsewhere())?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<Result<_, _>>()
+        .map_err(|_| elsewhere())?;
+    entries.sort();
+    let mut expected = vec![manifest.clone(), file.clone()];
+    expected.sort();
+    let plain_files = expected
+        .iter()
+        .all(|path| std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file()));
+    if entries != expected || !plain_files {
         return Err(elsewhere());
     }
-    std::fs::remove_dir_all(bundle)
-        .map_err(|error| HostError::State(format!("{}: {error}", bundle.display())))
+    let mut store = Store::default();
+    store.read(&manifest);
+    let preset = Node::Uri(uri.to_owned());
+    let preset_type = Node::Uri(pset::PRESET.into());
+    let presets: Vec<&Node> = store.subjects(rdf::TYPE, &preset_type).collect();
+    let plugin_type = Node::Uri(super::uris::lv2::PLUGIN.into());
+    let names_a_plugin = store.subjects(rdf::TYPE, &plugin_type).next().is_some();
+    let applies = store.says(
+        &preset,
+        super::uris::applies::APPLIES_TO,
+        &Node::Uri(plugin_uri.to_owned()),
+    );
+    if presets != [&preset] || names_a_plugin || !applies {
+        return Err(elsewhere());
+    }
+    let unremovable =
+        |error: std::io::Error| HostError::State(format!("{}: {error}", bundle.display()));
+    std::fs::remove_file(&file).map_err(unremovable)?;
+    std::fs::remove_file(&manifest).map_err(unremovable)?;
+    std::fs::remove_dir(bundle).map_err(unremovable)
 }
 
 #[cfg(test)]
@@ -347,10 +376,21 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].values, [("gain".to_owned(), 0.25)]);
         assert!(matches!(
-            delete(&folder, "file:///elsewhere/x.ttl"),
+            delete(&folder, PLUGIN, "file:///elsewhere/x.ttl"),
             Err(HostError::Unsupported(_))
         ));
-        delete(&folder, &uri).unwrap();
+        assert!(
+            delete(&folder, "urn:nova:test:other", &uri).is_err(),
+            "another plugin's"
+        );
+        // A bundle holding anything more than the preset isn't the host's to remove.
+        let bundle = super::super::store::file_uri_to_path(&uri).unwrap();
+        let extra = bundle.with_file_name("sample.wav");
+        std::fs::write(&extra, b"").unwrap();
+        assert!(delete(&folder, PLUGIN, &uri).is_err());
+        std::fs::remove_file(&extra).unwrap();
+        delete(&folder, PLUGIN, &uri).unwrap();
+        assert!(!bundle.parent().unwrap().exists());
         assert!(find(PLUGIN, Path::new("/nowhere"), &[folder]).is_empty());
     }
 

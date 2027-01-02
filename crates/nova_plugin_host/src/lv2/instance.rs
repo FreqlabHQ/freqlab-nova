@@ -429,17 +429,17 @@ impl Lv2Instance {
     }
 
     /// Deletes a preset [`save_preset`](Self::save_preset) made: its bundle, directly in
-    /// [`preset_folder`](Self::preset_folder).
+    /// [`preset_folder`](Self::preset_folder), when that holds the preset and nothing else.
     ///
     /// # Errors
     ///
-    /// [`HostError::Unsupported`] for another preset (the plugin's own, or one in a bundle
-    /// of several); [`HostError::State`] when it can't be removed.
+    /// [`HostError::Unsupported`] for another preset (the plugin's own, another plugin's,
+    /// or one in a bundle of more); [`HostError::State`] when it can't be removed.
     pub fn delete_preset(&mut self, uri: &str) -> Result<(), HostError> {
         let folder = self.preset_folder.as_deref().ok_or(HostError::Unsupported(
             "deleting presets without a home folder",
         ))?;
-        preset_save::delete(folder, uri)?;
+        preset_save::delete(folder, &self.plugin.uri, uri)?;
         self.presets.borrow_mut().retain(|preset| preset.uri != uri);
         Ok(())
     }
