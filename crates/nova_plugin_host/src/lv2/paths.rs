@@ -122,6 +122,25 @@ pub(crate) fn folder_for(plugin_uri: &str) -> PathBuf {
         .join(name)
 }
 
+/// Whether `path` names a file on this machine: not a network share (`//server/share`,
+/// `\\server\share`, which would have the system reach out to another machine) nor, on
+/// Windows, a device. Paths from a state or a preset are checked before a plugin is
+/// handed them.
+pub(crate) fn is_local(path: &str) -> bool {
+    if path.contains('\0') {
+        return false;
+    }
+    let bytes = path.as_bytes();
+    let separator = |byte: u8| byte == b'/' || byte == b'\\';
+    let network = bytes.len() >= 2 && separator(bytes[0]) && separator(bytes[1]);
+    #[cfg(windows)]
+    if !network && let Some(Component::Prefix(prefix)) = Path::new(path).components().next() {
+        use std::path::Prefix;
+        return matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_));
+    }
+    !network
+}
+
 /// A copy of `text` from the C allocator, for the plugin to free; null for text with a NUL.
 fn c_copy(text: &str) -> *mut c_char {
     let Ok(text) = CString::new(text) else {
@@ -176,7 +195,7 @@ unsafe extern "C" fn abstract_path(_: *mut c_void, path: *const c_char) -> *mut 
 
 unsafe extern "C" fn absolute_path(handle: *mut c_void, path: *const c_char) -> *mut c_char {
     // SAFETY: the plugin's NUL-terminated path.
-    let Some(path) = (unsafe { text(path) }) else {
+    let Some(path) = (unsafe { text(path) }).filter(|path| is_local(path)) else {
         return std::ptr::null_mut();
     };
     if Path::new(path).is_absolute() {
@@ -263,6 +282,8 @@ mod tests {
             assert!(make_path(handle, c"../escape.wav".as_ptr()).is_null());
             assert!(make_path(handle, c"/etc/passwd".as_ptr()).is_null());
             assert!(absolute_path(handle, c"../escape.wav".as_ptr()).is_null());
+            assert!(absolute_path(handle, c"//server/share/kick.wav".as_ptr()).is_null());
+            assert!(absolute_path(handle, c"\\\\server\\share\\kick.wav".as_ptr()).is_null());
         }
         assert_eq!(paths.features().count(), 3);
     }

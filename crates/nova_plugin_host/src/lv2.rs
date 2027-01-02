@@ -8,6 +8,7 @@ mod atom;
 mod features;
 mod ffi;
 mod instance;
+mod logging;
 mod node;
 mod patch;
 mod paths;

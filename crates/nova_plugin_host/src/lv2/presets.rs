@@ -13,6 +13,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 
 use super::ffi::STATE_POD_PORTABLE;
+use super::paths::is_local;
 use super::state::Property;
 use super::store::{Node, Store, file_uri_to_path};
 use super::uris::{applies, lv2, pset, rdf, rdfs, rdfs_label};
@@ -155,7 +156,8 @@ fn value_of(node: &Node) -> Option<(&'static str, Vec<u8>)> {
     match node {
         Node::Uri(uri) if uri.starts_with("file:") => {
             let path = file_uri_to_path(uri)?;
-            Some(("Path", text_of(path.to_str()?)))
+            let path = path.to_str().filter(|path| is_local(path))?;
+            Some(("Path", text_of(path)))
         }
         // A URI's number, kept as its text (see `state`).
         Node::Uri(uri) => Some(("URID", uri.as_bytes().to_vec())),

@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use super::atom::Sequence;
 use super::features::{Features, SEQUENCE_BYTES, supported};
 use super::ffi::{DESCRIPTOR_SYMBOL, Descriptor, DescriptorFunction, Feature, Handle};
+use super::logging::Log;
 use super::node::Lv2Node;
 use super::patch::{self, Patch};
 use super::paths::{self, Paths};
@@ -183,6 +184,8 @@ pub struct Lv2Instance {
     patch: Patch,
     /// How its state names files.
     paths: Arc<Paths>,
+    /// What it logs.
+    log: Arc<Log>,
     /// Requests for the next poll made outside it.
     pending: Vec<HostRequest>,
 }
@@ -231,12 +234,13 @@ impl Lv2Instance {
             })
             .collect();
         let paths = Arc::new(Paths::new(paths::folder_for(&plugin.uri)));
+        let log = Arc::new(Log::new());
         let core = make_core(
             &plugin,
             &library,
             descriptor,
             (FIRST_RATE, FIRST_BLOCK),
-            paths.clone(),
+            (paths.clone(), log.clone()),
         )?;
         let handle = core.handle;
         let shared = Arc::new(Shared {
@@ -252,6 +256,7 @@ impl Lv2Instance {
         let mut instance = Self {
             patch,
             paths,
+            log,
             plugin,
             library,
             descriptor,
@@ -500,7 +505,7 @@ impl Lv2Instance {
                 &self.library,
                 self.descriptor,
                 (sample_rate, max_block),
-                self.paths.clone(),
+                (self.paths.clone(), self.log.clone()),
             )?;
             self.handle = core.handle;
             *self.shared.core() = core;
@@ -546,6 +551,7 @@ impl Lv2Instance {
         }
         self.read_messages(&mut requests);
         self.poll_editor(&mut requests);
+        self.log.flush(&self.plugin.name);
         requests
     }
 
@@ -571,7 +577,7 @@ impl Lv2Instance {
     fn state_features(&self) -> Vec<*const Feature> {
         self.paths
             .features()
-            .chain(std::iter::once(std::ptr::null()))
+            .chain([self.log.feature(), std::ptr::null()])
             .collect()
     }
 
@@ -721,6 +727,7 @@ impl Lv2Instance {
                 scale: self.editor_scale,
                 sample_rate: self.made_for.0 as f32,
                 title: &self.plugin.name,
+                log: self.log.feature(),
             },
         )?;
         // It shows the values as they are from the start, and hears what the plugin sends
@@ -895,10 +902,10 @@ fn make_core(
     library: &Arc<Library>,
     descriptor: *const Descriptor,
     (sample_rate, max_block): (f64, u32),
-    paths: Arc<Paths>,
+    services: (Arc<Paths>, Arc<Log>),
 ) -> Result<Core, HostError> {
     let mut worker = Worker::new();
-    let features = Features::new(sample_rate, max_block, worker.schedule(), paths);
+    let features = Features::new(sample_rate, max_block, worker.schedule(), services);
     let bundle = world::bundle_path(&plugin.bundle)
         .ok_or_else(|| HostError::CreateFailed("the bundle's path isn't text".into()))?;
     let bundle = CString::new(bundle)

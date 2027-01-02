@@ -20,6 +20,7 @@ use super::ffi::{
 };
 
 const ATOM_URID: &str = "http://lv2plug.in/ns/ext/atom#URID";
+const ATOM_PATH: &str = "http://lv2plug.in/ns/ext/atom#Path";
 
 /// The most properties and bytes a state keeps (a plugin that stores more loses the rest).
 const MAX_PROPERTIES: usize = 4096;
@@ -233,6 +234,13 @@ pub(crate) fn restore_properties(
             .filter(|property| plain(property.flags))
             .filter_map(|property| {
                 let mut bytes = STANDARD.decode(&property.value).ok()?;
+                // A file elsewhere than this machine isn't handed over.
+                if property.kind == ATOM_PATH {
+                    let text = std::str::from_utf8(&bytes).ok()?;
+                    if !super::paths::is_local(text.trim_end_matches('\0')) {
+                        return None;
+                    }
+                }
                 if property.kind == ATOM_URID {
                     bytes = map(std::str::from_utf8(&bytes).ok()?)
                         .to_ne_bytes()

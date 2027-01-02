@@ -296,6 +296,8 @@ pub(crate) struct Opening<'a> {
     pub(crate) scale: f32,
     pub(crate) sample_rate: f32,
     pub(crate) title: &'a str,
+    /// The plugin's log feature, which its UI is given too.
+    pub(crate) log: *const Feature,
 }
 
 /// An open UI (main thread).
@@ -376,6 +378,7 @@ impl Editor {
                 sample_rate: opening.sample_rate,
                 update_rate: UPDATE_RATE,
                 title: opening.title,
+                log: opening.log,
                 host_resize,
                 touch,
                 closed,

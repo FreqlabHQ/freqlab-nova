@@ -55,6 +55,7 @@ pub(super) fn supported(feature: &str) -> bool {
         MAKE_SONAME_RESIDENT,
         NO_USER_RESIZE,
         FIXED_SIZE,
+        super::super::logging::LOG,
     ]
     .contains(&feature)
 }
@@ -123,6 +124,8 @@ pub(super) struct Setup<'a> {
     /// What the host polls the UI at, per second.
     pub(super) update_rate: f32,
     pub(super) title: &'a str,
+    /// The log feature, given as it is.
+    pub(super) log: *const Feature,
     pub(super) host_resize: unsafe extern "C" fn(*mut c_void, i32, i32) -> i32,
     pub(super) touch: unsafe extern "C" fn(*mut c_void, u32, bool),
     pub(super) closed: unsafe extern "C" fn(*mut c_void),
@@ -270,6 +273,9 @@ impl Given {
             })
             .collect();
         let mut pointers: Vec<*const Feature> = list.iter().map(|f| f as *const Feature).collect();
+        if !setup.log.is_null() {
+            pointers.push(setup.log);
+        }
         pointers.push(std::ptr::null());
         Self {
             _map: mapper,
@@ -333,6 +339,7 @@ mod tests {
             sample_rate: 44_100.0,
             update_rate: 30.0,
             title: "Gain",
+            log: std::ptr::null(),
             host_resize: nothing_sized,
             touch: nothing_touched,
             closed: nothing_closed,

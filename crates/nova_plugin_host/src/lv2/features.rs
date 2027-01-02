@@ -9,6 +9,7 @@ use std::sync::Mutex;
 use std::sync::Arc;
 
 use super::ffi::{Feature, OptionsOption, UridMap, UridUnmap};
+use super::logging::Log;
 use super::paths::Paths;
 
 pub(crate) const URID_MAP: &str = "http://lv2plug.in/ns/ext/urid#map";
@@ -45,6 +46,7 @@ pub(crate) fn supported(feature: &str) -> bool {
         super::paths::MAP_PATH,
         super::paths::MAKE_PATH,
         super::paths::FREE_PATH,
+        super::logging::LOG,
     ]
     .contains(&feature)
 }
@@ -125,6 +127,7 @@ pub(crate) struct Features {
     _uris: Vec<CString>,
     _list: Vec<Feature>,
     _paths: Arc<Paths>,
+    _log: Arc<Log>,
     /// The null-terminated list `instantiate` takes.
     pointers: Vec<*const Feature>,
 }
@@ -132,12 +135,12 @@ pub(crate) struct Features {
 impl Features {
     /// The features for an instance running at `sample_rate` in blocks of at most
     /// `max_block` frames, scheduling work through `schedule` (a worker's, which outlives
-    /// the instance), and naming its state's files through `paths`.
+    /// the instance), naming its state's files through `paths` and logging to `log`.
     pub(crate) fn new(
         sample_rate: f64,
         max_block: u32,
         schedule: *mut c_void,
-        paths: Arc<Paths>,
+        (paths, log): (Arc<Paths>, Arc<Log>),
     ) -> Self {
         let mut mapper = Box::new(UridMap {
             handle: std::ptr::null_mut(),
@@ -229,6 +232,7 @@ impl Features {
             .iter()
             .map(|f| f as *const Feature)
             .chain(paths.features())
+            .chain(std::iter::once(log.feature()))
             .collect();
         pointers.push(std::ptr::null());
         Self {
@@ -239,6 +243,7 @@ impl Features {
             _uris: uris,
             _list: list,
             _paths: paths,
+            _log: log,
             pointers,
         }
     }
@@ -271,7 +276,7 @@ mod tests {
             48_000.0,
             512,
             std::ptr::null_mut(),
-            Arc::new(Paths::new(dir)),
+            (Arc::new(Paths::new(dir)), Arc::new(Log::new())),
         );
         let mut named = Vec::new();
         // SAFETY: the list `Features` built, null-terminated, alive here.
@@ -283,6 +288,6 @@ mod tests {
             }
         }
         assert!(named.iter().all(|uri| supported(uri)), "{named:?}");
-        assert_eq!(named.len(), 10);
+        assert_eq!(named.len(), 11);
     }
 }
