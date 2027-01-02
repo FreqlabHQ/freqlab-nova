@@ -29,6 +29,7 @@ use super::worker::Worker;
 use super::world::{self, Direction, Plugin, PortKind};
 use crate::error::HostError;
 use crate::extensions::PortShapes;
+use crate::fault::{DEFAULT_STALL_TIMEOUT, FaultState};
 use crate::host::HostRequest;
 use crate::params::ParamInfo;
 
@@ -151,6 +152,10 @@ pub(crate) struct Shared {
     /// The host reads what the plugin sends (an editor is open, or it has patch
     /// parameters): the node queues it in `from_plugin`.
     pub(crate) listening: AtomicBool,
+    /// The plugin sent `state:StateChanged` since the last poll.
+    pub(crate) state_changed: AtomicBool,
+    /// What the node caught the plugin doing wrong.
+    pub(crate) faults: FaultState,
 }
 
 impl Shared {
@@ -261,6 +266,8 @@ impl Lv2Instance {
             to_plugin: FrameRing::new(MESSAGES, MESSAGE_BYTES),
             from_plugin: FrameRing::new(MESSAGES, MESSAGE_BYTES),
             listening: AtomicBool::new(false),
+            state_changed: AtomicBool::new(false),
+            faults: FaultState::new(),
         });
         let patch = Patch::new(&plugin);
         let mut instance = Self {
@@ -561,6 +568,8 @@ impl Lv2Instance {
         // Changes queued for a node that went before its next block: the values have them.
         while self.shared.changes.pop().is_some() {}
         self.shared.resync.store(false, Ordering::Release);
+        // A plugin that wrote past a buffer is called again once activated again.
+        self.shared.faults.reset_overrun();
         self.write_controls();
         self.shared.running.store(true, Ordering::Release);
         self.reported_latency = Some(self.latency());
@@ -602,6 +611,12 @@ impl Lv2Instance {
         }
         self.read_messages(&mut requests);
         self.poll_editor(&mut requests);
+        if self.shared.state_changed.swap(false, Ordering::AcqRel) {
+            requests.push(HostRequest::StateDirty);
+        }
+        self.shared
+            .faults
+            .report(&self.plugin.name, DEFAULT_STALL_TIMEOUT, &mut requests);
         self.log.flush(&self.plugin.name);
         requests
     }

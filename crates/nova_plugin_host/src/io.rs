@@ -341,7 +341,6 @@ impl Scratch {
 
     /// One channel's samples as raw memory (for APIs that take untyped buffers), with its
     /// length in samples (the guard samples after it left out).
-    #[cfg(target_os = "macos")]
     pub(crate) fn channel_ptr(
         &mut self,
         input: bool,

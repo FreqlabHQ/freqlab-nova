@@ -668,3 +668,103 @@ fn a_gtk_ui_opens_out_of_process_in_the_hosts_x11_window() {
         xlib::XCloseDisplay(display);
     }
 }
+
+/// The fixture's test hook `name`, taking `A`, from the library the host loaded.
+fn hook<A>(binary: &std::path::Path, name: &[u8], argument: A) {
+    // SAFETY: the fixture's test hooks, from the library the host already loaded.
+    let library = unsafe { libloading::Library::new(binary) }.unwrap();
+    let call: libloading::Symbol<unsafe extern "C" fn(A)> = unsafe { library.get(name) }.unwrap();
+    unsafe { call(argument) };
+}
+
+#[test]
+fn automation_inside_a_block_takes_effect_at_its_frame() {
+    use nova_graph::{Event, EventKind, NoteTarget};
+
+    let dir = common::scratch("lv2-sample-accurate");
+    let (bundle, _) = common::lv2_gain(&dir, "");
+    let description = scan_file(&bundle, false).unwrap().remove(0);
+    let mut plugin = create_instance(&description, &Default::default()).unwrap();
+    let mut node = plugin.activate(48_000.0, BLOCK as u32).unwrap();
+    let mut events_in = EventBuffer::default();
+    for (time, param_id, value) in [(20, GAIN, 0.5), (30, TRIM, 0.5), (40, GAIN, 2.0)] {
+        events_in.push(Event {
+            time,
+            kind: EventKind::ParamValue {
+                param_id,
+                note: NoteTarget::ALL,
+                value,
+            },
+        });
+    }
+    let inputs = vec![vec![1.0; BLOCK]];
+    let mut outputs = vec![vec![0.0; BLOCK]];
+    let mut events_out = EventBuffer::default();
+    let mut context = ProcessContext::new(
+        BLOCK,
+        &inputs,
+        &mut outputs,
+        &events_in,
+        &mut events_out,
+        None,
+    );
+    node.process(&mut context);
+    let out = &outputs[0];
+    assert!(out[..20].iter().all(|x| *x == 1.0), "{out:?}");
+    assert!(out[20..30].iter().all(|x| *x == 0.5), "{out:?}");
+    assert!(
+        out[30..40].iter().all(|x| *x == 0.25),
+        "the trim too: {out:?}"
+    );
+    assert!(out[40..].iter().all(|x| *x == 1.0), "{out:?}");
+    assert_eq!(plugin.param_value(GAIN), Some(2.0));
+}
+
+#[test]
+fn a_state_change_the_plugin_announces_marks_the_state_dirty() {
+    let dir = common::scratch("lv2-state-changed");
+    let (bundle, binary) = common::lv2_gain(&dir, "");
+    let description = scan_file(&bundle, false).unwrap().remove(0);
+    let mut plugin = create_instance(&description, &Default::default()).unwrap();
+    let mut node = plugin.activate(48_000.0, BLOCK as u32).unwrap();
+    run(node.as_mut(), &impulse());
+    assert!(!plugin.poll().contains(&HostRequest::StateDirty));
+    hook(&binary, b"nova_fixture_touch_state\0", ());
+    run(node.as_mut(), &impulse());
+    assert!(plugin.poll().contains(&HostRequest::StateDirty));
+    assert!(!plugin.poll().contains(&HostRequest::StateDirty), "once");
+}
+
+#[test]
+fn nan_output_is_silenced_and_reported_as_the_other_formats_do() {
+    let dir = common::scratch("lv2-nan");
+    let (bundle, binary) = common::lv2_gain(&dir, "");
+    let description = scan_file(&bundle, false).unwrap().remove(0);
+    let mut plugin = create_instance(&description, &Default::default()).unwrap();
+    let mut node = plugin.activate(48_000.0, BLOCK as u32).unwrap();
+    hook(&binary, b"nova_fixture_spew_nan\0", true);
+    let out = run(node.as_mut(), &impulse());
+    hook(&binary, b"nova_fixture_spew_nan\0", false);
+    assert!(out.iter().all(|x| *x == 0.0), "{out:?}");
+    let requests = plugin.poll();
+    assert!(
+        requests.contains(&HostRequest::Fault(
+            nova_plugin_host::PluginFault::NonFiniteOutput { blocks: 1 }
+        )),
+        "{requests:?}"
+    );
+    assert_eq!(run(node.as_mut(), &impulse())[0], 1.0, "called on after");
+}
+
+#[test]
+fn an_lv2_plugin_has_the_default_tail_as_an_estimate() {
+    let dir = common::scratch("lv2-tail");
+    let (bundle, _) = common::lv2_gain(&dir, "");
+    let description = scan_file(&bundle, false).unwrap().remove(0);
+    let plugin = create_instance(&description, &Default::default()).unwrap();
+    assert_eq!(
+        plugin.tail(48_000.0),
+        Some(nova_plugin_host::Tail::Samples(96_000))
+    );
+    assert!(plugin.tail_is_estimate());
+}
