@@ -3389,6 +3389,7 @@ dependencies = [
  "serde_json",
  "windows-sys 0.59.0",
  "x11",
+ "x11-dl",
 ]
 
 [[package]]

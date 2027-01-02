@@ -15,6 +15,7 @@
 mod given;
 #[cfg(target_os = "linux")]
 mod gtk;
+mod native_size;
 
 use std::cell::RefCell;
 use std::ffi::{CString, c_char, c_void};
@@ -453,7 +454,15 @@ impl Editor {
             std::mem::forget(editor._library.take());
         }
         editor.view = match kind {
-            Kind::Native => View::Native,
+            Kind::Native => {
+                // A UI that never asks for a size has the size of the view it made.
+                if editor.inbox.borrow().size.is_none()
+                    && let Some(parent) = embedded_parent
+                {
+                    editor.inbox.borrow_mut().size = native_size::of(widget, parent);
+                }
+                View::Native
+            }
             #[cfg(target_os = "linux")]
             Kind::Gtk(_) => {
                 let (Some(toolkit), Some(parent)) = (toolkit, embedded_parent) else {
