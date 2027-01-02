@@ -8,6 +8,7 @@
 //! | `reaper` | `.RfxChain`, a VST3 and a CLAP one per preset | REAPER |
 //! | `ableton` | `.adg` Racks with macros and `.adv` presets, from Live-saved templates | Ableton Live |
 //! | `nks` | a JSON description and state files per preset | converting to NKS with NI's SDK |
+//! | `lv2` | a preset bundle (`pset:Preset`s with port values and state) | any LV2 host |
 //!
 //! Every exporter reads one [`PluginExport`]: the plugin's identity, its parameters, its
 //! pages and each preset with the state the plugin itself would save for it.
@@ -23,6 +24,7 @@ pub mod ableton;
 pub mod aupreset;
 mod model;
 pub mod nks;
+pub mod pset;
 pub mod rfxchain;
 mod state;
 pub mod vstpreset;
@@ -88,11 +90,20 @@ pub enum ExportKind {
     Ableton,
     /// An NKS-ready bundle: `nks.json` and a state file per preset.
     Nks,
+    /// An LV2 preset bundle: `pset:Preset`s for the plugin and its layout variants.
+    Lv2,
 }
 
 impl ExportKind {
     /// Every exporter, in the order `nova export` lists them.
-    pub const ALL: [Self; 5] = [Self::Vst3, Self::Au, Self::Reaper, Self::Ableton, Self::Nks];
+    pub const ALL: [Self; 6] = [
+        Self::Vst3,
+        Self::Au,
+        Self::Reaper,
+        Self::Ableton,
+        Self::Nks,
+        Self::Lv2,
+    ];
 
     /// The name `nova export` takes, and the folder its files go to.
     pub fn name(self) -> &'static str {
@@ -102,6 +113,7 @@ impl ExportKind {
             Self::Reaper => "reaper",
             Self::Ableton => "ableton",
             Self::Nks => "nks",
+            Self::Lv2 => "lv2",
         }
     }
 
@@ -130,6 +142,7 @@ pub fn export(plugin: &PluginExport, kind: ExportKind, out: &Path) -> Result<Vec
         ExportKind::Reaper => rfxchain::export(plugin, &out),
         ExportKind::Ableton => ableton::export(plugin, &out, ableton::Templates::LiveSaved),
         ExportKind::Nks => nks::export(plugin, &out),
+        ExportKind::Lv2 => pset::export(plugin, &out),
     }
 }
 

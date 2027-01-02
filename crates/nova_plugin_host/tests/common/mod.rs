@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 
+pub(crate) mod lv2_ffi;
+
 /// Builds are serialised: tests in one binary run in parallel.
 static BUILD: Mutex<()> = Mutex::new(());
 
@@ -130,7 +132,10 @@ pub(crate) fn lv2_example(dir: &Path, project: &str, package: &str, slug: &str) 
         .join("../../examples")
         .join(project)
         .join("src-plugin");
-    for (name, text) in nova_lv2_gen::crate_bundle_files(&crate_dir, &binary).unwrap() {
+    let presets = nova_export::pset::crate_bundle_presets(&crate_dir).unwrap();
+    for (name, text) in
+        nova_lv2_gen::crate_bundle_files(&crate_dir, &binary, Some(&presets)).unwrap()
+    {
         std::fs::write(bundle.join(name), text).unwrap();
     }
     bundle

@@ -28,7 +28,7 @@ pub use error::{Error, Result};
 use presets::generate_typescript_presets;
 pub use presets::{PresetFile, read_presets};
 pub use registry::Registry;
-pub use rust::generate_rust;
+pub use rust::{channel_layout_expr, generate_rust};
 pub use typescript::generate_typescript;
 
 /// The registry of permanent parameter IDs, beside plugin.toml.

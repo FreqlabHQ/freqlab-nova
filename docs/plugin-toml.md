@@ -324,6 +324,13 @@ In Rust, `DspContext::layout` is the layout the host chose, and
 `ChannelLayout::channel_type(n)` names each channel. In the editor, `@freqlab/nova-core`
 has `channelLabels(layout)` and `channelNames`.
 
+LV2 ports are fixed, so the LV2 build makes each configuration a plugin of its own in the
+one bundle: the first keeps the plain URI, the others add their layout (`…#mono`,
+`…#5.1`, or `…#mono-to-stereo` for a config whose input and output differ). Hosts list
+them as `Nova Gain (Mono)` and so on. `[lv2] variants` narrows them. Ardour and Qtractor
+run a mono plugin on a stereo track as two instances, with the editor on the first, so a
+plugin that keeps data besides its parameters should list stereo first.
+
 ## `[midi]`
 
 | Key | Default | Meaning |
@@ -354,7 +361,8 @@ handles the notes and switches itself. Needs a note input.
 ## `[[midi_map]]`
 
 A default MIDI controller for a parameter. The user can reassign it when `[midi] learn` is
-on. A mapped controller doesn't reach the DSP as MIDI.
+on. A mapped controller doesn't reach the DSP as MIDI. LV2 hosts that bind controllers to
+ports (Carla) are told a control change, pitch-bend or channel-pressure mapping.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -365,7 +373,9 @@ on. A mapped controller doesn't reach the DSP as MIDI.
 ## `[[note_name]]`
 
 Names for keys that hosts show, such as a drum map. Names that follow the plugin's state,
-such as pads named after their samples, come from `Dsp::note_names` instead.
+such as pads named after their samples, come from `Dsp::note_names` instead. LV2 hosts
+that read MIDNAM documents (Ardour) get them, with the key switches, when plugin.toml has
+a `[[note_name]]` or `[[keyswitch]]`.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -402,6 +412,12 @@ A page can't be empty or have more than eight controls, and two pages can't shar
 Each control must be a known parameter that's automatable and not read-only or hidden,
 and can appear once per page. Labels can't be empty, and ranges must be inside the
 parameter's.
+
+## `[lv2]`
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `variants` | every configuration | Which `[audio]` configurations besides the first the LV2 build makes plugins of, by layout name (`["mono"]`), or `"<input>-to-<output>"` for a config whose input and output differ. `[]` builds the first only. A variant's URI never changes once released, so keep shipped ones listed |
 
 ## `[presets]`
 
@@ -498,8 +514,10 @@ defaults. `tags` are MediaBay character tags or tags from `[presets] tags`. `aut
 defaults to `[presets] author`, and `data` holds plugin data. An unknown parameter or
 field, or an unknown or repeated tag, fails the build.
 
-`nova export` turns presets into DAW preset files. Users save their own presets from the
-editor as `.novapreset` files.
+`nova export` turns presets into DAW preset files. The LV2 bundle carries them too, with
+`category` as the preset's bank. Users save their own presets from the editor as
+`.novapreset` files; the LV2 build mirrors them into the user's LV2 folder as a preset
+bundle of their own (`<vendor>-<name>-user-presets.lv2`), so LV2 hosts list them.
 
 ## Several plugins in one crate: `[bundle]`
 

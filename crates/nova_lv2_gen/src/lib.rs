@@ -1,10 +1,12 @@
 //! The Turtle files of a Nova plugin built as LV2, written from its plugin.toml and
 //! params.lock: what `nova build -t lv2` puts beside the binary.
 //!
-//! - `manifest.ttl`: each plugin's URI, binary and description file, as hosts read at
-//!   every scan;
+//! - `manifest.ttl`: each plugin's URI, binary and description file, and each preset's,
+//!   as hosts read at every scan;
 //! - one description per plugin (`<bundle>.ttl`, or `<bundle>-<member>.ttl` in a bundle
-//!   of several): its name, class, features and ports.
+//!   of several): its name, class, features and ports, for each of its layout variants
+//!   (a plugin of its own, `<uri>#<layout>`, since LV2 ports are fixed);
+//! - `presets.ttl` when the bundle carries factory presets, written by `nova_export`.
 //!
 //! Port indices follow `nova_lv2_sys::ports`, which the binary follows too, so the two
 //! always agree. The output is deterministic: no dates, and everything in a fixed order.
@@ -15,9 +17,14 @@ use nova_codegen::Registry;
 use nova_manifest::nova_schema::ResolvedParam;
 use nova_manifest::{NovaManifest, PluginManifest, PluginProduct};
 
+mod audio;
+mod params;
 mod plugin;
 mod symbols;
 mod turtle;
+
+/// The file of a bundle that describes its presets.
+pub const PRESETS_FILE: &str = "presets.ttl";
 
 /// Something plugin.toml or params.lock can't be described from.
 #[derive(Debug)]
@@ -62,9 +69,81 @@ pub struct PluginSource<'a> {
 /// A file of the bundle: its name and its text.
 pub type File = (String, String);
 
-/// The Turtle files of a bundle: `manifest.ttl` first, then each plugin's description.
-/// `binary` is the library's file name in the bundle (`nova-gain.so`), `version` the
-/// plugin's version (`1.2.3`).
+/// Presets a bundle carries: what its manifest says of each, and the text of
+/// [`PRESETS_FILE`], which describes them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BundlePresets {
+    /// One statement per preset, using the `lv2`, `pset` and `rdfs` prefixes.
+    pub entries: Vec<String>,
+    /// The presets' descriptions, a file of its own.
+    pub file: String,
+}
+
+/// What a preset of a plugin names it by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresetTarget {
+    /// The plugin's URI: its state property is `<uri>#state`.
+    pub uri: String,
+    /// Every plugin URI a preset applies to: the plugin's, then its variants'.
+    pub plugins: Vec<String>,
+    /// Each parameter with a control input, and its port's symbol.
+    pub ports: Vec<PortSymbol>,
+}
+
+/// A parameter's control input.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PortSymbol {
+    /// The parameter's key.
+    pub key: String,
+    /// The parameter's ID.
+    pub id: u32,
+    /// The port's symbol, which presets name it by.
+    pub symbol: String,
+}
+
+impl PresetTarget {
+    /// What presets of `plugin` name it by.
+    pub fn of(plugin: &PluginSource<'_>) -> Self {
+        let uri = plugin.product.lv2_uri.clone();
+        let mut plugins: Vec<String> = plugin
+            .product
+            .lv2_variants
+            .iter()
+            .map(|variant| variant.uri(&uri))
+            .collect();
+        if plugins.is_empty() {
+            plugins.push(uri.clone());
+        }
+        let ports = params::slots(plugin, &mut symbols::Symbols::new())
+            .into_iter()
+            .filter(|slot| slot.port == nova_lv2_sys::ports::ParamPort::Input)
+            .filter_map(|slot| {
+                Some(PortSymbol {
+                    key: slot.key.to_string(),
+                    id: slot.param?.id,
+                    symbol: slot.symbol?,
+                })
+            })
+            .collect();
+        Self {
+            uri,
+            plugins,
+            ports,
+        }
+    }
+
+    /// The port symbol of parameter `key`, when it has a control input.
+    pub fn symbol(&self, key: &str) -> Option<&str> {
+        self.ports
+            .iter()
+            .find(|port| port.key == key)
+            .map(|port| port.symbol.as_str())
+    }
+}
+
+/// The Turtle files of a bundle: `manifest.ttl` first, then each plugin's description,
+/// then [`PRESETS_FILE`] when there are `presets`. `binary` is the library's file name in
+/// the bundle (`nova-gain.so`), `version` the plugin's version (`1.2.3`).
 ///
 /// # Errors
 ///
@@ -74,6 +153,7 @@ pub fn bundle_files(
     plugins: &[PluginSource<'_>],
     binary: &str,
     version: &str,
+    presets: Option<&BundlePresets>,
 ) -> Result<Vec<File>> {
     let names: Vec<String> = plugins
         .iter()
@@ -82,18 +162,31 @@ pub fn bundle_files(
             None => format!("{}.ttl", manifest.lv2_bundle_name),
         })
         .collect();
-    let mut index = turtle::Document::new(&["lv2", "rdfs"]);
+    let presets = presets.filter(|presets| !presets.entries.is_empty());
+    let prefixes: &[&str] = if presets.is_some() {
+        &["lv2", "pset", "rdfs"]
+    } else {
+        &["lv2", "rdfs"]
+    };
+    let mut index = turtle::Document::new(prefixes);
     for (plugin, name) in plugins.iter().zip(&names) {
-        index.line(&format!(
-            "<{}>\n    a lv2:Plugin ;\n    lv2:binary <{}> ;\n    rdfs:seeAlso <{}> .",
-            plugin.product.lv2_uri,
-            turtle::relative_iri(binary),
-            turtle::relative_iri(name)
-        ));
+        for uri in PresetTarget::of(plugin).plugins {
+            index.line(&format!(
+                "<{uri}>\n    a lv2:Plugin ;\n    lv2:binary <{}> ;\n    rdfs:seeAlso <{}> .",
+                turtle::iri_text(binary),
+                turtle::iri_text(name)
+            ));
+        }
+    }
+    for entry in presets.iter().flat_map(|presets| &presets.entries) {
+        index.line(entry);
     }
     let mut files = vec![("manifest.ttl".to_string(), index.finish())];
     for (plugin, name) in plugins.iter().zip(names) {
         files.push((name, plugin::describe(manifest, plugin, version)?));
+    }
+    if let Some(presets) = presets {
+        files.push((PRESETS_FILE.to_string(), presets.file.clone()));
     }
     Ok(files)
 }
@@ -105,15 +198,41 @@ pub fn bundle_files(
 ///
 /// plugin.toml, params.lock or Cargo.toml can't be read or don't agree (as `nova codegen`
 /// would report), or a layout isn't known.
-pub fn crate_bundle_files(crate_dir: &Path, binary: &str) -> Result<Vec<File>> {
+pub fn crate_bundle_files(
+    crate_dir: &Path,
+    binary: &str,
+    presets: Option<&BundlePresets>,
+) -> Result<Vec<File>> {
+    with_crate(crate_dir, |manifest, plugins| {
+        let version = match &manifest.package.version {
+            Some(version) => version.clone(),
+            None => nova_manifest::read_cargo_package_info(&crate_dir.join("Cargo.toml"))?
+                .version
+                .unwrap_or_default(),
+        };
+        bundle_files(manifest, plugins, binary, &version, presets)
+    })
+}
+
+/// [`PresetTarget::of`] each plugin of the crate at `crate_dir`, in plugin.toml's order.
+///
+/// # Errors
+///
+/// As [`crate_bundle_files`].
+pub fn crate_preset_targets(crate_dir: &Path) -> Result<Vec<PresetTarget>> {
+    with_crate(crate_dir, |_, plugins| {
+        Ok(plugins.iter().map(PresetTarget::of).collect())
+    })
+}
+
+/// Reads the crate at `crate_dir` and hands its manifest and plugins to `use_it`.
+fn with_crate<T>(
+    crate_dir: &Path,
+    use_it: impl FnOnce(&PluginManifest, &[PluginSource<'_>]) -> Result<T>,
+) -> Result<T> {
     let manifest_path = crate_dir.join(nova_manifest::NOVA_MANIFEST_FILE);
     let crate_manifest = nova_manifest::CrateManifest::read(&manifest_path)?;
-    let mut manifest = crate_manifest.to_plugin_manifest()?;
-    if manifest.package.version.is_none() {
-        manifest.package.version =
-            nova_manifest::read_cargo_package_info(&crate_dir.join("Cargo.toml"))?.version;
-    }
-    let version = manifest.package.version.clone().unwrap_or_default();
+    let manifest = crate_manifest.to_plugin_manifest()?;
     let members = crate_manifest.plugins();
     let mut params = Vec::new();
     let mut orders = Vec::new();
@@ -142,7 +261,7 @@ pub fn crate_bundle_files(crate_dir: &Path, binary: &str) -> Result<Vec<File>> {
             order,
         })
         .collect();
-    bundle_files(&manifest, &plugins, binary, &version)
+    use_it(&manifest, &plugins)
 }
 
 /// Every key of `registry` in release order, removed ones included: the keys of

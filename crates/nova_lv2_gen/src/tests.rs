@@ -43,27 +43,104 @@ fn check_golden(example: &str, files: &[File]) {
     }
 }
 
+/// The plugin node of `uri` in `text`, up to its last port.
+fn plugin_node<'a>(text: &'a str, uri: &str) -> &'a str {
+    let start = text
+        .find(&format!("<{uri}>\n    a lv2:Plugin"))
+        .unwrap_or_else(|| panic!("no plugin {uri}:\n{text}"));
+    let end = start + text[start..].find("\n    ] .").unwrap();
+    &text[start..end]
+}
+
 #[test]
-fn the_gain_example_is_described_as_its_golden_files() {
-    let files = crate_bundle_files(&example("gain"), "nova-gain.so").unwrap();
+fn the_gain_example_is_a_plugin_per_layout_with_surround_groups() {
+    let files = crate_bundle_files(&example("gain"), "nova-gain.so", None).unwrap();
     assert_eq!(files[0].0, "manifest.ttl");
     assert_eq!(files[1].0, "nova-gain.ttl");
-    assert!(
-        files[0]
-            .1
-            .contains("<https://freqlab.com/plugins/nova-gain>")
-    );
+    let uri = "https://freqlab.com/plugins/nova-gain";
+    let manifest = &files[0].1;
+    for variant in [
+        "",
+        "#mono",
+        "#5.1",
+        "#7.1.4",
+        "#ambisonic-1",
+        "#discrete-10",
+    ] {
+        assert!(
+            manifest.contains(&format!("<{uri}{variant}>\n    a lv2:Plugin")),
+            "{variant}"
+        );
+    }
+    let text = &files[1].1;
+    let main = plugin_node(text, uri);
+    assert!(main.contains("doap:name \"Nova Gain\" ;"));
+    assert!(main.contains(&format!("pg:mainInput <{uri}#audio-in>")));
+    assert!(main.contains("lv2:symbol \"in_l\""));
+    let surround = plugin_node(text, &format!("{uri}#5.1"));
+    assert!(surround.contains("doap:name \"Nova Gain (5.1)\" ;"));
+    assert!(surround.contains(&format!("pg:mainOutput <{uri}#5.1-audio-out>")));
+    assert!(surround.contains("lv2:symbol \"out_lfe\""));
+    assert!(surround.contains("lv2:designation pg:lowFrequencyEffects"));
+    assert!(text.contains(&format!(
+        "<{uri}#5.1-audio-in>\n    a pg:FivePointOneGroup , pg:InputGroup ;"
+    )));
+    assert!(text.contains(&format!(
+        "<{uri}#5.1-audio-out>\n    a pg:FivePointOneGroup , pg:OutputGroup ;"
+    )));
+    assert!(text.contains(&format!("pg:source <{uri}#5.1-audio-in>")));
+    // Parameters keep their indices in every layout; audio follows them.
+    let gain_port = |node: &str| node.contains("lv2:index 5 ;\n        lv2:symbol \"gain\"");
+    assert!(gain_port(main) && gain_port(surround));
     check_golden("gain", &files);
 }
 
 #[test]
-fn the_synth_example_is_described_as_its_golden_files() {
-    let files = crate_bundle_files(&example("synth"), "nova-synth.so").unwrap();
+fn the_synth_example_has_an_optional_second_output_and_binds_its_controller() {
+    let files = crate_bundle_files(&example("synth"), "nova-synth.so", None).unwrap();
     let description = &files[1].1;
     assert!(description.contains("lv2:InstrumentPlugin"));
     assert!(description.contains("atom:supports midi:MidiEvent , time:Position"));
     assert!(description.contains("pg:group <https://freqlab.com/plugins/nova-synth#group-osc>"));
+    assert!(description.contains("midi:binding [ a midi:Controller ; midi:controllerNumber 71 ]"));
+    assert!(description.contains("lv2:symbol \"dry_l\""));
+    assert!(description.contains("lv2:portProperty lv2:connectionOptional"));
+    assert!(
+        !description.contains("pg:mainInput"),
+        "an instrument has no main input"
+    );
     check_golden("synth", &files);
+}
+
+#[test]
+fn the_ducker_examples_side_chain_belongs_to_its_main_input() {
+    let files = crate_bundle_files(&example("ducker"), "nova-ducker.so", None).unwrap();
+    let uri = "https://freqlab.com/plugins/nova-ducker";
+    let text = &files[1].1;
+    let node = plugin_node(text, uri);
+    assert!(node.contains("lv2:symbol \"sidechain_l\""));
+    assert!(node.contains("lv2:portProperty lv2:isSideChain"));
+    assert!(node.contains(&format!("pg:group <{uri}#bus-sidechain>")));
+    assert!(text.contains(&format!(
+        "<{uri}#bus-sidechain>\n    a pg:StereoGroup , pg:InputGroup ;\n    \
+         lv2:symbol \"sidechain\" ;\n    lv2:name \"Sidechain\" ;\n    \
+         pg:sideChainOf <{uri}#audio-in> ."
+    )));
+    assert!(text.contains("lv2:name \"Music In\""));
+    let mono = plugin_node(text, &format!("{uri}#mono"));
+    assert!(mono.contains(&format!("pg:group <{uri}#mono-bus-sidechain>")));
+    check_golden("ducker", &files);
+}
+
+#[test]
+fn the_wideners_configurations_become_plugins_named_by_input_and_output() {
+    let files = crate_bundle_files(&example("widener"), "nova-widener.so", None).unwrap();
+    let uri = "https://freqlab.com/plugins/nova-widener";
+    let mono = plugin_node(&files[1].1, &format!("{uri}#mono-to-stereo"));
+    assert!(mono.contains("doap:name \"Nova Widener (Mono to Stereo)\" ;"));
+    assert!(mono.contains("lv2:symbol \"in\""));
+    assert!(mono.contains("lv2:symbol \"out_r\""));
+    check_golden("widener", &files);
 }
 
 /// A plugin written here: a removed parameter, a meter, labels, a nested group, a bus.
@@ -90,6 +167,10 @@ vst3_component = "1f6c4e1e-0000-4000-8000-000000000002"
 lv2_uri = "urn:example:scratch"
 [build]
 lv2_bundle = "scratch_pad"
+[audio]
+layouts = ["stereo", "mono", "5.1"]
+[lv2]
+variants = ["5.1"]
 [[group]]
 key = "main"
 name = "Main"
@@ -143,7 +224,7 @@ fn removed_parameters_keep_their_ports_and_the_bypass_is_the_enabled_port() {
     let dir = std::env::temp_dir().join(format!("nova-lv2-gen-scratch-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     scratch_plugin(&dir);
-    let result = crate_bundle_files(&dir, "scratch_pad.so");
+    let result = crate_bundle_files(&dir, "scratch_pad.so", None);
     let _ = std::fs::remove_dir_all(&dir);
     let files = result.unwrap();
     assert_eq!(files[1].0, "scratch_pad.ttl");
@@ -166,8 +247,37 @@ fn removed_parameters_keep_their_ports_and_the_bypass_is_the_enabled_port() {
     assert!(port(10).contains("\"in_l\""));
     assert!(port(12).contains("\"sc_l\"") && port(12).contains("lv2:isSideChain"));
     assert!(port(15).contains("\"out_r\""));
-    assert!(!text.contains("lv2:index 16 ;"));
+    assert!(!plugin_node(text, "urn:example:scratch").contains("lv2:index 16 ;"));
     assert!(text.contains("lv2:CompressorPlugin"));
     assert!(text.contains("lv2:minorVersion 1002"));
     assert!(text.contains("pg:subGroupOf <urn:example:scratch#group-main>"));
+    // `[lv2] variants` leaves the mono layout out.
+    let manifest = &files[0].1;
+    assert!(manifest.contains("<urn:example:scratch#5.1>"));
+    assert!(!manifest.contains("#mono"));
+}
+
+#[test]
+fn lv2_variants_must_name_declared_layouts() {
+    let manifest = |variants: &str| {
+        nova_manifest::NovaManifest::parse(&format!(
+            "schema = 1\n[plugin]\nid = \"com.test.v\"\nname = \"V\"\nvendor = \"Test\"\n\
+             kind = \"effect\"\n[ids]\nau_manufacturer = \"Test\"\nau_subtype = \"TsVv\"\n\
+             vst3_component = \"1f6c4e1e-0000-4000-8000-000000000003\"\n[audio]\n\
+             layouts = [\"stereo\", \"mono\", \"5.1\"]\n[lv2]\nvariants = {variants}\n"
+        ))
+    };
+    let suffixes = |variants: &str| -> Vec<String> {
+        nova_manifest::lv2::variants(&manifest(variants).unwrap())
+            .unwrap()
+            .iter()
+            .map(|variant| variant.suffix())
+            .collect()
+    };
+    assert_eq!(suffixes("[]"), [""]);
+    assert_eq!(suffixes("[\"stereo\", \"5.1\"]"), ["", "5.1"]);
+    for bad in ["[\"7.1\"]", "[\"mono\", \"mono\"]"] {
+        let error = manifest(bad).unwrap_err().to_string();
+        assert!(error.contains("lv2.variants"), "{error}");
+    }
 }

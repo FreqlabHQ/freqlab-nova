@@ -1,4 +1,4 @@
-//! Port symbols: C identifiers, unique within a plugin, and stable once released.
+//! Port and group symbols: C identifiers, unique within a plugin, and stable once released.
 
 use std::collections::HashSet;
 
@@ -7,14 +7,23 @@ pub(crate) const FIXED: [&str; 5] = ["control", "notify", "latency", "enabled", 
 
 /// Hands out unique symbols in the order ports are numbered. A parameter's symbol comes
 /// from its key and, the order being append-only, never changes once released.
+#[derive(Clone)]
 pub(crate) struct Symbols {
     taken: HashSet<String>,
 }
 
 impl Symbols {
+    /// Symbols for ports: the fixed ports' are taken.
     pub(crate) fn new() -> Self {
         Self {
             taken: FIXED.iter().map(|symbol| symbol.to_string()).collect(),
+        }
+    }
+
+    /// Symbols for port groups: none taken yet.
+    pub(crate) fn empty() -> Self {
+        Self {
+            taken: HashSet::new(),
         }
     }
 

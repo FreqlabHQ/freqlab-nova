@@ -169,7 +169,10 @@ nova export vst3,au,reaper --out presets/
 ```
 
 `export` writes DAW files from the factory presets and `[[remote_page]]` tables. The
-kinds are `vst3`, `au`, `reaper`, `ableton`, `nks` and `all`, repeated or comma-separated.
+kinds are `vst3`, `au`, `reaper`, `ableton`, `nks`, `lv2` and `all`, repeated or
+comma-separated. `lv2` writes a preset bundle (`<name>-presets.lv2`) that LV2 hosts find
+in their LV2 folders beside the plugin; the plugin's own bundle already carries the same
+presets.
 `ableton` needs a template saved from Live, and fails with `template_missing` (and the
 steps to make one) without it; `all` skips it instead. Output goes to
 `<target>/nova-plugins/<project>/nova/export/<kind>/` unless you pass `--out`.

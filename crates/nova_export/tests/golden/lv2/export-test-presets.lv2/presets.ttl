@@ -1,0 +1,69 @@
+@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
+@prefix pset: <http://lv2plug.in/ns/ext/presets#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix state: <http://lv2plug.in/ns/ext/state#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+<https://nova-tests.com/plugins/export#preset-01-acid>
+    a pset:Preset ;
+    lv2:appliesTo <https://nova-tests.com/plugins/export> , <https://nova-tests.com/plugins/export#mono> ;
+    rdfs:label "Acid & Squelch" ;
+    pset:bank <https://nova-tests.com/plugins/export#bank-synth-lead-analog> ;
+    rdfs:comment "Resonant band-pass <for> \"303\" lines" ;
+    lv2:port [
+        lv2:symbol "cutoff" ;
+        pset:value 2000.0
+    ] , [
+        lv2:symbol "resonance" ;
+        pset:value 0.85
+    ] , [
+        lv2:symbol "mode" ;
+        pset:value 1.0
+    ] , [
+        lv2:symbol "depth" ;
+        pset:value 70.0
+    ] , [
+        lv2:symbol "level" ;
+        pset:value -3.0
+    ] ;
+    state:state [
+        <https://nova-tests.com/plugins/export#state> "eyJub3ZhIjoxLCJwbHVnaW4iOiJjb20ubm92YS10ZXN0cy5leHBvcnQiLCJ2ZXJzaW9uIjoyLCJwYXJhbXMiOnsiYnlwYXNzIjowLjAsImN1dG9mZiI6MjAwMC4wLCJkZXB0aCI6NzAuMCwibGV2ZWwiOi0zLjAsIm1vZGUiOjEuMCwicmVzb25hbmNlIjowLjg1fSwiZWRpdG9yIjp7Im5vdmEiOnsicHJlc2V0IjoiMDEtYWNpZCJ9fSwiZXh0cmEiOnsibGZvIjoidHJpYW5nbGUifSwiY2hvaWNlcyI6eyJtb2RlIjoiYnAifX0="^^xsd:base64Binary
+    ] .
+
+<https://nova-tests.com/plugins/export#preset-02-dark>
+    a pset:Preset ;
+    lv2:appliesTo <https://nova-tests.com/plugins/export> , <https://nova-tests.com/plugins/export#mono> ;
+    rdfs:label "Dark" ;
+    pset:bank <https://nova-tests.com/plugins/export#bank-filter> ;
+    lv2:port [
+        lv2:symbol "cutoff" ;
+        pset:value 150.0
+    ] , [
+        lv2:symbol "resonance" ;
+        pset:value 0.2
+    ] , [
+        lv2:symbol "mode" ;
+        pset:value 0.0
+    ] , [
+        lv2:symbol "depth" ;
+        pset:value 50.0
+    ] , [
+        lv2:symbol "level" ;
+        pset:value 0.0
+    ] ;
+    state:state [
+        <https://nova-tests.com/plugins/export#state> "eyJub3ZhIjoxLCJwbHVnaW4iOiJjb20ubm92YS10ZXN0cy5leHBvcnQiLCJ2ZXJzaW9uIjoyLCJwYXJhbXMiOnsiYnlwYXNzIjowLjAsImN1dG9mZiI6MTUwLjAsImRlcHRoIjo1MC4wLCJsZXZlbCI6MC4wLCJtb2RlIjowLjAsInJlc29uYW5jZSI6MC4yfSwiZWRpdG9yIjp7Im5vdmEiOnsicHJlc2V0IjoiMDItZGFyayJ9fSwiZXh0cmEiOnt9LCJjaG9pY2VzIjp7Im1vZGUiOiJscCJ9fQ=="^^xsd:base64Binary
+    ] .
+
+<https://nova-tests.com/plugins/export#state>
+    a rdf:Property ;
+    rdfs:label "Plugin state" .
+
+<https://nova-tests.com/plugins/export#bank-synth-lead-analog>
+    a pset:Bank ;
+    rdfs:label "Synth Lead|Analog" .
+
+<https://nova-tests.com/plugins/export#bank-filter>
+    a pset:Bank ;
+    rdfs:label "filter" .

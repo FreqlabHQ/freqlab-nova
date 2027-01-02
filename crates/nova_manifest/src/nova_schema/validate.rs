@@ -22,6 +22,7 @@ impl NovaManifest {
         self.validate_presets_section()?;
         self.audio
             .io_config_specs(self.plugin.kind == PluginKind::Effect)?;
+        crate::lv2::variants(self)?;
         self.validate_midi()?;
         self.validate_buses()?;
         self.validate_ui()?;

@@ -83,6 +83,8 @@ pub struct PluginExport {
     pub presets: Vec<ExportPreset>,
     /// `templates/` beside the plugin's plugin.toml (Live-saved Rack templates).
     pub templates: PathBuf,
+    /// What LV2 presets name the plugin by: its URIs and its ports' symbols.
+    pub lv2: nova_lv2_gen::PresetTarget,
 }
 
 impl PluginExport {
@@ -102,7 +104,11 @@ impl PluginExport {
             .map_err(|e| invalid(&e))?;
         let paths = PluginPaths::for_crate(crate_dir).map_err(|e| invalid(&e))?;
         let plugins = crate_manifest.plugins();
-        if plugins.len() != products.plugins.len() || plugins.len() != paths.len() {
+        let lv2 = nova_lv2_gen::crate_preset_targets(crate_dir).map_err(|e| invalid(&e))?;
+        if plugins.len() != products.plugins.len()
+            || plugins.len() != paths.len()
+            || plugins.len() != lv2.len()
+        {
             return Err(ExportError::Manifest(format!(
                 "{}: the plugins and their products don't match",
                 manifest_path.display()
@@ -112,13 +118,15 @@ impl PluginExport {
             .into_iter()
             .zip(&products.plugins)
             .zip(paths)
-            .map(|(((_, manifest), product), (_, paths))| {
+            .zip(lv2)
+            .map(|((((_, manifest), product), (_, paths)), lv2)| {
                 Self::from_manifest(
                     manifest,
                     product,
                     &products.auv2_manufacturer_code,
                     &products.bundle_name,
                     &paths,
+                    lv2,
                 )
             })
             .collect()
@@ -130,6 +138,7 @@ impl PluginExport {
         au_manufacturer: &str,
         bundle_name: &str,
         paths: &PluginPaths,
+        lv2: nova_lv2_gen::PresetTarget,
     ) -> Result<Self> {
         let invalid = |error: &dyn std::fmt::Display| ExportError::Manifest(error.to_string());
         let params = manifest.resolved_params().map_err(|e| invalid(&e))?;
@@ -165,6 +174,7 @@ impl PluginExport {
                 .parent()
                 .unwrap_or(Path::new("."))
                 .join("templates"),
+            lv2,
         })
     }
 

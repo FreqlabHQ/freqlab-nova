@@ -172,6 +172,8 @@ pub mod atom {
     pub const URID: &str = "http://lv2plug.in/ns/ext/atom#URID";
     /// `atom:Path`.
     pub const PATH: &str = "http://lv2plug.in/ns/ext/atom#Path";
+    /// `atom:String`: UTF-8 text, NUL-terminated.
+    pub const STRING: &str = "http://lv2plug.in/ns/ext/atom#String";
     /// `atom:eventTransfer`, the UI protocol that carries atoms.
     pub const EVENT_TRANSFER: &str = "http://lv2plug.in/ns/ext/atom#eventTransfer";
 }
@@ -263,6 +265,14 @@ pub mod state {
     pub const LOAD_DEFAULT_STATE: &str = "http://lv2plug.in/ns/ext/state#loadDefaultState";
 }
 
+/// Ardour's MIDNAM extension: the names of a plugin's keys, as a MIDNAM document.
+pub mod midnam {
+    /// The interface in `extension_data`.
+    pub const INTERFACE: &str = "http://ardour.org/lv2/midnam#interface";
+    /// The feature a plugin tells the host through that its document changed.
+    pub const UPDATE: &str = "http://ardour.org/lv2/midnam#update";
+}
+
 /// Presets.
 pub mod pset {
     /// `pset:Preset`.
@@ -271,6 +281,8 @@ pub mod pset {
     pub const VALUE: &str = "http://lv2plug.in/ns/ext/presets#value";
     /// The plugin's own state in a preset, as properties.
     pub const STATE: &str = super::state::STATE;
+    /// `pset:bank`: the bank a preset is filed under.
+    pub const BANK: &str = "http://lv2plug.in/ns/ext/presets#bank";
 }
 
 /// Patch messages.

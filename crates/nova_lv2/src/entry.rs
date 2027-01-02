@@ -5,7 +5,8 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::{Arc, OnceLock};
 
 use nova_format_runtime::EntryRuntime;
-use nova_lv2_sys::ffi::{Descriptor, Feature, Handle, STATE_INTERFACE};
+use nova_lv2_sys::ffi::{Descriptor, Feature, Handle, MIDNAM_INTERFACE, STATE_INTERFACE};
+use nova_plugin_api::layout::IoConfig;
 use nova_plugin_api::{PluginDescriptor, PluginFactory};
 
 use crate::guard;
@@ -28,13 +29,17 @@ impl std::fmt::Debug for Lv2Entry {
     }
 }
 
-/// One plugin's descriptor, with what its functions need to find the plugin again: the
-/// host hands the descriptor back to `instantiate`, and the descriptor comes first.
+/// One plugin's descriptor (a layout variant's, or the plugin's own), with what its
+/// functions need to find the plugin again: the host hands the descriptor back to
+/// `instantiate`, and the descriptor comes first.
 #[repr(C)]
 pub(crate) struct Slot {
     descriptor: Descriptor,
     pub(crate) entry: &'static Lv2Entry,
     pub(crate) plugin_index: usize,
+    /// The main-bus configuration a variant's instances are made with; `None` for the
+    /// plugin's own URI, whose instances keep the plugin's default.
+    pub(crate) config: Option<IoConfig>,
     /// Owns the text `descriptor.uri` points at.
     uri: CString,
 }
@@ -59,11 +64,27 @@ impl Lv2Entry {
             let Some(factory) = self.plugin_factory() else {
                 return Vec::new();
             };
-            (0..factory.plugin_count())
-                .filter_map(|index| {
-                    let descriptor = factory.plugin_descriptor(index)?;
-                    let uri = CString::new(uri_of(&descriptor)).ok()?;
-                    Some(Slot {
+            let mut slots = Vec::new();
+            for index in 0..factory.plugin_count() {
+                let Some(descriptor) = factory.plugin_descriptor(index) else {
+                    continue;
+                };
+                let base = uri_of(&descriptor);
+                let lv2 = descriptor.lv2;
+                let midnam = lv2.is_some_and(|lv2| lv2.midnam);
+                let variants = lv2.map_or(&[][..], |lv2| lv2.variants);
+                // The plugin's own URI first, then each variant's.
+                let uris = std::iter::once((base.clone(), None)).chain(
+                    variants
+                        .iter()
+                        .filter(|variant| !variant.suffix.is_empty())
+                        .map(|variant| (format!("{base}#{}", variant.suffix), variant.config)),
+                );
+                for (uri, config) in uris {
+                    let Ok(uri) = CString::new(uri) else {
+                        continue;
+                    };
+                    slots.push(Slot {
                         descriptor: Descriptor {
                             uri: uri.as_ptr(),
                             instantiate: Some(instantiate),
@@ -72,14 +93,20 @@ impl Lv2Entry {
                             run: Some(run),
                             deactivate: Some(deactivate),
                             cleanup: Some(cleanup),
-                            extension_data: Some(extension_data),
+                            extension_data: Some(if midnam {
+                                extension_data_with_midnam
+                            } else {
+                                extension_data
+                            }),
                         },
                         entry: self,
                         plugin_index: index as usize,
+                        config,
                         uri,
-                    })
-                })
-                .collect()
+                    });
+                }
+            }
+            slots
         })
     }
 
@@ -163,7 +190,13 @@ unsafe extern "C" fn instantiate(
         });
         // SAFETY: the host's null-terminated feature list, valid for the call.
         let features = unsafe { crate::instance::Features::read(features) };
-        match Instance::create(slot.entry, slot.plugin_index, sample_rate, &features) {
+        match Instance::create(
+            slot.entry,
+            slot.plugin_index,
+            slot.config,
+            sample_rate,
+            &features,
+        ) {
             Some(instance) => {
                 log::debug!(
                     "lv2: instantiated {} from {}",
@@ -229,15 +262,40 @@ unsafe extern "C" fn cleanup(handle: Handle) {
 
 unsafe extern "C" fn extension_data(uri: *const c_char) -> *const c_void {
     guard("lv2 extension_data", std::ptr::null(), || {
-        if uri.is_null() {
+        // SAFETY: the host's NUL-terminated URI, valid for the call, or null.
+        let Some(uri) = (unsafe { uri_bytes(uri) }) else {
             return std::ptr::null();
-        }
-        // SAFETY: the host's NUL-terminated URI, valid for the call.
-        let uri = unsafe { CStr::from_ptr(uri) }.to_bytes_with_nul();
+        };
         if uri == STATE_INTERFACE {
             (&crate::state::INTERFACE as *const nova_lv2_sys::ffi::StateInterface).cast()
         } else {
             std::ptr::null()
         }
     })
+}
+
+/// `extension_data` of a plugin that names its keys: the MIDNAM interface as well. Hosts
+/// that read it take the plugin's key names over their own, so a plugin without names
+/// doesn't offer it.
+unsafe extern "C" fn extension_data_with_midnam(uri: *const c_char) -> *const c_void {
+    guard("lv2 extension_data", std::ptr::null(), || {
+        // SAFETY: the host's NUL-terminated URI, valid for the call, or null.
+        match unsafe { uri_bytes(uri) } {
+            Some(bytes) if bytes == MIDNAM_INTERFACE => {
+                (&crate::midnam::INTERFACE as *const nova_lv2_sys::ffi::MidnamInterface).cast()
+            }
+            // SAFETY: the host's URI, as above.
+            _ => unsafe { extension_data(uri) },
+        }
+    })
+}
+
+/// A URI's bytes with the NUL.
+///
+/// # Safety
+///
+/// `uri` must be null or NUL-terminated, valid for `'a`.
+unsafe fn uri_bytes<'a>(uri: *const c_char) -> Option<&'a [u8]> {
+    // SAFETY: the caller's contract.
+    (!uri.is_null()).then(|| unsafe { CStr::from_ptr(uri) }.to_bytes_with_nul())
 }

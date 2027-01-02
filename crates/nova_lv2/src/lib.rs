@@ -8,6 +8,10 @@
 //!   (`time:Position`); the `notify` port carries MIDI out and `state:StateChanged`.
 //! - The state is one `atom:Chunk` property holding the core's state bytes, the same as in
 //!   every other format.
+//! - Each main-bus layout the build describes is a plugin of its own (`<uri>#<layout>`),
+//!   its instances made with that layout, since LV2 ports are fixed.
+//! - Key names reach hosts that read MIDNAM documents (`midnam`), and the user's presets
+//!   are mirrored as an LV2 preset bundle those hosts list (`user_presets`).
 //! - LV2 gives a plugin no main thread, so the backend keeps one: a thread of its own on
 //!   Linux, the main run loop's tick on macOS, the creating thread's message loop on
 //!   Windows (`main_thread`).
@@ -31,10 +35,12 @@ mod events;
 mod host;
 mod instance;
 mod main_thread;
+mod midnam;
 mod ports;
 mod run;
 mod state;
 mod transport;
+mod user_presets;
 
 #[cfg(test)]
 mod tests;

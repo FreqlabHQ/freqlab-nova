@@ -105,6 +105,12 @@ harness = false
 name = "nesting"
 harness = false
 
+# The user presets Nova's LV2 backend mirrors, in a home folder of the test's own: it
+# sets the process's environment first, so without the harness's threads.
+[[test]]
+name = "lv2_user_presets"
+harness = false
+
 # CLAP plugins that misbehave on purpose (crash, hang, bad answers), loaded by the
 # robustness tests.
 [[example]]

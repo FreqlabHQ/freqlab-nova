@@ -1,0 +1,378 @@
+@prefix atom: <http://lv2plug.in/ns/ext/atom#> .
+@prefix bufsz: <http://lv2plug.in/ns/ext/buf-size#> .
+@prefix doap: <http://usefulinc.com/ns/doap#> .
+@prefix foaf: <http://xmlns.com/foaf/0.1/> .
+@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
+@prefix midi: <http://lv2plug.in/ns/ext/midi#> .
+@prefix midnam: <http://ardour.org/lv2/midnam#> .
+@prefix opts: <http://lv2plug.in/ns/ext/options#> .
+@prefix param: <http://lv2plug.in/ns/ext/parameters#> .
+@prefix pg: <http://lv2plug.in/ns/ext/port-groups#> .
+@prefix pprops: <http://lv2plug.in/ns/ext/port-props#> .
+@prefix pset: <http://lv2plug.in/ns/ext/presets#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix rsz: <http://lv2plug.in/ns/ext/resize-port#> .
+@prefix state: <http://lv2plug.in/ns/ext/state#> .
+@prefix time: <http://lv2plug.in/ns/ext/time#> .
+@prefix units: <http://lv2plug.in/ns/extensions/units#> .
+@prefix urid: <http://lv2plug.in/ns/ext/urid#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+<https://freqlab.com/plugins/nova-ducker>
+    a lv2:Plugin , lv2:CompressorPlugin , doap:Project ;
+    doap:name "Nova Ducker" ;
+    doap:maintainer [ foaf:name "Freqlab" ; foaf:homepage <https://github.com/FreqlabHQ/freqlab-nova> ] ;
+    rdfs:comment "Freqlab Nova example: ducks the main signal under a sidechain" ;
+    lv2:minorVersion 1 ;
+    lv2:microVersion 0 ;
+    lv2:requiredFeature urid:map ;
+    lv2:optionalFeature lv2:hardRTCapable , lv2:isLive , opts:options , bufsz:boundedBlockLength , state:threadSafeRestore ;
+    opts:supportedOption param:sampleRate , bufsz:maxBlockLength , bufsz:nominalBlockLength ;
+    lv2:extensionData state:interface ;
+    pg:mainInput <https://freqlab.com/plugins/nova-ducker#audio-in> ;
+    pg:mainOutput <https://freqlab.com/plugins/nova-ducker#audio-out> ;
+    lv2:port [
+        a lv2:InputPort , atom:AtomPort ;
+        lv2:index 0 ;
+        lv2:symbol "control" ;
+        lv2:name "Control" ;
+        atom:bufferType atom:Sequence ;
+        atom:supports time:Position ;
+        lv2:designation lv2:control ;
+        lv2:portProperty lv2:connectionOptional ;
+        rsz:minimumSize 73728
+    ] , [
+        a lv2:OutputPort , atom:AtomPort ;
+        lv2:index 1 ;
+        lv2:symbol "notify" ;
+        lv2:name "Notify" ;
+        atom:bufferType atom:Sequence ;
+        lv2:designation lv2:control ;
+        lv2:portProperty lv2:connectionOptional ;
+        rsz:minimumSize 73728
+    ] , [
+        a lv2:OutputPort , lv2:ControlPort ;
+        lv2:index 2 ;
+        lv2:symbol "latency" ;
+        lv2:name "Latency" ;
+        lv2:designation lv2:latency ;
+        lv2:default 0.0 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 1048576.0 ;
+        lv2:portProperty lv2:reportsLatency , lv2:integer , lv2:connectionOptional , pprops:notOnGUI ;
+        units:unit units:frame
+    ] , [
+        a lv2:InputPort , lv2:ControlPort ;
+        lv2:index 3 ;
+        lv2:symbol "enabled" ;
+        lv2:name "Enabled" ;
+        lv2:designation lv2:enabled ;
+        lv2:default 1.0 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 1.0 ;
+        lv2:portProperty lv2:toggled , lv2:connectionOptional , pprops:notOnGUI
+    ] , [
+        a lv2:InputPort , lv2:ControlPort ;
+        lv2:index 4 ;
+        lv2:symbol "freeWheeling" ;
+        lv2:name "Free-wheeling" ;
+        lv2:designation lv2:freeWheeling ;
+        lv2:default 0.0 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 1.0 ;
+        lv2:portProperty lv2:toggled , lv2:connectionOptional , pprops:notOnGUI
+    ] , [
+        a lv2:InputPort , lv2:ControlPort ;
+        lv2:index 5 ;
+        lv2:symbol "release" ;
+        lv2:name "Release" ;
+        lv2:default 200.0 ;
+        lv2:minimum 10.0 ;
+        lv2:maximum 2000.0 ;
+        lv2:portProperty pprops:logarithmic ;
+        units:unit units:ms
+    ] , [
+        a lv2:InputPort , lv2:ControlPort ;
+        lv2:index 6 ;
+        lv2:symbol "listen" ;
+        lv2:name "Listen to Sidechain" ;
+        lv2:shortName "Listen" ;
+        lv2:default 0.0 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 1.0 ;
+        lv2:portProperty lv2:toggled
+    ] , [
+        a lv2:InputPort , lv2:ControlPort ;
+        lv2:index 7 ;
+        lv2:symbol "ratio" ;
+        lv2:name "Ratio" ;
+        lv2:default 4.0 ;
+        lv2:minimum 1.0 ;
+        lv2:maximum 20.0 ;
+        lv2:portProperty pprops:logarithmic ;
+        units:unit [ a units:Unit ; rdfs:label ":1" ; units:symbol ":1" ; units:render "%.1f :1" ]
+    ] , [
+        a lv2:InputPort , lv2:ControlPort ;
+        lv2:index 8 ;
+        lv2:symbol "attack" ;
+        lv2:name "Attack" ;
+        lv2:default 5.0 ;
+        lv2:minimum 0.1 ;
+        lv2:maximum 100.0 ;
+        lv2:portProperty pprops:logarithmic ;
+        units:unit units:ms
+    ] , [
+        a lv2:InputPort , lv2:ControlPort ;
+        lv2:index 9 ;
+        lv2:symbol "threshold" ;
+        lv2:name "Threshold" ;
+        lv2:default -24.0 ;
+        lv2:minimum -60.0 ;
+        lv2:maximum 0.0 ;
+        units:unit units:db
+    ] , [
+        a lv2:OutputPort , lv2:ControlPort ;
+        lv2:index 10 ;
+        lv2:symbol "reduction" ;
+        lv2:name "Gain Reduction" ;
+        lv2:shortName "GR" ;
+        lv2:default 0.0 ;
+        lv2:minimum -60.0 ;
+        lv2:maximum 0.0 ;
+        lv2:scalePoint [ rdfs:label "none" ; rdf:value 0.0 ] ;
+        units:unit units:db
+    ] , [
+        a lv2:InputPort , lv2:AudioPort ;
+        lv2:index 11 ;
+        lv2:symbol "in_l" ;
+        lv2:name "In L" ;
+        pg:group <https://freqlab.com/plugins/nova-ducker#audio-in> ;
+        lv2:designation pg:left
+    ] , [
+        a lv2:InputPort , lv2:AudioPort ;
+        lv2:index 12 ;
+        lv2:symbol "in_r" ;
+        lv2:name "In R" ;
+        pg:group <https://freqlab.com/plugins/nova-ducker#audio-in> ;
+        lv2:designation pg:right
+    ] , [
+        a lv2:InputPort , lv2:AudioPort ;
+        lv2:index 13 ;
+        lv2:symbol "sidechain_l" ;
+        lv2:name "Sidechain L" ;
+        lv2:portProperty lv2:isSideChain ;
+        pg:group <https://freqlab.com/plugins/nova-ducker#bus-sidechain> ;
+        lv2:designation pg:left
+    ] , [
+        a lv2:InputPort , lv2:AudioPort ;
+        lv2:index 14 ;
+        lv2:symbol "sidechain_r" ;
+        lv2:name "Sidechain R" ;
+        lv2:portProperty lv2:isSideChain ;
+        pg:group <https://freqlab.com/plugins/nova-ducker#bus-sidechain> ;
+        lv2:designation pg:right
+    ] , [
+        a lv2:OutputPort , lv2:AudioPort ;
+        lv2:index 15 ;
+        lv2:symbol "out_l" ;
+        lv2:name "Out L" ;
+        pg:group <https://freqlab.com/plugins/nova-ducker#audio-out> ;
+        lv2:designation pg:left
+    ] , [
+        a lv2:OutputPort , lv2:AudioPort ;
+        lv2:index 16 ;
+        lv2:symbol "out_r" ;
+        lv2:name "Out R" ;
+        pg:group <https://freqlab.com/plugins/nova-ducker#audio-out> ;
+        lv2:designation pg:right
+    ] .
+
+<https://freqlab.com/plugins/nova-ducker#audio-in>
+    a pg:StereoGroup , pg:InputGroup ;
+    lv2:symbol "in" ;
+    lv2:name "Music In" .
+
+<https://freqlab.com/plugins/nova-ducker#bus-sidechain>
+    a pg:StereoGroup , pg:InputGroup ;
+    lv2:symbol "sidechain" ;
+    lv2:name "Sidechain" ;
+    pg:sideChainOf <https://freqlab.com/plugins/nova-ducker#audio-in> .
+
+<https://freqlab.com/plugins/nova-ducker#audio-out>
+    a pg:StereoGroup , pg:OutputGroup ;
+    lv2:symbol "out" ;
+    lv2:name "Music Out" ;
+    pg:source <https://freqlab.com/plugins/nova-ducker#audio-in> .
+
+<https://freqlab.com/plugins/nova-ducker#mono>
+    a lv2:Plugin , lv2:CompressorPlugin , doap:Project ;
+    doap:name "Nova Ducker (Mono)" ;
+    doap:maintainer [ foaf:name "Freqlab" ; foaf:homepage <https://github.com/FreqlabHQ/freqlab-nova> ] ;
+    rdfs:comment "Freqlab Nova example: ducks the main signal under a sidechain" ;
+    lv2:minorVersion 1 ;
+    lv2:microVersion 0 ;
+    lv2:requiredFeature urid:map ;
+    lv2:optionalFeature lv2:hardRTCapable , lv2:isLive , opts:options , bufsz:boundedBlockLength , state:threadSafeRestore ;
+    opts:supportedOption param:sampleRate , bufsz:maxBlockLength , bufsz:nominalBlockLength ;
+    lv2:extensionData state:interface ;
+    pg:mainInput <https://freqlab.com/plugins/nova-ducker#mono-audio-in> ;
+    pg:mainOutput <https://freqlab.com/plugins/nova-ducker#mono-audio-out> ;
+    lv2:port [
+        a lv2:InputPort , atom:AtomPort ;
+        lv2:index 0 ;
+        lv2:symbol "control" ;
+        lv2:name "Control" ;
+        atom:bufferType atom:Sequence ;
+        atom:supports time:Position ;
+        lv2:designation lv2:control ;
+        lv2:portProperty lv2:connectionOptional ;
+        rsz:minimumSize 73728
+    ] , [
+        a lv2:OutputPort , atom:AtomPort ;
+        lv2:index 1 ;
+        lv2:symbol "notify" ;
+        lv2:name "Notify" ;
+        atom:bufferType atom:Sequence ;
+        lv2:designation lv2:control ;
+        lv2:portProperty lv2:connectionOptional ;
+        rsz:minimumSize 73728
+    ] , [
+        a lv2:OutputPort , lv2:ControlPort ;
+        lv2:index 2 ;
+        lv2:symbol "latency" ;
+        lv2:name "Latency" ;
+        lv2:designation lv2:latency ;
+        lv2:default 0.0 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 1048576.0 ;
+        lv2:portProperty lv2:reportsLatency , lv2:integer , lv2:connectionOptional , pprops:notOnGUI ;
+        units:unit units:frame
+    ] , [
+        a lv2:InputPort , lv2:ControlPort ;
+        lv2:index 3 ;
+        lv2:symbol "enabled" ;
+        lv2:name "Enabled" ;
+        lv2:designation lv2:enabled ;
+        lv2:default 1.0 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 1.0 ;
+        lv2:portProperty lv2:toggled , lv2:connectionOptional , pprops:notOnGUI
+    ] , [
+        a lv2:InputPort , lv2:ControlPort ;
+        lv2:index 4 ;
+        lv2:symbol "freeWheeling" ;
+        lv2:name "Free-wheeling" ;
+        lv2:designation lv2:freeWheeling ;
+        lv2:default 0.0 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 1.0 ;
+        lv2:portProperty lv2:toggled , lv2:connectionOptional , pprops:notOnGUI
+    ] , [
+        a lv2:InputPort , lv2:ControlPort ;
+        lv2:index 5 ;
+        lv2:symbol "release" ;
+        lv2:name "Release" ;
+        lv2:default 200.0 ;
+        lv2:minimum 10.0 ;
+        lv2:maximum 2000.0 ;
+        lv2:portProperty pprops:logarithmic ;
+        units:unit units:ms
+    ] , [
+        a lv2:InputPort , lv2:ControlPort ;
+        lv2:index 6 ;
+        lv2:symbol "listen" ;
+        lv2:name "Listen to Sidechain" ;
+        lv2:shortName "Listen" ;
+        lv2:default 0.0 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 1.0 ;
+        lv2:portProperty lv2:toggled
+    ] , [
+        a lv2:InputPort , lv2:ControlPort ;
+        lv2:index 7 ;
+        lv2:symbol "ratio" ;
+        lv2:name "Ratio" ;
+        lv2:default 4.0 ;
+        lv2:minimum 1.0 ;
+        lv2:maximum 20.0 ;
+        lv2:portProperty pprops:logarithmic ;
+        units:unit [ a units:Unit ; rdfs:label ":1" ; units:symbol ":1" ; units:render "%.1f :1" ]
+    ] , [
+        a lv2:InputPort , lv2:ControlPort ;
+        lv2:index 8 ;
+        lv2:symbol "attack" ;
+        lv2:name "Attack" ;
+        lv2:default 5.0 ;
+        lv2:minimum 0.1 ;
+        lv2:maximum 100.0 ;
+        lv2:portProperty pprops:logarithmic ;
+        units:unit units:ms
+    ] , [
+        a lv2:InputPort , lv2:ControlPort ;
+        lv2:index 9 ;
+        lv2:symbol "threshold" ;
+        lv2:name "Threshold" ;
+        lv2:default -24.0 ;
+        lv2:minimum -60.0 ;
+        lv2:maximum 0.0 ;
+        units:unit units:db
+    ] , [
+        a lv2:OutputPort , lv2:ControlPort ;
+        lv2:index 10 ;
+        lv2:symbol "reduction" ;
+        lv2:name "Gain Reduction" ;
+        lv2:shortName "GR" ;
+        lv2:default 0.0 ;
+        lv2:minimum -60.0 ;
+        lv2:maximum 0.0 ;
+        lv2:scalePoint [ rdfs:label "none" ; rdf:value 0.0 ] ;
+        units:unit units:db
+    ] , [
+        a lv2:InputPort , lv2:AudioPort ;
+        lv2:index 11 ;
+        lv2:symbol "in" ;
+        lv2:name "In" ;
+        pg:group <https://freqlab.com/plugins/nova-ducker#mono-audio-in> ;
+        lv2:designation pg:center
+    ] , [
+        a lv2:InputPort , lv2:AudioPort ;
+        lv2:index 12 ;
+        lv2:symbol "sidechain_l" ;
+        lv2:name "Sidechain L" ;
+        lv2:portProperty lv2:isSideChain ;
+        pg:group <https://freqlab.com/plugins/nova-ducker#mono-bus-sidechain> ;
+        lv2:designation pg:left
+    ] , [
+        a lv2:InputPort , lv2:AudioPort ;
+        lv2:index 13 ;
+        lv2:symbol "sidechain_r" ;
+        lv2:name "Sidechain R" ;
+        lv2:portProperty lv2:isSideChain ;
+        pg:group <https://freqlab.com/plugins/nova-ducker#mono-bus-sidechain> ;
+        lv2:designation pg:right
+    ] , [
+        a lv2:OutputPort , lv2:AudioPort ;
+        lv2:index 14 ;
+        lv2:symbol "out" ;
+        lv2:name "Out" ;
+        pg:group <https://freqlab.com/plugins/nova-ducker#mono-audio-out> ;
+        lv2:designation pg:center
+    ] .
+
+<https://freqlab.com/plugins/nova-ducker#mono-audio-in>
+    a pg:MonoGroup , pg:InputGroup ;
+    lv2:symbol "in" ;
+    lv2:name "Music In" .
+
+<https://freqlab.com/plugins/nova-ducker#mono-bus-sidechain>
+    a pg:StereoGroup , pg:InputGroup ;
+    lv2:symbol "sidechain" ;
+    lv2:name "Sidechain" ;
+    pg:sideChainOf <https://freqlab.com/plugins/nova-ducker#mono-audio-in> .
+
+<https://freqlab.com/plugins/nova-ducker#mono-audio-out>
+    a pg:MonoGroup , pg:OutputGroup ;
+    lv2:symbol "out" ;
+    lv2:name "Music Out" ;
+    pg:source <https://freqlab.com/plugins/nova-ducker#mono-audio-in> .

@@ -138,6 +138,27 @@ pub struct Lv2Descriptor {
     /// The plugin's URI (plugin.toml `[ids] lv2_uri`, or the one derived from its ID), which
     /// hosts save sessions and presets under: never change it after release.
     pub uri: &'static str,
+    /// The main-bus configurations made LV2 plugins of their own, the main one (the plain
+    /// URI) first. LV2 ports are fixed, so each layout is a plugin. Empty: the main one.
+    pub variants: &'static [Lv2Variant],
+    /// The plugin names keys (plugin.toml `[[note_name]]`, `[[keyswitch]]`): it offers
+    /// the MIDNAM interface hosts read key names through.
+    pub midnam: bool,
+    /// Each parameter's control input: the parameter's ID and the port's symbol, which
+    /// presets name ports by.
+    pub ports: &'static [(u32, &'static str)],
+}
+
+/// A main-bus configuration made an LV2 plugin of its own.
+#[derive(Debug, Clone, Copy)]
+pub struct Lv2Variant {
+    /// The fragment its URI adds (`mono` for `…#mono`); empty for the plain URI.
+    pub suffix: &'static str,
+    /// What hosts show after the plugin's name (`Mono`); empty for the plain URI.
+    pub label: &'static str,
+    /// The configuration its instances are made with; `None` without audio (a note
+    /// effect).
+    pub config: Option<crate::layout::IoConfig>,
 }
 
 /// A VST3 plugin's classes.

@@ -2,13 +2,42 @@
 //!
 //! The indices follow `nova_lv2_sys::ports::Layout`, which the build's Turtle follows too:
 //! the parameters in the plugin's release order (`PluginParamsQuery::release_order`), then
-//! the audio ports of its default layout, inputs before outputs.
+//! the audio ports of its layout (the default, or the variant's), inputs before outputs.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicPtr, Ordering};
 
 use nova_lv2_sys::ports::{Layout, ParamPort};
-use nova_plugin_api::{PluginAudioPortsExtension, PluginParamsQuery};
+use nova_plugin_api::layout::{AmbisonicConfig, ChannelLayout, IoConfig, LayoutKind, SpeakerMask};
+use nova_plugin_api::{
+    AudioPortConfigRequest, PluginAudioPortsExtension, PluginInstance, PluginParamsQuery,
+};
+
+/// Gives the plugin's main ports the layouts of `config`, a layout variant's, before its
+/// processor is made: false when it can't take them. `[instantiation]`
+pub(crate) fn configure(core: &dyn PluginInstance, config: IoConfig) -> bool {
+    let Some(configurable) = core.configurable_audio_ports() else {
+        return false;
+    };
+    let request = |is_input: bool, layout: &ChannelLayout| AudioPortConfigRequest {
+        is_input,
+        port_index: 0,
+        channel_count: layout.channels,
+        port_type: layout.port_type(),
+        speakers: SpeakerMask::from_bits(layout.channel_mask()),
+        ambisonic: matches!(layout.kind, LayoutKind::Ambisonic(_))
+            .then_some(AmbisonicConfig::ACN_SN3D),
+    };
+    let mut requests = Vec::with_capacity(2);
+    if let Some(input) = config.input {
+        requests.push(request(true, input));
+    }
+    requests.push(request(false, config.output));
+    configurable
+        .apply_audio_port_configuration(&requests)
+        .inspect_err(|error| log::debug!("lv2: the layout was refused: {error}"))
+        .is_ok()
+}
 
 /// Every port of one instance by role.
 #[derive(Debug, Clone, Default)]
