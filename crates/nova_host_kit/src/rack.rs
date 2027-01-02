@@ -56,8 +56,8 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use nova_plugin_api::{
-    ActivateContext, ActivateResult, InactiveProcessor, LogConfig,
-    PluginAudioPortsActivationExtension, PluginAudioPortsExtension,
+    ActivateContext, ActivateResult, AudioWorkgroup, InactiveProcessor, LogConfig,
+    PluginAudioPortsActivationExtension, PluginAudioPortsExtension, PluginAudioWorkgroupExtension,
     PluginConfigurableAudioPortsExtension, PluginDescriptor, PluginEntry, PluginError,
     PluginFactory, PluginFeature, PluginGuiExtension, PluginInstance, PluginInstanceContext,
     PluginLatencyExtension, PluginNotePortsExtension, PluginParamsQuery, PluginRenderExtension,
@@ -447,6 +447,20 @@ impl PluginInstance for RackInstance {
 
     fn track_info(&self) -> Option<Arc<dyn PluginTrackInfoExtension>> {
         Some(Arc::new(RackTrack(self.shared.clone())))
+    }
+
+    fn audio_workgroup(&self) -> Option<Arc<dyn PluginAudioWorkgroupExtension>> {
+        Some(Arc::new(PoolWorkgroup))
+    }
+}
+
+/// The host's audio workgroup: the thread pool that hosted plugins in this process split
+/// their processing across joins it.
+struct PoolWorkgroup;
+
+impl PluginAudioWorkgroupExtension for PoolWorkgroup {
+    fn workgroup_changed(&self, workgroup: Option<AudioWorkgroup>) {
+        nova_plugin_host::set_thread_pool_workgroup(workgroup);
     }
 }
 

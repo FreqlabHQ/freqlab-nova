@@ -294,9 +294,6 @@ pub(crate) struct HostShared {
     pub(crate) fds: Mutex<Vec<(i32, u32)>>,
     /// The plugin, for thread-pool execution (set once it exists).
     pub(crate) plugin: std::sync::atomic::AtomicPtr<clap_sys::plugin::clap_plugin>,
-    /// Set while the plugin's thread-pool tasks run: a task asking for more is refused
-    /// rather than recursing.
-    pub(crate) in_exec: std::sync::atomic::AtomicBool,
     /// Callbacks made from the wrong thread (counted in debug builds).
     pub(crate) violations: Violations,
     /// What the processor found wrong with the plugin's audio, for `poll` to report.
@@ -335,7 +332,6 @@ impl HostShared {
             menu: Mutex::new(Vec::new()),
             fds: Mutex::new(Vec::new()),
             plugin: std::sync::atomic::AtomicPtr::new(ptr::null_mut()),
-            in_exec: std::sync::atomic::AtomicBool::new(false),
             violations: Violations::new(),
             faults: crate::fault::FaultState::new(),
             audio_log: AudioLog::new(),

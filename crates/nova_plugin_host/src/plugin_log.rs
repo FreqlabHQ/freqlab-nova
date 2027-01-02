@@ -9,7 +9,7 @@
 
 use std::cell::Cell;
 use std::ffi::{CStr, c_char};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use clap_sys::ext::log::{
     CLAP_LOG_DEBUG, CLAP_LOG_ERROR, CLAP_LOG_FATAL, CLAP_LOG_HOST_MISBEHAVING, CLAP_LOG_INFO,
@@ -78,6 +78,9 @@ fn emit(severity: clap_log_severity, text: &str) {
 /// The lines a plugin logged on the audio thread, waiting for the main thread.
 pub(crate) struct AudioLog {
     lines: FrameRing<clap_log_severity>,
+    /// Held while a line goes in: thread-pool tasks log from several threads at once, and
+    /// the queue takes one writer.
+    writing: AtomicBool,
     dropped: AtomicU32,
 }
 
@@ -86,17 +89,24 @@ impl AudioLog {
     pub(crate) fn new() -> Self {
         Self {
             lines: FrameRing::new(AUDIO_LINES, AUDIO_LINES * AUDIO_LINE_BYTES),
+            writing: AtomicBool::new(false),
             dropped: AtomicU32::new(0),
         }
     }
 
     /// Audio thread: keeps the start of `text` for [`drain`](Self::drain). Never
-    /// allocates, locks or waits.
+    /// allocates, locks or waits: a line logged while another thread's goes in is
+    /// dropped (and counted).
     fn defer(&self, severity: clap_log_severity, text: &[u8]) {
         let kept = &text[..text.len().min(AUDIO_LINE_BYTES)];
+        if self.writing.swap(true, Ordering::Acquire) {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
         if !self.lines.push(severity, kept) {
             self.dropped.fetch_add(1, Ordering::Relaxed);
         }
+        self.writing.store(false, Ordering::Release);
     }
 
     /// Main thread: logs what the audio thread left.

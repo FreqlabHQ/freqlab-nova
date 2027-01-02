@@ -275,6 +275,23 @@ pub(crate) fn menu_plugin(dir: &Path) -> (PathBuf, PathBuf) {
     (bundle, binary)
 }
 
+/// `tests/fixtures/pool_plugin.rs` (plugins that split their processing across the host's
+/// thread pool) as a `.clap` in `dir`, and its binary (for its test hook).
+pub(crate) fn pool_plugin(dir: &Path) -> (PathBuf, PathBuf) {
+    let built = dir.join(library_name("pool_fixture"));
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pool_plugin.rs");
+    let status = Command::new(std::env::var("RUSTC").unwrap_or("rustc".into()))
+        .args(["--edition", "2021", "--crate-type", "cdylib", "-o"])
+        .arg(&built)
+        .arg(&source)
+        .status()
+        .expect("rustc");
+    assert!(status.success(), "rustc {}", source.display());
+    let bundle = bundle(dir, "Pool Fixture", &built);
+    let binary = nova_plugin_host::binary_path(&bundle).unwrap();
+    (bundle, binary)
+}
+
 /// `tests/fixtures/lv2_gain.rs` as an LV2 bundle in `dir` (`manifest.ttl` and its
 /// description beside the library, and its user interface, `lv2_gain_ui.rs`), and the
 /// library (for its test hooks; the UI's is beside it). `extra` is Turtle added to the
