@@ -14,12 +14,13 @@ use oxttl::TurtleParser;
 /// few hundred.
 const MAX_FILE: u64 = 16 * 1024 * 1024;
 
-/// A subject or object: a URI, a blank node (named per file) or a literal's text.
+/// A subject or object: a URI, a blank node (named per file) or a literal: its text and
+/// its datatype's URI (`xsd:string` for plain text).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Node {
     Uri(String),
     Blank(String),
-    Literal(String),
+    Literal(String, String),
 }
 
 impl Node {
@@ -34,7 +35,7 @@ impl Node {
     /// The text, for a literal.
     pub(crate) fn literal(&self) -> Option<&str> {
         match self {
-            Self::Literal(text) => Some(text),
+            Self::Literal(text, _) => Some(text),
             _ => None,
         }
     }
@@ -87,7 +88,10 @@ impl Store {
             let object = match triple.object {
                 Term::NamedNode(node) => Node::Uri(node.into_string()),
                 Term::BlankNode(node) => Node::Blank(format!("{file}:{}", node.as_str())),
-                Term::Literal(literal) => Node::Literal(literal.value().to_owned()),
+                Term::Literal(literal) => Node::Literal(
+                    literal.value().to_owned(),
+                    literal.datatype().as_str().to_owned(),
+                ),
             };
             self.statements
                 .push((subject, triple.predicate.into_string(), object));
@@ -104,6 +108,17 @@ impl Store {
             .iter()
             .filter(move |(s, p, _)| s == subject && p == predicate)
             .map(|(_, _, o)| o)
+    }
+
+    /// Everything `subject` says: each predicate and object, in the order read.
+    pub(crate) fn about<'a>(
+        &'a self,
+        subject: &'a Node,
+    ) -> impl Iterator<Item = (&'a str, &'a Node)> + 'a {
+        self.statements
+            .iter()
+            .filter(move |(s, _, _)| s == subject)
+            .map(|(_, p, o)| (p.as_str(), o))
     }
 
     /// The first thing `subject` says with `predicate`.

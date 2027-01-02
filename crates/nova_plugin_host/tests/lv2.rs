@@ -140,6 +140,37 @@ fn a_plugin_that_requires_what_the_host_lacks_isnt_listed() {
 }
 
 #[test]
+fn a_preset_sets_the_ports_and_gives_the_plugin_its_state() {
+    let dir = common::scratch("lv2-preset-state");
+    let (bundle, binary) = common::lv2_gain(&dir, "");
+    let mut manifest = std::fs::read_to_string(bundle.join("manifest.ttl")).unwrap();
+    manifest.push_str(
+        "@prefix pset: <http://lv2plug.in/ns/ext/presets#> .\n\
+         @prefix state: <http://lv2plug.in/ns/ext/state#> .\n\
+         @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n\
+         <urn:nova:test:lv2-gain#ran> a pset:Preset ; lv2:appliesTo <urn:nova:test:lv2-gain> ;\n\
+           rdfs:label \"Ran\" ;\n\
+           lv2:port [ lv2:symbol \"gain\" ; pset:value 0.75 ] ;\n\
+           state:state [ <urn:nova:test:lv2-gain#runs> \"42\"^^xsd:int ] .\n",
+    );
+    std::fs::write(bundle.join("manifest.ttl"), manifest).unwrap();
+    let description = scan_file(&bundle, false).unwrap().remove(0);
+    let mut plugin = create_instance(&description, &Default::default()).unwrap();
+    let presets = plugin.presets();
+    let [preset] = &presets[..] else {
+        panic!("{presets:?}")
+    };
+    assert_eq!(preset.name, "Ran");
+    plugin.load_preset(&preset.preset).unwrap();
+    assert_eq!(plugin.param_value(GAIN), Some(0.75));
+    // SAFETY: the fixture's test hook, from the library the host already loaded.
+    let library = unsafe { libloading::Library::new(&binary) }.unwrap();
+    let restored: libloading::Symbol<unsafe extern "C" fn() -> i32> =
+        unsafe { library.get(b"nova_fixture_restored_runs\0") }.unwrap();
+    assert_eq!(unsafe { restored() }, 42, "the preset's state");
+}
+
+#[test]
 fn work_a_plugin_schedules_is_done_and_its_answer_comes_back() {
     let dir = common::scratch("lv2-worker");
     let (bundle, binary) = common::lv2_gain(&dir, "");

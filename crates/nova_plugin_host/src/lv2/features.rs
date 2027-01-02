@@ -6,7 +6,10 @@ use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::Mutex;
 
+use std::sync::Arc;
+
 use super::ffi::{Feature, OptionsOption, UridMap, UridUnmap};
+use super::paths::Paths;
 
 pub(crate) const URID_MAP: &str = "http://lv2plug.in/ns/ext/urid#map";
 pub(crate) const URID_UNMAP: &str = "http://lv2plug.in/ns/ext/urid#unmap";
@@ -39,6 +42,9 @@ pub(crate) fn supported(feature: &str) -> bool {
         IS_LIVE,
         IN_PLACE_BROKEN,
         super::worker::SCHEDULE,
+        super::paths::MAP_PATH,
+        super::paths::MAKE_PATH,
+        super::paths::FREE_PATH,
     ]
     .contains(&feature)
 }
@@ -118,6 +124,7 @@ pub(crate) struct Features {
     _options: Box<[OptionsOption]>,
     _uris: Vec<CString>,
     _list: Vec<Feature>,
+    _paths: Arc<Paths>,
     /// The null-terminated list `instantiate` takes.
     pointers: Vec<*const Feature>,
 }
@@ -125,8 +132,13 @@ pub(crate) struct Features {
 impl Features {
     /// The features for an instance running at `sample_rate` in blocks of at most
     /// `max_block` frames, scheduling work through `schedule` (a worker's, which outlives
-    /// the instance).
-    pub(crate) fn new(sample_rate: f64, max_block: u32, schedule: *mut c_void) -> Self {
+    /// the instance), and naming its state's files through `paths`.
+    pub(crate) fn new(
+        sample_rate: f64,
+        max_block: u32,
+        schedule: *mut c_void,
+        paths: Arc<Paths>,
+    ) -> Self {
         let mut mapper = Box::new(UridMap {
             handle: std::ptr::null_mut(),
             map: map_callback,
@@ -213,7 +225,11 @@ impl Features {
                 data,
             })
             .collect();
-        let mut pointers: Vec<*const Feature> = list.iter().map(|f| f as *const Feature).collect();
+        let mut pointers: Vec<*const Feature> = list
+            .iter()
+            .map(|f| f as *const Feature)
+            .chain(paths.features())
+            .collect();
         pointers.push(std::ptr::null());
         Self {
             _map: mapper,
@@ -222,6 +238,7 @@ impl Features {
             _options: options,
             _uris: uris,
             _list: list,
+            _paths: paths,
             pointers,
         }
     }
@@ -249,7 +266,13 @@ mod tests {
 
     #[test]
     fn the_features_list_ends_with_null_and_names_every_feature() {
-        let features = Features::new(48_000.0, 512, std::ptr::null_mut());
+        let dir = std::env::temp_dir().join("nova-lv2-features-test");
+        let features = Features::new(
+            48_000.0,
+            512,
+            std::ptr::null_mut(),
+            Arc::new(Paths::new(dir)),
+        );
         let mut named = Vec::new();
         // SAFETY: the list `Features` built, null-terminated, alive here.
         unsafe {
@@ -260,6 +283,6 @@ mod tests {
             }
         }
         assert!(named.iter().all(|uri| supported(uri)), "{named:?}");
-        assert_eq!(named.len(), 7);
+        assert_eq!(named.len(), 10);
     }
 }

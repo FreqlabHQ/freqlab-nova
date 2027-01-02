@@ -78,6 +78,8 @@ pub(crate) mod ui {
 pub(crate) mod pset {
     pub(crate) const PRESET: &str = "http://lv2plug.in/ns/ext/presets#Preset";
     pub(crate) const VALUE: &str = "http://lv2plug.in/ns/ext/presets#value";
+    /// The plugin's own state in a preset, as properties.
+    pub(crate) const STATE: &str = "http://lv2plug.in/ns/ext/state#state";
 }
 
 pub(crate) mod patch {

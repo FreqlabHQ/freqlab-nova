@@ -15,9 +15,10 @@ use serde::{Deserialize, Serialize};
 
 use super::atom::Sequence;
 use super::features::{Features, SEQUENCE_BYTES, supported};
-use super::ffi::{DESCRIPTOR_SYMBOL, Descriptor, DescriptorFunction, Handle};
+use super::ffi::{DESCRIPTOR_SYMBOL, Descriptor, DescriptorFunction, Feature, Handle};
 use super::node::Lv2Node;
 use super::patch::{self, Patch};
+use super::paths::{self, Paths};
 use super::presets;
 use super::state::{self, Property};
 use super::ui;
@@ -180,6 +181,8 @@ pub struct Lv2Instance {
     editor_scale: f32,
     /// Its patch parameters.
     patch: Patch,
+    /// How its state names files.
+    paths: Arc<Paths>,
     /// Requests for the next poll made outside it.
     pending: Vec<HostRequest>,
 }
@@ -227,7 +230,14 @@ impl Lv2Instance {
                 AtomicU32::new(port.map_or(0.0, initial).to_bits())
             })
             .collect();
-        let core = make_core(&plugin, &library, descriptor, FIRST_RATE, FIRST_BLOCK)?;
+        let paths = Arc::new(Paths::new(paths::folder_for(&plugin.uri)));
+        let core = make_core(
+            &plugin,
+            &library,
+            descriptor,
+            (FIRST_RATE, FIRST_BLOCK),
+            paths.clone(),
+        )?;
         let handle = core.handle;
         let shared = Arc::new(Shared {
             core: Mutex::new(core),
@@ -241,6 +251,7 @@ impl Lv2Instance {
         let patch = Patch::new(&plugin);
         let mut instance = Self {
             patch,
+            paths,
             plugin,
             library,
             descriptor,
@@ -368,7 +379,11 @@ impl Lv2Instance {
             format: STATE_FORMAT.into(),
             version: 1,
             controls,
-            properties: state::save_properties(self.descriptor(), self.handle),
+            properties: state::save_properties(
+                self.descriptor(),
+                self.handle,
+                &self.state_features(),
+            ),
         })
         .map_err(|error| HostError::State(error.to_string()))
     }
@@ -396,14 +411,7 @@ impl Lv2Instance {
                 self.set_param(port, f64::from(value))?;
             }
         }
-        if !state.properties.is_empty() {
-            // Held while the plugin restores: its block meanwhile is silent, and its work
-            // waits.
-            let core = self.shared.core();
-            let _paused = core.worker.pause();
-            core.worker.clear();
-            state::restore_properties(core.descriptor(), core.handle, &state.properties);
-        }
+        self.restore(&state.properties);
         self.ask_patch_values();
         Ok(())
     }
@@ -426,7 +434,8 @@ impl Lv2Instance {
         .collect()
     }
 
-    /// Loads the preset `uri` names: its port values by symbol.
+    /// Loads the preset `uri` names: its port values by symbol, then the plugin's own
+    /// state it carries.
     ///
     /// # Errors
     ///
@@ -452,6 +461,7 @@ impl Lv2Instance {
                 self.set_param(port, f64::from(value))?;
             }
         }
+        self.restore(&preset.properties);
         self.ask_patch_values();
         Ok(())
     }
@@ -489,8 +499,8 @@ impl Lv2Instance {
                 &self.plugin,
                 &self.library,
                 self.descriptor,
-                sample_rate,
-                max_block,
+                (sample_rate, max_block),
+                self.paths.clone(),
             )?;
             self.handle = core.handle;
             *self.shared.core() = core;
@@ -537,6 +547,32 @@ impl Lv2Instance {
         self.read_messages(&mut requests);
         self.poll_editor(&mut requests);
         requests
+    }
+
+    /// Gives the plugin's state interface its properties back.
+    fn restore(&self, properties: &[Property]) {
+        if properties.is_empty() {
+            return;
+        }
+        // Held while the plugin restores: its block meanwhile is silent, and its work
+        // waits.
+        let core = self.shared.core();
+        let _paused = core.worker.pause();
+        core.worker.clear();
+        state::restore_properties(
+            core.descriptor(),
+            core.handle,
+            properties,
+            &self.state_features(),
+        );
+    }
+
+    /// The features saving and restoring state are given (null-terminated).
+    fn state_features(&self) -> Vec<*const Feature> {
+        self.paths
+            .features()
+            .chain(std::iter::once(std::ptr::null()))
+            .collect()
     }
 
     /// Queues an atom for the plugin's next block.
@@ -858,11 +894,11 @@ fn make_core(
     plugin: &Plugin,
     library: &Arc<Library>,
     descriptor: *const Descriptor,
-    sample_rate: f64,
-    max_block: u32,
+    (sample_rate, max_block): (f64, u32),
+    paths: Arc<Paths>,
 ) -> Result<Core, HostError> {
     let mut worker = Worker::new();
-    let features = Features::new(sample_rate, max_block, worker.schedule());
+    let features = Features::new(sample_rate, max_block, worker.schedule(), paths);
     let bundle = world::bundle_path(&plugin.bundle)
         .ok_or_else(|| HostError::CreateFailed("the bundle's path isn't text".into()))?;
     let bundle = CString::new(bundle)

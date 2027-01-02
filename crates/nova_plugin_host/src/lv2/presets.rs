@@ -1,10 +1,20 @@
 //! LV2 presets: `pset:Preset`s that apply to a plugin, in its own bundle (factory
 //! presets) or in preset bundles of their own in the LV2 folders (the user's), each with
-//! values for the plugin's control ports by symbol.
+//! values for the plugin's control ports by symbol and the plugin's own state
+//! (`state:state`), whose properties the plugin's state interface takes.
+//!
+//! A state property's value is a Turtle literal of an XSD type (as an atom of the
+//! matching type), a file (as a path) or another URI (as a URI's number); other values,
+//! such as nested objects, are left out.
 
 use std::path::{Path, PathBuf};
 
-use super::store::{Node, Store};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+
+use super::ffi::STATE_POD_PORTABLE;
+use super::state::Property;
+use super::store::{Node, Store, file_uri_to_path};
 use super::uris::{applies, lv2, pset, rdf, rdfs, rdfs_label};
 use super::world::inside;
 use crate::plugin_presets::{PluginPreset, PresetRef};
@@ -16,6 +26,8 @@ pub(crate) struct Lv2Preset {
     pub(crate) name: String,
     pub(crate) factory: bool,
     pub(crate) values: Vec<(String, f32)>,
+    /// The plugin's own state.
+    pub(crate) properties: Vec<Property>,
 }
 
 impl Lv2Preset {
@@ -99,14 +111,81 @@ fn in_bundle(plugin: &str, bundle: &Path, factory: bool) -> Vec<Lv2Preset> {
                 value.is_finite().then_some((symbol, value))
             })
             .collect();
+        let properties = store
+            .object(&preset, pset::STATE)
+            .map(|state| properties(&store, state))
+            .unwrap_or_default();
         found.push(Lv2Preset {
             uri: uri.to_owned(),
             name,
             factory,
             values,
+            properties,
         });
     }
     found
+}
+
+const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
+const ATOM: &str = "http://lv2plug.in/ns/ext/atom#";
+
+/// A `state:state` node's properties, as the plugin's state interface takes them.
+fn properties(store: &Store, state: &Node) -> Vec<Property> {
+    store
+        .about(state)
+        .filter_map(|(key, value)| {
+            let (kind, bytes) = value_of(value)?;
+            Some(Property {
+                key: key.to_owned(),
+                kind: format!("{ATOM}{kind}"),
+                flags: STATE_POD_PORTABLE,
+                value: STANDARD.encode(bytes),
+            })
+        })
+        .collect()
+}
+
+/// A value's atom type (its name in the atom vocabulary) and bytes.
+fn value_of(node: &Node) -> Option<(&'static str, Vec<u8>)> {
+    let text_of = |text: &str| {
+        let mut bytes = text.as_bytes().to_vec();
+        bytes.push(0);
+        bytes
+    };
+    match node {
+        Node::Uri(uri) if uri.starts_with("file:") => {
+            let path = file_uri_to_path(uri)?;
+            Some(("Path", text_of(path.to_str()?)))
+        }
+        // A URI's number, kept as its text (see `state`).
+        Node::Uri(uri) => Some(("URID", uri.as_bytes().to_vec())),
+        Node::Literal(raw, datatype) => {
+            let text = raw.trim();
+            let kind = datatype.strip_prefix(XSD)?;
+            Some(match kind {
+                "int" => ("Int", text.parse::<i32>().ok()?.to_ne_bytes().to_vec()),
+                "long" => ("Long", text.parse::<i64>().ok()?.to_ne_bytes().to_vec()),
+                "integer" => match text.parse::<i64>().ok()? {
+                    small if i32::try_from(small).is_ok() => {
+                        ("Int", (small as i32).to_ne_bytes().to_vec())
+                    }
+                    large => ("Long", large.to_ne_bytes().to_vec()),
+                },
+                "float" => ("Float", text.parse::<f32>().ok()?.to_ne_bytes().to_vec()),
+                "double" | "decimal" => {
+                    ("Double", text.parse::<f64>().ok()?.to_ne_bytes().to_vec())
+                }
+                "boolean" => {
+                    let value = matches!(text, "true" | "1");
+                    ("Bool", i32::from(value).to_ne_bytes().to_vec())
+                }
+                "base64Binary" => ("Chunk", STANDARD.decode(text).ok()?),
+                "string" => ("String", text_of(raw)),
+                _ => return None,
+            })
+        }
+        Node::Blank(_) => None,
+    }
 }
 
 #[cfg(test)]
@@ -173,6 +252,63 @@ mod tests {
             PresetRef::Lv2 {
                 uri: "urn:nova:test:mine".into()
             }
+        );
+    }
+
+    #[test]
+    fn a_presets_state_becomes_properties_of_the_matching_types() {
+        let dir = PrivateTempDir::new("nova-lv2-preset-state").unwrap();
+        let bundle = preset_bundle(dir.path(), "amp.lv2", "urn:nova:test:amp#full", "Full", 1.0);
+        let extra = "@prefix state: <http://lv2plug.in/ns/ext/state#> .\n\
+             @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n\
+             <urn:nova:test:amp#full> state:state [\n\
+               <urn:k:int> 42 ;\n\
+               <urn:k:float> \"0.5\"^^xsd:float ;\n\
+               <urn:k:double> 0.25 ;\n\
+               <urn:k:bool> true ;\n\
+               <urn:k:text> \" spaced \" ;\n\
+               <urn:k:blob> \"AQID\"^^xsd:base64Binary ;\n\
+               <urn:k:file> <kick.wav> ;\n\
+               <urn:k:uri> <urn:nova:test:mode#fast> ;\n\
+               <urn:k:nested> [ <urn:k:inner> 1 ]\n\
+             ] .\n";
+        let mut text = std::fs::read_to_string(bundle.join("preset.ttl")).unwrap();
+        text.push_str(extra);
+        std::fs::write(bundle.join("preset.ttl"), text).unwrap();
+        let found = find(PLUGIN, &bundle, &[]);
+        let properties: Vec<(String, String, Vec<u8>)> = found[0]
+            .properties
+            .iter()
+            .map(|property| {
+                (
+                    property.key.trim_start_matches("urn:k:").to_owned(),
+                    property.kind.trim_start_matches(ATOM).to_owned(),
+                    STANDARD.decode(&property.value).unwrap(),
+                )
+            })
+            .collect();
+        let path = bundle.join("kick.wav");
+        let mut path = path.to_str().unwrap().as_bytes().to_vec();
+        path.push(0);
+        let expected: Vec<(String, String, Vec<u8>)> = [
+            ("int", "Int", 42_i32.to_ne_bytes().to_vec()),
+            ("float", "Float", 0.5_f32.to_ne_bytes().to_vec()),
+            ("double", "Double", 0.25_f64.to_ne_bytes().to_vec()),
+            ("bool", "Bool", 1_i32.to_ne_bytes().to_vec()),
+            ("text", "String", b" spaced \0".to_vec()),
+            ("blob", "Chunk", vec![1, 2, 3]),
+            ("file", "Path", path),
+            ("uri", "URID", b"urn:nova:test:mode#fast".to_vec()),
+        ]
+        .into_iter()
+        .map(|(key, kind, bytes)| (key.to_owned(), kind.to_owned(), bytes))
+        .collect();
+        assert_eq!(properties, expected, "the nested object is left out");
+        assert!(
+            found[0]
+                .properties
+                .iter()
+                .all(|p| p.flags == STATE_POD_PORTABLE)
         );
     }
 }

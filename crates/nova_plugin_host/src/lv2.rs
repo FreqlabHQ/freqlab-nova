@@ -10,6 +10,7 @@ mod ffi;
 mod instance;
 mod node;
 mod patch;
+mod paths;
 mod presets;
 mod state;
 mod store;

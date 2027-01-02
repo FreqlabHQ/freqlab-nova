@@ -2,9 +2,11 @@
 //! stores by key when saved and asks back for when restored.
 //!
 //! Keys and types are kept as URIs (the numbers they map to last one session), values as
-//! base64. Only plain, portable values are kept (no pointers, nothing tied to this
-//! machine), as a project needs: a plugin storing anything else is told so, and a saved
-//! state claiming otherwise has those values dropped.
+//! base64, and a value that is itself a URI's number (`atom:URID`) as the URI's text.
+//! Only plain, portable values are kept (no pointers, nothing tied to this machine), as a
+//! project needs: a plugin storing anything else is told so, and a saved state claiming
+//! otherwise has those values dropped. Files are named through the path features (see
+//! `paths`), which make a plugin's paths portable to it.
 
 use std::ffi::c_void;
 
@@ -16,6 +18,8 @@ use super::features::{map, unmap};
 use super::ffi::{
     Descriptor, Feature, Handle, STATE_INTERFACE, STATE_POD_PORTABLE, StateInterface,
 };
+
+const ATOM_URID: &str = "http://lv2plug.in/ns/ext/atom#URID";
 
 /// The most properties and bytes a state keeps (a plugin that stores more loses the rest).
 const MAX_PROPERTIES: usize = 4096;
@@ -89,13 +93,20 @@ unsafe extern "C" fn store(
 }
 
 /// The plugin's properties, or none when it has no state interface or the save fails.
-pub(crate) fn save_properties(descriptor: &Descriptor, handle: Handle) -> Vec<Property> {
+/// `features` is the null-terminated list it is given.
+pub(crate) fn save_properties(
+    descriptor: &Descriptor,
+    handle: Handle,
+    features: &[*const Feature],
+) -> Vec<Property> {
     let Some(save) = interface(descriptor).and_then(|interface| interface.save) else {
         return Vec::new();
     };
+    if !ends_in_null(features) {
+        return Vec::new();
+    }
     let mut collector = Collector::default();
-    let features: [*const Feature; 1] = [std::ptr::null()];
-    // SAFETY: a live instance; the collector and the (empty) features outlive the call.
+    // SAFETY: a live instance; the collector and the features outlive the call.
     // Saving may run beside the plugin's processing (LV2's state threading rules).
     let status = unsafe {
         save(
@@ -110,10 +121,17 @@ pub(crate) fn save_properties(descriptor: &Descriptor, handle: Handle) -> Vec<Pr
         log::warn!(target: "nova_plugin_host::lv2", "the plugin's state didn't save ({status})");
         return Vec::new();
     }
+    let urid = map(ATOM_URID);
     collector
         .properties
         .into_iter()
         .filter_map(|(key, kind, flags, bytes)| {
+            let bytes = if kind == urid {
+                let number = u32::from_ne_bytes(bytes.get(..4)?.try_into().ok()?);
+                unmap(number)?.into_bytes()
+            } else {
+                bytes
+            };
             Some(Property {
                 key: unmap(key)?,
                 kind: unmap(kind)?,
@@ -122,6 +140,11 @@ pub(crate) fn save_properties(descriptor: &Descriptor, handle: Handle) -> Vec<Pr
             })
         })
         .collect()
+}
+
+/// Whether a feature list ends as a plugin reads it to.
+fn ends_in_null(features: &[*const Feature]) -> bool {
+    features.last().is_some_and(|last| last.is_null())
 }
 
 /// Whether a value is plain, portable data (`LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE`).
@@ -189,18 +212,32 @@ unsafe extern "C" fn retrieve(
     value.words.as_ptr().cast()
 }
 
-/// Gives the plugin its properties back. The caller keeps the plugin from processing
-/// meanwhile (restoring is in LV2's instantiation threading class).
-pub(crate) fn restore_properties(descriptor: &Descriptor, handle: Handle, properties: &[Property]) {
+/// Gives the plugin its properties back, with the null-terminated `features`. The caller
+/// keeps the plugin from processing meanwhile (restoring is in LV2's instantiation
+/// threading class).
+pub(crate) fn restore_properties(
+    descriptor: &Descriptor,
+    handle: Handle,
+    properties: &[Property],
+    features: &[*const Feature],
+) {
     let Some(restore) = interface(descriptor).and_then(|interface| interface.restore) else {
         return;
     };
+    if !ends_in_null(features) {
+        return;
+    }
     let table = Table {
         entries: properties
             .iter()
             .filter(|property| plain(property.flags))
             .filter_map(|property| {
-                let bytes = STANDARD.decode(&property.value).ok()?;
+                let mut bytes = STANDARD.decode(&property.value).ok()?;
+                if property.kind == ATOM_URID {
+                    bytes = map(std::str::from_utf8(&bytes).ok()?)
+                        .to_ne_bytes()
+                        .to_vec();
+                }
                 Some((
                     map(&property.key),
                     map(&property.kind),
@@ -210,7 +247,6 @@ pub(crate) fn restore_properties(descriptor: &Descriptor, handle: Handle, proper
             })
             .collect(),
     };
-    let features: [*const Feature; 1] = [std::ptr::null()];
     // SAFETY: a live instance not processing; the table and the features outlive the call.
     let status = unsafe {
         restore(
