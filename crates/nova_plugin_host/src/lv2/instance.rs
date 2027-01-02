@@ -213,9 +213,7 @@ impl Lv2Instance {
     ///   doesn't offer, its binary can't be loaded or has no descriptor for it, or it
     ///   makes no instance.
     pub fn load(bundle: &std::path::Path, uri: &str) -> Result<Self, HostError> {
-        let plugin = world::bundle_plugins(bundle)
-            .into_iter()
-            .find(|plugin| plugin.uri == uri)
+        let plugin = world::bundle_plugin(bundle, uri)
             .ok_or_else(|| HostError::UnknownPlugin(uri.to_owned()))?;
         loadable(&plugin).map_err(HostError::CreateFailed)?;
         // SAFETY: loading a plugin's library runs its initialisers, as any host does.

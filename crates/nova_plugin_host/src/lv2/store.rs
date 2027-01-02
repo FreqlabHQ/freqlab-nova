@@ -5,6 +5,7 @@
 //! `file:` URIs of the bundle's files, and each file's blank nodes get names of their own
 //! (two files both saying `_:port0` mean two things).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use oxrdf::{NamedOrBlankNode, Term};
@@ -16,7 +17,7 @@ const MAX_FILE: u64 = 16 * 1024 * 1024;
 
 /// A subject or object: a URI, a blank node (named per file) or a literal: its text and
 /// its datatype's URI (`xsd:string` for plain text).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Node {
     Uri(String),
     Blank(String),
@@ -46,10 +47,15 @@ impl Node {
     }
 }
 
-/// Statements from any number of files.
+/// Statements from any number of files, indexed by subject and by predicate and object
+/// (a bundle of many plugins says hundreds of thousands of things).
 #[derive(Debug, Default)]
 pub(crate) struct Store {
     statements: Vec<(Node, String, Node)>,
+    /// Each subject's statements, in the order read.
+    by_subject: HashMap<Node, Vec<usize>>,
+    /// The statements with each predicate and object, in the order read.
+    by_object: HashMap<String, HashMap<Node, Vec<usize>>>,
     /// Files read (by path), so a file named twice is read once.
     read: Vec<PathBuf>,
 }
@@ -93,9 +99,30 @@ impl Store {
                     literal.datatype().as_str().to_owned(),
                 ),
             };
-            self.statements
-                .push((subject, triple.predicate.into_string(), object));
+            self.add(subject, triple.predicate.into_string(), object);
         }
+    }
+
+    fn add(&mut self, subject: Node, predicate: String, object: Node) {
+        let at = self.statements.len();
+        self.by_subject.entry(subject.clone()).or_default().push(at);
+        self.by_object
+            .entry(predicate.clone())
+            .or_default()
+            .entry(object.clone())
+            .or_default()
+            .push(at);
+        self.statements.push((subject, predicate, object));
+    }
+
+    /// `subject`'s statements: predicate and object.
+    fn of<'a>(&'a self, subject: &Node) -> impl Iterator<Item = (&'a str, &'a Node)> + use<'a> {
+        self.by_subject
+            .get(subject)
+            .into_iter()
+            .flatten()
+            .filter_map(|at| self.statements.get(*at))
+            .map(|(_, p, o)| (p.as_str(), o))
     }
 
     /// What `subject` says with `predicate`, in the order read.
@@ -104,10 +131,9 @@ impl Store {
         subject: &'a Node,
         predicate: &'a str,
     ) -> impl Iterator<Item = &'a Node> + 'a {
-        self.statements
-            .iter()
-            .filter(move |(s, p, _)| s == subject && p == predicate)
-            .map(|(_, _, o)| o)
+        self.of(subject)
+            .filter(move |(p, _)| *p == predicate)
+            .map(|(_, o)| o)
     }
 
     /// Everything `subject` says: each predicate and object, in the order read.
@@ -115,18 +141,14 @@ impl Store {
         &'a self,
         subject: &'a Node,
     ) -> impl Iterator<Item = (&'a str, &'a Node)> + 'a {
-        self.statements
-            .iter()
-            .filter(move |(s, _, _)| s == subject)
-            .map(|(_, p, o)| (p.as_str(), o))
+        self.of(subject)
     }
 
     /// The first thing `subject` says with `predicate`.
     pub(crate) fn object(&self, subject: &Node, predicate: &str) -> Option<&Node> {
-        self.statements
-            .iter()
-            .find(|(s, p, _)| s == subject && p == predicate)
-            .map(|(_, _, o)| o)
+        self.of(subject)
+            .find(|(p, _)| *p == predicate)
+            .map(|(_, o)| o)
     }
 
     /// What says `object` with `predicate`.
@@ -135,9 +157,12 @@ impl Store {
         predicate: &'a str,
         object: &'a Node,
     ) -> impl Iterator<Item = &'a Node> + 'a {
-        self.statements
-            .iter()
-            .filter(move |(_, p, o)| p == predicate && o == object)
+        self.by_object
+            .get(predicate)
+            .and_then(|objects| objects.get(object))
+            .into_iter()
+            .flatten()
+            .filter_map(|at| self.statements.get(*at))
             .map(|(s, _, _)| s)
     }
 

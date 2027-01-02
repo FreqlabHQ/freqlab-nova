@@ -83,6 +83,11 @@ fn in_bundle(plugin: &str, bundle: &Path, factory: bool) -> Vec<Lv2Preset> {
     let candidates: Vec<Node> = store.subjects(rdf::TYPE, &preset_type).cloned().collect();
     let mut found = Vec::new();
     for preset in candidates {
+        // A manifest that says whose preset it is saves reading another plugin's.
+        let applies: Vec<&Node> = store.objects(&preset, applies::APPLIES_TO).collect();
+        if !applies.is_empty() && !applies.contains(&&target) {
+            continue;
+        }
         let files: Vec<PathBuf> = store
             .objects(&preset, rdfs::SEE_ALSO)
             .filter_map(Node::uri)

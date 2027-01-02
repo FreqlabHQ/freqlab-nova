@@ -115,23 +115,46 @@ pub(crate) fn bundle_plugins(bundle: &Path) -> Vec<Plugin> {
     store.read(&bundle.join("manifest.ttl"));
     let plugin_type = Node::Uri(lv2::PLUGIN.into());
     let uris: Vec<Node> = store.subjects(rdf::TYPE, &plugin_type).cloned().collect();
-    let mut plugins = Vec::new();
-    for subject in uris {
-        // Descriptions elsewhere in the bundle only: a file outside it isn't this
-        // bundle's to name.
-        let more: Vec<PathBuf> = store
-            .objects(&subject, rdfs::SEE_ALSO)
+    uris.iter()
+        .filter_map(|subject| {
+            read_descriptions(&mut store, subject, bundle);
+            describe(&store, subject, bundle)
+        })
+        .collect()
+}
+
+/// The plugin `uri` as `bundle` describes it, reading only its own files (a bundle may
+/// describe hundreds of plugins).
+pub(crate) fn bundle_plugin(bundle: &Path, uri: &str) -> Option<Plugin> {
+    let mut store = Store::default();
+    store.read(&bundle.join("manifest.ttl"));
+    let subject = Node::Uri(uri.into());
+    if !store.says(&subject, rdf::TYPE, &Node::Uri(lv2::PLUGIN.into())) {
+        return None;
+    }
+    read_descriptions(&mut store, &subject, bundle);
+    describe(&store, &subject, bundle)
+}
+
+/// Reads the files the manifest names for `subject` and for its user interfaces: in the
+/// bundle only, as a file outside it isn't this bundle's to name.
+fn read_descriptions(store: &mut Store, subject: &Node, bundle: &Path) {
+    let files = |store: &Store, node: &Node| -> Vec<PathBuf> {
+        store
+            .objects(node, rdfs::SEE_ALSO)
             .filter_map(Node::uri)
             .filter_map(|uri| inside(bundle, uri))
-            .collect();
-        for file in more {
+            .collect()
+    };
+    for file in files(store, subject) {
+        store.read(&file);
+    }
+    let uis: Vec<Node> = store.objects(subject, ui::UI).cloned().collect();
+    for node in uis {
+        for file in files(store, &node) {
             store.read(&file);
         }
-        if let Some(plugin) = describe(&store, &subject, bundle) {
-            plugins.push(plugin);
-        }
     }
-    plugins
 }
 
 /// The file `uri` names, if it is in `bundle`: under the bundle's path with no `..` or `.`
