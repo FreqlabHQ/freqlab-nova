@@ -43,8 +43,8 @@ mod extensions;
 mod host_drafts;
 mod params;
 
-pub(super) use extensions::KEYSWITCHES;
 use extensions::TestExtensions;
+pub(super) use extensions::{KEYSWITCHES, NineOneSixOutput};
 pub(super) use host_drafts::GAIN_RESPONSE_AXES;
 pub(super) use params::{Metered, NoParams, TwoParams};
 
@@ -540,6 +540,8 @@ pub(super) struct Behaviour {
     pub(super) with_note_output: bool,
     /// `deactivate` fails, consuming the processor.
     pub(super) fails_deactivate: bool,
+    /// Has one audio port, a 9.1.6 output ([`NineOneSixOutput`]).
+    pub(super) nine_one_six_output: bool,
 }
 
 /// What one [`plugin`]'s instances were asked to do.
@@ -783,6 +785,18 @@ impl PluginInstance for TestPlugin {
 
     fn param_indication(&self) -> Option<Arc<dyn nova_plugin_api::PluginParamIndicationExtension>> {
         Some(self.extensions.clone())
+    }
+
+    fn audio_ports(&self) -> Option<Arc<dyn nova_plugin_api::PluginAudioPortsExtension>> {
+        self.behaviour
+            .nine_one_six_output
+            .then(|| Arc::new(NineOneSixOutput) as _)
+    }
+
+    fn surround(&self) -> Option<Arc<dyn nova_plugin_api::PluginSurroundExtension>> {
+        self.behaviour
+            .nine_one_six_output
+            .then(|| Arc::new(NineOneSixOutput) as _)
     }
 
     fn keyswitches(&self) -> Option<Arc<dyn nova_plugin_api::PluginKeyswitchExtension>> {

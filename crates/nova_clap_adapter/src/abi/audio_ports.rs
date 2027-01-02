@@ -57,17 +57,26 @@ unsafe extern "C" fn audio_ports_get(
             nova_log::rtwarn!("audio_ports.get: invalid index={index} is_input={is_input}");
             return false;
         };
-        write_audio_port_info(&port, info);
+        // SAFETY: as above.
+        let port_type = unsafe {
+            super::surround_extension::clap_port_type(plugin, port.port_type, is_input, index)
+        };
+        write_audio_port_info(&port, port_type, info);
         true
     })
 }
 
-/// Fills a CLAP port description (audio-ports and audio-ports-config-info).
-pub(super) fn write_audio_port_info(port: &AudioPortInfo, info: &mut clap_audio_port_info) {
+/// Fills a CLAP port description (audio-ports and audio-ports-config-info), with the port
+/// type CLAP hosts are told (`surround_extension::clap_port_type`).
+pub(super) fn write_audio_port_info(
+    port: &AudioPortInfo,
+    port_type: AudioPortType,
+    info: &mut clap_audio_port_info,
+) {
     info.id = port.id;
     info.flags = audio_port_flags(port.flags);
     info.channel_count = port.channel_count;
-    info.port_type = audio_port_type(port.port_type);
+    info.port_type = audio_port_type(port_type);
     info.in_place_pair = port.in_place_pair.unwrap_or(CLAP_INVALID_ID);
     fill_c_char_array(&mut info.name, &port.name);
 }

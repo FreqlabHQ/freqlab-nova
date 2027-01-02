@@ -297,10 +297,11 @@ first set is the default. A bus outside the current set reads as inactive, so
 `aux_output_mut` returns `None` for it.
 
 Layout names are `mono`, `stereo`, `lcr`, `lcrs`, `quad`, `5.0`, `5.1`, `6.0`, `6.1`,
-`7.0`, `7.1`, `5.1.2`, `7.0.2`, `7.1.2`, `5.1.4`, `7.0.4`, `7.1.4`, `7.1.6`,
+`7.0`, `7.1`, `5.1.2`, `7.0.2`, `7.1.2`, `5.1.4`, `7.0.4`, `7.1.4`, `7.1.6`, `9.1.6`,
 `ambisonic-1` to `ambisonic-7`, and `discrete-1` to `discrete-64` (channels with no
-speaker positions). Channels are ordered by CLAP speaker position. `lcrs`, `6.0`, `6.1`
-and `7.0.2` can't be AAX stems.
+speaker positions). Channels are ordered by CLAP speaker position, with the wide pair of
+`9.1.6` last. CLAP has no wide speakers, so CLAP hosts see a `9.1.6` bus as 16 channels
+without positions.
 
 Some layouts have the same channel count. A host that names speakers gets the matching
 layout; one that gives only a count gets the first one listed. So put a `discrete-N`

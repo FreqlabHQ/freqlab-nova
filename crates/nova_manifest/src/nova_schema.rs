@@ -41,7 +41,7 @@
 //!
 //! [audio]                    # main bus layouts the host may pick; the first is the default
 //! layouts = ["stereo", "mono"]   # also lcr, lcrs, quad, 5.0, 5.1, 6.0, 6.1, 7.0, 7.1,
-//!                                # 5.1.2, 7.0.2, 7.1.2, 5.1.4, 7.0.4, 7.1.4, 7.1.6,
+//!                                # 5.1.2, 7.0.2, 7.1.2, 5.1.4, 7.0.4, 7.1.4, 7.1.6, 9.1.6,
 //!                                # ambisonic-1 .. ambisonic-7, discrete-1 .. discrete-64
 //! bus_configs = [                # optional: extra-bus sets a CLAP host may pick from
 //!   { name = "Main + Dry", outputs = 1 },   # first is the default; omitted = every bus

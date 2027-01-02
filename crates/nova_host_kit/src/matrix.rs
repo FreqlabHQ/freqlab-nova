@@ -421,14 +421,15 @@ fn side(position: u8) -> Side {
     use speaker::*;
     match position {
         FRONT_LEFT | BACK_LEFT | FRONT_LEFT_OF_CENTER | SIDE_LEFT | TOP_FRONT_LEFT
-        | TOP_BACK_LEFT | TOP_SIDE_LEFT => Side::Left,
+        | TOP_BACK_LEFT | TOP_SIDE_LEFT | WIDE_LEFT => Side::Left,
         FRONT_RIGHT
         | BACK_RIGHT
         | FRONT_RIGHT_OF_CENTER
         | SIDE_RIGHT
         | TOP_FRONT_RIGHT
         | TOP_BACK_RIGHT
-        | TOP_SIDE_RIGHT => Side::Right,
+        | TOP_SIDE_RIGHT
+        | WIDE_RIGHT => Side::Right,
         LOW_FREQUENCY => Side::Low,
         _ => Side::Centre,
     }
@@ -655,6 +656,12 @@ mod tests {
             ProcessContext::new(frames, inputs, &mut out, &events_in, &mut events_out, None);
         nova_alloc_check::assert_no_alloc(|| node.process(&mut context));
         out
+    }
+
+    #[test]
+    fn the_wide_pair_folds_to_its_own_side() {
+        assert!(matches!(side(speaker::WIDE_LEFT), Side::Left));
+        assert!(matches!(side(speaker::WIDE_RIGHT), Side::Right));
     }
 
     #[test]

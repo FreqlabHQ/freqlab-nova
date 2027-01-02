@@ -147,6 +147,9 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   gain-adjustment metering extension.
 - AU hosts show a meter with its unit: a meter in dB in dB, one without a unit as a linear
   gain on a logarithmic scale.
+- A `9.1.6` layout (with the wide pair, speaker positions 20 and 21): VST3 `k91_6_W`, AU
+  `Atmos_9_1_6` and the AAX 9.1.6 stem. CLAP has no wide speakers, so CLAP hosts see it as
+  16 channels without positions.
 - MIDI 2.0 per-note controller 77 (vibrato depth) arrives as the vibrato note expression,
   as AU output sends it.
 - CLAP hosts draw a plugin's response curves (`Dsp::response_curve`) in their mixers

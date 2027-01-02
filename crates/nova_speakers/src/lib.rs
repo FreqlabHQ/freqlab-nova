@@ -13,8 +13,9 @@ pub mod vst3;
 
 /// Speaker position numbers, named as in WAVEFORMATEXTENSIBLE.
 ///
-/// Positions are numbered 0..=19 in the order CLAP's `CLAP_SURROUND_*` and the first 18
-/// bits of WAVEFORMATEXTENSIBLE use.
+/// Positions 0..=19 are numbered in the order CLAP's `CLAP_SURROUND_*` and the first 18
+/// bits of WAVEFORMATEXTENSIBLE use. The wide pair (20 and 21) is Nova's own: CLAP has no
+/// number for it, and a CLAP host is told a port with it by its channel count alone.
 pub mod speaker {
     /// Front left (L).
     pub const FRONT_LEFT: u8 = 0;
@@ -56,8 +57,14 @@ pub mod speaker {
     pub const TOP_SIDE_LEFT: u8 = 18;
     /// Right side height.
     pub const TOP_SIDE_RIGHT: u8 = 19;
+    /// The highest position CLAP numbers.
+    pub const CLAP_LAST: u8 = TOP_SIDE_RIGHT;
+    /// Left wide, between front left and left side, as in 9.1.6.
+    pub const WIDE_LEFT: u8 = 20;
+    /// Right wide.
+    pub const WIDE_RIGHT: u8 = 21;
     /// The highest position number.
-    pub const LAST: u8 = TOP_SIDE_RIGHT;
+    pub const LAST: u8 = WIDE_RIGHT;
 }
 
 /// How ambisonic components are ordered across channels.

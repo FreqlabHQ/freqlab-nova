@@ -2,7 +2,7 @@
 // `ChannelType` in nova_plugin (crates/nova_plugin/src/info.rs); the layout table mirrors
 // crates/nova_manifest/src/layouts.rs and a Rust test keeps the two in step.
 
-/** Abbreviation and name per CLAP surround position (`CLAP_SURROUND_*`, 0..19). */
+/** Abbreviation and name per speaker position: `CLAP_SURROUND_*` (0..19), then Lw and Rw. */
 const SPEAKERS: readonly (readonly [string, string])[] = [
   ["L", "Left"],
   ["R", "Right"],
@@ -24,6 +24,8 @@ const SPEAKERS: readonly (readonly [string, string])[] = [
   ["Trr", "Top Rear Right"],
   ["Tsl", "Top Side Left"],
   ["Tsr", "Top Side Right"],
+  ["Lw", "Left Wide"],
+  ["Rw", "Right Wide"],
 ];
 
 /** Speaker positions of each named surround layout (plugin.toml names), in channel order. */
@@ -44,6 +46,7 @@ export const SURROUND_LAYOUTS: Readonly<Record<string, readonly number[]>> = {
   "7.0.4": [0, 1, 2, 4, 5, 9, 10, 12, 14, 15, 17],
   "7.1.4": [0, 1, 2, 3, 4, 5, 9, 10, 12, 14, 15, 17],
   "7.1.6": [0, 1, 2, 3, 4, 5, 9, 10, 12, 14, 15, 17, 18, 19],
+  "9.1.6": [0, 1, 2, 3, 4, 5, 9, 10, 12, 14, 15, 17, 18, 19, 20, 21],
 };
 
 /** What one channel carries; see {@link channelTypes}. */

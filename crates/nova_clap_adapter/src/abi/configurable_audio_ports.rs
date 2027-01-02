@@ -178,9 +178,11 @@ unsafe fn channel_map(request: &clap_audio_port_configuration_request) -> Option
     })
 }
 
-/// Whether `map` is a speaker set `surround` offers, in its ascending order.
+/// Whether `map` is a speaker set `surround` offers, in its ascending order, of positions
+/// CLAP numbers.
 fn map_is_offered(map: &[u8], surround: Option<&dyn PluginSurroundExtension>) -> bool {
-    map.windows(2).all(|pair| pair[0] < pair[1])
+    super::surround_extension::is_clap_map(map)
+        && map.windows(2).all(|pair| pair[0] < pair[1])
         && surround
             .is_some_and(|surround| surround.supports_speakers(SpeakerMask::from_positions(map)))
 }
@@ -371,6 +373,22 @@ mod tests {
                 None
             }
         }
+        /// Offers any speakers.
+        struct Everything;
+        impl PluginSurroundExtension for Everything {
+            fn supports_speakers(&self, _: SpeakerMask) -> bool {
+                true
+            }
+            fn channel_map(&self, _: bool, _: u32) -> Option<&'static [u8]> {
+                None
+            }
+            fn supports_ambisonic(&self, _: AmbisonicConfig) -> bool {
+                false
+            }
+            fn ambisonic_config(&self, _: bool, _: u32) -> Option<AmbisonicConfig> {
+                None
+            }
+        }
         let five_one = [
             FRONT_LEFT,
             FRONT_RIGHT,
@@ -396,5 +414,11 @@ mod tests {
         assert!(!map_is_offered(&sides, Some(&FiveOne)));
         // A plugin without the surround extension offers no map.
         assert!(!map_is_offered(&five_one, None));
+        // CLAP numbers no wide pair: 20 and 21 mean nothing from a CLAP host.
+        assert!(!map_is_offered(
+            &[FRONT_LEFT, FRONT_RIGHT, WIDE_LEFT, WIDE_RIGHT],
+            Some(&Everything)
+        ));
+        assert!(map_is_offered(&five_one, Some(&Everything)));
     }
 }
