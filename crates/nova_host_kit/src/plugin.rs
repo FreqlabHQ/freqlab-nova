@@ -587,6 +587,9 @@ impl LoadedPlugin {
                     return Ok(size(opened));
                 }
                 window.set_floating(true);
+                // Above other windows only while one of the host's is in front.
+                #[cfg(windows)]
+                window.float_with(std::process::id());
                 window.show(opened.0, opened.1);
                 self.floating = Some(window);
                 self.editor = EditorState::Floating;
