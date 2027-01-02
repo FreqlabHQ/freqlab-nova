@@ -39,6 +39,7 @@ mod params;
 mod process;
 mod processor;
 mod quirks;
+mod sdk;
 mod stream;
 mod text;
 mod view;

@@ -1,6 +1,6 @@
 //! The host as the plugin core sees it: one proxy per instance implementing every `Host*`
-//! trait over the controller's `IComponentHandler`, the view's `IPlugFrame` and the main
-//! thread's idle tick.
+//! trait over the controller's `IComponentHandler`, the host's `ITransportControl`, the
+//! view's `IPlugFrame` and the main thread's idle tick.
 //!
 //! Calls that VST3 only allows on the UI thread (`restartComponent`, `performEdit`,
 //! `resizeView`) are made at once from the UI thread and otherwise recorded for the next
@@ -18,7 +18,7 @@ use nova_plugin_api::{
     AudioPortsRescanFlags, CallbackGate, GuiSize, HostAudioPorts, HostGui, HostLifecycle,
     HostNotePorts, HostParams, HostRunLoop, HostState, HostTail, NoteDialects,
     NotePortsRescanFlags, ParamClearFlags, ParamRescanFlags, PluginError, PluginResult,
-    PosixFdFlags, TrackInfo,
+    PosixFdFlags, TrackInfo, TransportRequest,
 };
 
 use crate::instance::{Instance, Requests};
@@ -153,6 +153,10 @@ impl HostGui for HostProxy {
 
     fn track_info(&self) -> Option<TrackInfo> {
         self.with(None, |instance| instance.ui.lock().track_info.clone())
+    }
+
+    fn request_transport(&self, request: TransportRequest) -> bool {
+        self.with(false, |instance| instance.request_transport(request))
     }
 
     fn request_show(&self) -> bool {

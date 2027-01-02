@@ -171,8 +171,8 @@ pub enum HostFamily {
     BitwigStudio,
     /// Cakewalk by BandLab (`Cakewalk.exe`), the successor to the SONAR releases.
     CakewalkByBandlab,
-    /// Cakewalk SONAR (`SONAR` in the executable name or path, Windows), with its version when the
-    /// path has one.
+    /// Cakewalk SONAR and BandLab's Sonar (`SONAR` in the executable name or path, Windows), with
+    /// its version when the path has one.
     CakewalkSonar,
     /// DaVinci Resolve (`Resolve` in the executable name).
     DaVinciResolve,
@@ -211,6 +211,10 @@ pub enum HostFamily {
     Reaper,
     /// SADiE (`Sadie` in the executable name, Windows).
     Sadie,
+    /// Steinberg Dorico: by name, or by its audio engine (an executable starting
+    /// `VSTAudioEngine`), where its plugins run. A Steinberg host that shares the engine is
+    /// told apart by the name it reports.
+    SteinbergDorico,
     /// Steinberg Cubase, including helper processes run from its folder (plugin scanners); the
     /// version comes from the file name or path.
     SteinbergCubase,
@@ -222,6 +226,8 @@ pub enum HostFamily {
     SteinbergTestHost,
     /// Steinberg WaveLab (`Wavelab` in the executable name or path).
     SteinbergWavelab,
+    /// Steinberg VST Live (`VST Live` in the executable or application name).
+    SteinbergVstLive,
     /// PreSonus Studio One, and Fender Studio Pro, its new name.
     StudioOne,
     /// Tracktion, as the host was called before Waveform (`Tracktion` in the executable name or

@@ -157,6 +157,9 @@ const HOST_RULES: &[HostRule] = &[
     rule(MAC | WIN | UNIX, File, Part, "validator", F::Validator, "Validator"),
     rule(MAC | WIN | UNIX, File, Prefix, "aaxval_", F::AaxValidator, "AAX Validator"),
     rule(MAC | WIN | UNIX, File, Word, "xtask", F::NovaXtask, "Nova xtask"),
+    // Before Live's rules, which its name would match.
+    rule(MAC, App, Word, "VST Live", F::SteinbergVstLive, "Steinberg VST Live"),
+    rule(MAC | WIN, File, Word, "VST Live", F::SteinbergVstLive, "Steinberg VST Live"),
     rule(MAC, App, Word, "Final Cut Pro.app", F::AppleFinalCut, "Final Cut"),
     rule(MAC, App, Word, "Final Cut Pro Trial.app", F::AppleFinalCut, "Final Cut"),
     // The macOS executable is plain `Live`; the version is in the bundle's name.
@@ -191,6 +194,9 @@ const HOST_RULES: &[HostRule] = &[
     rule(MAC | WIN, App, Versioned, "Wavelab", F::SteinbergWavelab, "Steinberg Wavelab"),
     rule(WIN, App, Word, "Nuendo", F::SteinbergNuendo, "Steinberg Nuendo"),
     rule(MAC | WIN, File, Word, "Wavelab", F::SteinbergWavelab, "Steinberg Wavelab"),
+    rule(MAC | WIN, File, Word, "Dorico", F::SteinbergDorico, "Steinberg Dorico"),
+    // Dorico's audio engine, where its plugins run (`VSTAudioEngine5`).
+    rule(MAC | WIN, File, Prefix, "VSTAudioEngine", F::SteinbergDorico, "Steinberg Dorico"),
     rule(MAC, File, Word, "WaveBurner", F::WaveBurner, "WaveBurner"),
     // The SDK's host is `VST3PluginTestHost.exe`.
     rule(WIN, File, Part, "TestHost", F::SteinbergTestHost, "Steinberg TestHost"),

@@ -1,11 +1,14 @@
 //! The plugin's state through the host's streams.
 
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use nova_format_runtime::Marked;
 use nova_plugin_api::State;
+use vst3::Steinberg::Vst::RestartFlags_::kParamValuesChanged;
 
 use super::{Instance, NO_PRESET_REQUEST};
+use crate::quirks::StaleValues;
 
 impl Instance {
     /// Writes the state to a host stream and tells the plugin whether all of it arrived.
@@ -44,8 +47,8 @@ impl Instance {
         let Some(state) = self.caps.state.as_ref() else {
             return false;
         };
-        let replay = crate::quirks::replays_values_after_a_load(self.host_family);
-        let before = if replay {
+        let guard = crate::quirks::guards_a_load_against_stale_values(self.host_family);
+        let before = if guard {
             self.table().plugin_values()
         } else {
             Vec::new()
@@ -63,9 +66,16 @@ impl Instance {
         if !std::mem::take(&mut self.ui.lock().values_synced_during_load) {
             self.table().sync_values(self.caps.params.as_ref());
         }
-        if replay {
+        if guard {
             let after = self.table().plugin_values();
-            *self.load_replay.lock() = crate::quirks::values_to_replay(&before, &after);
+            let stale = StaleValues::between(&before, &after);
+            if !stale.is_empty() {
+                self.stale_values.offer(Arc::new(stale));
+            }
+            // Outside `setState`, where Live may not hear it.
+            self.requests
+                .param_rescan
+                .fetch_or(kParamValuesChanged as u32, Ordering::AcqRel);
         }
         // A project load is not a program change, and what it restored need not be any
         // preset: the next program change loads, whichever it names. One store drops a

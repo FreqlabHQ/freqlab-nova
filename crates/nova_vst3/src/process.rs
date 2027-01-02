@@ -31,9 +31,11 @@ use crate::convert::{
 use crate::instance::{Instance, Setup};
 use crate::params::{AFTERTOUCH, PITCH_BEND, PROGRAM_CHANGE, ParamKind, ParamTable};
 
+mod host_edits;
 mod output;
 mod ports;
 
+use host_edits::HostEdits;
 use output::Gestures;
 use ports::Ports;
 
@@ -116,6 +118,7 @@ struct BlockState {
     next_note_id: i32,
     transport: TransportEvent,
     gestures: Gestures,
+    host_edits: HostEdits,
     /// The plugin takes MPE: a note's tuning and poly pressure reach it as note
     /// expressions, not MIDI.
     mpe: bool,
@@ -164,6 +167,7 @@ impl Block {
                 next_note_id: FIRST_INVENTED_NOTE_ID,
                 transport: TransportEvent::default(),
                 gestures: Gestures::new(),
+                host_edits: HostEdits::new(),
                 mpe,
             },
         }
@@ -216,12 +220,15 @@ impl Block {
         // SAFETY: the caller's contract: the host's context for the call, or null.
         let context = unsafe { data.processContext.as_ref() };
         update_transport(&mut state.transport, context);
+        instance.note_transport(state.transport.flags);
         let mut block = input_events.begin();
+        state.host_edits.begin(instance, &mut block);
         // SAFETY: the caller's contract: the host's lists for the call, or null.
         unsafe {
             state.read_events(data.inputEvents, &mut block, frames);
             state.read_parameter_changes(instance, data.inputParameterChanges, &mut block, frames);
         }
+        state.host_edits.end(&mut block, frames);
         if block.dropped() > 0 {
             nova_log::rtwarn!("vst3: {} input events dropped", block.dropped());
         }
@@ -465,10 +472,11 @@ impl BlockState {
         }
         // SAFETY: the caller's contract, after the bind above.
         unsafe {
-            self.outputs.write_silence_flags(
+            self.outputs.finish_host_outputs(
                 data.outputs,
                 outputs,
                 &self.outputs_active,
+                offset,
                 len,
                 offset == 0,
             )
@@ -754,6 +762,11 @@ impl BlockState {
                     }
                 }
                 ParamKind::Plugin { .. } => {
+                    if point(points - 1)
+                        .is_some_and(|(_, value)| self.host_edits.drops_stale(instance, id, value))
+                    {
+                        continue;
+                    }
                     // Every point at its offset: the plugin's smoothing turns them into
                     // VST3's segments.
                     for at in 0..points {

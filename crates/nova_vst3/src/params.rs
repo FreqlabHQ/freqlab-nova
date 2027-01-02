@@ -542,12 +542,13 @@ impl Param {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use nova_plugin_api::{ParamFlags, PluginResult, PresetDescriptor};
     use std::ffi::CStr;
 
-    struct Params(Vec<ParamInfo>);
+    /// The plugin's parameters, as a test lists them.
+    pub(crate) struct Params(pub(crate) Vec<ParamInfo>);
 
     impl PluginParamsQuery for Params {
         fn count(&self) -> u32 {
@@ -571,7 +572,14 @@ mod tests {
         }
     }
 
-    fn info(id: u32, name: &str, module: &str, min: f64, max: f64, stepped: bool) -> ParamInfo {
+    pub(crate) fn info(
+        id: u32,
+        name: &str,
+        module: &str,
+        min: f64,
+        max: f64,
+        stepped: bool,
+    ) -> ParamInfo {
         ParamInfo {
             id,
             name: name.into(),
@@ -618,6 +626,18 @@ mod tests {
 
     fn table(midi: bool, presets: bool) -> ParamTable {
         table_with_pages(midi, presets, Vec::new())
+    }
+
+    /// A table of `params` alone: no proxies, presets or pages.
+    pub(crate) fn plain_table(params: &Params) -> ParamTable {
+        ParamTable::build(&TableSources {
+            params,
+            midi_proxies: false,
+            midi_channels: 1,
+            presets: None,
+            mpe: false,
+            page_order: Vec::new(),
+        })
     }
 
     fn table_with_pages(midi: bool, presets: bool, page_order: Vec<u32>) -> ParamTable {

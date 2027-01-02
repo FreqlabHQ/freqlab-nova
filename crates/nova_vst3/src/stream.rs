@@ -55,16 +55,14 @@ pub(crate) unsafe fn attribute_text<const N: usize>(
     key: *const c_char,
 ) -> Option<String> {
     use vst3::Steinberg::Vst::IAttributeListTrait;
-    let mut value = [0 as TChar; N];
-    // SAFETY: the caller's contract; the buffer is writable for the byte size passed.
-    let found = unsafe {
-        list.getString(
-            key,
-            value.as_mut_ptr(),
-            std::mem::size_of_val(&value) as u32,
-        )
-    } == kResultOk;
-    // SAFETY: the buffer is `N` units long whether or not the host terminated it.
+    // Room for a host that reads the size as units (`quirks::attribute_buffer_units`).
+    let mut value = vec![0 as TChar; crate::quirks::attribute_buffer_units(N)];
+    // SAFETY: the caller's contract; the buffer is writable for twice the byte size
+    // passed.
+    let found = unsafe { list.getString(key, value.as_mut_ptr(), (N * size_of::<TChar>()) as u32) }
+        == kResultOk;
+    // SAFETY: the buffer is `value.len()` units long whether or not the host terminated
+    // it; a host that kept to the size left the rest zero.
     found
         .then(|| unsafe { read_utf16(value.as_ptr(), value.len()) })
         .flatten()

@@ -192,6 +192,26 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
 - The editor asks for one of plugin.toml's `[audio] bus_configs`:
   `client.requestBusConfig(index)`, `useBusConfig` in React, as
   `MainContext::request_bus_config` does, with the set in use in the store (`busConfig`).
+- Cubase and Nuendo take a plugin's remote pages as Quick Controls and remote-device pages
+  (`IXmlRepresentationController`), with the native VST3 backend.
+- Studio One and Reaper show a plugin's gain-reduction meter in their mixers (PreSonus
+  `IGainReductionInfo`), with the native VST3 backend.
+- `request_transport` works in VST3 hosts that offer `ITransportControl` (SDK 3.8.1):
+  locate, play, stop, record and the loop region.
+- MIDI 2.0 VST3 hosts map controllers through `IMidiMapping2` and `IMidiLearn2`, to the
+  same parameters as `IMidiMapping`.
+- A VST3 host's own gestures on a parameter (`IEditControllerHostEditing`) reach the plugin
+  as gesture events, as in CLAP; edits the plugin makes to several parameters at once reach
+  the host as one group edit.
+- VST3 host fixes: an MPE input (`[midi] mpe = true`) has all 16 MIDI channels, for Live's
+  MPE mode; a host bus of another width (Studio One's mono tracks, Cubase's side-chains)
+  plays on the channels in common instead of falling silent; a host that never calls
+  `setProcessing` is still processed; an instrument's extra outputs start active (FL
+  Studio); after a load in Live, only the values Live sends back stale are corrected, with
+  no edit per parameter; Live 10.1.13's track-name buffer, Studio One's size queries after
+  `removed` and Live's partial track-info updates; Dorico, VST Live and BandLab's Sonar are
+  recognised, and Dorico and VST Live get Cubase's preset-selector handling; on Linux, the
+  idle tick polls the fds the host doesn't watch (Ardour watches only sockets).
 - The editor calls the plugin's main-thread side (`client.callMain(name, args)`, answered
   by `MainThread::call`) and hears its events (`MainContext::emit`, `client.onEvent`):
   for work that mustn't run on the audio thread, such as licence checks. Native editors

@@ -17,7 +17,7 @@ use super::ControllerObject;
 use crate::guard;
 use crate::text::copy_utf16;
 
-impl<S> ControllerObject<S> {
+impl<const O: u8> ControllerObject<O> {
     /// The key names program list `list` shows (plugin.toml `note_name`, or the names the
     /// plugin works out from its state), best first, from port 0, the event bus the program
     /// lists belong to. A MIDI channel's program-change list shows the names for that
@@ -52,7 +52,7 @@ impl<S> ControllerObject<S> {
     }
 }
 
-impl<S> IUnitInfoTrait for ControllerObject<S> {
+impl<const O: u8> IUnitInfoTrait for ControllerObject<O> {
     unsafe fn getUnitCount(&self) -> int32 {
         guard("vst3 IUnitInfo::getUnitCount", 0, || {
             self.table().map_or(1, |table| table.units().len() as int32)
