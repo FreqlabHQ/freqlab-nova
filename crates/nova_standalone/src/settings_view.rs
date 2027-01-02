@@ -1,6 +1,6 @@
 //! What the Audio/MIDI settings show and the changes they make, for either face of them:
-//! the WebView page (`settings_page`, for plugins with a web editor) or the native menus
-//! (`settings_menu`, for the rest).
+//! the WebView page (`settings_page`, for plugins with a web editor on macOS and Windows)
+//! or the menus (`settings_menu`, for the rest).
 
 use nova_audio_device::{AudioApi, DeviceInfo, StreamInfo};
 use nova_midi_device::MidiPortInfo;

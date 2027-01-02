@@ -113,10 +113,6 @@ impl HostProxy {
     }
 
     /// The factory preset the plugin said it loaded since this was last asked.
-    #[cfg_attr(
-        target_os = "linux",
-        allow(dead_code, reason = "Linux runs without a window, so without menus")
-    )]
     pub(crate) fn take_preset_loaded(&self) -> Option<String> {
         self.preset_loaded.lock().take()
     }

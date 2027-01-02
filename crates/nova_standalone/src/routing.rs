@@ -93,10 +93,6 @@ pub fn channels_reached(firsts: &[Option<u32>], channels: &[u32]) -> u32 {
         .unwrap_or(0)
 }
 
-#[cfg_attr(
-    target_os = "linux",
-    allow(dead_code, reason = "Linux runs without a window, so without menus")
-)]
 /// "3–4", or "3" for one channel, 1-based, with the device's names for them when it has
 /// them.
 fn channel_span(first: u32, count: u32, names: &[String]) -> String {
@@ -118,10 +114,6 @@ fn channel_span(first: u32, count: u32, names: &[String]) -> String {
     }
 }
 
-#[cfg_attr(
-    target_os = "linux",
-    allow(dead_code, reason = "Linux runs without a window, so without menus")
-)]
 /// One port's routing submenu: automatic (saying where that is now), off, then each place
 /// the port fits on a device of `device_channels`, a port's width apart.
 pub(crate) fn port_entries(
@@ -175,10 +167,6 @@ pub(crate) fn port_entries(
     entries
 }
 
-#[cfg_attr(
-    target_os = "linux",
-    allow(dead_code, reason = "Linux runs without a window, so without menus")
-)]
 impl App {
     /// The Input or Output Routing menu: a submenu for each port, by its name.
     pub(crate) fn routing_entries(&mut self, is_input: bool) -> Vec<MenuEntry> {

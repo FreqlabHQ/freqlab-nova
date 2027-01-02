@@ -3511,6 +3511,7 @@ dependencies = [
  "serde_json",
  "windows 0.61.3",
  "wxp",
+ "x11-dl",
 ]
 
 [[package]]

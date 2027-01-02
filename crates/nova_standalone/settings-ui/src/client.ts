@@ -3,6 +3,7 @@
 import { createFrontendRuntime } from "@freqlab/nova-frontend-runtime";
 
 import type {
+  PortChoice,
   SetAudioRequest,
   SetMidiRequest,
   SetMuteInputRequest,
@@ -17,6 +18,7 @@ export type StandaloneClient = {
   setTransport(request: SetTransportRequest): Promise<StandaloneState>;
   setMuteInput(request: SetMuteInputRequest): Promise<StandaloneState>;
   requestMicrophone(): Promise<StandaloneState>;
+  choosePort(choice: PortChoice): Promise<StandaloneState>;
 };
 
 type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
@@ -36,5 +38,6 @@ export function createStandaloneClient(invoke: Invoke = bridgeInvoke()): Standal
     setTransport: (request) => invoke("standalone_set_transport", { request }),
     setMuteInput: (request) => invoke("standalone_set_mute_input", { request }),
     requestMicrophone: () => invoke("standalone_request_microphone"),
+    choosePort: (request) => invoke("standalone_choose_port", { request }),
   };
 }

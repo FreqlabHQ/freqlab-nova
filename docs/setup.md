@@ -119,6 +119,13 @@ ASIO. ASIO is licensed by Steinberg, so shipping a standalone with it means sign
 Steinberg's ASIO licence agreement or releasing under GPLv3. The plugin formats never
 include ASIO.
 
+## The standalone app on Linux
+
+The Linux standalone app opens an X11 window (Xwayland on a Wayland desktop) with the same
+menus as on Windows, drawn by the app. Its file dialogs are the desktop's `zenity` or
+`kdialog`: install one to load and save states and presets. Without a display it runs
+without a window, with its audio and MIDI, until Ctrl+C.
+
 ## Next steps
 
 - [cookbook.md](cookbook.md): add parameters, meters, presets and more
