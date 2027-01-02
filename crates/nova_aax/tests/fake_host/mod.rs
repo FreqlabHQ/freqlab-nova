@@ -949,6 +949,25 @@ impl Gui {
             .then_some((point.horz, point.vert))
     }
 
+    /// `UpdateScalingFactor`, through the SDK's scale-factor GUI interface (SDK 2.10).
+    #[cfg(nova_aax_gui_scaling)]
+    pub(crate) fn update_scaling_factor(&self, scale: f32) -> AAX_Result {
+        let mut scaling: *mut c_void = std::ptr::null_mut();
+        // SAFETY: the host's side of the contract.
+        unsafe { objects::query_interface_any(self.0, &NOVA_SCALING_GUI_IID, &mut scaling) };
+        assert!(
+            !scaling.is_null(),
+            "the GUI answers the scale-factor interface"
+        );
+        // SAFETY: the pointer came from `QueryInterface` for that interface, so it points
+        // at a pointer to its static vtable.
+        let vtbl = unsafe { &**scaling.cast::<*const NovaScalingGuiVtbl>() };
+        // SAFETY: the host's side of the contract.
+        let result = unsafe { (vtbl.UpdateScalingFactor)(scaling, std::ptr::null_mut(), scale) };
+        release_any(scaling);
+        result
+    }
+
     pub(crate) fn detach(&self) -> AAX_Result {
         // SAFETY: the host's side of the contract.
         unsafe { (self.vtbl().SetViewContainer)(self.0, std::ptr::null_mut()) }

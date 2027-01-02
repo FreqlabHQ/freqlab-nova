@@ -364,6 +364,20 @@ fn the_view_size_is_answered_before_the_view_has_a_container() {
     assert!(!CONTROL.editor_created.load(Ordering::Acquire));
 }
 
+/// Only with an SDK that has the GUI scale factor (2.10 and later).
+#[cfg(nova_aax_gui_scaling)]
+#[test]
+fn the_gui_takes_the_hosts_scale_factor_and_refuses_a_nonsense_one() {
+    let (_plugin, instance) = stub(usize::MAX);
+    let gui = instance.create_gui().expect("the stub has an editor");
+    assert_eq!(gui.update_scaling_factor(1.5), AAX_SUCCESS);
+    assert_eq!(gui.update_scaling_factor(0.0), AAX_ERROR_INVALID_ARGUMENT);
+    assert_eq!(
+        gui.update_scaling_factor(f32::NAN),
+        AAX_ERROR_INVALID_ARGUMENT
+    );
+}
+
 #[test]
 fn an_editor_still_open_when_the_data_model_goes_is_destroyed_with_it() {
     let (_plugin, instance) = stub(usize::MAX);

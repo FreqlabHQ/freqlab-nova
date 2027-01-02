@@ -1,6 +1,7 @@
-//! The GUI (`AAX_IACFEffectGUI` and `_V2`): the plug-in's editor in the view container's
-//! native view, its size, resizing from the plug-in, and the host's handling of clicks
-//! on parameter controls and control highlights.
+//! The GUI (`AAX_IACFEffectGUI` and `_V2`, and the SDK's scale-factor version when it has
+//! one): the plug-in's editor in the view container's native view, its size and scale,
+//! resizing from the plug-in, and the host's handling of clicks on parameter controls and
+//! control highlights.
 //!
 //! The GUI finds its instance through the data model the controller hands back.
 //!
@@ -42,6 +43,22 @@ impl ViewShared {
         resized
     }
 
+    /// The host's scale factor for the view: the editor takes it, and the host's window
+    /// follows the size the editor then has. `[main-thread]`
+    pub(crate) fn set_scale(&self, scale: f64) {
+        if let Err(error) = self.gui.main_thread().set_scale(scale) {
+            log::debug!("aax: the editor kept its scale: {error}");
+            return;
+        }
+        if let Ok(size) = self.gui.query().get_size()
+            && !self
+                .container
+                .set_size(size.width as f32, size.height as f32)
+        {
+            log::debug!("aax: the host refused the scaled size");
+        }
+    }
+
     /// A click on a parameter's control, offered to the host first: Pro Tools takes
     /// modifier-clicks (automation menus, defaults, control-surface assignment). True when
     /// it handled the click.
@@ -72,12 +89,15 @@ const SECONDARY_BUTTON: u32 = AAX_eModifiers_SecondaryButton as u32;
 pub(crate) struct Gui {
     /// The instance of the data model the controller handed back, while initialised.
     instance: Mutex<Option<Arc<Instance>>>,
+    /// The scale factor the host gave last, for a view it attaches later.
+    scale: Mutex<Option<f64>>,
 }
 
 impl Gui {
     pub(crate) fn new() -> Self {
         Self {
             instance: Mutex::new(None),
+            scale: Mutex::new(None),
         }
     }
 
@@ -102,14 +122,25 @@ impl Drop for Gui {
     }
 }
 
+/// The newest GUI interface this build answers: the SDK's scale-factor version when the
+/// bindings have it (`cfg(nova_aax_gui_scaling)`, SDK 2.10), else `_V2`.
+#[cfg(not(nova_aax_gui_scaling))]
+type GuiVtbl = AAX_IACFEffectGUI_V2Vtbl;
+#[cfg(nova_aax_gui_scaling)]
+type GuiVtbl = NovaScalingGuiVtbl;
+
 impl ComClass for Gui {
-    type Vtbl = AAX_IACFEffectGUI_V2Vtbl;
+    type Vtbl = GuiVtbl;
 
     fn vtbl() -> &'static Self::Vtbl {
         &VTBL
     }
 
     fn implements(iid: &acfIID) -> bool {
+        #[cfg(nova_aax_gui_scaling)]
+        if same_iid(iid, &NOVA_SCALING_GUI_IID) {
+            return true;
+        }
         same_iid(iid, &IID_IAAXEffectGUIV1) || same_iid(iid, &IID_IAAXEffectGUIV2)
     }
 }
@@ -216,6 +247,10 @@ unsafe extern "system" fn set_view_container(
                 gui: editor,
                 container,
             });
+            // A scale the host gave before there was a view to take it.
+            if let Some(scale) = *this_gui.scale.lock() {
+                view.set_scale(scale);
+            }
             instance.attach_view(view);
             AAX_SUCCESS
         })
@@ -337,22 +372,63 @@ unsafe extern "system" fn set_control_highlight_info(
     }
 }
 
-static VTBL: AAX_IACFEffectGUI_V2Vtbl = AAX_IACFEffectGUI_V2Vtbl {
-    AddRef: add_ref::<Gui>,
-    Draw: draw,
-    GetCustomLabel: get_custom_label,
-    GetMinimumViewSize: get_minimum_view_size,
-    GetViewSize: get_view_size,
-    Initialize: initialize,
-    NotificationReceived: notification_received,
-    ParameterUpdated: parameter_updated,
-    QueryInterface: query_interface::<Gui>,
-    Release: release::<Gui>,
-    SetControlHighlightInfo: set_control_highlight_info,
-    SetViewContainer: set_view_container,
-    TimerWakeup: timer_wakeup,
-    Uninitialize: uninitialize,
-};
+/// `UpdateScalingFactor` (SDK 2.10): Pro Tools 2026.11's per-monitor scale for the
+/// view on Windows. The editor takes it now if it is open, or when it is attached.
+#[cfg(nova_aax_gui_scaling)]
+unsafe extern "system" fn update_scaling_factor(
+    this: *mut c_void,
+    _container: *mut IACFUnknown,
+    scale: f32,
+) -> AAX_Result {
+    // SAFETY: the vtable contract (module docs).
+    unsafe {
+        guard_result("aax UpdateScalingFactor", || {
+            if !scale.is_finite() || scale <= 0.0 {
+                return AAX_ERROR_INVALID_ARGUMENT;
+            }
+            let this_gui = gui(this);
+            let scale = f64::from(scale);
+            *this_gui.scale.lock() = Some(scale);
+            let view = this_gui
+                .instance
+                .lock()
+                .clone()
+                .and_then(|instance| instance.gui_view());
+            if let Some(view) = view {
+                view.set_scale(scale);
+            }
+            AAX_SUCCESS
+        })
+    }
+}
+
+/// The vtable, with the methods of the newest interface on top of `_V2`'s.
+macro_rules! gui_vtbl {
+    ($($newer:tt)*) => {
+        static VTBL: GuiVtbl = GuiVtbl {
+            $($newer)*
+            AddRef: add_ref::<Gui>,
+            Draw: draw,
+            GetCustomLabel: get_custom_label,
+            GetMinimumViewSize: get_minimum_view_size,
+            GetViewSize: get_view_size,
+            Initialize: initialize,
+            NotificationReceived: notification_received,
+            ParameterUpdated: parameter_updated,
+            QueryInterface: query_interface::<Gui>,
+            Release: release::<Gui>,
+            SetControlHighlightInfo: set_control_highlight_info,
+            SetViewContainer: set_view_container,
+            TimerWakeup: timer_wakeup,
+            Uninitialize: uninitialize,
+        };
+    };
+}
+
+#[cfg(not(nova_aax_gui_scaling))]
+gui_vtbl!();
+#[cfg(nova_aax_gui_scaling)]
+gui_vtbl!(UpdateScalingFactor: update_scaling_factor,);
 
 #[cfg(test)]
 mod tests {
