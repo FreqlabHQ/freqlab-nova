@@ -8,6 +8,7 @@
 //! [`HostCall`], which `plugin.destroy` waits for.
 
 mod audio_ports;
+mod curve_display;
 mod gui;
 mod latency;
 mod lifecycle;
@@ -27,6 +28,7 @@ use clap_sys::host::clap_host;
 use crate::yield_wait::YieldWait;
 
 pub(crate) use audio_ports::HostAudioPortsProxy;
+pub(crate) use curve_display::HostCurveDisplayProxy;
 pub(crate) use gui::HostGuiProxy;
 pub(crate) use latency::HostLatencyProxy;
 pub(crate) use lifecycle::HostLifecycleProxy;

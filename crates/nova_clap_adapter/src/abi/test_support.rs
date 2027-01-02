@@ -40,9 +40,11 @@ use nova_plugin_api::{
 };
 
 mod extensions;
+mod host_drafts;
 mod params;
 
 use extensions::TestExtensions;
+pub(super) use host_drafts::GAIN_RESPONSE_AXES;
 pub(super) use params::{Metered, NoParams, TwoParams};
 
 /// A CLAP host that records what the adapter asks of it.
@@ -75,6 +77,8 @@ pub(super) struct RecordingHost {
     /// When set, `request_restart` answers at once by destroying this plugin.
     pub(super) destroys_on_restart_request: AtomicPtr<clap_plugin>,
     pub(super) params_rescan: AtomicU32,
+    /// `set_dynamic(true)` calls of the mini-curve display.
+    pub(super) curves_set_dynamic: AtomicU32,
     /// When set, `params.rescan` answers from inside the call by activating this plugin,
     /// as a host that restarts a plugin on a values rescan does; the results land in
     /// `activated_from_rescan`.
@@ -156,6 +160,8 @@ unsafe extern "C" fn host_get_extension(
         (&raw const HOST_PRESET_LOAD).cast()
     } else if id == CLAP_EXT_PARAMS {
         (&raw const HOST_PARAMS).cast()
+    } else if id == crate::clap_draft::CLAP_EXT_MINI_CURVE_DISPLAY {
+        (&raw const host_drafts::HOST_CURVE_DISPLAY).cast()
     } else {
         ptr::null()
     }

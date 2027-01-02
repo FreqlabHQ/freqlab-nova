@@ -35,6 +35,7 @@ mod audio_ports_config_extension;
 mod automation_state_extension;
 mod configurable_audio_ports;
 mod context_menu_extension;
+mod curve_display_extension;
 mod entry_callbacks;
 mod events;
 mod ffi;
@@ -78,9 +79,9 @@ use self::plugin_callbacks::{
 pub(crate) use self::preset_discovery::PresetFactoryState;
 use crate::entry::EntryRegistration;
 use crate::host_proxy::{
-    HostAudioPortsProxy, HostGate, HostGuiProxy, HostLatencyProxy, HostLifecycleProxy,
-    HostNotePortsProxy, HostParamsProxy, HostPtr, HostRunLoopProxy, HostStateProxy,
-    HostTailFactory,
+    HostAudioPortsProxy, HostCurveDisplayProxy, HostGate, HostGuiProxy, HostLatencyProxy,
+    HostLifecycleProxy, HostNotePortsProxy, HostParamsProxy, HostPtr, HostRunLoopProxy,
+    HostStateProxy, HostTailFactory,
 };
 use crate::yield_wait::YieldWait;
 use nova_plugin_api::{
@@ -211,6 +212,7 @@ struct PluginInstanceState {
     runtime: OnceLock<PluginRuntime>,
     host_latency: HostLatencyProxy,
     host_tail: HostTailFactory,
+    host_curve_display: HostCurveDisplayProxy,
     // Host extension proxies are passed to plugin code before the plugin instance exists.
     // The gate keeps them inert until capability freeze completes. CLAP permits
     // `get_extension` during `plugin.init`; allowing plugin constructors to trigger host
@@ -330,6 +332,8 @@ struct PluginRuntime {
     latency: Option<Arc<dyn PluginLatencyExtension>>,
     timer_support: Option<Arc<dyn nova_plugin_api::PluginTimerSupportExtension>>,
     posix_fd_support: Option<Arc<dyn nova_plugin_api::PluginPosixFdSupportExtension>>,
+    /// The response curves the plugin draws, for CLAP's mini-curve display.
+    curves: Vec<&'static curve_display_extension::Curve>,
 }
 
 impl PluginRuntime {
@@ -343,6 +347,7 @@ impl PluginRuntime {
         let configurable_audio_ports = core.configurable_audio_ports();
         let note_ports = core.note_ports();
         let parameters = core.params();
+        let curves = curve_display_extension::drawn(parameters.as_ref());
         let inactive_processor = core.initialize_processor()?;
         let runtime = Self {
             audio_ports,
@@ -367,6 +372,7 @@ impl PluginRuntime {
             latency: core.latency(),
             timer_support: core.timer_support(),
             posix_fd_support: core.posix_fd_support(),
+            curves,
         };
         Ok((runtime, inactive_processor))
     }
@@ -454,6 +460,7 @@ impl PluginInstanceState {
             runtime: OnceLock::new(),
             host_latency: HostLatencyProxy::new(host_ptr, gate()),
             host_tail: HostTailFactory::new(host_ptr, gate()),
+            host_curve_display: HostCurveDisplayProxy::new(host_ptr, gate()),
             host_params: Arc::new(HostParamsProxy::new(host_ptr, gate())),
             host_state: Arc::new(HostStateProxy::new(host_ptr, gate())),
             host_audio_ports: Arc::new(HostAudioPortsProxy::new(host_ptr, gate())),
