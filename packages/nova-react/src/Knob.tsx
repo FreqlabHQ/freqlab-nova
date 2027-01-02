@@ -22,7 +22,7 @@ function arc(from: number, to: number, radius: number): string {
 }
 
 /** A rotary control for one parameter: drag, wheel or arrow keys to change it, double-click
- * to reset, click the value to type one, right-click for the host's parameter menu. In
+ * to reset, click the value to type one, right-click for the parameter's menu. In
  * host keyboard mode its arrow keys work while it has keyboard focus (`wantsKeys`). */
 export function Knob({
   param: key,
@@ -51,7 +51,7 @@ export function Knob({
         {...drag}
         {...paramAria(param)}
         onContextMenu={(event) => {
-          // The host's own menu for the parameter (automation, MIDI learn), where it has one.
+          // The parameter's menu: the host's own where it has one, Nova's otherwise.
           event.preventDefault();
           void client.showParamMenu(key, event.clientX, event.clientY);
         }}

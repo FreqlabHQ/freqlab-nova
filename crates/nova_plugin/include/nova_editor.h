@@ -254,6 +254,22 @@ struct nova_editor_host {
     bool (*fault_changed)(const nova_editor_host *host);
     /* While faulted, asks the host to restart the plugin; false, asking nothing, otherwise. */
     bool (*request_reload)(const nova_editor_host *host);
+
+    /* Appended within version 1: check `NOVA_EDITOR_HOST_HAS(host, perform_param_menu)`
+     * first (the two arrived together).
+     *
+     * Nova's own menu for a parameter, for when `show_param_menu` returns false (AU and
+     * LV2 hosts, the standalone): the same items in the same order as the web editor's.
+     * JSON into `buffer` as `format_param` does: an array of
+     * `{"type":"entry","label","action","enabled","checked"}`, `{"type":"separator"}` and
+     * `{"type":"submenu","label","items"}`. An entry's `action` is "enterValue" (ask for
+     * text, then `parse_param` and `set_param` in one gesture), "reset" (`reset_param`) or
+     * a number for `perform_param_menu`. */
+    size_t (*param_menu)(const nova_editor_host *host, uint32_t index, char *buffer,
+                         size_t capacity);
+    /* Performs a numeric `action` of `param_menu` (MIDI learn, the plugin's own items);
+     * false for one the menu doesn't have. */
+    bool (*perform_param_menu)(const nova_editor_host *host, uint32_t index, uint32_t action);
 };
 
 /*

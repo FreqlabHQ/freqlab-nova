@@ -126,6 +126,11 @@ mod midi_map;
 pub mod native_editor;
 mod note_buffer;
 pub mod offline;
+#[cfg(all(
+    any(feature = "editor", feature = "native-editor"),
+    not(target_family = "wasm")
+))]
+pub mod param_menu;
 #[cfg(not(target_family = "wasm"))]
 pub mod paths;
 mod payload;

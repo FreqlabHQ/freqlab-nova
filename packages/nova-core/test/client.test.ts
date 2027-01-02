@@ -750,12 +750,14 @@ describe("the DSP and the editor talking (through an engine, as the web build do
 });
 
 describe("host-facing editor commands", () => {
-  it("renames a parameter and opens the host's parameter menu with its ID", async () => {
+  it("renames a parameter and asks for the host's parameter menu with its ID", async () => {
     const client = connectBrowser(bindings, { signals: [] });
     await client.ready;
     const calls = spy(client);
     await client.renameParam("gain", "Drive");
-    expect(await client.showParamMenu("gain", 10, 20)).toBe(false);
+    // No host in a browser: Nova's own menu shows instead.
+    expect(await client.showParamMenu("gain", 10, 20)).toBe(true);
+    document.body.replaceChildren();
     expect(calls.find((call) => call.command === "nova.param.rename")?.args).toMatchObject({
       id: gain.id,
       name: "Drive",

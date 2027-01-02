@@ -145,6 +145,15 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
 - A run of changes the host can't see (an editor drag that edits plugin data) reaches the
   host as one state change at most four times a second, rather than one per move, so hosts
   that save or add an undo point on each (REAPER, Bitwig) don't stutter.
+- Nova's own parameter menu where the host has none (AU and LV2 hosts, the standalone, a
+  host that refuses): Enter Value…, Reset to Default, the MIDI learn items and the plugin's
+  own (`MainThread::context_menu`), the same items in the same order in every format and on
+  every platform. `client.showParamMenu` draws it in the page (`{ own: false }` leaves it
+  to the editor, with `client.paramMenu` and `performParamMenuAction`); native editors get
+  it from `EditorContext::param_menu` and `perform_param_menu`, also in `nova_editor_host`.
+- The editor asks for one of plugin.toml's `[audio] bus_configs`:
+  `client.requestBusConfig(index)`, `useBusConfig` in React, as
+  `MainContext::request_bus_config` does, with the set in use in the store (`busConfig`).
 - The editor calls the plugin's main-thread side (`client.callMain(name, args)`, answered
   by `MainThread::call`) and hears its events (`MainContext::emit`, `client.onEvent`):
   for work that mustn't run on the audio thread, such as licence checks. Native editors

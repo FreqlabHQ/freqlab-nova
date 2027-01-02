@@ -276,6 +276,10 @@ only", outputs = 0 }]`. Each set uses the first `inputs` input buses and the fir
 first set is the default. A bus outside the current set reads as inactive, so
 `aux_output_mut` returns `None` for it.
 
+The plugin can pick a set itself: `MainContext::request_bus_config(index)` on the main
+thread, or `client.requestBusConfig(index)` in the editor (`useBusConfig` in React, which
+also gives the set in use and every set's name). The host may restart the plugin first.
+
 Layout names are `mono`, `stereo`, `lcr`, `lcrs`, `quad`, `5.0`, `5.1`, `6.0`, `6.1`,
 `7.0`, `7.1`, `5.1.2`, `7.0.2`, `7.1.2`, `5.1.4`, `7.0.4`, `7.1.4`, `7.1.6`,
 `ambisonic-1` to `ambisonic-7`, and `discrete-1` to `discrete-64` (channels with no

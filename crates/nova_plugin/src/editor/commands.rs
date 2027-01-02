@@ -33,7 +33,9 @@
 //! | `nova.dragFiles` | `paths` (ones the page may reveal) | `{ ok }`; drags the files out to other apps, from the mouse button held now (macOS, Linux) |
 //! | `nova.revealPath` | `path` | `{ ok }`; shows a folder, or a file in its folder, in the file manager: one the user chose in a dialog, or in the plugin's data, user preset or log folder |
 //! | `nova.webview.diagnostics` | | `{ report }`: the WebView runtime version, data folder and the Windows policies that affect it, as text for a support request (registered in `editor.rs`) |
-//! | `nova.param.contextMenu` | `id`, `x`, `y` (CSS px in the editor), `scale` | `{ shown }`; the host's own menu for the parameter (automation, MIDI learn) |
+//! | `nova.param.contextMenu` | `id`, `x`, `y` (CSS px in the editor), `scale` | `{ shown }`; the host's own menu for the parameter (automation, MIDI learn). Where the host has none, `{ shown: false, items }`: Nova's own menu for the page to draw (`param_menu`) |
+//! | `nova.param.menu` | `id` | `{ items }`: Nova's own menu for the parameter, for a page that draws it itself |
+//! | `nova.param.menuAction` | `id`, `action` (an item's numeric action) | `{ ok }`; performs an item of Nova's own menu (MIDI learn, the plugin's items) |
 //! | `nova.param.layout` | `controls`: `[[id, x, y, width, height], ...]` (CSS px in the editor), `scale` | `{ ok }`; where each parameter's control is, for VST3 `IParameterFinder` |
 //! | `nova.param.controlClick` | `id`, `secondary` | `{ handled }`; a click the host may take (Pro Tools' automation menu); `nova.hello`'s `controlClicks` says whether it does |
 //! | `nova.presets.load` | `key` | `{ ok }`; loads a factory preset (values, data), as a host would |
@@ -50,6 +52,7 @@
 //! | `nova.keyboard.capture` | `chords` (e.g. `["Space", "Mod+Z"]`), the keys the page keeps | `{ ok }` |
 //! | `nova.keyboard.editorKeys` | `on` | `{ on }`; every key but Space to the page until turned off (not saved) |
 //! | `nova.fault.reload` | | `{ ok }`; after the processor panicked (`nova.hello`'s `fault`, `{ type: "fault" }` pushes), asks the host to restart the plugin; false while it runs |
+//! | `nova.busConfig.request` | `index` | `{ ok }`; asks for `[audio] bus_configs` entry `index` (`MainContext::request_bus_config`); false out of range. `nova.hello`'s `busConfig` (`{ index, names }`) and `{ type: "busConfig" }` pushes say which is in use |
 //!
 //! Plus the frontend runtime commands, which `@freqlab/nova-frontend-runtime` uses: logging,
 //! host focus, runtime context, resize and native cursor.
@@ -85,6 +88,8 @@ pub(crate) struct EditorSession {
     indication_generation: Cell<u32>,
     modulation_generation: Cell<u32>,
     fault_generation: Cell<u32>,
+    /// The bus set the page last heard of (`ports`).
+    bus_config_seen: Cell<u32>,
     /// A text field or a `data-nova-keys` element has focus, so keys stay in the page.
     text_focused: Cell<bool>,
     /// The user handed the keyboard to the editor (its toggle chord or button) until
@@ -148,6 +153,7 @@ impl EditorSession {
         let data_generation = shared.pipeline.data_generation.load(Ordering::Acquire);
         // `nova.hello` carries the fault as it is now; pushes carry its changes after.
         let fault_generation = shared.host.fault.generation();
+        let bus_config = shared.ports.bus_config.load(Ordering::Acquire);
         Self {
             shared,
             signals,
@@ -158,6 +164,7 @@ impl EditorSession {
             indication_generation: Cell::new(0),
             modulation_generation: Cell::new(0),
             fault_generation: Cell::new(fault_generation),
+            bus_config_seen: Cell::new(bus_config),
             text_focused: Cell::new(false),
             editor_keys: Cell::new(false),
             claimed_keys: RefCell::new(Vec::new()),
@@ -250,6 +257,7 @@ impl EditorSession {
             "indications": indications_json(&self.shared),
             "modulation": modulation_json(&self.shared),
             "fault": fault_json(&self.shared),
+            "busConfig": ports::bus_config_json(&self.shared),
             "userScale": self.shared.user_scale(),
             "data": self.shared.pipeline.data.lock().clone(),
             "keyboardMode": self.keyboard_mode().as_str(),
@@ -402,6 +410,9 @@ impl EditorSession {
         }
         if let Some(fault) = self.fault_to_push() {
             let _ = channel.send(json!({ "type": "fault", "fault": fault }));
+        }
+        if let Some(bus_config) = self.bus_config_to_push() {
+            let _ = channel.send(json!({ "type": "busConfig", "busConfig": bus_config }));
         }
     }
 
@@ -690,62 +701,8 @@ pub(crate) fn register(handler: &Rc<WxpCommandHandler>, deps: CommandDependencie
         Ok::<_, String>(json!({ "ok": true }))
     });
     reveal::register(handler, &session);
-    {
-        let session = session.clone();
-        handler.register_sync("nova.param.contextMenu", move |ctx| {
-            let id = ctx.arg::<u32>("id").map_err(|e| e.to_string())?;
-            let x = ctx.arg::<f64>("x").map_err(|e| e.to_string())?;
-            let y = ctx.arg::<f64>("y").map_err(|e| e.to_string())?;
-            let scale = session.host_units_per_css_pixel(ctx.arg::<f64>("scale").ok());
-            if session.shared.params.index_of(id).is_none() {
-                return Err(format!("unknown parameter id {id}"));
-            }
-            let shown = session.shared.host.gui.as_ref().is_some_and(|gui| {
-                gui.popup_param_menu(id, (x * scale).round() as i32, (y * scale).round() as i32)
-            });
-            Ok::<_, String>(json!({ "shown": shown }))
-        });
-    }
-    {
-        let session = session.clone();
-        handler.register_sync("nova.param.layout", move |ctx| {
-            let controls = ctx
-                .arg::<Vec<(u32, f64, f64, f64, f64)>>("controls")
-                .map_err(|e| e.to_string())?;
-            let scale = session.host_units_per_css_pixel(ctx.arg::<f64>("scale").ok());
-            let params = &session.shared.params;
-            let controls = controls
-                .into_iter()
-                .filter(|(id, ..)| params.index_of(*id).is_some())
-                .map(|(id, x, y, width, height)| crate::shared::ControlRect {
-                    id,
-                    x,
-                    y,
-                    width,
-                    height,
-                })
-                .collect();
-            session.shared.editor.controls.set(scale, controls);
-            Ok::<_, String>(json!({ "ok": true }))
-        });
-    }
-    {
-        let session = session.clone();
-        handler.register_sync("nova.param.controlClick", move |ctx| {
-            let id = ctx.arg::<u32>("id").map_err(|e| e.to_string())?;
-            let secondary = ctx.arg::<bool>("secondary").unwrap_or(false);
-            if session.shared.params.index_of(id).is_none() {
-                return Err(format!("unknown parameter id {id}"));
-            }
-            let handled = session
-                .shared
-                .host
-                .gui
-                .as_ref()
-                .is_some_and(|gui| gui.param_control_click(id, secondary));
-            Ok::<_, String>(json!({ "handled": handled }))
-        });
-    }
+    menu::register(handler, &session);
+    ports::register(handler, &session);
     presets::register(handler, &session);
     {
         let session = session.clone();
@@ -958,8 +915,10 @@ fn track_json(shared: &crate::shared::Shared) -> Value {
     }
 }
 
+mod menu;
 mod messages;
 mod midi;
+mod ports;
 mod presets;
 mod reveal;
 

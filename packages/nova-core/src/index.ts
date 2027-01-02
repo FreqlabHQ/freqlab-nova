@@ -32,12 +32,14 @@ export {
   type ParamTaper,
 } from "./params";
 export type {
+  BusConfigState,
   CpuLoad,
   GeneratedBindings,
   HelloResponse,
   KeyboardMode,
   NovaRegister,
   ParamIndication,
+  ParamMenuItem,
   ParamPayload,
   PluginInfo,
   PluginKind,

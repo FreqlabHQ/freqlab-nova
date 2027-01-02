@@ -99,6 +99,8 @@ impl HostBlock {
                 fault_message,
                 fault_changed,
                 request_reload,
+                param_menu,
+                perform_param_menu,
             },
             context,
             strings,
@@ -635,5 +637,38 @@ unsafe extern "C" fn request_reload(host: HostPtr) -> bool {
     };
     guard("nova_editor_host request_reload", false, || {
         block.context.request_reload()
+    })
+}
+
+unsafe extern "C" fn param_menu(
+    host: HostPtr,
+    index: u32,
+    buffer: *mut c_char,
+    capacity: usize,
+) -> usize {
+    // SAFETY: Nova's host, passed back by the editor.
+    let Some(block) = (unsafe { host_block(host) }) else {
+        return 0;
+    };
+    guard("nova_editor_host param_menu", 0, || {
+        let items = block
+            .param(index)
+            .map(|index| block.context.param_menu(index))
+            .unwrap_or_default();
+        let json = crate::param_menu::to_json(&items).to_string();
+        // SAFETY: the editor's buffer of `capacity` bytes.
+        unsafe { copy_out(&json, buffer, capacity) }
+    })
+}
+
+unsafe extern "C" fn perform_param_menu(host: HostPtr, index: u32, action: u32) -> bool {
+    // SAFETY: Nova's host, passed back by the editor.
+    let Some(block) = (unsafe { host_block(host) }) else {
+        return false;
+    };
+    guard("nova_editor_host perform_param_menu", false, || {
+        block
+            .param(index)
+            .is_some_and(|index| block.context.perform_param_menu(index, action))
     })
 }

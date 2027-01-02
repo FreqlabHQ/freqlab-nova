@@ -6,6 +6,7 @@
 // parameter, only when its value or text changes. Signal hooks never re-render: read
 // `.data` in a frame callback (`useSignalFrame`, `useAnimationFrame`, R3F `useFrame`).
 import {
+  type BusConfigState,
   type ClientMode,
   controlPosition,
   type CpuLoad,
@@ -511,6 +512,20 @@ export function useFault(): { fault: ProcessorFault | null; reload: () => Promis
   const client = useNova();
   const fault = useStore(client.store, (s: NovaState) => s.fault);
   return useMemo(() => ({ fault, reload: () => client.reload() }), [fault, client]);
+}
+
+/**
+ * plugin.toml's `[audio] bus_configs`: the set in use, every set's name, and `request` to ask
+ * for another (the plugin changes its own buses, as `MainContext::request_bus_config` does;
+ * the host may restart it first). `index` follows once the host has taken it.
+ */
+export function useBusConfig(): BusConfigState & { request: (index: number) => Promise<boolean> } {
+  const client = useNova();
+  const busConfig = useStore(client.store, (s: NovaState) => s.busConfig);
+  return useMemo(
+    () => ({ ...busConfig, request: (index: number) => client.requestBusConfig(index) }),
+    [busConfig, client],
+  );
 }
 
 /** The host's track (name, colour), or null when the host doesn't say. */

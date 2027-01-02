@@ -350,7 +350,7 @@ impl EditorContext {
 
     /// The main-thread side's events ([`MainContext::emit`](crate::MainContext::emit)), in
     /// order, as names and values. A native editor drains them in its
-    /// [`idle`](Editor::idle).
+    /// [`idle`](EditorWindow::idle).
     pub fn drain_events(&self, mut event: impl FnMut(&str, serde_json::Value)) {
         let events: Vec<_> = self.shared().editor.main_events.lock().drain(..).collect();
         for (name, value) in events {
@@ -410,7 +410,8 @@ impl EditorContext {
     }
 
     /// Opens the host's menu for a parameter (automation, MIDI learn) at `(x, y)` in the
-    /// editor (logical pixels from its top left). False when the host has none.
+    /// editor (logical pixels from its top left). False when the host has none: show
+    /// [`param_menu`](Self::param_menu) then.
     ///
     /// # Panics
     ///
@@ -428,6 +429,27 @@ impl EditorContext {
                 (y * scale).round() as i32,
             )
         })
+    }
+
+    /// Nova's own menu for a parameter, for when the host has none
+    /// ([`show_param_menu`](Self::show_param_menu) returned false): the same items, in the
+    /// same order, as the web editor's ([`param_menu`](crate::param_menu)). Draw it in
+    /// the editor's toolkit; for [`ParamMenuAction::EnterValue`](crate::param_menu::ParamMenuAction)
+    /// ask for text ([`parse_param`](Self::parse_param)), for `Reset` call
+    /// [`reset_param`](Self::reset_param), and pass a `Perform` item's ID to
+    /// [`perform_param_menu`](Self::perform_param_menu). Empty for an index out of range.
+    pub fn param_menu(&self, index: usize) -> Vec<crate::param_menu::ParamMenuItem> {
+        if index >= self.param_count() {
+            return Vec::new();
+        }
+        crate::param_menu::items(&self.inner.shared, index)
+    }
+
+    /// Performs a `Perform` item of [`param_menu`](Self::param_menu) (MIDI learn, the
+    /// plugin's own items). False for an index out of range or an action the menu doesn't
+    /// have.
+    pub fn perform_param_menu(&self, index: usize, action: u32) -> bool {
+        index < self.param_count() && crate::param_menu::perform(&self.inner.shared, index, action)
     }
 
     /// The format the host loaded the plugin as.

@@ -28,6 +28,7 @@ export {
   useEditorSize,
   useEditorState,
   useEditorVisible,
+  useBusConfig,
   useFault,
   useKeyCapture,
   useMessage,
