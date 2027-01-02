@@ -306,7 +306,8 @@ Instruments can't turn `input` off, and note effects need both `input` and `outp
 ## `[[keyswitch]]`
 
 An articulation the instrument switches to when a key is played, for VST3 expression
-maps in Cubase and Nuendo. This only describes the keyswitch to the host; your DSP still
+maps in Cubase and Nuendo. CLAP hosts show it as the name of each key it takes that no
+`[[note_name]]` names. This only describes the keyswitch to the host; your DSP still
 handles the notes and switches itself. Needs a note input.
 
 | Key | Default | Meaning |

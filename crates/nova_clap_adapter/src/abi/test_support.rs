@@ -43,6 +43,7 @@ mod extensions;
 mod host_drafts;
 mod params;
 
+pub(super) use extensions::KEYSWITCHES;
 use extensions::TestExtensions;
 pub(super) use host_drafts::GAIN_RESPONSE_AXES;
 pub(super) use params::{Metered, NoParams, TwoParams};
@@ -525,6 +526,8 @@ pub(super) struct Behaviour {
     pub(super) with_params: bool,
     /// Has the meter and curves of [`Metered`] instead (and no parameters).
     pub(super) metered: bool,
+    /// Has [`KEYSWITCHES`] and no note names.
+    pub(super) with_keyswitches: bool,
     /// Has one note input port that maps this many MIDI channels.
     pub(super) note_input_channels: Option<u8>,
     /// Has one note output port.
@@ -765,6 +768,12 @@ impl PluginInstance for TestPlugin {
 
     fn param_indication(&self) -> Option<Arc<dyn nova_plugin_api::PluginParamIndicationExtension>> {
         Some(self.extensions.clone())
+    }
+
+    fn keyswitches(&self) -> Option<Arc<dyn nova_plugin_api::PluginKeyswitchExtension>> {
+        self.behaviour
+            .with_keyswitches
+            .then(|| self.extensions.clone() as Arc<dyn nova_plugin_api::PluginKeyswitchExtension>)
     }
 }
 

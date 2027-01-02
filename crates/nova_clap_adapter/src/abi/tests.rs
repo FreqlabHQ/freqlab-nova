@@ -40,6 +40,7 @@ mod curves;
 mod indications;
 mod lifecycle;
 mod metering;
+mod note_names;
 mod process;
 mod state_context;
 

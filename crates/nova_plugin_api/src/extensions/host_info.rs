@@ -155,7 +155,8 @@ pub struct Keyswitch {
 }
 
 /// The instrument's articulation key switches, for hosts' expression maps (VST3
-/// `IKeyswitchController`, which Cubase and Nuendo read).
+/// `IKeyswitchController`, which Cubase and Nuendo read). The CLAP backend names the keys
+/// they take as notes, where the plugin's own note names leave them unnamed.
 pub trait PluginKeyswitchExtension: Send + Sync + 'static {
     /// Every key switch. `[main-thread]`
     fn keyswitches(&self) -> &'static [Keyswitch];

@@ -128,6 +128,8 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
 - CLAP hosts draw a plugin's response curves (`Dsp::response_curve`) in their mixers
   through the draft mini-curve display extension: the EQ curve as a gain response, the
   dynamics curve as a transfer curve, and the gain-reduction curve.
+- CLAP hosts show an instrument's `[[keyswitch]]` articulations as the names of the keys
+  they take, where no `[[note_name]]` names them.
 - The editor calls the plugin's main-thread side (`client.callMain(name, args)`, answered
   by `MainThread::call`) and hears its events (`MainContext::emit`, `client.onEvent`):
   for work that mustn't run on the audio thread, such as licence checks. Native editors

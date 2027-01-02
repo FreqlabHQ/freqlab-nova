@@ -148,7 +148,7 @@ const EXTENSIONS: &[PluginExtension] = &[
     },
     PluginExtension {
         ids: &[CLAP_EXT_NOTE_NAME],
-        availability: Availability::Provided(|r| r.note_name.is_some()),
+        availability: Availability::Provided(note_name_extension::provided),
         vtable: vtable(&note_name_extension::NOTE_NAME),
     },
     PluginExtension {

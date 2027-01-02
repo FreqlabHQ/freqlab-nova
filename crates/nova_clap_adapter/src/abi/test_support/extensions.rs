@@ -19,6 +19,21 @@ pub(super) struct TestExtensions(
     pub(super) Arc<dyn nova_plugin_api::HostState>,
 );
 
+/// The test plugin's key switches (`Behaviour::with_keyswitches`).
+pub(in crate::abi) static KEYSWITCHES: [nova_plugin_api::Keyswitch; 1] =
+    [nova_plugin_api::Keyswitch {
+        name: "Pizzicato",
+        short_name: "Pizz",
+        key_min: 12,
+        key_max: 13,
+    }];
+
+impl nova_plugin_api::PluginKeyswitchExtension for TestExtensions {
+    fn keyswitches(&self) -> &'static [nova_plugin_api::Keyswitch] {
+        &KEYSWITCHES
+    }
+}
+
 impl PluginLatencyExtension for TestExtensions {
     fn latency_frames(&self) -> u32 {
         0

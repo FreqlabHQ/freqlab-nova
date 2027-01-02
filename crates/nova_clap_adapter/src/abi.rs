@@ -332,6 +332,8 @@ struct PluginRuntime {
     latency: Option<Arc<dyn PluginLatencyExtension>>,
     timer_support: Option<Arc<dyn nova_plugin_api::PluginTimerSupportExtension>>,
     posix_fd_support: Option<Arc<dyn nova_plugin_api::PluginPosixFdSupportExtension>>,
+    /// Articulation key switches, named as notes.
+    keyswitches: &'static [nova_plugin_api::Keyswitch],
     /// The response curves the plugin draws, for CLAP's mini-curve display.
     curves: Vec<&'static curve_display_extension::Curve>,
 }
@@ -372,6 +374,9 @@ impl PluginRuntime {
             latency: core.latency(),
             timer_support: core.timer_support(),
             posix_fd_support: core.posix_fd_support(),
+            keyswitches: core
+                .keyswitches()
+                .map_or(&[], |keyswitches| keyswitches.keyswitches()),
             curves,
         };
         Ok((runtime, inactive_processor))

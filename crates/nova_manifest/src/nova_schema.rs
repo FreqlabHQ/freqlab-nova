@@ -153,7 +153,8 @@ pub const PARAM_SHORT_NAME_MAX: usize = 31;
 pub const KEYSWITCH_SHORT_NAME_MAX: usize = 8;
 
 /// An articulation the instrument switches to when a key (or a key in a range) is played,
-/// for hosts' expression maps (`[[keyswitch]]`, VST3 `IKeyswitchController`).
+/// for hosts' expression maps (`[[keyswitch]]`, VST3 `IKeyswitchController`) and, as
+/// note names, CLAP hosts' piano rolls.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KeyswitchDecl {
