@@ -155,12 +155,13 @@ pub(crate) fn names_elsewhere(value: &[u8]) -> bool {
     let value = value.split(|byte| *byte == 0).next().unwrap_or_default();
     let separator = |byte: &u8| *byte == b'/' || *byte == b'\\';
     let starts = |prefix: &[u8]| value.starts_with(prefix);
-    // `\\?\C:\...` is a drive here, written so Windows takes it as it is.
-    let verbatim_drive = value.len() >= 6
-        && value[2] == b'?'
-        && separator(&value[3])
-        && value[4].is_ascii_alphabetic()
-        && value[5] == b':';
+    // `\\?\C:\...` is a drive here, written so Windows takes it as it is: only that
+    // spelling, with no `..` that a plugin tidying the path could climb out by.
+    let verbatim_drive = value.starts_with(br"\\?\")
+        && value.get(4).is_some_and(u8::is_ascii_alphabetic)
+        && value.get(5) == Some(&b':')
+        && matches!(value.get(6), None | Some(b'\\'))
+        && !value.split(separator).any(|part| part == b"..");
     if value.len() >= 2 && separator(&value[0]) && separator(&value[1]) && !verbatim_drive {
         return true;
     }
@@ -357,6 +358,10 @@ mod tests {
             "file:///%2F%2Fserver/share/x",
             "file://%5C%5Cserver/x",
             "file:relative",
+            "//?/C:/../UNC/server/share/x",
+            "\\\\?/C:/../UNC/server/share/x",
+            "\\\\?\\C:\\..\\UNC\\server\\share\\x",
+            "\\\\?\\C:x",
         ] {
             assert!(names_elsewhere(elsewhere.as_bytes()), "{elsewhere}");
             assert!(!is_local(elsewhere), "{elsewhere}");
