@@ -94,7 +94,8 @@ export type PresetRef =
   | { kind: "program"; index: number }
   | { kind: "factory"; number: number }
   | { kind: "file"; path: string }
-  | { kind: "lv2"; uri: string };
+  | { kind: "lv2"; uri: string }
+  | { kind: "au-user"; number: number };
 
 /** One of the hosted plugin's presets. */
 export type PluginPreset = {
@@ -118,6 +119,9 @@ export type PresetList = {
   current: string | null;
   /** User presets can be kept (the rack has a data folder). */
   canSave: boolean;
+  /** The plugin keeps presets saved through it, among its own (an Audio Unit v3's user
+   * presets, an LV2's preset bundles). */
+  canSaveToPlugin: boolean;
 };
 
 /** A plugin loading into the rack. */

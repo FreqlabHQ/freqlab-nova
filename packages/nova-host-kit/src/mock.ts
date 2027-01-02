@@ -288,12 +288,17 @@ export function createMockRackClient(
     /** The rack's main input and output layouts (an effect's; an instrument takes the
      * output's): stereo when left out. */
     main?: BusShape;
+    /** The hosted plugins keep presets saved through them (`PresetList.canSaveToPlugin`). */
+    pluginPresets?: boolean;
   } = {},
 ): MockRackClient {
   let catalog = (options.catalog ?? demoCatalog).map((entry) => ({ ...entry }));
   const params: MappableParam[] = ["Gain", "Mix", "Tone", "Drive"].map((name, id) => ({ id, name, module: "" }));
-  // The user's presets, by plugin identifier.
+  // The user's presets, by plugin identifier, and those saved in the plugins themselves.
   const userPresets = new Map<string, string[]>();
+  const savedInPlugin = new Map<string, PluginPreset[]>();
+  let nextPluginPreset = -1;
+  const pluginPresets = () => [...demoPresets, ...(savedInPlugin.get(pluginKey()) ?? [])];
   const pluginKey = () => status.plugin?.identifier ?? "";
   let status: RackStatus = {
     ...emptySlot(),
@@ -545,14 +550,15 @@ export function createMockRackClient(
     presets: () => {
       if (!status.plugin) return Promise.reject(new Error("no plugin is hosted"));
       return Promise.resolve({
-        plugin: structuredClone(demoPresets),
+        plugin: structuredClone(pluginPresets()),
         user: [...(userPresets.get(pluginKey()) ?? [])],
         current: status.preset,
         canSave: true,
+        canSaveToPlugin: options.pluginPresets ?? false,
       });
     },
     loadPreset: (preset) => {
-      const found = demoPresets.find((each) => JSON.stringify(each.preset) === JSON.stringify(preset));
+      const found = pluginPresets().find((each) => JSON.stringify(each.preset) === JSON.stringify(preset));
       if (!found) return Promise.reject(new Error("that preset isn't one of this plugin's"));
       status = { ...status, preset: found.name };
       return ok();
@@ -572,6 +578,29 @@ export function createMockRackClient(
         names.sort((a, b) => a.localeCompare(b)),
       );
       status = { ...status, preset: name };
+      return ok();
+    },
+    savePluginPreset: (name) => {
+      if (!status.plugin) return Promise.reject(new Error("no plugin is hosted"));
+      if (!options.pluginPresets) return Promise.reject(new Error(`${status.plugin.name} keeps no presets of its own`));
+      const chosen = name.trim();
+      if (!chosen) return Promise.reject(new Error("a preset needs a name"));
+      const kept = (savedInPlugin.get(pluginKey()) ?? []).filter((each) => each.name !== chosen);
+      const number = nextPluginPreset--;
+      kept.push({ name: chosen, category: "", creator: "", factory: false, preset: { kind: "au-user", number } });
+      savedInPlugin.set(pluginKey(), kept);
+      status = { ...status, preset: chosen };
+      return ok();
+    },
+    deletePluginPreset: (preset) => {
+      const kept = savedInPlugin.get(pluginKey()) ?? [];
+      const found = kept.find((each) => JSON.stringify(each.preset) === JSON.stringify(preset));
+      if (!found) return Promise.reject(new Error("that preset isn't one the user saved in this plugin"));
+      savedInPlugin.set(
+        pluginKey(),
+        kept.filter((each) => each !== found),
+      );
+      if (status.preset === found.name) status = { ...status, preset: null };
       return ok();
     },
     deleteUserPreset: (name) => {
