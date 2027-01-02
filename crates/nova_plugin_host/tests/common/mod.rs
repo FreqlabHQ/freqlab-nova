@@ -125,6 +125,9 @@ pub(crate) fn lv2_example(dir: &Path, project: &str, package: &str, slug: &str) 
     std::fs::create_dir_all(&bundle).unwrap();
     let extension = library.extension().unwrap().to_string_lossy().into_owned();
     let binary = format!("{slug}.{extension}");
+    // A bundle made before in `dir` holds a link to the same library: copying over it
+    // would copy the file onto itself and empty it, so it goes first.
+    let _ = std::fs::remove_file(bundle.join(&binary));
     if std::fs::hard_link(&library, bundle.join(&binary)).is_err() {
         std::fs::copy(&library, bundle.join(&binary)).unwrap();
     }
@@ -154,6 +157,8 @@ pub(crate) fn scratch(name: &str) -> PathBuf {
 /// (`Name.clap/Contents/MacOS/Name` with an Info.plist), the file itself elsewhere.
 pub(crate) fn bundle(dir: &Path, name: &str, binary: &Path) -> PathBuf {
     let place = |to: &Path| {
+        // A link made before to the same binary would be copied onto itself and emptied.
+        let _ = std::fs::remove_file(to);
         if std::fs::hard_link(binary, to).is_err() {
             std::fs::copy(binary, to).expect("copy the plugin binary");
         }
