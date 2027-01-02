@@ -174,19 +174,30 @@ fn read_descriptions(store: &mut Store, subject: &Node, bundle: &Path) {
 /// The file `uri` names, if it is in `bundle`: under the bundle's path with no `..` or `.`
 /// once decoded (checked before the file system is touched, so a name can't make the host
 /// reach anywhere else), and the file it really is (links followed) inside the folder the
-/// bundle really is. A bundle's files are what the host reads and loads.
+/// bundle really is. A bundle's descriptions are what the host reads.
 pub(crate) fn inside(bundle: &Path, uri: &str) -> Option<PathBuf> {
-    let path = file_uri_to_path(uri)?;
-    if path
-        .components()
-        .any(|part| matches!(part, Component::ParentDir | Component::CurDir))
-        || !path.starts_with(bundle)
-    {
-        return None;
-    }
+    let path = named_inside(bundle, uri)?;
     let real = path.canonicalize().ok()?;
     let root = bundle.canonicalize().ok()?;
     real.starts_with(&root).then_some(path)
+}
+
+/// The binary `uri` names, if its name is in `bundle` (as [`inside`]) and it is a file.
+/// Unlike a description it may be a link to a library elsewhere, as system packages
+/// install them: the code a bundle names is the bundle's choice either way, and a bundle
+/// could as well hold a copy.
+fn binary_inside(bundle: &Path, uri: &str) -> Option<PathBuf> {
+    let path = named_inside(bundle, uri)?;
+    path.is_file().then_some(path)
+}
+
+/// `uri`'s path, if it is under the bundle's with no `..` or `.` once decoded.
+fn named_inside(bundle: &Path, uri: &str) -> Option<PathBuf> {
+    let path = file_uri_to_path(uri)?;
+    let leaves = path
+        .components()
+        .any(|part| matches!(part, Component::ParentDir | Component::CurDir));
+    (!leaves && path.starts_with(bundle)).then_some(path)
 }
 
 fn describe(store: &Store, subject: &Node, bundle: &Path) -> Option<Plugin> {
@@ -194,7 +205,7 @@ fn describe(store: &Store, subject: &Node, bundle: &Path) -> Option<Plugin> {
     let binary = store
         .object(subject, lv2::BINARY)
         .and_then(Node::uri)
-        .and_then(|uri| inside(bundle, uri))?;
+        .and_then(|uri| binary_inside(bundle, uri))?;
     let text = |node: &Node, predicate: &str| {
         store
             .object(node, predicate)
@@ -237,7 +248,7 @@ fn describe(store: &Store, subject: &Node, bundle: &Path) -> Option<Plugin> {
                 .object(node, ui::BINARY)
                 .or_else(|| store.object(node, lv2::BINARY))
                 .and_then(Node::uri)
-                .and_then(|uri| inside(bundle, uri))?;
+                .and_then(|uri| binary_inside(bundle, uri))?;
             let required_features = store
                 .objects(node, lv2::REQUIRED_FEATURE)
                 .filter_map(Node::uri)

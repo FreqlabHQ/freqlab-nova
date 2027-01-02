@@ -102,7 +102,11 @@ fn a_bundle_describes_its_plugin_ports_and_ui() {
     let latency = plugin.designated(lv2::LATENCY, Direction::Output).unwrap();
     assert!(latency.integer && latency.hidden);
     assert_eq!(plugin.ports[4].kind, PortKind::Atom { midi: true });
-    assert_eq!(plugin.sequence_bytes(), 524_288, "the size the atom port asks for");
+    assert_eq!(
+        plugin.sequence_bytes(),
+        524_288,
+        "the size the atom port asks for"
+    );
     assert_eq!(
         plugin.uis,
         [Ui {
@@ -149,13 +153,22 @@ fn escaped_dots_and_links_dont_lead_out_of_a_bundle() {
         &amp_ttl(1),
     );
     assert!(bundle_plugins(&escaped).is_empty());
-    // A link inside the bundle to a file outside it.
+    // A description linked from outside the bundle isn't read; a binary linked from a
+    // library elsewhere, as system packages install them, is the plugin's.
     #[cfg(unix)]
     {
-        let linked = bundle(dir.path(), "linked.lv2", MANIFEST, &amp_ttl(1));
-        std::fs::remove_file(linked.join("amp.so")).unwrap();
-        std::os::unix::fs::symlink(dir.path().join("elsewhere/amp.so"), linked.join("amp.so"))
+        std::fs::write(dir.path().join("elsewhere/amp.ttl"), amp_ttl(1)).unwrap();
+        let linked = bundle(dir.path(), "linked.lv2", MANIFEST, "");
+        std::fs::remove_file(linked.join("amp.ttl")).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("elsewhere/amp.ttl"), linked.join("amp.ttl"))
             .unwrap();
         assert!(bundle_plugins(&linked).is_empty());
+        let library = bundle(dir.path(), "library.lv2", MANIFEST, &amp_ttl(1));
+        std::fs::remove_file(library.join("amp.so")).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("elsewhere/amp.so"), library.join("amp.so"))
+            .unwrap();
+        let plugins = bundle_plugins(&library);
+        assert_eq!(plugins.len(), 1);
+        assert_eq!(plugins[0].binary, library.join("amp.so"));
     }
 }
