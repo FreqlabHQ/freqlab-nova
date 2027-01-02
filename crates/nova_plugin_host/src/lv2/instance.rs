@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use libloading::Library;
-use nova_sync::SpscRing;
+use nova_sync::{FrameRing, SpscRing};
 use serde::{Deserialize, Serialize};
 
 use super::atom::Sequence;
@@ -33,6 +33,9 @@ const FIRST_RATE: f64 = 48_000.0;
 const FIRST_BLOCK: u32 = 1024;
 /// Parameter changes in flight to a running instance; more wait for the next block.
 const CHANGES: usize = 1024;
+/// Atom messages in flight between the plugin and its editor, each way, and their bytes.
+pub(crate) const MESSAGES: usize = 256;
+pub(crate) const MESSAGE_BYTES: usize = 256 * 1024;
 /// `CLAP_PARAM_IS_STEPPED`, `CLAP_PARAM_IS_HIDDEN`, `CLAP_PARAM_IS_ENUM`.
 const STEPPED: u32 = 1 << 0;
 const HIDDEN: u32 = 1 << 2;
@@ -131,6 +134,12 @@ pub(crate) struct Shared {
     pub(crate) changes: SpscRing<(u32, f32)>,
     /// A node is running the instance.
     pub(crate) running: AtomicBool,
+    /// Atoms its editor sent an input port (port index and type), for the next block.
+    pub(crate) to_plugin: FrameRing<(u32, u32)>,
+    /// Atoms its output ports sent (port index and type), for its editor.
+    pub(crate) to_editor: FrameRing<(u32, u32)>,
+    /// An editor is open: what the plugin sends goes to `to_editor`.
+    pub(crate) editor_open: AtomicBool,
 }
 
 impl Shared {
@@ -164,6 +173,8 @@ pub struct Lv2Instance {
     editor: Option<(ui::Editor, Option<(u32, u32)>)>,
     /// The window the user interface is in, to open it again on a new instance.
     editor_parent: Option<raw_window_handle::RawWindowHandle>,
+    /// The display scale the host gave for the user interface.
+    editor_scale: f32,
     /// Requests for the next poll made outside it.
     pending: Vec<HostRequest>,
 }
@@ -218,6 +229,9 @@ impl Lv2Instance {
             values,
             changes: SpscRing::new(CHANGES),
             running: AtomicBool::new(false),
+            to_plugin: FrameRing::new(MESSAGES, MESSAGE_BYTES),
+            to_editor: FrameRing::new(MESSAGES, MESSAGE_BYTES),
+            editor_open: AtomicBool::new(false),
         });
         let mut instance = Self {
             plugin,
@@ -229,6 +243,7 @@ impl Lv2Instance {
             reported_latency: None,
             editor: None,
             editor_parent: None,
+            editor_scale: 1.0,
             pending: Vec::new(),
         };
         instance.write_controls();
@@ -448,6 +463,7 @@ impl Lv2Instance {
             // the new one.
             let carried = self.save_state()?;
             let parent = self.editor.take().and(self.editor_parent);
+            self.shared.editor_open.store(false, Ordering::Release);
             let core = make_core(
                 &self.plugin,
                 &self.library,
@@ -514,7 +530,19 @@ impl Lv2Instance {
             return;
         };
         editor.send(&values);
-        let (writes, closed) = editor.idle();
+        // What the plugin sent its UI since the last poll, at most what the queue holds.
+        let mut body = Vec::with_capacity(MESSAGE_BYTES);
+        for _ in 0..MESSAGES {
+            body.clear();
+            let Some(frame) = self.shared.to_editor.pop_into(&mut body) else {
+                break;
+            };
+            if frame.copied {
+                let (port, kind) = frame.header;
+                editor.deliver(port, kind, &body);
+            }
+        }
+        let out = editor.idle();
         let size = editor.size();
         if size != *reported
             && let Some((width, height)) = size
@@ -522,7 +550,7 @@ impl Lv2Instance {
             *reported = size;
             requests.push(HostRequest::GuiResize { width, height });
         }
-        for (port, value) in writes {
+        for (port, value) in out.writes {
             if self.parameter(port).is_some() && self.set_param(port, f64::from(value)).is_ok() {
                 requests.push(HostRequest::ParamChanged {
                     id: port,
@@ -530,15 +558,52 @@ impl Lv2Instance {
                 });
             }
         }
-        if closed {
-            self.editor = None;
+        for (port, begin) in out.gestures {
+            if self.parameter(port).is_some() {
+                requests.push(HostRequest::ParamGesture { id: port, begin });
+            }
+        }
+        for (port, kind, body) in out.messages {
+            // Only to the plugin's atom inputs; what the queue can't take is dropped.
+            if self.is_atom_input(port) {
+                self.shared.to_plugin.push((port, kind), &body);
+            }
+        }
+        if out.closed {
+            self.close_editor();
             requests.push(HostRequest::GuiClosed { destroyed: true });
         }
     }
 
-    /// Whether the plugin has a user interface this host can embed here.
+    fn is_atom_input(&self, port: u32) -> bool {
+        self.plugin.ports.iter().any(|found| {
+            found.index == port
+                && found.direction == Direction::Input
+                && matches!(found.kind, PortKind::Atom { .. })
+        })
+    }
+
+    /// Whether the plugin has a user interface this host can show, in this process or
+    /// out of it.
     pub fn has_gui(&self) -> bool {
-        ui::native(&self.plugin).is_some()
+        ui::any(&self.plugin)
+    }
+
+    /// Whether its user interface opens in a window of its own rather than the host's.
+    pub fn editor_has_own_window(&self) -> bool {
+        self.editor.as_ref().map_or_else(
+            || ui::has_own_window(&self.plugin),
+            |(editor, _)| editor.has_own_window(),
+        )
+    }
+
+    /// The display scale for the user interface, which it is given when it opens.
+    pub fn set_editor_scale(&mut self, scale: f64) -> bool {
+        if !(scale.is_finite() && scale > 0.0) {
+            return false;
+        }
+        self.editor_scale = scale as f32;
+        true
     }
 
     /// Opens the user interface in `parent`; returns its size (the one it asked for, else
@@ -554,11 +619,22 @@ impl Lv2Instance {
         /// What a UI that doesn't say gets.
         const DEFAULT: (u32, u32) = (400, 300);
         self.close_editor();
-        let ui = ui::native(&self.plugin)
-            .ok_or(HostError::Unsupported("an LV2 UI for this platform"))?;
-        let mut editor = ui::Editor::open(&self.plugin, ui, parent, self.handle)?;
-        // It shows the values as they are from the start.
+        let mut editor = ui::Editor::open(
+            &self.plugin,
+            ui::Opening {
+                parent,
+                instance: self.handle,
+                // SAFETY: static data of the plugin's library, which the instance keeps.
+                plugin_data: unsafe { (*self.descriptor).extension_data },
+                scale: self.editor_scale,
+                sample_rate: self.made_for.0 as f32,
+                title: &self.plugin.name,
+            },
+        )?;
+        // It shows the values as they are from the start, and hears what the plugin sends.
         editor.send(&self.values());
+        self.shared.to_editor.clear();
+        self.shared.editor_open.store(true, Ordering::Release);
         let size = editor.size();
         self.editor = Some((editor, size));
         self.editor_parent = Some(parent);
@@ -591,8 +667,10 @@ impl Lv2Instance {
 
     /// Closes the UI, if open.
     pub fn close_editor(&mut self) {
+        self.shared.editor_open.store(false, Ordering::Release);
         self.editor = None;
         self.editor_parent = None;
+        self.shared.to_editor.clear();
     }
 
     /// The audio ports as buses: the main ones (every port not marked a sidechain), then

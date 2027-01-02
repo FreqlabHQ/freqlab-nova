@@ -42,7 +42,8 @@ fn amp_ttl(minor: u32) -> String {
         a lv2:InputPort, atom:AtomPort ; lv2:index 4 ; lv2:symbol "events" ;
         atom:supports <http://lv2plug.in/ns/ext/midi#MidiEvent>
     ] .
-<urn:nova:test:amp#ui> a ui:X11UI ; ui:binary <amp_ui.so> .
+<urn:nova:test:amp#ui> a ui:X11UI ; ui:binary <amp_ui.so> ;
+    lv2:requiredFeature <http://lv2plug.in/ns/ext/instance-access> .
 "#
     )
 }
@@ -106,6 +107,7 @@ fn a_bundle_describes_its_plugin_ports_and_ui() {
             uri: "urn:nova:test:amp#ui".into(),
             kind: "http://lv2plug.in/ns/extensions/ui#X11UI".into(),
             binary: amp.join("amp_ui.so"),
+            required_features: vec!["http://lv2plug.in/ns/ext/instance-access".into()],
         }]
     );
 }

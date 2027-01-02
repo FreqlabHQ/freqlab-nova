@@ -93,6 +93,9 @@ pub enum EditorState {
     Embedded,
     /// In a window of its own (out of process on macOS).
     Floating,
+    /// In a window the plugin made itself (an LV2 UI of that kind), which the host
+    /// neither holds nor moves.
+    OwnWindow,
 }
 
 /// Where the plugin runs. What differs between formats is `InProcessPlugin`'s business.
@@ -495,7 +498,11 @@ impl LoadedPlugin {
             },
         };
         if opened.is_ok() {
-            self.editor = EditorState::Embedded;
+            self.editor = if self.editor_has_own_window() {
+                EditorState::OwnWindow
+            } else {
+                EditorState::Embedded
+            };
         }
         opened
     }
@@ -512,7 +519,11 @@ impl LoadedPlugin {
             #[cfg(any(unix, windows))]
             Instance::Remote(plugin) => {
                 let opened = plugin.open_editor(title).map(size)?;
-                self.editor = EditorState::Floating;
+                self.editor = if plugin.editor_has_own_window() {
+                    EditorState::OwnWindow
+                } else {
+                    EditorState::Floating
+                };
                 Ok(opened)
             }
             _ => {
@@ -670,10 +681,19 @@ impl LoadedPlugin {
         }
     }
 
-    /// A floating editor the user closed.
+    /// A floating editor, or one in its own window, the user closed.
     pub(crate) fn editor_closed(&mut self) {
-        if self.editor == EditorState::Floating {
+        if matches!(self.editor, EditorState::Floating | EditorState::OwnWindow) {
             self.editor = EditorState::Closed;
+        }
+    }
+
+    /// Whether the open editor is in a window it made itself.
+    fn editor_has_own_window(&self) -> bool {
+        match &self.instance {
+            Instance::Local(plugin) => plugin.editor_has_own_window(),
+            #[cfg(any(unix, windows))]
+            Instance::Remote(plugin) => plugin.editor_has_own_window(),
         }
     }
 }

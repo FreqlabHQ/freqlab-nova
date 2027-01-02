@@ -145,6 +145,9 @@ mod gui {
         following: bool,
         /// Why the hosted editor didn't open, shown in the editor area.
         error: Option<String>,
+        /// An editor in a window the plugin made itself was closed with the rack's
+        /// window: it opens again when the rack's does.
+        reopen_own_window: bool,
         /// The GUI thread's run loop, held while the WebView lives (dropped after it:
         /// fields drop in order).
         run_loop: Option<novonotes_run_loop::RunLoopGuard>,
@@ -165,6 +168,7 @@ mod gui {
                 rack,
                 following: false,
                 error: None,
+                reopen_own_window: false,
                 run_loop: None,
             }
         }
@@ -316,6 +320,13 @@ mod gui {
                     return;
                 };
                 match plugin.embed_editor(views.holder_handle()) {
+                    // Nothing to hold: it goes with the rack's window, though.
+                    Ok(_) if plugin.editor_state() == EditorState::OwnWindow => {
+                        if !self.visible {
+                            plugin.close_editor();
+                            self.reopen_own_window = true;
+                        }
+                    }
                     Ok(size) => {
                         self.child = Some((size, plugin.resize_hints()));
                         self.fit_window(shared);
@@ -325,6 +336,7 @@ mod gui {
             } else if self.visible {
                 let title = format!("{} — {}", plugin.name(), shared.spec.name);
                 match plugin.open_floating_editor(&title) {
+                    Ok(_) if plugin.editor_state() == EditorState::OwnWindow => {}
                     Ok(size) => match self.mode {
                         EditorWindow::Attached => self.follow_floating(slot, true),
                         EditorWindow::Separate => self.place_separate(slot, size),
@@ -550,14 +562,15 @@ mod gui {
                         && !p.can_embed_editor()
                         && p.editor_state() != EditorState::Floating
                 });
-                if floating {
+                if floating || std::mem::take(&mut self.reopen_own_window) {
                     self.plugin_changed(slot, shared);
                 }
             }
             self.relayout();
         }
 
-        /// Hides the rack's editor, and closes a floating editor of the slot's plugin.
+        /// Hides the rack's editor, and closes a floating editor of the slot's plugin (or
+        /// one in a window of its own).
         fn hide(&mut self, slot: Option<&mut Slot>) {
             self.visible = false;
             if let Some(webview) = self.webview.as_mut()
@@ -570,10 +583,15 @@ mod gui {
                 return;
             };
             self.remember_separate(slot);
-            if let Some(plugin) = slot.plugin_mut()
-                && plugin.editor_state() == EditorState::Floating
-            {
-                plugin.close_editor();
+            if let Some(plugin) = slot.plugin_mut() {
+                match plugin.editor_state() {
+                    EditorState::Floating => plugin.close_editor(),
+                    EditorState::OwnWindow => {
+                        plugin.close_editor();
+                        self.reopen_own_window = true;
+                    }
+                    _ => {}
+                }
             }
             self.sync_following(slot);
         }

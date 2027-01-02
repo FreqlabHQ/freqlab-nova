@@ -57,6 +57,8 @@ pub(crate) struct Ui {
     /// Its type (`ui:X11UI`, `ui:CocoaUI`, `ui:WindowsUI`, a toolkit's), as a URI.
     pub(crate) kind: String,
     pub(crate) binary: PathBuf,
+    /// The features it can't work without.
+    pub(crate) required_features: Vec<String>,
 }
 
 /// A plugin as its bundle describes it.
@@ -175,17 +177,23 @@ fn describe(store: &Store, subject: &Node, bundle: &Path) -> Option<Plugin> {
             let kind = store
                 .objects(node, rdf::TYPE)
                 .filter_map(Node::uri)
-                .find(|kind| kind.starts_with(ui::NS))?
+                .find(|kind| kind.starts_with(ui::NS) || *kind == ui::EXTERNAL_WIDGET)?
                 .to_owned();
             let binary = store
                 .object(node, ui::BINARY)
                 .or_else(|| store.object(node, lv2::BINARY))
                 .and_then(Node::uri)
                 .and_then(|uri| inside(bundle, uri))?;
+            let required_features = store
+                .objects(node, lv2::REQUIRED_FEATURE)
+                .filter_map(Node::uri)
+                .map(str::to_owned)
+                .collect();
             Some(Ui {
                 uri: node.uri()?.to_owned(),
                 kind,
                 binary,
+                required_features,
             })
         })
         .collect();

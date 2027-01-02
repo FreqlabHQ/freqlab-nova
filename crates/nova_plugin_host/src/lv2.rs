@@ -23,6 +23,7 @@ use nova_graph::Node;
 
 pub use instance::Lv2Instance;
 pub use node::Lv2Node;
+pub(crate) use ui::allow_toolkits as allow_toolkit_uis;
 
 use crate::description::{PluginDescription, PluginFormat, PortSummary};
 use crate::error::{HostError, ScanError};
@@ -92,7 +93,7 @@ fn describe(plugin: &world::Plugin, index: u32, modified: Option<u64>) -> Plugin
         note_inputs: count(midi, Direction::Input),
         note_outputs: count(midi, Direction::Output),
         params: count(control, Direction::Input),
-        has_gui: ui::native(plugin).is_some(),
+        has_gui: ui::any(plugin),
         has_state: true,
         ..PortSummary::default()
     };

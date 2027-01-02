@@ -90,6 +90,7 @@ fn host_channel() -> Option<Channel> {
 /// Returns the exit code.
 pub(crate) fn run() -> i32 {
     ipc::prepare();
+    crate::lv2::allow_toolkit_uis();
     #[cfg(windows)]
     no_crash_dialogs();
     #[cfg(windows)]
@@ -409,6 +410,12 @@ impl Child {
         self.windowed = true;
         let window = crate::editor_window::EditorWindow::new(title)?;
         let (width, height) = loaded.open_editor(window.parent())?;
+        if loaded.editor_has_own_window() {
+            // The editor made a window of its own: the helper's goes unshown.
+            window.close();
+            self.embedded = true;
+            return Ok((Reply::OwnWindow, Vec::new()));
+        }
         window.set_floating(true);
         #[cfg(windows)]
         if let Some(host) = host_process() {
@@ -442,7 +449,11 @@ impl Child {
         let loaded = self.loaded_mut()?;
         let (width, height) = loaded.open_editor(handle)?;
         let hints = loaded.editor_resize_hints();
+        let own_window = loaded.editor_has_own_window();
         self.embedded = true;
+        if own_window {
+            return Ok((Reply::OwnWindow, Vec::new()));
+        }
         Ok((
             Reply::Embedded {
                 width,

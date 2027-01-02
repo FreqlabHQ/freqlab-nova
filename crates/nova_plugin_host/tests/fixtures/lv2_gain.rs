@@ -3,7 +3,8 @@
 //! rate from the host's options.
 //!
 //! Ports: 0 audio in, 1 audio out, 2 control `gain` (a factor), 3 control `delay`
-//! (frames), 4 control out `latency`. Its state interface stores how many blocks it ran,
+//! (frames), 4 control out `latency`, 5 atom in `control`, 6 atom out `notify` (every
+//! event in `control` comes back out of `notify`). Its state interface stores how many blocks it ran,
 //! and its first block schedules work whose answer a test hook reports.
 
 #![allow(clippy::missing_safety_doc)]
@@ -50,7 +51,8 @@ struct OptionsOption {
 const MAX_DELAY: usize = 4096;
 
 struct Gain {
-    ports: [*mut f32; 5],
+    ports: [*mut f32; 7],
+    sequence: u32,
     line: Vec<f32>,
     write: usize,
     runs: i32,
@@ -179,7 +181,8 @@ unsafe extern "C" fn instantiate(
     }
     LAST_RATE.store(option_rate.to_bits(), std::sync::atomic::Ordering::Relaxed);
     Box::into_raw(Box::new(Gain {
-        ports: [std::ptr::null_mut(); 5],
+        ports: [std::ptr::null_mut(); 7],
+        sequence: ((*map).map)((*map).handle, c"http://lv2plug.in/ns/ext/atom#Sequence".as_ptr()),
         line: vec![0.0; MAX_DELAY],
         write: 0,
         runs: 0,
@@ -203,9 +206,12 @@ unsafe extern "C" fn activate(handle: *mut c_void) {
 
 unsafe extern "C" fn run(handle: *mut c_void, frames: u32) {
     let gain = &mut *(handle as *mut Gain);
-    let [input, output, factor, delay, latency] = gain.ports;
+    let [input, output, factor, delay, latency, control, notify] = gain.ports;
     if input.is_null() || output.is_null() || factor.is_null() || delay.is_null() {
         return;
+    }
+    if !control.is_null() && !notify.is_null() {
+        echo(gain.sequence, control.cast(), notify.cast());
     }
     gain.runs += 1;
     if gain.runs == 1 && !gain.schedule.is_null() {
@@ -222,6 +228,26 @@ unsafe extern "C" fn run(handle: *mut c_void, frames: u32) {
         *output.add(frame) = gain.line[read] * *factor;
         gain.write = (gain.write + 1) % MAX_DELAY;
     }
+}
+
+/// Copies the events of the sequence at `input` into the one at `output`, as they fit.
+unsafe fn echo(sequence: u32, input: *const u8, output: *mut u8) {
+    let word = |at: *const u8| (at as *const u32).read_unaligned();
+    let capacity = 8 + word(output) as usize;
+    let end = 8 + word(input) as usize;
+    let (mut from, mut to) = (16, 16);
+    while from + 16 <= end {
+        let total = (16 + word(input.add(from + 8)) as usize + 7) & !7;
+        if to + total > capacity || from + total > end {
+            break;
+        }
+        std::ptr::copy_nonoverlapping(input.add(from), output.add(to), total);
+        from += total;
+        to += total;
+    }
+    (output as *mut u32).write_unaligned((to - 8) as u32);
+    (output.add(4) as *mut u32).write_unaligned(sequence);
+    (output.add(8) as *mut u64).write_unaligned(0);
 }
 
 unsafe extern "C" fn deactivate(_: *mut c_void) {}

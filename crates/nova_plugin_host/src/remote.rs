@@ -118,6 +118,8 @@ struct Inner {
     reports: Vec<HostRequest>,
     /// The editor embedded in the host's window, while it is open.
     embedded: Option<editor::Embedded>,
+    /// The editor is open in a window it made itself.
+    own_window: bool,
 }
 
 impl Inner {
@@ -152,6 +154,7 @@ impl Inner {
             stall: None,
             reports: Vec::new(),
             embedded: None,
+            own_window: false,
         };
         // A failed first load is the caller's error, not a crash to recover from.
         plugin.restarting = true;
@@ -164,6 +167,7 @@ impl Inner {
     fn start(&mut self) -> Result<(), HostError> {
         // A new helper has no editor open.
         self.embedded = None;
+        self.own_window = false;
         self.process = Some(Process::spawn(&self.options)?);
         let reply = self.call_with(
             Request::Load {

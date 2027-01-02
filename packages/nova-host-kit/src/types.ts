@@ -180,9 +180,10 @@ export type HostedPlugin = {
   source: string | null;
   isolation: Isolation;
   hasEditor: boolean;
-  /** Its editor: closed, embedded in the rack's window, or floating in a window of its own
-   * (out of process on macOS). */
-  editor: "closed" | "embedded" | "floating";
+  /** Its editor: closed, embedded in the rack's window, floating in a window of its own
+   * (out of process on macOS and Windows), or in a window the plugin made itself (some LV2
+   * plugins), which the rack neither holds nor moves. */
+  editor: "closed" | "embedded" | "floating" | "own";
 };
 
 /** `exact` and `exact-when-stopped` report the hosted plugin's latency and ask the DAW to

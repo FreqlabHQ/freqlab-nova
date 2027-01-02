@@ -76,18 +76,33 @@ impl Sequence {
         put_u32(bytes, 12, 0);
     }
 
-    /// The block's notes and MIDI as MIDI events, in time order; what doesn't fit is
-    /// dropped. Doesn't allocate.
-    pub(crate) fn write_input(&mut self, events: &EventBuffer, frames: u32, types: AtomTypes) {
+    /// The block's notes and MIDI as MIDI events, in time order, after `messages` (atoms
+    /// the plugin's editor sent this port: type and body, at the block's start); what
+    /// doesn't fit is dropped. Doesn't allocate.
+    pub(crate) fn write_input<'a>(
+        &mut self,
+        events: Option<&EventBuffer>,
+        frames: u32,
+        types: AtomTypes,
+        messages: impl Iterator<Item = (u32, &'a [u8])>,
+    ) {
         self.clear_input(types);
         let mut at = HEADER;
+        for (kind, body) in messages {
+            at = self.push(at, 0, kind, body);
+        }
+        let Some(events) = events else {
+            let body = (at - 8) as u32;
+            put_u32(self.bytes_mut(), 0, body);
+            return;
+        };
         for event in events.iter() {
             let (message, length) = match midi(event) {
                 Some(found) => found,
                 None => match event.kind {
                     EventKind::SysEx { .. } => match events.sysex(event) {
                         Some(bytes) => {
-                            at = self.push(at, event.time.min(frames), bytes, types);
+                            at = self.push(at, event.time.min(frames), types.midi, bytes);
                             continue;
                         }
                         None => continue,
@@ -95,14 +110,15 @@ impl Sequence {
                     _ => continue,
                 },
             };
-            at = self.push(at, event.time.min(frames), &message[..length], types);
+            at = self.push(at, event.time.min(frames), types.midi, &message[..length]);
         }
         let body = (at - 8) as u32;
         put_u32(self.bytes_mut(), 0, body);
     }
 
-    /// Adds one MIDI event at `at`; returns where the next goes (`at` when it didn't fit).
-    fn push(&mut self, at: usize, time: u32, message: &[u8], types: AtomTypes) -> usize {
+    /// Adds one event (an atom of type `kind`) at `at`; returns where the next goes (`at`
+    /// when it didn't fit).
+    fn push(&mut self, at: usize, time: u32, kind: u32, message: &[u8]) -> usize {
         let size = EVENT_HEADER + message.len();
         let next = at + size.next_multiple_of(8);
         let bytes = self.bytes_mut();
@@ -111,7 +127,7 @@ impl Sequence {
         }
         bytes[at..at + 8].copy_from_slice(&i64::from(time).to_ne_bytes());
         put_u32(bytes, at + 8, message.len() as u32);
-        put_u32(bytes, at + 12, types.midi);
+        put_u32(bytes, at + 12, kind);
         bytes[at + EVENT_HEADER..at + size].copy_from_slice(message);
         bytes[at + size..next].fill(0);
         next
@@ -125,9 +141,14 @@ impl Sequence {
         put_u32(bytes, 4, types.chunk);
     }
 
-    /// The MIDI events the plugin wrote into an output, into `out` (times clamped to the
-    /// block). Doesn't allocate beyond `out`'s capacity.
-    pub(crate) fn read_output(&self, out: &mut EventBuffer, frames: u32, types: AtomTypes) {
+    /// Every event the plugin wrote into an output, in order: its frame (clamped to the
+    /// block), its atom type and its body. Doesn't allocate.
+    pub(crate) fn each_output(
+        &self,
+        frames: u32,
+        types: AtomTypes,
+        mut each: impl FnMut(u32, u32, &[u8]),
+    ) {
         let bytes = self.bytes();
         if get_u32(bytes, 4) != types.sequence {
             return;
@@ -141,30 +162,39 @@ impl Sequence {
                 i64::from_ne_bytes(time).clamp(0, i64::from(frames.saturating_sub(1))) as u32;
             let size = get_u32(bytes, at + 8) as usize;
             let kind = get_u32(bytes, at + 12);
-            let Some(data) = bytes.get(at + EVENT_HEADER..at + EVENT_HEADER + size) else {
+            let Some(body) = bytes.get(at + EVENT_HEADER..at + EVENT_HEADER + size) else {
                 break;
             };
-            if kind == types.midi {
-                match data {
-                    [0xF0, ..] => {
-                        out.push_sysex(time, 0, data);
-                    }
-                    [status, rest @ ..] if rest.len() <= 2 => {
-                        let mut message = [*status, 0, 0];
-                        message[1..1 + rest.len()].copy_from_slice(rest);
-                        out.push(Event {
-                            time,
-                            kind: EventKind::Midi {
-                                port: 0,
-                                data: message,
-                            },
-                        });
-                    }
-                    _ => {}
-                }
-            }
+            each(time, kind, body);
             at += (EVENT_HEADER + size).next_multiple_of(8);
         }
+    }
+
+    /// The MIDI events the plugin wrote into an output, into `out` (times clamped to the
+    /// block). Doesn't allocate beyond `out`'s capacity.
+    pub(crate) fn read_output(&self, out: &mut EventBuffer, frames: u32, types: AtomTypes) {
+        self.each_output(frames, types, |time, kind, data| {
+            if kind != types.midi {
+                return;
+            }
+            match data {
+                [0xF0, ..] => {
+                    out.push_sysex(time, 0, data);
+                }
+                [status, rest @ ..] if rest.len() <= 2 => {
+                    let mut message = [*status, 0, 0];
+                    message[1..1 + rest.len()].copy_from_slice(rest);
+                    out.push(Event {
+                        time,
+                        kind: EventKind::Midi {
+                            port: 0,
+                            data: message,
+                        },
+                    });
+                }
+                _ => {}
+            }
+        });
     }
 }
 
@@ -241,7 +271,7 @@ mod tests {
         });
         events.push_sysex(9, 0, &[0xF0, 1, 2, 3, 0xF7]);
         let mut sequence = Sequence::new(1024);
-        sequence.write_input(&events, 64, types);
+        sequence.write_input(Some(&events), 64, types, std::iter::empty());
         // A plugin that echoes its input writes the same sequence out.
         let mut out = EventBuffer::default();
         sequence.read_output(&mut out, 64, types);
@@ -287,7 +317,7 @@ mod tests {
             });
         }
         let mut sequence = Sequence::new(HEADER + 3 * 24);
-        sequence.write_input(&events, 128, types);
+        sequence.write_input(Some(&events), 128, types, std::iter::empty());
         let mut out = EventBuffer::default();
         sequence.read_output(&mut out, 128, types);
         assert_eq!(out.len(), 3);

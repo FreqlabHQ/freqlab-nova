@@ -43,6 +43,7 @@ impl RemotePlugin {
     pub fn close_editor(&mut self) -> Result<(), HostError> {
         let inner = self.inner.get_mut();
         inner.embedded = None;
+        inner.own_window = false;
         inner.call(Request::CloseEditor, &[]).map(drop)
     }
 
@@ -57,6 +58,7 @@ impl RemotePlugin {
     pub fn embed_editor(&mut self, parent: u64) -> Result<(u32, u32), HostError> {
         let inner = self.inner.get_mut();
         inner.embedded = None;
+        inner.own_window = false;
         let timeout = inner.options.load_timeout;
         match inner.call_with(Request::EmbedEditor { parent }, &[], &[], timeout)? {
             (
@@ -73,10 +75,23 @@ impl RemotePlugin {
                 });
                 Ok((width, height))
             }
+            (Reply::OwnWindow, _) => {
+                inner.own_window = true;
+                Ok((0, 0))
+            }
             _ => Err(HostError::Remote(
                 "unexpected answer to embed_editor".into(),
             )),
         }
+    }
+
+    /// Whether the open editor is in a window it made itself (then [`open_editor`] and
+    /// [`embed_editor`] return a size of 0 × 0: nothing of the host's holds it).
+    ///
+    /// [`open_editor`]: Self::open_editor
+    /// [`embed_editor`]: Self::embed_editor
+    pub fn editor_has_own_window(&self) -> bool {
+        self.inner.borrow().own_window
     }
 
     /// The embedded editor's size, as the helper last said; `None` without one.
@@ -173,7 +188,14 @@ impl Inner {
             },
             &[],
         )? {
-            (Reply::Editor { width, height }, _) => Ok((width, height)),
+            (Reply::Editor { width, height }, _) => {
+                self.own_window = false;
+                Ok((width, height))
+            }
+            (Reply::OwnWindow, _) => {
+                self.own_window = true;
+                Ok((0, 0))
+            }
             _ => Err(HostError::Remote("unexpected answer to open_editor".into())),
         }
     }

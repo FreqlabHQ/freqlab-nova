@@ -65,6 +65,14 @@ pub(crate) mod ui {
     pub(crate) const NS: &str = "http://lv2plug.in/ns/extensions/ui#";
     pub(crate) const UI: &str = "http://lv2plug.in/ns/extensions/ui#ui";
     pub(crate) const BINARY: &str = "http://lv2plug.in/ns/extensions/ui#binary";
+    /// A UI that opens a window of its own, as a widget the host runs, shows and hides.
+    pub(crate) const EXTERNAL_WIDGET: &str = "http://kxstudio.sf.net/ns/lv2ext/external-ui#Widget";
+    /// The same, under the URI it was first given.
+    pub(crate) const EXTERNAL: &str = "http://lv2plug.in/ns/extensions/ui#external";
+    #[cfg(target_os = "linux")]
+    pub(crate) const GTK: &str = "http://lv2plug.in/ns/extensions/ui#GtkUI";
+    #[cfg(target_os = "linux")]
+    pub(crate) const GTK3: &str = "http://lv2plug.in/ns/extensions/ui#Gtk3UI";
 }
 
 pub(crate) mod pset {

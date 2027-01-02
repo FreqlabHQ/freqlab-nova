@@ -164,6 +164,8 @@ fn the_plugins_own_ui_opens_in_the_hosts_window_and_sets_its_parameters() {
     assert!(description.ports.as_ref().unwrap().has_gui);
     let mut plugin = InProcessPlugin::load(&description, &Default::default()).unwrap();
     assert!(plugin.has_editor());
+    assert!(!plugin.editor_has_own_window());
+    assert!(plugin.set_editor_scale(2.0));
     let size = plugin.open_editor(parent()).unwrap();
     assert_eq!(size, (320, 200), "the size it asked for");
     // SAFETY: the UI fixture's test hook, from the library the host already loaded.
@@ -195,6 +197,23 @@ fn the_plugins_own_ui_opens_in_the_hosts_window_and_sets_its_parameters() {
         "{requests:?}"
     );
     assert_eq!(plugin.hosted().param_value(GAIN), Some(1.5));
+    let touched: Vec<_> = requests
+        .iter()
+        .filter(|request| matches!(request, HostRequest::ParamGesture { .. }))
+        .collect();
+    assert_eq!(
+        touched,
+        [
+            &HostRequest::ParamGesture {
+                id: GAIN,
+                begin: true
+            },
+            &HostRequest::ParamGesture {
+                id: GAIN,
+                begin: false
+            }
+        ]
+    );
     plugin.set_editor_size(640, 400).unwrap();
     unsafe { seen(&mut given, &mut gain, &mut resized) };
     assert_eq!(resized, 640 << 16 | 400);
@@ -206,13 +225,173 @@ fn the_plugins_own_ui_opens_in_the_hosts_window_and_sets_its_parameters() {
         .activate(44_100.0, BLOCK as u32)
         .unwrap();
     assert!(plugin.editor_size().is_some(), "still open");
+    // The atom the UI sent goes through the plugin, which sends it back to the UI.
+    let mut node = node;
+    run(node.as_mut(), &impulse());
     assert!(
         !plugin
             .hosted_mut()
             .poll()
             .contains(&HostRequest::GuiClosed { destroyed: true })
     );
+    let protocol: libloading::Symbol<
+        unsafe extern "C" fn(*mut u32, *mut bool, *mut f32, *mut u8) -> usize,
+    > = unsafe { ui.get(b"nova_fixture_ui_protocol\0") }.unwrap();
+    let (mut gain_port, mut reached_state, mut scale, mut echoed) = (0, false, 0.0, [0; 16]);
+    let length = unsafe {
+        protocol(
+            &mut gain_port,
+            &mut reached_state,
+            &mut scale,
+            echoed.as_mut_ptr(),
+        )
+    };
+    assert_eq!(&echoed[..length], b"hello\0");
+    assert_eq!(gain_port, GAIN, "the port map found the gain port");
+    assert!(reached_state, "data access reached the plugin's extensions");
+    assert_eq!(scale, 2.0);
     drop(node);
     plugin.close_editor();
     assert_eq!(plugin.editor_size(), None);
+}
+
+#[test]
+fn a_ui_with_a_window_of_its_own_is_shown_run_and_ended() {
+    use nova_plugin_host::InProcessPlugin;
+    let dir = common::scratch("lv2-external-ui");
+    let (bundle, binary) = common::lv2_gain_with_ui(&dir, "", "a kx:Widget", "external");
+    let description = scan_file(&bundle, false).unwrap().remove(0);
+    assert!(description.ports.as_ref().unwrap().has_gui);
+    let mut plugin = InProcessPlugin::load(&description, &Default::default()).unwrap();
+    assert!(plugin.has_editor());
+    assert!(plugin.editor_has_own_window());
+    // SAFETY: the UI fixture's test hook, as above.
+    let ui = unsafe {
+        libloading::Library::new(
+            binary.with_file_name(
+                binary
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace("lv2_gain", "lv2_gain_ui"),
+            ),
+        )
+    }
+    .unwrap();
+    let seen: libloading::Symbol<unsafe extern "C" fn(*mut [u32; 4])> =
+        unsafe { ui.get(b"nova_fixture_external_seen\0") }.unwrap();
+    let counts = || {
+        let mut counts = [0; 4];
+        unsafe { seen(&mut counts) };
+        counts
+    };
+    let closed = HostRequest::GuiClosed { destroyed: true };
+
+    // Closed by the host: hidden, then ended.
+    plugin.open_editor(parent()).unwrap();
+    assert_eq!(counts(), [1, 0, 0, 0], "shown");
+    assert!(!plugin.hosted_mut().poll().contains(&closed));
+    assert_eq!(counts(), [1, 1, 0, 0], "run when polled");
+    plugin.close_editor();
+    assert_eq!(counts(), [1, 1, 1, 1]);
+
+    // Closed by the user (on its second run): ended, not hidden again.
+    plugin.open_editor(parent()).unwrap();
+    assert!(!plugin.hosted_mut().poll().contains(&closed));
+    assert!(plugin.hosted_mut().poll().contains(&closed));
+    assert_eq!(counts(), [2, 3, 1, 2]);
+    assert_eq!(plugin.editor_size(), None);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_gtk_ui_opens_out_of_process_in_the_hosts_x11_window() {
+    use std::time::{Duration, Instant};
+
+    use nova_plugin_host::{HostInfo, InProcessPlugin, RemoteOptions, RemotePlugin};
+    use raw_window_handle::{RawWindowHandle, XlibWindowHandle};
+    use x11::xlib;
+
+    if std::env::var_os("DISPLAY").is_none() {
+        println!("a Gtk UI needs an X server: run under xvfb-run");
+        return;
+    }
+    let gtk = [
+        "/usr/lib/libgtk-3.so.0",
+        "/usr/lib64/libgtk-3.so.0",
+        "/usr/lib/x86_64-linux-gnu/libgtk-3.so.0",
+        "/usr/lib/aarch64-linux-gnu/libgtk-3.so.0",
+    ];
+    if !gtk.iter().any(|path| std::path::Path::new(path).exists()) {
+        println!("skipped: Gtk 3 isn't installed");
+        return;
+    }
+    let dir = common::scratch("lv2-gtk-ui");
+    let (bundle, _) = common::lv2_gain_with_ui(&dir, "", "a ui:Gtk3UI", "gtk");
+    let description = scan_file(&bundle, false).unwrap().remove(0);
+    assert!(description.ports.as_ref().unwrap().has_gui);
+
+    let display = unsafe { xlib::XOpenDisplay(std::ptr::null()) };
+    assert!(!display.is_null());
+    let window = unsafe {
+        let root = xlib::XDefaultRootWindow(display);
+        let window = xlib::XCreateSimpleWindow(display, root, 0, 0, 400, 300, 0, 0, 0);
+        xlib::XMapWindow(display, window);
+        xlib::XSync(display, 0);
+        window
+    };
+    let children = || {
+        let (mut root, mut parent) = (0, 0);
+        let mut children: *mut xlib::Window = std::ptr::null_mut();
+        let mut count = 0;
+        unsafe {
+            xlib::XSync(display, 0);
+            xlib::XQueryTree(
+                display,
+                window,
+                &mut root,
+                &mut parent,
+                &mut children,
+                &mut count,
+            );
+            if !children.is_null() {
+                xlib::XFree(children.cast());
+            }
+        }
+        count
+    };
+    let wait_for = |what: &str, done: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done() {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+
+    // The host's own process runs no Gtk.
+    let mut local = InProcessPlugin::load(&description, &HostInfo::default()).unwrap();
+    let refused = local
+        .open_editor(RawWindowHandle::Xlib(XlibWindowHandle::new(window)))
+        .unwrap_err();
+    assert!(refused.to_string().contains("Gtk"), "{refused}");
+    drop(local);
+
+    // The helper does: the label goes in a plug in the host's window.
+    let options = RemoteOptions::new(env!("CARGO_BIN_EXE_nova-plugin-scanner"));
+    let mut remote = RemotePlugin::load(&description, &HostInfo::default(), options).unwrap();
+    assert!(remote.has_gui());
+    let (width, height) = remote.embed_editor(window as u64).unwrap();
+    assert!(
+        width > 0 && height > 0,
+        "the label's size: {width} × {height}"
+    );
+    assert!(!remote.editor_has_own_window());
+    wait_for("the plug in the host's window", &|| children() > 0);
+    remote.close_editor().unwrap();
+    wait_for("the plug to go", &|| children() == 0);
+    drop(remote);
+    unsafe {
+        xlib::XDestroyWindow(display, window);
+        xlib::XCloseDisplay(display);
+    }
 }

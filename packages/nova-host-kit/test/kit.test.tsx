@@ -806,6 +806,21 @@ describe("the rack", () => {
     await waitFor(() => expect(open).toHaveBeenCalled());
   });
 
+  it("says a plugin's editor is in a window it made itself", async () => {
+    const mock = createMockRackClient();
+    await mock.load("clap:com.freqlab.nova-gain");
+    const client: RackClient = {
+      ...mock,
+      status: async () => {
+        const status = await mock.status();
+        return { ...status, plugin: status.plugin && { ...status.plugin, hasEditor: true, editor: "own" } };
+      },
+    };
+    renderRack(client);
+    await screen.findByRole("heading", { name: "Nova Gain's editor is in its own window" });
+    expect(screen.getByText(/in a window it makes itself/)).toBeTruthy();
+  });
+
   it("names channels and judges the status light", () => {
     const stereo = { channels: 2, kind: "stereo", positions: null } as const;
     const mono = { channels: 1, kind: "mono", positions: null } as const;

@@ -649,6 +649,15 @@ impl InProcessPlugin {
         }
     }
 
+    /// Whether the editor opens in a window of its own rather than in the parent it is
+    /// given (an LV2 UI of that kind): the parent then stays empty.
+    pub fn editor_has_own_window(&self) -> bool {
+        match &self.instance {
+            FormatInstance::Lv2(plugin) => plugin.editor_has_own_window(),
+            _ => false,
+        }
+    }
+
     /// Embeds the editor in `parent` and shows it; returns its size. An editor already
     /// open is closed first.
     ///
@@ -752,6 +761,7 @@ impl InProcessPlugin {
     pub fn set_editor_scale(&mut self, scale: f64) -> bool {
         match &mut self.instance {
             FormatInstance::Clap(plugin) => plugin.set_gui_scale(scale),
+            FormatInstance::Lv2(plugin) => plugin.set_editor_scale(scale),
             _ => false,
         }
     }

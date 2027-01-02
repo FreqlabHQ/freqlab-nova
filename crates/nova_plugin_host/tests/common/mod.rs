@@ -224,6 +224,25 @@ pub(crate) fn menu_plugin(dir: &Path) -> (PathBuf, PathBuf) {
 /// library (for its test hooks; the UI's is beside it). `extra` is Turtle added to the
 /// description (another required feature, say).
 pub(crate) fn lv2_gain(dir: &Path, extra: &str) -> (PathBuf, PathBuf) {
+    let kind = if cfg!(target_os = "macos") {
+        "CocoaUI"
+    } else if cfg!(windows) {
+        "WindowsUI"
+    } else {
+        "X11UI"
+    };
+    lv2_gain_with_ui(dir, extra, &format!("a ui:{kind}"), "ui")
+}
+
+/// [`lv2_gain`] with a user interface of another kind: `kind` is its `a` clause in
+/// Turtle, `fragment` its URI's fragment (`ui` for the native one, `external` for one
+/// with a window of its own).
+pub(crate) fn lv2_gain_with_ui(
+    dir: &Path,
+    extra: &str,
+    kind: &str,
+    fragment: &str,
+) -> (PathBuf, PathBuf) {
     let bundle = dir.join("gain.lv2");
     std::fs::create_dir_all(&bundle).unwrap();
     let build = |stem: &str| {
@@ -242,13 +261,6 @@ pub(crate) fn lv2_gain(dir: &Path, extra: &str) -> (PathBuf, PathBuf) {
     let name = build("lv2_gain");
     let ui_name = build("lv2_gain_ui");
     let built = bundle.join(&name);
-    let ui_kind = if cfg!(target_os = "macos") {
-        "CocoaUI"
-    } else if cfg!(windows) {
-        "WindowsUI"
-    } else {
-        "X11UI"
-    };
     std::fs::write(
         bundle.join("manifest.ttl"),
         format!(
@@ -264,9 +276,11 @@ pub(crate) fn lv2_gain(dir: &Path, extra: &str) -> (PathBuf, PathBuf) {
             r#"@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
 @prefix doap: <http://usefulinc.com/ns/doap#> .
 @prefix ui: <http://lv2plug.in/ns/extensions/ui#> .
+@prefix atom: <http://lv2plug.in/ns/ext/atom#> .
+@prefix kx: <http://kxstudio.sf.net/ns/lv2ext/external-ui#> .
 <urn:nova:test:lv2-gain> a lv2:Plugin, lv2:AmplifierPlugin ;
     doap:name "LV2 Gain" ;
-    ui:ui <urn:nova:test:lv2-gain#ui> ;
+    ui:ui <urn:nova:test:lv2-gain#{fragment}> ;
     lv2:requiredFeature <http://lv2plug.in/ns/ext/urid#map> ;
     lv2:optionalFeature <http://lv2plug.in/ns/ext/options#options> ;
     lv2:port [ a lv2:InputPort, lv2:AudioPort ; lv2:index 0 ; lv2:symbol "in" ] ,
@@ -276,8 +290,12 @@ pub(crate) fn lv2_gain(dir: &Path, extra: &str) -> (PathBuf, PathBuf) {
         [ a lv2:InputPort, lv2:ControlPort ; lv2:index 3 ; lv2:symbol "delay" ; lv2:name "Delay" ;
           lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 1000 ; lv2:portProperty lv2:integer ] ,
         [ a lv2:OutputPort, lv2:ControlPort ; lv2:index 4 ; lv2:symbol "latency" ;
-          lv2:designation lv2:latency ] .
-<urn:nova:test:lv2-gain#ui> a ui:{ui_kind} ; ui:binary <{ui_name}> .
+          lv2:designation lv2:latency ] ,
+        [ a lv2:InputPort, atom:AtomPort ; atom:bufferType atom:Sequence ; lv2:index 5 ;
+          lv2:symbol "control" ] ,
+        [ a lv2:OutputPort, atom:AtomPort ; atom:bufferType atom:Sequence ; lv2:index 6 ;
+          lv2:symbol "notify" ] .
+<urn:nova:test:lv2-gain#{fragment}> {kind} ; ui:binary <{ui_name}> .
 {extra}
 "#
         ),

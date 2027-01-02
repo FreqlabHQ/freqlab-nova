@@ -116,6 +116,9 @@ pub(crate) enum Reply {
         height: u32,
         hints: Option<crate::GuiResizeHints>,
     },
+    /// The editor opened in a window it made itself (an LV2 UI of that kind): neither the
+    /// host's window nor one of the helper's holds it.
+    OwnWindow,
     Error(String),
 }
 

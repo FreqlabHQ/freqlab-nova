@@ -24,6 +24,10 @@ pub struct Lv2Node {
     /// output likewise.
     silence: Vec<f32>,
     scratch: Vec<f32>,
+    /// This block's messages from the editor: their bytes, and each one's port, type and
+    /// place among them. Made once, never grown.
+    message_bytes: Vec<u8>,
+    messages: Vec<(u32, u32, usize, usize)>,
 }
 
 impl std::fmt::Debug for Lv2Node {
@@ -63,6 +67,8 @@ impl Lv2Node {
             types: AtomTypes::new(),
             silence: vec![0.0; max_block as usize],
             scratch: vec![0.0; max_block as usize],
+            message_bytes: Vec::with_capacity(super::instance::MESSAGE_BYTES),
+            messages: Vec::with_capacity(super::instance::MESSAGES),
             shared,
         }
     }
@@ -138,6 +144,20 @@ impl Node for Lv2Node {
             core.connect(*port, data.cast());
         }
         let types = self.types;
+        // The editor's messages since the last block, within the room made for them.
+        self.message_bytes.clear();
+        self.messages.clear();
+        while self.messages.len() < self.messages.capacity() {
+            let start = self.message_bytes.len();
+            let Some(frame) = self.shared.to_plugin.pop_into(&mut self.message_bytes) else {
+                break;
+            };
+            if frame.copied {
+                let (port, kind) = frame.header;
+                self.messages.push((port, kind, start, frame.len));
+            }
+        }
+        let (bytes, messages) = (&self.message_bytes, &self.messages);
         for (port, direction, midi) in &self.atoms {
             let Some(sequence) = core
                 .sequences
@@ -146,21 +166,37 @@ impl Node for Lv2Node {
             else {
                 continue;
             };
+            let for_port = messages
+                .iter()
+                .filter(|(to, ..)| to == port)
+                .map(|&(_, kind, start, len)| (kind, &bytes[start..start + len]));
             match direction {
-                Direction::Input if *midi => {
-                    sequence.write_input(parts.events_in, frames as u32, types)
-                }
-                Direction::Input => sequence.clear_input(types),
+                Direction::Input => sequence.write_input(
+                    midi.then_some(parts.events_in),
+                    frames as u32,
+                    types,
+                    for_port,
+                ),
                 Direction::Output => sequence.prepare_output(types),
             }
         }
         core.run(frames as u32);
+        let listening = self.shared.editor_open.load(Ordering::Acquire);
         for (port, direction, midi) in &self.atoms {
-            if *direction == Direction::Output
-                && *midi
-                && let Some(sequence) = core.sequences.get(*port as usize).and_then(Option::as_ref)
-            {
+            if *direction != Direction::Output {
+                continue;
+            }
+            let Some(sequence) = core.sequences.get(*port as usize).and_then(Option::as_ref) else {
+                continue;
+            };
+            if *midi {
                 sequence.read_output(parts.events_out, frames as u32, types);
+            }
+            if listening {
+                // What doesn't fit is dropped: an editor catches up at the next message.
+                sequence.each_output(frames as u32, types, |_, kind, body| {
+                    self.shared.to_editor.push((*port, kind), body);
+                });
             }
         }
         for (value, control) in self.shared.values.iter().zip(core.controls.iter()) {

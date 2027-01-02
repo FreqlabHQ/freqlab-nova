@@ -108,6 +108,7 @@ fn slot_fields(main: &Main, id: Option<SlotId>) -> Map<String, Value> {
                 EditorState::Closed => "closed",
                 EditorState::Embedded => "embedded",
                 EditorState::Floating => "floating",
+                EditorState::OwnWindow => "own",
             },
         })
     });

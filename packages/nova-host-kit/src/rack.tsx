@@ -594,6 +594,16 @@ export function EditorArea() {
       </div>
     );
   }
+  if (plugin.editor === "own") {
+    return (
+      <div className="nhk-area">
+        <h2>{plugin.name}'s editor is in its own window</h2>
+        <p className="nhk-muted">
+          The plugin opens its editor in a window it makes itself. It closes when the rack's window does.
+        </p>
+      </div>
+    );
+  }
   if (plugin.editor === "floating") {
     return (
       <div className="nhk-area">
