@@ -142,6 +142,9 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   desktop's scale (`Xft.dpi`, `GDK_SCALE`, `QT_SCALE_FACTOR`). A scale the host sends
   replaces it, and a window Windows stretches itself keeps its own scale, so nothing is
   scaled twice.
+- A run of changes the host can't see (an editor drag that edits plugin data) reaches the
+  host as one state change at most four times a second, rather than one per move, so hosts
+  that save or add an undo point on each (REAPER, Bitwig) don't stutter.
 - The editor calls the plugin's main-thread side (`client.callMain(name, args)`, answered
   by `MainThread::call`) and hears its events (`MainContext::emit`, `client.onEvent`):
   for work that mustn't run on the audio thread, such as licence checks. Native editors

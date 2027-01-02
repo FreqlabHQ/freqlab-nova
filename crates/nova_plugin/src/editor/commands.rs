@@ -304,6 +304,8 @@ impl EditorSession {
     /// `[main-thread]` Pushes changed parameters (unless the page holds them), and reloaded
     /// editor state after a restore, messages and the rest.
     pub(crate) fn push_changes(&self) {
+        // Dirty marks held back during a run of changes go out on the editor's tick too.
+        self.shared.host.flush_dirty();
         let channel = self.params_channel.borrow();
         let Some(channel) = channel.as_ref() else {
             return;
@@ -771,7 +773,7 @@ pub(crate) fn register(handler: &Rc<WxpCommandHandler>, deps: CommandDependencie
             }
             // Main thread: prepares for the DSP; the page already has the change.
             session.shared.set_data(data, false);
-            session.shared.host.state.mark_dirty();
+            session.shared.host.mark_dirty();
             Ok::<_, String>(json!({ "ok": true }))
         });
     }

@@ -191,12 +191,13 @@ impl EditorContext {
         EditorHandle::new(&self.inner.shared, &self.inner.gui_requests)
     }
 
-    /// `[main-thread]` Makes the calls this editor's handles asked for: the runtime's idle
-    /// tick runs it while the editor is visible.
+    /// `[main-thread]` Makes the calls this editor's handles asked for, and tells the host
+    /// of a held dirty mark: the runtime's idle tick runs it while the editor is visible.
     pub(crate) fn run_gui_requests(&self) {
         if let Some(menu) = self.inner.gui_requests.take_param_menu() {
             self.show_param_menu(menu.index, menu.x, menu.y);
         }
+        self.shared().host.flush_dirty();
     }
 
     /// `[main-thread]` The editor was shown or hidden: drops what the handles asked for
@@ -366,7 +367,7 @@ impl EditorContext {
     /// Replaces the plugin data; the DSP gets what `Dsp::prepare_data` makes of it.
     pub fn set_data(&self, data: DataMap) {
         self.shared().set_data(data, false);
-        self.shared().host.state.mark_dirty();
+        self.shared().host.mark_dirty();
     }
 
     /// Whether the plugin data changed other than through this editor (a state load, a
