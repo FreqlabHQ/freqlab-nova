@@ -123,6 +123,42 @@ mod tests {
         }
     }
 
+    fn product(extra_ids: &str, build: &str) -> crate::Result<crate::PluginManifest> {
+        let text = format!(
+            "schema = 1\n[plugin]\nid = \"com.test.my-delay\"\nname = \"My Delay\"\nvendor = \"Test\"\nkind = \"effect\"\n[ids]\nau_manufacturer = \"Test\"\nau_subtype = \"TsDl\"\nvst3_component = \"1f6c4e1e-0000-4000-8000-000000000001\"\n{extra_ids}\n[build]\n{build}\n"
+        );
+        crate::NovaManifest::parse(&text)?.to_plugin_manifest()
+    }
+
+    #[test]
+    fn plugin_toml_names_the_uri_and_bundle_or_they_are_derived() {
+        let derived = product("", "").unwrap();
+        assert_eq!(derived.lv2_bundle_name, "my-delay");
+        assert_eq!(
+            derived.plugins[0].lv2_uri,
+            "https://test.com/plugins/my-delay"
+        );
+        assert!(derived.plugins[0].lv2_uri_derived);
+        assert!(
+            derived
+                .formats
+                .iter()
+                .any(|f| f.format == crate::PluginFormat::Lv2)
+        );
+        let named = product("lv2_uri = \"urn:test:delay\"", "lv2_bundle = \"delay_v2\"").unwrap();
+        assert_eq!(named.lv2_bundle_name, "delay_v2");
+        assert_eq!(named.plugins[0].lv2_uri, "urn:test:delay");
+        assert!(!named.plugins[0].lv2_uri_derived);
+        for (ids, build) in [
+            ("lv2_uri = \"delay\"", ""),
+            ("lv2_uri = \"https://test.com/a#b\"", ""),
+            ("", "lv2_bundle = \"my delay\""),
+        ] {
+            let error = product(ids, build).unwrap_err().to_string();
+            assert!(error.contains("lv2"), "{error}");
+        }
+    }
+
     #[test]
     fn a_uri_is_absolute_with_nothing_to_escape_and_no_fragment() {
         for good in ["https://vendor.com/plugins/delay", "urn:vendor:delay"] {

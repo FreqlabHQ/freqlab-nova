@@ -598,6 +598,28 @@ mod tests {
         );
         // Pro Tools looks in the system-wide folder only.
         assert!(dir(Place::User, PluginFormat::Aax).is_err());
+        assert_eq!(
+            dir(Place::User, PluginFormat::Lv2).unwrap(),
+            home.join("Library/Audio/Plug-Ins/LV2")
+        );
+    }
+
+    #[test]
+    fn lv2_goes_where_lv2_hosts_search() {
+        let linux = BuildContext::for_tests(Path::new("/project"), Platform::Linux);
+        assert_eq!(
+            install_dir_for(&linux, Place::User, PluginFormat::Lv2).unwrap(),
+            home_dir().unwrap().join(".lv2")
+        );
+        assert_eq!(
+            install_dir_for(&linux, Place::System, PluginFormat::Lv2).unwrap(),
+            Path::new("/usr/lib/lv2")
+        );
+        assert_eq!(
+            bundle_name(&linux, PluginTarget::Lv2),
+            "test-plugin.lv2",
+            "the slug, not the name"
+        );
     }
 
     #[test]
