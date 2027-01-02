@@ -47,6 +47,7 @@ const STATE = {
       shareMode: null,
     } as object | null,
     xruns: 0,
+    pluginLatency: 0,
   },
   midi: {
     available: true,
@@ -58,6 +59,8 @@ const STATE = {
   },
   transport: { tempo: 120, numerator: 4, denominator: 4, playing: true },
   microphone: "granted",
+  // A plugin with one fixed layout has no port menus.
+  ports: [] as unknown[],
 };
 
 type State = typeof STATE;
