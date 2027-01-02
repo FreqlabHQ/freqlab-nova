@@ -575,8 +575,12 @@ pub(super) fn read(client: &Client, wake: OwnedFd) {
                     };
                     bytes.clear();
                     if event.flags & EVENT_UMP != 0 {
-                        // Only a UMP client is given packets, and it reads in cells of a
-                        // UMP event's size.
+                        if client.ump.is_none() {
+                            // The kernel gives a MIDI 1.0 client no packets; one that came
+                            // would be in a cell too short to read it from.
+                            continue;
+                        }
+                        // A UMP client reads every event in a cell of a UMP event's size.
                         Received::Ump(*std::ptr::from_ref(event).cast::<UmpEvent>())
                     } else {
                         if event.kind == kind::SYSEX {
