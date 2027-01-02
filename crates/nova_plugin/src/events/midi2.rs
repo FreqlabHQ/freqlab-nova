@@ -12,8 +12,8 @@ pub const MIDI2_PER_NOTE_BEND_RANGE: f64 = 48.0;
 /// UMP (message type 2) go through [`from_midi`]; MIDI 2.0 channel voice messages (type 4)
 /// keep their resolution: 16-bit velocity, 32-bit controllers, pressure and pitch bend.
 /// Per-note pitch bend becomes a CLAP tuning expression (±48 semitones), and the registered
-/// per-note controllers for volume (7), pan (10), expression (11) and brightness (74)
-/// become the matching CLAP expressions, so `NoteExpressions` handles them like the rest.
+/// per-note controllers for volume (7), pan (10), expression (11), brightness (74) and
+/// vibrato depth (77, sound controller 8) become the matching CLAP expressions, so `NoteExpressions` handles them like the rest.
 /// Other per-note controllers, assignable and relative controllers and per-note
 /// management arrive as their own events. A note-on's attribute comes separately
 /// ([`from_midi2_attribute`]; the runtime delivers it right after the note). Anything else
@@ -164,6 +164,7 @@ pub fn from_midi2(event: &Midi2Event) -> Option<Event> {
                         10 => NoteExpression::Pan,
                         11 => NoteExpression::Expression,
                         74 => NoteExpression::Brightness,
+                        77 => NoteExpression::Vibrato,
                         index => {
                             return Some(Event {
                                 time,

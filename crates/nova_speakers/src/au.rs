@@ -82,6 +82,8 @@ const LABELS: &[(AudioChannelLabel, u8)] = &[
     (kAudioChannelLabel_TopBackRight, speaker::TOP_BACK_RIGHT),
     (kAudioChannelLabel_LeftTopMiddle, speaker::TOP_SIDE_LEFT),
     (kAudioChannelLabel_RightTopMiddle, speaker::TOP_SIDE_RIGHT),
+    (kAudioChannelLabel_LeftWide, speaker::WIDE_LEFT),
+    (kAudioChannelLabel_RightWide, speaker::WIDE_RIGHT),
 ];
 
 /// The number of channels a tag carries (`AudioChannelLayoutTag_GetNumberOfChannels`).
@@ -387,6 +389,7 @@ const SURROUND_TAGS: &[AudioChannelLayoutTag] = &[
     kAudioChannelLayoutTag_Atmos_7_1_4,
     kAudioChannelLayoutTag_Logic_Atmos_7_1_4_B,
     kAudioChannelLayoutTag_Logic_Atmos_7_1_6,
+    kAudioChannelLayoutTag_Atmos_9_1_6,
 ];
 
 fn positions_of_tag(tag: AudioChannelLayoutTag) -> Option<Vec<u8>> {
@@ -684,6 +687,45 @@ mod tests {
         assert_eq!(order, [0, 1, 2, 3, 6, 7, 4, 5]);
         let stereo = [speaker::FRONT_LEFT, speaker::FRONT_RIGHT];
         assert!(channel_order(kAudioChannelLayoutTag_MPEG_7_1_C, &stereo).is_none());
+    }
+
+    #[test]
+    fn a_9_1_6_map_is_offered_as_the_atmos_tag() {
+        let nine_one_six = [
+            FRONT_LEFT,
+            FRONT_RIGHT,
+            FRONT_CENTER,
+            LOW_FREQUENCY,
+            BACK_LEFT,
+            BACK_RIGHT,
+            SIDE_LEFT,
+            SIDE_RIGHT,
+            TOP_FRONT_LEFT,
+            TOP_FRONT_RIGHT,
+            TOP_BACK_LEFT,
+            TOP_BACK_RIGHT,
+            TOP_SIDE_LEFT,
+            TOP_SIDE_RIGHT,
+            WIDE_LEFT,
+            WIDE_RIGHT,
+        ];
+        assert_eq!(
+            tags_for_map(&nine_one_six).first(),
+            Some(&kAudioChannelLayoutTag_Atmos_9_1_6)
+        );
+        // L R C LFE Ls Rs Rls Rrs Lw Rw Vhl Vhr Ltm Rtm Ltr Rtr.
+        let order = channel_order(kAudioChannelLayoutTag_Atmos_9_1_6, &nine_one_six).unwrap();
+        assert_eq!(
+            order,
+            [0, 1, 2, 3, 6, 7, 4, 5, 10, 11, 14, 15, 12, 13, 8, 9]
+        );
+        let layout = layout_for_map(&nine_one_six).unwrap();
+        assert_eq!(positions_of(&layout).as_deref(), Some(&nine_one_six[..]));
+        assert!(
+            speaker_sets_to_probe()
+                .iter()
+                .any(|set| set.tag == kAudioChannelLayoutTag_Atmos_9_1_6)
+        );
     }
 
     #[test]

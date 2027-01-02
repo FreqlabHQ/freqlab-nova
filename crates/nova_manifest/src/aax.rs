@@ -13,7 +13,7 @@
 //! Nova's layouts use for the same speakers.
 
 use crate::layouts::{
-    self, BC, BL, BR, FC, FL, FR, LFE, LayoutKindSpec, SL, SR, TBL, TBR, TFL, TFR, TSL, TSR,
+    self, BC, BL, BR, FC, FL, FR, LFE, LayoutKindSpec, SL, SR, TBL, TBR, TFL, TFR, TSL, TSR, WL, WR,
 };
 use crate::{Result, invalid};
 
@@ -141,6 +141,15 @@ const AAX_STEMS: &[AaxStem] = &[
         aax_name: "AAX_eStemFormat_7_1_6",
         aax_order: Some(&[
             FL, FC, FR, SL, SR, BL, BR, LFE, TFL, TFR, TSL, TSR, TBL, TBR,
+        ]),
+    },
+    // L C R Lw Rw Lss Rss Lsr Rsr LFE Ltf Rtf Ltm Rtm Ltr Rtr
+    AaxStem {
+        layout: "9.1.6",
+        value: stem_format(30, 16),
+        aax_name: "AAX_eStemFormat_9_1_6",
+        aax_order: Some(&[
+            FL, FC, FR, WL, WR, SL, SR, BL, BR, LFE, TFL, TFR, TSL, TSR, TBL, TBR,
         ]),
     },
     // Ambisonics: ACN order with SN3D normalisation (AmbiX) in both.
@@ -442,19 +451,25 @@ mod tests {
             aax_channel_map("7.1.6").unwrap(),
             [0, 2, 1, 7, 5, 6, 3, 4, 8, 9, 12, 13, 10, 11]
         );
+        // The wide pair follows the front three in AAX 9.1.6.
+        assert_eq!(
+            aax_channel_map("9.1.6").unwrap(),
+            [0, 2, 1, 9, 7, 8, 5, 6, 10, 11, 14, 15, 12, 13, 3, 4]
+        );
         assert!(aax_channel_map("stereo").is_none());
         assert!(aax_channel_map("ambisonic-3").is_none());
     }
 
     #[test]
     fn stem_values() {
-        // AAX_Enums.h: AAX_STEM_FORMAT(-100, 0), (0, 1), (1, 2), (6, 6), (34, 64), (3, 4), (20, 9).
+        // AAX_Enums.h: AAX_STEM_FORMAT(-100, 0), (0, 1), (1, 2), (6, 6), (34, 64), (30, 16),
+        // (3, 4), (20, 9).
         assert_eq!(aax_stem_format_value("none").unwrap(), 0xFF9C_0000);
         assert_eq!(aax_stem_format_value("mono").unwrap(), 1);
         assert_eq!(aax_stem_format_value("stereo").unwrap(), 0x0001_0002);
         assert_eq!(aax_stem_format_value("5.1").unwrap(), 0x0006_0006);
         assert_eq!(aax_stem_format_value("ambisonic-7").unwrap(), 0x0022_0040);
-        assert!(aax_stem_format_value("9.1.6").is_err());
+        assert_eq!(aax_stem_format_value("9.1.6").unwrap(), 0x001e_0010);
         assert!(aax_stem_format_value("discrete-3").is_err());
         assert_eq!(aax_stem_format_value("lcrs").unwrap(), 0x0003_0004);
         assert_eq!(aax_stem_format_value("7.0.2").unwrap(), 0x0014_0009);

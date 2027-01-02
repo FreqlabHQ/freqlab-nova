@@ -185,7 +185,7 @@ remove keeps its place as a hidden placeholder. Commit the lock with each releas
 | `hidden` | `false` | Hides it from host parameter lists. It's still saved and the editor can still set it |
 | `polyphonic` | `false` | Per-voice modulation (CLAP only), received as `EventKind::ParamMod` |
 | `readonly` | `false` | An output the DSP writes with `Block::set_output`, such as gain reduction for a host meter. The host can't set or automate it |
-| `meter` | none | Read-only float or int params only. Makes it a Pro Tools meter: `"input"`, `"output"`, `"gain-reduction"`, `"expander-gain-reduction"`, `"analysis"` or `"other"`. For gain reduction, `default` means no reduction and must be one end of the range. A gain-reduction meter with `unit = "dB"` is also the gain reduction CLAP hosts show in their mixers |
+| `meter` | none | Read-only float or int params only. Makes it a Pro Tools meter: `"input"`, `"output"`, `"gain-reduction"`, `"expander-gain-reduction"`, `"analysis"` or `"other"`. For gain reduction, `default` means no reduction and must be one end of the range. A gain-reduction meter with `unit = "dB"` is also the gain reduction CLAP hosts show in their mixers. AU hosts show a meter in dB, or without a unit as linear gain |
 | `short_name` | none | 1 to 31 characters, for hosts with little room. VST3 uses it if it's 8 characters or fewer; AAX uses the longest name that fits |
 | `role` | none | `"dry-wet"`, `"gain-reduction"`, `"low-latency"` or `"randomize"`, so VST3 hosts can find the parameter. One parameter per role |
 | `smoothing_ms` | `10` for float, else `0` | Ramp time for `Block::smoothed` and `Block::fill_smoothed` |
@@ -303,10 +303,11 @@ thread, or `client.requestBusConfig(index)` in the editor (`useBusConfig` in Rea
 also gives the set in use and every set's name). The host may restart the plugin first.
 
 Layout names are `mono`, `stereo`, `lcr`, `lcrs`, `quad`, `5.0`, `5.1`, `6.0`, `6.1`,
-`7.0`, `7.1`, `5.1.2`, `7.0.2`, `7.1.2`, `5.1.4`, `7.0.4`, `7.1.4`, `7.1.6`,
+`7.0`, `7.1`, `5.1.2`, `7.0.2`, `7.1.2`, `5.1.4`, `7.0.4`, `7.1.4`, `7.1.6`, `9.1.6`,
 `ambisonic-1` to `ambisonic-7`, and `discrete-1` to `discrete-64` (channels with no
-speaker positions). Channels are ordered by CLAP speaker position. `lcrs`, `6.0`, `6.1`
-and `7.0.2` can't be AAX stems.
+speaker positions). Channels are ordered by CLAP speaker position, with the wide pair of
+`9.1.6` last. CLAP has no wide speakers, so CLAP hosts see a `9.1.6` bus as 16 channels
+without positions.
 
 Some layouts have the same channel count. A host that names speakers gets the matching
 layout; one that gives only a count gets the first one listed. So put a `discrete-N`

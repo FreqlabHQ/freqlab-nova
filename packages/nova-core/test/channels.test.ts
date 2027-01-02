@@ -39,12 +39,13 @@ describe("channel names", () => {
     expect(channelLabels("discrete-3")).toEqual(["1", "2", "3"]);
     expect(channelNames("discrete-2")).toEqual(["Discrete 1", "Discrete 2"]);
     expect(channelTypes("discrete-65")).toEqual([]);
-    expect(channelTypes("9.1.6")).toEqual([]);
+    expect(channelTypes("9.2.6")).toEqual([]);
   });
 
   it("names a CLAP channel map directly", () => {
     expect(channelLabels([0, 1, 2, 3, 4, 5, 18, 19])).toEqual(["L", "R", "C", "LFE", "Ls", "Rs", "Tsl", "Tsr"]);
     expect(channelName({ kind: "speaker", position: 8 })).toBe("Centre Surround");
+    expect(channelLabels("9.1.6").slice(-2)).toEqual(["Lw", "Rw"]);
     expect(channelAbbreviation({ kind: "speaker", position: 42 })).toBe("?");
     expect(channelName({ kind: "mono" })).toBe("Mono");
   });

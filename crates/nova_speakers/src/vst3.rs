@@ -24,8 +24,8 @@ const K70_CINE: SpeakerArrangement = 0xf7;
 const K71_CINE: SpeakerArrangement = 0xff;
 
 /// VST3's speakers and the positions they are, in position order (which is VST3's bit
-/// order for these twenty).
-const SPEAKERS: [(SpeakerArrangement, u8); 20] = [
+/// order for these).
+const SPEAKERS: [(SpeakerArrangement, u8); 22] = [
     (1 << 0, speaker::FRONT_LEFT),            // kSpeakerL
     (1 << 1, speaker::FRONT_RIGHT),           // kSpeakerR
     (1 << 2, speaker::FRONT_CENTER),          // kSpeakerC
@@ -46,6 +46,8 @@ const SPEAKERS: [(SpeakerArrangement, u8); 20] = [
     (1 << 17, speaker::TOP_BACK_RIGHT),       // kSpeakerTrr
     (1 << 24, speaker::TOP_SIDE_LEFT),        // kSpeakerTsl
     (1 << 25, speaker::TOP_SIDE_RIGHT),       // kSpeakerTsr
+    (1 << 59, speaker::WIDE_LEFT),            // kSpeakerLw
+    (1 << 60, speaker::WIDE_RIGHT),           // kSpeakerRw
 ];
 
 /// The ACN arrangements by channel count, orders 1 to 7 (`kAmbi1stOrderACN` to
@@ -165,6 +167,17 @@ mod tests {
         assert_eq!(
             arrangement_from_map(&[TOP_SIDE_LEFT, TOP_SIDE_RIGHT]),
             Some(0b11 << 24)
+        );
+        // `k91_6_W`: 7.1.4, the top side pair, then the wide pair at bits 59 and 60.
+        let mut nine_one_six = SEVEN_ONE_FOUR.to_vec();
+        nine_one_six.extend([TOP_SIDE_LEFT, TOP_SIDE_RIGHT, WIDE_LEFT, WIDE_RIGHT]);
+        assert_eq!(
+            arrangement_from_map(&nine_one_six),
+            Some(0x1800_0000_0302_d63f)
+        );
+        assert_eq!(
+            channel_map(0x1800_0000_0302_d63f).as_deref(),
+            Some(&nine_one_six[..])
         );
     }
 
