@@ -603,6 +603,45 @@ fn notes_reach_a_hosted_instrument() {
 }
 
 #[test]
+fn an_empty_slot_set_silent_passes_neither_audio_nor_notes() {
+    let mut notes = EventBuffer::default();
+    notes.push(Event {
+        time: 0,
+        kind: EventKind::NoteOn {
+            note: NoteTarget::key(60),
+            velocity: 0.8,
+        },
+    });
+    let inputs = vec![vec![0.5; BLOCK]; 4];
+    for through in [true, false] {
+        let mut slot = effect_slot(Isolation::InProcess, LatencyMode::Exact);
+        slot.set_through_when_empty(through);
+        assert_eq!(slot.sends_events(), through, "before activation");
+        let (mut processor, _) = slot.activate(48_000.0, BLOCK as u32);
+        assert_eq!(slot.sends_events(), through);
+        let mut outputs = vec![vec![0.0; BLOCK]; 2];
+        let mut out_events = EventBuffer::default();
+        processor.process_block(
+            BLOCK,
+            &inputs,
+            &mut outputs,
+            (&notes, &mut out_events),
+            None,
+        );
+        assert_eq!(out_events.iter().count(), usize::from(through));
+        // Past the fade the graph's first commit starts with.
+        let left = run(&mut processor, 4, 0.5, 0.5, &quiet());
+        let heard = if through { 0.5 } else { 0.0 };
+        assert!((left[left.len() - 1] - heard).abs() < 1e-6);
+        if !through {
+            assert!(outputs[0].iter().chain(&left).all(|s| *s == 0.0));
+        }
+        slot.unload();
+        assert_eq!(slot.sends_events(), through, "as it was once unloaded");
+    }
+}
+
+#[test]
 fn standby_leaves_an_effect_dry_and_an_instrument_silent() {
     let dir = scratch("standby");
     let gain = example(&dir, &GAIN);

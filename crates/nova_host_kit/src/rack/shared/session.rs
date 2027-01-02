@@ -150,7 +150,7 @@ impl Main {
             let (inputs, outputs) = role.buses(kind, &shared.layout());
             if let Err(error) = self
                 .graph
-                .insert_as(id, self.template.make(inputs, outputs))
+                .insert_as(id, self.template.make(role, inputs, outputs))
             {
                 log::error!("rack: {id} isn't restored: {error}");
                 return;

@@ -156,9 +156,16 @@ pub(crate) struct SlotTemplate {
 }
 
 impl SlotTemplate {
-    /// An empty slot with these buses. The graph reports the latency (padding to a fixed
-    /// budget); its slots report theirs exactly.
-    pub(super) fn make(&self, inputs: Vec<PortShape>, outputs: Vec<PortShape>) -> Slot {
+    /// An empty slot for `role` with these buses. The graph reports the latency (padding
+    /// to a fixed budget); its slots report theirs exactly. An empty source plays nothing:
+    /// the rack's notes and audio input don't come straight back out of an instrument
+    /// rack with no instrument, as they would through an empty effect.
+    pub(super) fn make(
+        &self,
+        role: SlotRole,
+        inputs: Vec<PortShape>,
+        outputs: Vec<PortShape>,
+    ) -> Slot {
         let mut slot = Slot::new(
             SlotConfig {
                 inputs,
@@ -172,6 +179,7 @@ impl SlotTemplate {
         slot.set_policy(self.policy.clone());
         slot.set_context_menu_items(self.menu_items.clone());
         slot.set_track_info(self.track.clone());
+        slot.set_through_when_empty(role == SlotRole::Processor);
         slot
     }
 }

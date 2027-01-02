@@ -20,7 +20,7 @@ impl Slot {
             self.bypass_ring = None;
             self.rewiring = Some(chain.plugin());
             active.remove_nodes(chain.nodes);
-            if self.policy.is_none() && self.placeholder.is_none() {
+            if self.may_pass_through() && self.placeholder.is_none() {
                 active.pass_through(&self.config.inputs, &self.config.outputs);
             }
             active.graph.commit();

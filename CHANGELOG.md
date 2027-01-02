@@ -492,6 +492,9 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
 - The notes a plugin holds are released when it is swapped out, reloaded, unloaded or
   bypassed, and its releases ring out as its tail: a bypassed instrument is heard out too,
   and starts no new note meanwhile. No note is left held in a plugin bypassed and back.
+- An instrument rack with no instrument loaded is silent and sends no MIDI: the host's
+  notes and its audio input no longer come straight back out, as they still do through an
+  empty effect or MIDI effect rack (`Slot::set_through_when_empty`).
 - After a note-port rescan, the slot reads the plugin's note ports to know whether notes
   still go in and come out (`Slot::takes_notes`, `Slot::sends_events`), and their dialects.
 - The rack reads a typed macro value with the hosted plugin's own parser

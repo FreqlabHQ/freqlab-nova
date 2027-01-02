@@ -39,7 +39,7 @@ impl Main {
         let (inputs, outputs) = role.buses(kind, &shared.layout());
         let id = self
             .graph
-            .insert(self.template.make(inputs, outputs))
+            .insert(self.template.make(role, inputs, outputs))
             .map_err(|error| error.to_string())?;
         let mut rack_slot = self.new_rack_slot(id, role);
         rack_slot.placing = Some(at);

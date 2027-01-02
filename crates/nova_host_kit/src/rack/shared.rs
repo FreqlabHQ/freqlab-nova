@@ -578,7 +578,7 @@ impl Main {
         };
         let (inputs, outputs) = role.buses(spec.kind, &layout);
         let selected = graph
-            .insert(template.make(inputs, outputs))
+            .insert(template.make(role, inputs, outputs))
             .inspect_err(|error| log::error!("rack: no slot to host a plugin in: {error}"))
             .ok();
         let fixed_window = setup

@@ -1,16 +1,18 @@
 //! The rack's processor: a macro's value reaches its slot's plugin through the slot's own
-//! parameter lane, not the graph's events; and a learnt MIDI controller moves its macro.
+//! parameter lane, not the graph's events; a learnt MIDI controller moves its macro; and
+//! an empty rack passes the host's notes back out only where an effect would.
 
 use std::sync::atomic::Ordering;
 
 use nova_plugin_api::{
-    ActiveProcessor, AudioPortBuffer, AudioProcessBuffer, EventBuffer, EventLists, InputEvent,
-    InputEvents, MidiEvent, OutputEvent, OutputEvents, ParamValueEvent, ProcessContext,
+    ActiveProcessor, AudioPortBuffer, AudioProcessBuffer, EventBuffer, EventLists, HostNote,
+    InputEvent, InputEvents, MidiEvent, OutputEvent, OutputEvents, ParamValueEvent, ProcessContext,
 };
 
 use super::RackProcessor;
 use crate::rack::shared::{Shared, Start, Wanted};
 use crate::rack::testing::{MACROS, SPEC, rack};
+use crate::rack::{RackKind, RackSpec};
 use crate::slot::Slot;
 use crate::slot_graph::SlotId;
 use crate::testing::{GAIN, example, helper, scratch};
@@ -22,11 +24,27 @@ const BLOCK: usize = 256;
 /// Nova Gain's `gain`. Its CLAP value runs 0..1 over its taper.
 const GAIN_DB: u32 = 0x1b54_26fe;
 
+/// What the host heard from one block.
+struct Heard {
+    /// The parameter values the rack told of.
+    params: Vec<(u32, f64)>,
+    /// The notes (on or off) and MIDI messages it sent.
+    notes: usize,
+    /// The main output's left channel.
+    left: Vec<f32>,
+}
+
 /// One block of silence through `processor`, with `events` from the host; the parameter
 /// values it told the host of.
 fn run(processor: &mut RackProcessor, events: &[InputEvent<'_>]) -> Vec<(u32, f64)> {
+    block(processor, events, 0.0).params
+}
+
+/// One block through `processor` with `input` on every input channel and `events` from
+/// the host.
+fn block(processor: &mut RackProcessor, events: &[InputEvent<'_>], input: f32) -> Heard {
     // The rack's main input and sidechain, two channels each, and its main output.
-    let mut inputs = vec![vec![0.0_f32; BLOCK]; 4];
+    let mut inputs = vec![vec![input; BLOCK]; 4];
     let mut outputs = vec![vec![0.0_f32; BLOCK]; 2];
     let mut input_channels: Vec<*mut f32> = inputs.iter_mut().map(|c| c.as_mut_ptr()).collect();
     let mut output_channels: Vec<*mut f32> = outputs.iter_mut().map(|c| c.as_mut_ptr()).collect();
@@ -54,13 +72,27 @@ fn run(processor: &mut RackProcessor, events: &[InputEvent<'_>]) -> Vec<(u32, f6
     processor
         .process(ProcessContext::new(BLOCK as u32, audio, events, None))
         .expect("processed");
-    answered
+    let params = answered
         .iter()
         .filter_map(|event| match event {
             OutputEvent::ParamValue(change) => Some((change.param_id, change.value)),
             _ => None,
         })
-        .collect()
+        .collect();
+    let notes = answered
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                OutputEvent::NoteOn(_) | OutputEvent::NoteOff(_) | OutputEvent::Midi(_)
+            )
+        })
+        .count();
+    Heard {
+        params,
+        notes,
+        left: outputs[0].clone(),
+    }
 }
 
 /// Gain's `gain` as its plugin has it now.
@@ -169,4 +201,43 @@ fn a_learnt_controller_moves_its_macro_and_the_host_hears_of_it() {
     assert_eq!(gain(&shared), Some(wanted), "the macro drove Gain");
     drop(processor);
     shared.deactivate();
+}
+
+static INSTRUMENT: RackSpec = RackSpec {
+    kind: RackKind::Instrument,
+    ..SPEC
+};
+
+static NOTE_EFFECT: RackSpec = RackSpec {
+    kind: RackKind::NoteEffect,
+    ..SPEC
+};
+
+#[test]
+fn an_empty_instrument_rack_sends_nothing_where_an_empty_effect_passes_notes_through() {
+    let note = [InputEvent::NoteOn(HostNote {
+        time: 3,
+        note_id: -1,
+        port_index: 0,
+        channel: 0,
+        key: 60,
+        velocity: 0.8,
+    })];
+    for (spec, through) in [(&INSTRUMENT, false), (&NOTE_EFFECT, true), (&SPEC, true)] {
+        let (shared, _, _) = rack(spec, &format!("processor-empty-{:?}", spec.kind));
+        let layout = shared.layout().clone();
+        let (graph, _) = shared
+            .try_main(|main, shared| main.activate(shared, &layout, 48_000.0, BLOCK as u32))
+            .unwrap();
+        shared.active.store(true, Ordering::Release);
+        let mut processor = RackProcessor::new(shared.clone(), graph, None, &layout, BLOCK);
+        let heard = block(&mut processor, &note, 0.5);
+        assert_eq!(heard.notes, usize::from(through), "{:?}", spec.kind);
+        if spec.kind == RackKind::Instrument {
+            assert!(heard.left.iter().all(|s| *s == 0.0), "nor its audio input");
+        }
+        assert_eq!(block(&mut processor, &[], 0.5).notes, 0, "nothing after");
+        drop(processor);
+        shared.deactivate();
+    }
 }

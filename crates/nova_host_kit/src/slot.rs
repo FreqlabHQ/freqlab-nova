@@ -224,8 +224,8 @@ struct Active {
     announced: Option<u32>,
     /// While nothing is hosted (and nothing is missing), the main input goes to the main
     /// output, as a bypassed rack would, through the default mix when their layouts
-    /// differ, and notes go straight through; not with an output policy, whose host
-    /// passes nothing it didn't run through the policy.
+    /// differ, and notes go straight through; not for a slot set silent when empty, nor
+    /// with an output policy (see `Slot::may_pass_through`).
     through: Vec<Connection>,
     /// The default mix's node, when the main buses' layouts differ.
     through_mix: Option<NodeId>,
@@ -373,6 +373,9 @@ pub struct Slot {
     last_state_at: Option<Instant>,
     gate: Option<Arc<dyn LoadGate>>,
     policy: Option<Arc<dyn OutputPolicy>>,
+    /// Whether the main input and notes go straight through while nothing is hosted (see
+    /// [`set_through_when_empty`](Self::set_through_when_empty)).
+    through_when_empty: bool,
     /// The build a newer one replaced, to roll back to.
     last_good: Option<LastGood>,
     /// The state the running build was given when it replaced the previous one.
@@ -446,6 +449,7 @@ impl Slot {
             last_state_at: None,
             gate: None,
             policy: None,
+            through_when_empty: true,
             last_good: None,
             previous_state: None,
             state_outcome: StateOutcome::Fresh,
@@ -487,6 +491,20 @@ impl Slot {
     /// activation.
     pub fn set_policy(&mut self, policy: Option<Arc<dyn OutputPolicy>>) {
         self.policy = policy;
+    }
+
+    /// Whether the slot passes its main input and notes straight through while nothing is
+    /// hosted, as a bypassed effect would (the default), or stays silent and sends nothing,
+    /// as an instrument with nothing to play does. Applies from the next activation,
+    /// unload or rewire.
+    pub fn set_through_when_empty(&mut self, through: bool) {
+        self.through_when_empty = through;
+    }
+
+    /// Whether an empty slot may pass its input through: not when set silent, nor with an
+    /// output policy, whose host passes nothing it didn't run through the policy.
+    fn may_pass_through(&self) -> bool {
+        self.through_when_empty && self.policy.is_none()
     }
 
     /// Changes how latency is reported, from the next activation or swap.
@@ -612,12 +630,13 @@ impl Slot {
     /// Whether events (notes, MIDI) come out of the slot: its plugin's, when it says it
     /// sends them (a MIDI effect or an arpeggiator does; its note ports after a rescan,
     /// else its scan's), or its input's while it passes that through (nothing hosted,
-    /// nothing missing, no output policy).
+    /// nothing missing, and [`set_through_when_empty`](Self::set_through_when_empty) on
+    /// with no output policy).
     pub fn sends_events(&self) -> bool {
         let passes_through = match &self.active {
             Some(active) => !active.through.is_empty(),
             // As the next activation will.
-            None => self.current.is_none() && self.placeholder.is_none() && self.policy.is_none(),
+            None => self.current.is_none() && self.placeholder.is_none() && self.may_pass_through(),
         };
         passes_through || self.current.as_ref().is_some_and(Current::sends_notes)
     }
@@ -679,7 +698,7 @@ impl Slot {
             if let Some(chain) = active.chain.take() {
                 self.release(&mut active, chain);
             }
-            if active.through.is_empty() && self.policy.is_none() {
+            if active.through.is_empty() && self.may_pass_through() {
                 active.pass_through(&self.config.inputs, &self.config.outputs);
             }
             let latency = active.graph.commit();
@@ -786,7 +805,7 @@ impl Slot {
             }
             self.current = Some(current);
         }
-        if active.chain.is_none() && self.placeholder.is_none() && self.policy.is_none() {
+        if active.chain.is_none() && self.placeholder.is_none() && self.may_pass_through() {
             active.pass_through(&self.config.inputs, &self.config.outputs);
         }
         let latency = active.graph.commit();
