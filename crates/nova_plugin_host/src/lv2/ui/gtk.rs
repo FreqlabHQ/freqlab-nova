@@ -6,9 +6,10 @@
 //! process may run another Gtk, or the same one on a main loop the host doesn't drive,
 //! so Gtk UIs don't open there. The host pumps Gtk's events when it polls the UI.
 //!
-//! The host's window isn't a Gtk socket, so the host tells the plug what a socket would
-//! (XEmbed: it is embedded, its window is active, it has the focus): a plug that never
-//! hears so doesn't take the keyboard.
+//! The host's window isn't a Gtk socket, so the host does what a socket would (XEmbed):
+//! it maps the plug, which a plug leaves to its embedder (unmapped, nothing draws), and
+//! tells it it is embedded, its window is active and it has the focus (a plug that never
+//! hears so doesn't take the keyboard).
 
 use std::ffi::{c_char, c_int, c_ulong, c_void};
 use std::sync::OnceLock;
@@ -169,7 +170,7 @@ impl Plug {
         // SAFETY: the plug, realised by `show_all`.
         let window = unsafe { (toolkit.plug_get_id)(plug) };
         if let Err(error) = xembed::activate(window, parent) {
-            log::debug!(target: "nova_plugin_host::lv2", "the Gtk plug wasn't told it is embedded: {error}");
+            log::warn!(target: "nova_plugin_host::lv2", "the Gtk plug wasn't shown or told it is embedded: {error}");
         }
         made.pump();
         Ok(made)
@@ -234,8 +235,8 @@ mod xembed {
     const WINDOW_ACTIVATE: c_long = 1;
     const FOCUS_IN: c_long = 4;
 
-    /// Tells the plug `plug` it is embedded in `parent`, its window is active and it has
-    /// the focus.
+    /// Tells the plug `plug` it is embedded in `parent`, maps it, and tells it its window
+    /// is active and it has the focus.
     pub(super) fn activate(plug: c_ulong, parent: c_ulong) -> Result<(), String> {
         let xlib = Xlib::open().map_err(|error| error.to_string())?;
         // SAFETY: Xlib's own connection, closed below; the plug's window exists (Gtk just
@@ -270,6 +271,9 @@ mod xembed {
                     data: longs,
                 };
                 (xlib.XSendEvent)(display, plug, 0, xlib::NoEventMask, &mut event);
+                if message == EMBEDDED_NOTIFY {
+                    (xlib.XMapWindow)(display, plug);
+                }
             }
             (xlib.XSync)(display, 0);
             (xlib.XCloseDisplay)(display);

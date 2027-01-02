@@ -474,10 +474,12 @@ fn a_gtk_ui_opens_out_of_process_in_the_hosts_x11_window() {
         xlib::XSync(display, 0);
         window
     };
+    // The host window's children, and how many of them are shown.
     let children = || {
         let (mut root, mut parent) = (0, 0);
         let mut children: *mut xlib::Window = std::ptr::null_mut();
         let mut count = 0;
+        let mut shown = 0;
         unsafe {
             xlib::XSync(display, 0);
             xlib::XQueryTree(
@@ -489,10 +491,18 @@ fn a_gtk_ui_opens_out_of_process_in_the_hosts_x11_window() {
                 &mut count,
             );
             if !children.is_null() {
+                for child in std::slice::from_raw_parts(children, count as usize) {
+                    let mut attributes: xlib::XWindowAttributes = std::mem::zeroed();
+                    if xlib::XGetWindowAttributes(display, *child, &mut attributes) != 0
+                        && attributes.map_state == xlib::IsViewable
+                    {
+                        shown += 1;
+                    }
+                }
                 xlib::XFree(children.cast());
             }
         }
-        count
+        (count, shown)
     };
     let wait_for = |what: &str, done: &dyn Fn() -> bool| {
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -524,13 +534,14 @@ fn a_gtk_ui_opens_out_of_process_in_the_hosts_x11_window() {
         "the label's size: {width} × {height}"
     );
     assert!(!remote.editor_has_own_window());
-    wait_for("the plug in the host's window", &|| children() > 0);
+    // Shown too: with no Gtk socket to map it, a plug stays unmapped and nothing draws.
+    wait_for("the plug shown in the host's window", &|| children().1 > 0);
     // The host told the plug what a Gtk socket would: it takes the keyboard.
     wait_for("the plug to have the focus", &|| {
         std::fs::read_to_string(&focus).is_ok_and(|text| text == "1")
     });
     remote.close_editor().unwrap();
-    wait_for("the plug to go", &|| children() == 0);
+    wait_for("the plug to go", &|| children().0 == 0);
     drop(remote);
     unsafe {
         xlib::XDestroyWindow(display, window);
