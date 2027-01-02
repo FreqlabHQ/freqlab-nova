@@ -22,12 +22,16 @@
 //!   [`create_editor`] and [`attach_editor`] the sequence that opens an editor in a host's
 //!   window.
 //! - `MainTimer` (Apple platforms) is a repeating timer on the main run loop.
+//! - [`au_param`], [`midnam`] and [`user_presets`] are what an AU unit reports of the
+//!   plugin's parameters, key names and user presets, alike from Nova's AU backend and
+//!   through clap-wrapper.
 //! - [`vst3_class_id_string`], [`vst3_compatibility_json`] and [`support_email`] are what
 //!   a VST3 factory reports, alike from Nova's VST3 backend and through clap-wrapper.
 //!
 //! Backends differ only in what they answer the host after a caught panic, which each
 //! passes as the fallback.
 
+pub mod au_param;
 mod beside_render;
 pub mod clock;
 #[cfg(target_os = "linux")]
@@ -43,9 +47,11 @@ mod limits;
 #[cfg(target_vendor = "apple")]
 mod main_timer;
 mod mark;
+pub mod midnam;
 mod registry;
 mod text;
 mod timers;
+pub mod user_presets;
 mod vst3_factory;
 
 #[cfg(any(test, feature = "testing"))]
