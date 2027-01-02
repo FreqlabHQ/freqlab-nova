@@ -12,10 +12,14 @@
 //!   Linux, the main run loop's tick on macOS, the creating thread's message loop on
 //!   Windows (`main_thread`).
 //!
+//! - The editor is the plugin's LV2 UI, in the same binary (`ui`): embedded in the host's
+//!   window, driving the instance directly when given `instance-access`, through the event
+//!   ports otherwise (`editor`).
+//!
 //! A plugin crate gets this through `nova_plugin::export_entry!` when it is built for LV2
 //! (`--cfg nova_format_lv2`, which `nova build` sets); [`export_lv2_entry!`] emits
-//! `lv2_descriptor`. The Turtle describing the plugin is written by the build from the same
-//! plugin.toml.
+//! `lv2_descriptor` and `lv2ui_descriptor`. The Turtle describing the plugin is written by
+//! the build from the same plugin.toml.
 
 #![cfg_attr(
     test,
@@ -26,6 +30,7 @@
 )]
 
 mod controls;
+mod editor;
 mod entry;
 mod events;
 mod host;
@@ -35,6 +40,7 @@ mod ports;
 mod run;
 mod state;
 mod transport;
+mod ui;
 
 #[cfg(test)]
 mod tests;
@@ -48,11 +54,13 @@ pub use entry::Lv2Entry;
 #[doc(hidden)]
 pub mod __private {
     pub use crate::entry::descriptor;
+    pub use crate::ui::descriptor as ui_descriptor;
     pub use nova_lv2_sys::ffi::Descriptor;
+    pub use nova_lv2_sys::ui::UiDescriptor;
 }
 
-/// Exports `lv2_descriptor` for `entry`, a `&'static dyn PluginEntry`: one LV2 plugin per
-/// plugin of the entry.
+/// Exports `lv2_descriptor` and `lv2ui_descriptor` for `entry`, a
+/// `&'static dyn PluginEntry`: one LV2 plugin per plugin of the entry, and its UI.
 #[macro_export]
 macro_rules! export_lv2_entry {
     (entry: $entry:expr $(,)?) => {
@@ -67,6 +75,13 @@ macro_rules! export_lv2_entry {
             #[unsafe(no_mangle)]
             pub extern "C" fn lv2_descriptor(index: u32) -> *const $crate::__private::Descriptor {
                 $crate::__private::descriptor(&ENTRY, index)
+            }
+
+            #[unsafe(no_mangle)]
+            pub extern "C" fn lv2ui_descriptor(
+                index: u32,
+            ) -> *const $crate::__private::UiDescriptor {
+                $crate::__private::ui_descriptor(&ENTRY, index)
             }
         }
     };

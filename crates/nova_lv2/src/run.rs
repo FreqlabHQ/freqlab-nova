@@ -24,6 +24,7 @@ use nova_plugin_api::{
 };
 
 use crate::controls::Controls;
+use crate::editor::WriteBack;
 use crate::events::{Notify, midi_event, sequence_bytes};
 use crate::instance::Instance;
 use crate::ports::{Connections, PortMap};
@@ -40,6 +41,8 @@ pub(crate) struct Block {
     audio: Audio,
     clock: Clock,
     max_block: u32,
+    /// The plugin's parameter edits on their way to the host's ports.
+    write_back: WriteBack,
 }
 
 /// The audio ports' channel pointers and scratch memory.
@@ -170,6 +173,8 @@ struct Run<'a> {
     control: &'a [u8],
     /// The block's last frame: events the host put later are there.
     last: u32,
+    /// The host's block length.
+    frames: u32,
 }
 
 impl Block {
@@ -186,6 +191,7 @@ impl Block {
             ),
             clock: Clock::new(instance.sample_rate),
             max_block,
+            write_back: WriteBack::new(),
         }
     }
 
@@ -210,7 +216,12 @@ impl Block {
             // SAFETY: the caller's contract.
             control: unsafe { sequence_bytes(instance.ports.get(CONTROL)) }.unwrap_or(&[]),
             last: frames.saturating_sub(1),
+            frames,
         };
+        self.write_back.retry(instance);
+        instance
+            .editor
+            .read_requests(events(run.control, urids.sequence));
         if instance
             .requests
             .state_changed
@@ -253,16 +264,9 @@ impl Block {
             if let Some((time, _)) = positions.get(next) {
                 end = end.min(*time);
             }
-            let first = start == 0;
             // SAFETY: the caller's contract, and `start..end` is inside the host's block.
             unsafe {
-                self.render(
-                    &run,
-                    processor,
-                    first.then_some(&mut *controls),
-                    start..end,
-                    &mut notify,
-                );
+                self.render(&run, processor, controls, start..end, &mut notify);
             }
             self.clock.advance(end - start);
             start = end;
@@ -275,6 +279,8 @@ impl Block {
                     .write_control(port, params.plain_value(id, value) as f32);
             }
         }
+        instance.editor.write_notices(&mut notify, run.last);
+        self.write_back.report_dropped();
         if notify.dropped > 0 {
             nova_log::rtwarn!(
                 "lv2: {} output events didn't fit the notify port",
@@ -292,7 +298,7 @@ impl Block {
         notify: &mut Notify<'_>,
     ) {
         let mut block = self.input_events.begin();
-        controls.read(run.instance, &mut block);
+        controls.read(run.instance, &mut block, run.frames);
         let input = block.events();
         self.output_events.clear();
         let lists = EventLists {
@@ -307,11 +313,12 @@ impl Block {
         }
         for event in self.output_events.iter() {
             notify.event(0, &event);
+            self.write_back.queue(run.instance, controls, &event);
         }
     }
 
-    /// Renders `frames` of the host's block, with the control changes first when
-    /// `controls` is given.
+    /// Renders `frames` of the host's block, with the control changes first when it is the
+    /// block's first piece.
     ///
     /// # Safety
     ///
@@ -320,7 +327,7 @@ impl Block {
         &mut self,
         run: &Run<'_>,
         processor: &mut dyn ActiveProcessor,
-        controls: Option<&mut Controls>,
+        controls: &mut Controls,
         frames: std::ops::Range<u32>,
         notify: &mut Notify<'_>,
     ) {
@@ -328,8 +335,8 @@ impl Block {
         let instance = run.instance;
         let urids = &instance.urids;
         let mut block = self.input_events.begin();
-        if let Some(controls) = controls {
-            controls.read(instance, &mut block);
+        if start == 0 {
+            controls.read(instance, &mut block, run.frames);
         }
         for (time, kind, body) in events(run.control, urids.sequence) {
             let time = time.clamp(0, i64::from(run.last)) as u32;
@@ -395,6 +402,7 @@ impl Block {
         }
         for event in self.output_events.iter() {
             notify.event(start + event.time().min(len.saturating_sub(1)), &event);
+            self.write_back.queue(instance, controls, &event);
         }
     }
 }

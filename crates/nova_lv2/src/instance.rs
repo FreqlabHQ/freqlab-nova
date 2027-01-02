@@ -22,13 +22,15 @@ use nova_lv2_sys::ffi::{Feature, OptionsOption, UridMap};
 use nova_lv2_sys::uris;
 use nova_plugin_api::{
     ActivateContext, ActiveProcessor, HostContext, InactiveProcessor, LoadedFormat,
-    PluginAudioPortsExtension, PluginInstance, PluginInstanceContext, PluginLatencyExtension,
-    PluginParamsQuery, PluginPosixFdSupportExtension, PluginRenderExtension, PluginRenderMode,
-    PluginStateExtension, PluginTimerSupportExtension, PosixFdFlags, ProcessMode, SampleFormat,
+    PluginAudioPortsExtension, PluginGuiExtension, PluginInstance, PluginInstanceContext,
+    PluginLatencyExtension, PluginParamsQuery, PluginPosixFdSupportExtension,
+    PluginRenderExtension, PluginRenderMode, PluginStateExtension, PluginTimerSupportExtension,
+    PosixFdFlags, ProcessMode, SampleFormat,
 };
 use parking_lot::{Mutex, ReentrantMutex};
 
 use crate::controls::Controls;
+use crate::editor::Editor;
 use crate::entry::Lv2Entry;
 use crate::host::HostProxy;
 use crate::ports::{Connections, PortMap};
@@ -148,6 +150,7 @@ pub(crate) struct Caps {
         )
     )]
     pub(crate) posix_fd_support: Option<Arc<dyn PluginPosixFdSupportExtension>>,
+    pub(crate) gui: Option<Arc<dyn PluginGuiExtension>>,
 }
 
 impl Caps {
@@ -160,6 +163,7 @@ impl Caps {
             render: core.render(),
             timer_support: core.timer_support(),
             posix_fd_support: core.posix_fd_support(),
+            gui: core.gui(),
         }
     }
 }
@@ -232,6 +236,8 @@ pub(crate) struct Instance {
     /// This instance, for work handed to the main thread.
     this: OnceLock<Weak<Instance>>,
     pub(crate) host: Arc<HostProxy>,
+    /// The editor, opened by the plugin's UI.
+    pub(crate) editor: Editor,
 }
 
 static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
@@ -322,6 +328,7 @@ impl Instance {
         };
         let map = PortMap::build(caps.params.as_ref(), caps.audio_ports.as_deref());
         let controls = Controls::new(caps.params.as_ref(), &map);
+        let editor = Editor::new(caps.gui.clone(), |uri| features.map(uri));
         let instance = Arc::new(Self {
             entry,
             token: NEXT_TOKEN.fetch_add(1, Ordering::Relaxed),
@@ -346,6 +353,7 @@ impl Instance {
             fds: Mutex::new(Vec::new()),
             this: OnceLock::new(),
             host,
+            editor,
         });
         let _ = instance.this.set(Arc::downgrade(&instance));
         instance
@@ -485,6 +493,8 @@ impl Instance {
     /// LV2 `cleanup`: deactivates if the host didn't, and destroys the core on the main
     /// thread. `[instantiation]`
     pub(crate) fn destroy(self: Arc<Self>) {
+        // A host that ends the plugin before its UI: the editor goes first.
+        self.on_main_thread(|instance| instance.editor.close());
         self.deactivate();
         crate::main_thread::unregister(self.token);
         let core = {
@@ -536,6 +546,7 @@ impl Instance {
             }
         }
         self.fire_timers();
+        self.editor.serve(self);
     }
 
     /// LV2 has no restart request, so the backend restarts the plugin itself with the

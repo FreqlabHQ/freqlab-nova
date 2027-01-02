@@ -40,6 +40,15 @@ pub(crate) fn unregister(token: u64) {
     INSTANCES.unregister(token, platform::stop);
 }
 
+/// The live instance whose handle is `handle`, without reading through it: a UI's
+/// `instance-access` handle is only used once this binary's own instance has it.
+pub(crate) fn find(handle: *mut std::ffi::c_void) -> Option<Arc<Instance>> {
+    let mut live = Vec::new();
+    INSTANCES.live_into(&mut live);
+    live.into_iter()
+        .find(|instance| std::ptr::eq(Arc::as_ptr(instance).cast(), handle.cast_const()))
+}
+
 /// Every live instance's main-thread work. `[main-thread]`
 pub(crate) fn tick() {
     INSTANCES.for_each(|instance| guard("lv2 main-thread tick", (), || instance.idle()));
@@ -228,7 +237,8 @@ mod platform {
                     owners.push((instance.token, *fd));
                 }
             }
-            let timeout = if live.is_empty() {
+            // A UI's window (the plugin in another process) is served at each tick too.
+            let timeout = if live.is_empty() && !crate::ui::any_container() {
                 -1
             } else {
                 let tick = Duration::from_millis(u64::from(TICK_MS));
@@ -263,6 +273,7 @@ mod platform {
                 job();
             }
             tick();
+            crate::ui::tick_containers();
             INSTANCES.live_into(&mut live);
             for (pollfd, (token, fd)) in polled[1..].iter().zip(&owners) {
                 if pollfd.revents == 0 {

@@ -10,6 +10,7 @@ use nova_plugin_api::{PluginDescriptor, PluginFactory};
 
 use crate::guard;
 use crate::instance::Instance;
+use crate::ui::UiSlot;
 
 /// A plugin binary's LV2 side, wrapping its core entry. `export_lv2_entry!` makes the one
 /// static each binary has.
@@ -17,6 +18,8 @@ pub struct Lv2Entry {
     runtime: EntryRuntime,
     /// Built once and never changed, so each descriptor stays where the host was told.
     slots: OnceLock<Vec<Slot>>,
+    /// The plugins' UIs, likewise.
+    ui_slots: OnceLock<Vec<UiSlot>>,
 }
 
 impl std::fmt::Debug for Lv2Entry {
@@ -51,6 +54,7 @@ impl Lv2Entry {
         Self {
             runtime: EntryRuntime::new(entry, "lv2"),
             slots: OnceLock::new(),
+            ui_slots: OnceLock::new(),
         }
     }
 
@@ -79,6 +83,20 @@ impl Lv2Entry {
                         uri,
                     })
                 })
+                .collect()
+        })
+    }
+
+    /// One UI per plugin, in plugin order: every plugin's editor is offered, and a host
+    /// asks for the one its Turtle names.
+    pub(crate) fn ui_slots(&'static self) -> &'static [UiSlot] {
+        self.ui_slots.get_or_init(|| {
+            if !self.ensure_initialized() {
+                return Vec::new();
+            }
+            self.slots()
+                .iter()
+                .filter_map(|slot| UiSlot::new(self, &slot.uri.to_string_lossy()))
                 .collect()
         })
     }
