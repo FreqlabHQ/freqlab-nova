@@ -27,6 +27,7 @@ pub struct MidiMapEntry {
 }
 
 /// Most MIDI 2.0 registered and assignable controllers one plugin maps at once.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) const MIDI2_MAPPINGS: usize = 128;
 
 /// Controllers per channel: CC 0..=127, channel pressure, pitch bend.
