@@ -187,6 +187,8 @@ pub struct Lv2Instance {
     editor_parent: Option<raw_window_handle::RawWindowHandle>,
     /// The display scale the host gave for the user interface.
     editor_scale: f32,
+    /// Whether the user interface is given the plugin instance.
+    editor_instance_access: bool,
     /// Its patch parameters.
     patch: Patch,
     /// How its state names files.
@@ -282,6 +284,7 @@ impl Lv2Instance {
             editor: None,
             editor_parent: None,
             editor_scale: 1.0,
+            editor_instance_access: true,
             pending: Vec::new(),
             presets: RefCell::default(),
             preset_folder: preset_save::user_folder(),

@@ -26,7 +26,7 @@ use libloading::Library;
 use raw_window_handle::RawWindowHandle;
 
 use super::features::map;
-use super::ffi::{Feature, Handle};
+use super::ffi::{Feature, Handle, OptionsOption};
 use super::uris::ui as kinds;
 use super::world::{self, Plugin, Ui};
 use crate::error::HostError;
@@ -310,6 +310,8 @@ pub(crate) struct Editor {
     view: View,
     idle: Option<&'static IdleInterface>,
     resize: Option<&'static Resize>,
+    /// Its options interface, for a scale given after it opened.
+    options: Option<&'static nova_lv2_sys::ui::OptionsInterface>,
     /// The UI doesn't say it has one size.
     user_resizable: bool,
     /// The values last sent, by port index, so only changes go.
@@ -431,6 +433,12 @@ impl Editor {
         let idle = unsafe { extension(IDLE_EXTENSION).cast::<IdleInterface>().as_ref() };
         // SAFETY: as above.
         let resize = unsafe { extension(RESIZE_EXTENSION).cast::<Resize>().as_ref() };
+        // SAFETY: as above.
+        let options = unsafe {
+            extension(nova_lv2_sys::ui::OPTIONS_INTERFACE)
+                .cast::<nova_lv2_sys::ui::OptionsInterface>()
+                .as_ref()
+        };
         let ports = plugin
             .ports
             .iter()
@@ -450,6 +458,7 @@ impl Editor {
             view: View::Native,
             idle,
             resize,
+            options,
             user_resizable: !ui.fixed_size,
             sent: vec![None; ports],
             controls: (0..ports)
@@ -544,6 +553,35 @@ impl Editor {
         refused == 0
     }
 
+    /// Gives the UI a new display scale (`ui:scaleFactor`) through its options interface;
+    /// false when it has none or refused.
+    pub(crate) fn set_scale(&self, scale: f32) -> bool {
+        let Some(options) = self.options else {
+            return false;
+        };
+        let list = [
+            OptionsOption {
+                context: 0,
+                subject: 0,
+                key: map(given::SCALE_FACTOR),
+                size: size_of::<f32>() as u32,
+                value_type: map(given::ATOM_FLOAT),
+                value: (&raw const scale).cast(),
+            },
+            OptionsOption {
+                context: 0,
+                subject: 0,
+                key: 0,
+                size: 0,
+                value_type: 0,
+                value: std::ptr::null(),
+            },
+        ];
+        // SAFETY: the UI's own interface with its handle, and a list ended by a zero
+        // option, valid for the call.
+        unsafe { (options.set)(self.handle, list.as_ptr()) == 0 }
+    }
+
     /// Sends the UI the control values (`values` by port index) that changed since it
     /// was last sent them: control ports' only, as a float is all a UI reads of one.
     pub(crate) fn send(&mut self, values: &[f32]) {
@@ -632,6 +670,14 @@ impl Editor {
             }
         }
         out
+    }
+
+    /// Ends the UI; what it wrote as it ended (a UI whose plugin it reaches through its
+    /// ports says goodbye there).
+    pub(crate) fn close(self) -> Outbox {
+        let inbox = self.inbox.clone();
+        drop(self);
+        std::mem::take(&mut inbox.borrow_mut().out)
     }
 
     fn port_event(&self) -> Option<PortEvent> {

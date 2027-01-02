@@ -145,6 +145,11 @@ harness = false
 name = "au_editor"
 harness = false
 
+# Nova's editors as LV2 UIs: Cocoa views on the main thread, without libtest's harness.
+[[test]]
+name = "lv2_editor"
+harness = false
+
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2-app-kit = { workspace = true, features = ["std", "NSApplication", "NSEvent", "NSOpenGL", "NSResponder", "NSView", "NSWindow", "NSGraphics"] }
 objc2-foundation = { workspace = true, features = ["std", "NSArray", "NSDate", "NSGeometry", "NSRunLoop", "NSString"] }
