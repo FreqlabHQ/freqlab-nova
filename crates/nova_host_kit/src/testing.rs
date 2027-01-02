@@ -84,6 +84,7 @@ pub(crate) fn mutant(dir: &Path, build: u32) -> PluginDescription {
 /// The out-of-process helper, built when missing, with VST3 hosting as `nova build` ships
 /// it (the workspace's tests share this binary).
 pub(crate) fn helper() -> PathBuf {
+    static WARMED: std::sync::Once = std::sync::Once::new();
     let _guard = BUILD.lock().unwrap_or_else(|poison| poison.into_inner());
     let helper = profile_dir().join(crate::helper::HELPER_NAME);
     if !helper.exists() {
@@ -97,6 +98,15 @@ pub(crate) fn helper() -> PathBuf {
             "nova-plugin-scanner",
         ]);
     }
+    // A binary's first run after it is built waits on the system's checks of it (seconds,
+    // on a busy macOS): run once here, so no test's load pays for it against its time
+    // limit. Without arguments it prints its usage and ends.
+    WARMED.call_once(|| {
+        let _ = std::process::Command::new(&helper)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    });
     helper
 }
 
