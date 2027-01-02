@@ -503,7 +503,7 @@ describe("the rack", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("crashed");
   });
 
-  it("chooses where an editor that can't embed shows, and the area says where it is", async () => {
+  it("chooses where an editor shows, in process too, and the area says where it is", async () => {
     const client = createMockRackClient();
     await client.load("clap:com.freqlab.nova-gain");
     const setEditorWindow = vi.spyOn(client, "setEditorWindow");
@@ -515,6 +515,10 @@ describe("the rack", () => {
     fireEvent.change(choice, { target: { value: "separate" } });
     await waitFor(() => expect(setEditorWindow).toHaveBeenCalledWith("separate"));
     await waitFor(() => expect(choice.value).toBe("separate"));
+    await screen.findByText(/left where you put it/);
+    // Floating is a choice of view: an in-process plugin's editor can float too.
+    await client.setIsolation("in-process");
+    await waitFor(() => expect(choice.disabled).toBe(false));
   });
 
   it("shows a picked plugin loading at once, says how long it takes, and cancels it", async () => {

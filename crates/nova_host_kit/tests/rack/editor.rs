@@ -105,6 +105,46 @@ pub(crate) fn the_window_follows_the_hosted_editor(plugins: &Plugins) {
     println!("ok: the rack's window follows the hosted editor");
 }
 
+/// An in-process editor floats in a window of the host's when asked (a choice of view, not
+/// of isolation): placed, asked where it is, resized as it asks, and closed.
+pub(crate) fn an_in_process_editor_floats_by_choice(plugins: &Plugins) {
+    use nova_host_kit::plugin::{EditorState, LoadOptions, LoadedPlugin};
+
+    let description = describe(&plugins.sized, "com.freqlab.test.fixed-editor");
+    let options = LoadOptions {
+        isolation: Isolation::InProcess,
+        ..LoadOptions::default()
+    };
+    let mut plugin = LoadedPlugin::load(&description, &options).unwrap();
+    assert!(
+        plugin.can_float_editor(),
+        "every platform with a window system"
+    );
+    let size = match plugin.open_floating_editor("Fixed editor — rack test") {
+        Ok(size) => size,
+        Err(error) if cfg!(target_os = "linux") => {
+            println!("SKIP: an in-process floating editor (no X11 display: {error})");
+            return;
+        }
+        Err(error) => panic!("the editor floats: {error}"),
+    };
+    assert_eq!((size.width, size.height), (400, 300));
+    assert_eq!(plugin.editor_state(), EditorState::Floating);
+    plugin.place_floating_editor(120.0, 140.0, false).unwrap();
+    assert!(plugin.floating_editor_position().is_some());
+    pump(0.05);
+    let closed = |requests: &[HostRequest]| {
+        requests
+            .iter()
+            .any(|request| matches!(request, HostRequest::GuiClosed { .. }))
+    };
+    assert!(!closed(&plugin.poll()), "open until the user closes it");
+    plugin.close_editor();
+    assert_eq!(plugin.editor_state(), EditorState::Closed);
+    assert!(plugin.floating_editor_position().is_none());
+    println!("ok: an in-process editor floats in a window of the host's");
+}
+
 /// A host's window for the rack's editor, kept until it is dropped: an offscreen
 /// borderless `NSWindow`, a top-level Win32 window, or an X11 window (when a display is
 /// there).

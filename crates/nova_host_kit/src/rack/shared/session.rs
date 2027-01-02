@@ -128,7 +128,7 @@ impl Main {
             shared.bypass.store(bypass, Ordering::Release);
         });
         self.rack_bypass = shared.bypass.load(Ordering::Acquire);
-        self.show_editor_window(editor_window);
+        self.show_editor_window(shared, editor_window);
         self.announce_names = true;
         self.rewire();
         for (settings, state) in saved {

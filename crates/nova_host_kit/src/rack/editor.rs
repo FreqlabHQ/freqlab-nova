@@ -4,13 +4,13 @@
 //! The window is the strip plus the hosted editor's size (see [`crate::sizing`]): a
 //! resizable editor follows the window, a fixed one is centred in it, a bigger one
 //! scrolls, and the editor's own resize requests resize the window. Out of process on
-//! macOS and Windows the hosted editor isn't embedded (macOS has no public API that shows
-//! another process's view; on Windows one would tie the two processes' input together)
-//! and floats in the helper's window: kept over the rack's editor area
-//! ([`EditorWindow::Attached`](crate::EditorWindow), moved by [`follow`](super::follow) as
-//! the rack's window moves) or opened beside it and left where the user puts it
-//! ([`EditorWindow::Separate`](crate::EditorWindow)). The area then shows the WebView's
-//! placeholder.
+//! macOS the hosted editor isn't embedded (macOS has no public API that shows another
+//! process's view), nor on Windows while the helper refuses to, and floats in the helper's
+//! window: kept over the rack's editor area ([`EditorWindow::Attached`](crate::EditorWindow),
+//! moved by [`follow`](super::follow) as the rack's window moves). The user may also have
+//! any editor, in process too, in a window of its own, opened beside the rack's and left
+//! where they put it ([`EditorWindow::Separate`](crate::EditorWindow)). The area then shows
+//! the WebView's placeholder.
 //!
 //! The native views are each platform's ([`views`]): `NSView`s on macOS, child windows
 //! on Windows, X11 child windows on Linux. On Linux a plugin out of process is embedded
@@ -60,7 +60,13 @@ pub(crate) struct Editor;
 impl Editor {
     pub(crate) fn plugin_changed(&mut self, _: &mut crate::slot::Slot, _: &Shared) {}
     pub(crate) fn plugin_leaving(&mut self, _: &mut crate::slot::Slot) {}
-    pub(crate) fn set_window_mode(&mut self, _: &mut crate::slot::Slot, _: crate::EditorWindow) {}
+    pub(crate) fn set_window_mode(
+        &mut self,
+        _: &mut crate::slot::Slot,
+        _: &Shared,
+        _: crate::EditorWindow,
+    ) {
+    }
     pub(crate) fn follow(&mut self, _: &mut crate::slot::Slot) {}
     pub(crate) fn close(&mut self, _: Option<&mut crate::slot::Slot>) -> Option<(f64, f64)> {
         None
@@ -100,7 +106,7 @@ mod gui {
     use super::super::shared::{Main, Shared};
     use super::scale::EditorScale;
     use super::views::Views;
-    use crate::plugin::{EditorState, EditorWindow, Isolation};
+    use crate::plugin::{EditorState, EditorWindow};
     use crate::sizing::{self, Chrome, ResizeHints, Size};
     use crate::slot::Slot;
 
@@ -322,7 +328,8 @@ mod gui {
                 self.relayout();
                 return;
             }
-            if plugin.can_embed_editor() {
+            let mut floats = self.floats(plugin);
+            if !floats {
                 let Some(views) = &self.views else {
                     return;
                 };
@@ -338,9 +345,15 @@ mod gui {
                         self.child = Some((size, plugin.resize_hints()));
                         self.fit_window(shared);
                     }
+                    // A helper that can't embed it (yet) has it float instead.
+                    Err(error) if !plugin.can_embed_editor() => {
+                        log::debug!("rack: the helper doesn't embed the editor: {error}");
+                        floats = true;
+                    }
                     Err(error) => self.error = Some(error.to_string()),
                 }
-            } else if self.visible {
+            }
+            if floats && self.visible {
                 let title = format!("{} — {}", plugin.name(), shared.spec.name);
                 match plugin.open_floating_editor(&title) {
                     Ok(_) if plugin.editor_state() == EditorState::OwnWindow => {}
@@ -375,6 +388,13 @@ mod gui {
             }
         }
 
+        /// Whether the hosted editor floats in a window of its own: the user's choice where it
+        /// can, or because it can't be embedded.
+        fn floats(&self, plugin: &crate::LoadedPlugin) -> bool {
+            !plugin.can_embed_editor()
+                || (self.mode == EditorWindow::Separate && plugin.can_float_editor())
+        }
+
         /// Opens a separate editor window where the user left the last one, or beside the
         /// rack's window.
         fn place_separate(&mut self, slot: &mut Slot, size: Size) {
@@ -399,14 +419,29 @@ mod gui {
             }
         }
 
-        /// Shows a floating editor over the rack or in a window of its own from now on,
-        /// moving one that is open.
-        pub(crate) fn set_window_mode(&mut self, slot: &mut Slot, mode: EditorWindow) {
+        /// Shows the hosted editor in the rack's window or in a window of its own from now on,
+        /// moving one that floats, and opening again one that embeds and now floats (or the
+        /// other way round).
+        pub(crate) fn set_window_mode(
+            &mut self,
+            slot: &mut Slot,
+            shared: &Shared,
+            mode: EditorWindow,
+        ) {
             if mode == self.mode {
                 return;
             }
             self.remember_separate(slot);
+            let floated = slot.plugin().map(|plugin| self.floats(plugin));
             self.mode = mode;
+            if floated != slot.plugin().map(|plugin| self.floats(plugin)) {
+                if let Some(plugin) = slot.plugin_mut() {
+                    plugin.close_editor();
+                }
+                self.plugin_changed(slot, shared);
+                self.sync_following(slot);
+                return;
+            }
             let open = slot.plugin().and_then(|plugin| plugin.editor_size());
             if slot
                 .plugin()
@@ -587,11 +622,9 @@ mod gui {
                 log::debug!("rack: {error}");
             }
             if let Some(slot) = slot {
-                let floating = slot.plugin().is_some_and(|p| {
-                    p.isolation() == Isolation::OutOfProcess
-                        && !p.can_embed_editor()
-                        && p.editor_state() != EditorState::Floating
-                });
+                let floating = slot
+                    .plugin()
+                    .is_some_and(|p| self.floats(p) && p.editor_state() != EditorState::Floating);
                 if floating || std::mem::take(&mut self.reopen_own_window) {
                     self.plugin_changed(slot, shared);
                 }

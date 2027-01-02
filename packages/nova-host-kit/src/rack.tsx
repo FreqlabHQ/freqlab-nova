@@ -422,24 +422,24 @@ export function RackSettings({ crashTest = false }: { crashTest?: boolean }) {
             void run((client) => client.setIsolation(event.target.checked ? "in-process" : "out-of-process"))
           }
         />
-        Run in process (the editor embeds in the rack; a crash takes the DAW down)
+        Run in process (lighter, but a crash takes the DAW down)
       </label>
       <label className="nhk-setting">
         Plugin window
         <select
           aria-label="Plugin window"
           value={settings.editorWindow}
-          disabled={settings.isolation === "in-process" || !settings.editorWindowChoice}
+          disabled={!settings.editorWindowChoice}
           title={
             settings.editorWindowChoice
-              ? "Out of process, macOS shows the plugin's editor in a window of its own"
+              ? "An editor that can't embed (out of process on macOS) is kept over the rack"
               : "This product decides where plugin windows show"
           }
           onChange={(event) =>
             void run((client) => client.setEditorWindow(event.target.value === "separate" ? "separate" : "attached"))
           }
         >
-          <option value="attached">Over the rack, moving with it</option>
+          <option value="attached">In the rack's window</option>
           <option value="separate">A window of its own, where you put it</option>
         </select>
       </label>
@@ -610,9 +610,9 @@ export function EditorArea() {
         <h2>{plugin.name}'s editor is in its own window</h2>
         <p className="nhk-muted">
           {editorWindow === "attached"
-            ? "It runs in a separate process, so on macOS its editor is a window of its own, kept over the rack as it moves."
-            : "It runs in a separate process, so on macOS its editor is a window of its own, left where you put it."}{" "}
-          Settings choose where it goes; run it in process to embed it.
+            ? "It runs in a separate process whose editor can't embed here, so it is a window of its own, kept over the rack as it moves. Run it in process to embed it."
+            : "It is in a window of its own, left where you put it."}{" "}
+          Settings choose where it goes.
         </p>
         <button
           type="button"

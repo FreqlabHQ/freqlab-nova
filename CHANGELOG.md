@@ -298,6 +298,11 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
 - An embedded plugin editor is told the display scale (`set_editor_scale`): the host's when
   it gives the rack one, else that of the display the rack's window is on (the window's DPI
   on Windows, `Xft.dpi` on X11), and again when the window moves to another display.
+- A floating editor is a choice of view, not of isolation: with the rack's "A window of its
+  own" setting an in-process plugin's editor floats too (`LoadedPlugin::open_floating_editor`
+  in process: the helper's editor window on macOS and Windows, an X11 window on Linux;
+  `can_float_editor`). Out of process on Windows the rack embeds the editor where the
+  helper does, and floats it while the helper refuses.
 
 [Unreleased]: https://github.com/FreqlabHQ/freqlab-nova/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/FreqlabHQ/freqlab-nova/releases/tag/v0.1.0

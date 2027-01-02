@@ -1,7 +1,8 @@
 //! A hosted plugin in either isolation mode, behind one main-thread type: in process (any
-//! format, with its editor embedded in the host's window) or out of process (a helper
-//! process per plugin: a crash can't take the host down, and on macOS its editor floats in
-//! a window of its own).
+//! format) or out of process (a helper process per plugin: a crash can't take the host
+//! down). Either way its editor embeds in the host's window where the platform allows
+//! (out of process: Linux, and Windows once the helper embeds), or floats in a window of
+//! its own, which is also the user's choice of view for any editor.
 
 use std::path::PathBuf;
 
@@ -18,6 +19,7 @@ use crate::copies::BundleCopy;
 
 #[cfg(any(unix, windows))]
 mod background;
+mod window;
 use crate::helper::HelperError;
 use crate::sizing::{ResizeHints, Size};
 #[cfg(any(unix, windows))]
@@ -36,15 +38,17 @@ pub enum Isolation {
     OutOfProcess,
 }
 
-/// Where a plugin's editor shows when it can't be embedded (a plugin out of process, on
-/// macOS, is in a window of its helper's).
+/// Where a plugin's editor shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum EditorWindow {
-    /// Over the host's editor area, moving with the host's window, so the two read as one.
+    /// In the host's window: embedded, or, when it can't be (out of process on macOS), in
+    /// a window kept over the host's editor area, moving with the host's window, so the
+    /// two read as one.
     #[default]
     Attached,
-    /// A window of its own, opened beside the host's and left where the user puts it.
+    /// A window of its own, opened beside the host's and left where the user puts it,
+    /// whether or not the editor could embed.
     Separate,
 }
 
@@ -97,7 +101,7 @@ pub enum EditorState {
     Closed,
     /// Embedded in a window the host gave.
     Embedded,
-    /// In a window of its own (out of process on macOS).
+    /// In a window of its own: the host's (in process) or the helper's.
     Floating,
     /// In a window the plugin made itself (an LV2 UI of that kind), which the host
     /// neither holds nor moves.
@@ -116,6 +120,10 @@ pub struct LoadedPlugin {
     instance: Instance,
     description: PluginDescription,
     editor: EditorState,
+    /// The window an in-process editor floats in, while it does.
+    floating: Option<window::FloatingWindow>,
+    /// The helper refused to embed the editor (a platform it can't yet): it floats.
+    embed_refused: bool,
     /// Kept alive while the instance is: the chain its host extension answers.
     _chain: Option<std::sync::Arc<HostingChain>>,
     /// The copy the instance was loaded from (see [`LoadOptions::shadow_dir`]). Declared
@@ -188,6 +196,8 @@ impl LoadedPlugin {
             instance,
             description: description.clone(),
             editor: EditorState::Closed,
+            floating: None,
+            embed_refused: false,
             _chain: chain,
             _copy: copy,
         };
@@ -243,6 +253,8 @@ impl LoadedPlugin {
             instance: Instance::Remote(remote),
             description: description.clone(),
             editor: EditorState::Closed,
+            floating: None,
+            embed_refused: false,
             _chain: None,
             _copy: None,
         }
@@ -394,9 +406,28 @@ impl LoadedPlugin {
     }
 
     /// Runs the plugin's main-thread work and returns what it asked of the host. Call it
-    /// regularly on the main thread.
+    /// regularly on the main thread. An in-process editor floating in the host's window is
+    /// resized as it asks, and reported closed ([`HostRequest::GuiClosed`]) once the user
+    /// closed its window, as the helper's are.
     pub fn poll(&mut self) -> Vec<HostRequest> {
-        self.hosted_mut().poll()
+        let mut requests = self.hosted_mut().poll();
+        if let (Some(window), Instance::Local(plugin)) = (&self.floating, &mut self.instance) {
+            for request in &requests {
+                if let HostRequest::GuiResize { width, height } = *request {
+                    if let Err(error) = plugin.set_editor_size(width, height) {
+                        log::debug!("the floating editor refused the size it asked for: {error}");
+                    }
+                    window.resize(width, height);
+                }
+            }
+            #[cfg(windows)]
+            window.restack();
+            if !window.is_open() {
+                self.close_editor();
+                requests.push(HostRequest::GuiClosed { destroyed: true });
+            }
+        }
+        requests
     }
 
     /// The tail, where the format reports it outside processing.
@@ -468,19 +499,35 @@ impl LoadedPlugin {
     }
 
     /// Whether the editor can be embedded in the host's window: in process, and out of
-    /// process on Linux, where an X11 window can be the child of another process's (on
-    /// macOS and Windows it floats in a window of the helper's).
+    /// process where another process's window can be its parent (an X11 window on Linux,
+    /// a cross-process child window on Windows) until the helper refuses. macOS has no
+    /// public way to show another process's view in a window: there it floats.
     pub fn can_embed_editor(&self) -> bool {
-        self.isolation() == Isolation::InProcess || cfg!(target_os = "linux")
+        match self.isolation() {
+            Isolation::InProcess => true,
+            Isolation::OutOfProcess => {
+                cfg!(any(target_os = "linux", windows)) && !self.embed_refused
+            }
+        }
     }
 
-    /// Embeds the editor in `parent`; returns its size. Out of process (Linux) the helper's
-    /// plugin takes `parent`, an X11 window, as its parent.
+    /// Whether the editor can float in a window of its own
+    /// ([`open_floating_editor`](Self::open_floating_editor)): out of process on macOS and
+    /// Windows (the helper's window), in process wherever the host has a window to give it.
+    pub fn can_float_editor(&self) -> bool {
+        match self.isolation() {
+            Isolation::InProcess => window::SUPPORTED,
+            Isolation::OutOfProcess => cfg!(any(target_os = "macos", windows)),
+        }
+    }
+
+    /// Embeds the editor in `parent`; returns its size. Out of process the helper's plugin
+    /// takes `parent` (an X11 window, or a window handle on Windows) as its parent; a helper
+    /// that refuses is remembered ([`can_embed_editor`](Self::can_embed_editor)).
     ///
     /// # Errors
     ///
-    /// - [`HostError::Unsupported`]: out of process on macOS or Windows, or the plugin has
-    ///   no editor.
+    /// - [`HostError::Unsupported`]: out of process on macOS, or the plugin has no editor.
     /// - [`HostError::InvalidArgument`]: the editor can't be embedded in a window of
     ///   `parent`'s kind.
     /// - [`HostError::Refused`] or [`HostError::Status`]: the plugin refused to create,
@@ -499,6 +546,11 @@ impl LoadedPlugin {
                     let window = window.window as u64;
                     plugin.embed_editor(window).map(size)
                 }
+                RawWindowHandle::Win32(window) if cfg!(windows) => {
+                    let embedded = plugin.embed_editor(window.hwnd.get() as u64).map(size);
+                    self.embed_refused = embedded.is_err();
+                    embedded
+                }
                 _ => Err(HostError::Unsupported(
                     "embedding an out-of-process editor on this platform",
                 )),
@@ -514,15 +566,32 @@ impl LoadedPlugin {
         opened
     }
 
-    /// Opens the editor in a window of its own: the helper's, out of process.
+    /// Opens the editor in a window of its own: the host's in process, the helper's out of
+    /// process. It floats above ordinary windows, as DAWs float plugin windows.
     ///
     /// # Errors
     ///
-    /// [`HostError::Unsupported`] in process; otherwise the helper's error, or
-    /// [`HostError::Crashed`] or [`HostError::TimedOut`] when it is down or doesn't answer.
+    /// [`HostError::Unsupported`] where it can't float
+    /// ([`can_float_editor`](Self::can_float_editor)); the plugin's refusal to open its
+    /// editor; out of process the helper's error, or [`HostError::Crashed`] or
+    /// [`HostError::TimedOut`] when it is down or doesn't answer.
     pub fn open_floating_editor(&mut self, title: &str) -> Result<Size, HostError> {
         self.close_editor();
         match &mut self.instance {
+            Instance::Local(plugin) => {
+                let window = window::FloatingWindow::new(title)?;
+                let opened = plugin.open_editor(window.parent())?;
+                if plugin.editor_has_own_window() {
+                    window.close();
+                    self.editor = EditorState::OwnWindow;
+                    return Ok(size(opened));
+                }
+                window.set_floating(true);
+                window.show(opened.0, opened.1);
+                self.floating = Some(window);
+                self.editor = EditorState::Floating;
+                Ok(size(opened))
+            }
             #[cfg(any(unix, windows))]
             Instance::Remote(plugin) => {
                 let opened = plugin.open_editor(title).map(size)?;
@@ -532,12 +601,6 @@ impl LoadedPlugin {
                     EditorState::Floating
                 };
                 Ok(opened)
-            }
-            _ => {
-                let _ = title;
-                Err(HostError::Unsupported(
-                    "a floating editor for an in-process plugin",
-                ))
             }
         }
     }
@@ -550,6 +613,10 @@ impl LoadedPlugin {
     /// The helper's error, or [`HostError::Crashed`] or [`HostError::TimedOut`] when it is
     /// down or doesn't answer.
     pub fn place_floating_editor(&mut self, x: f64, y: f64, focus: bool) -> Result<(), HostError> {
+        if let Some(window) = &self.floating {
+            window.place(x, y, focus);
+            return Ok(());
+        }
         match &mut self.instance {
             #[cfg(any(unix, windows))]
             // Following the rack's window doesn't wait on the helper.
@@ -569,6 +636,9 @@ impl LoadedPlugin {
     /// Where a floating editor's window is: its top-left corner (screen coordinates), as [`place_floating_editor`](Self::place_floating_editor) takes it. `None`
     /// without one open, or when the helper doesn't answer (logged).
     pub fn floating_editor_position(&mut self) -> Option<(f64, f64)> {
+        if let Some(window) = &self.floating {
+            return Some(window.top_left());
+        }
         match &mut self.instance {
             #[cfg(any(unix, windows))]
             Instance::Remote(plugin) if self.editor == EditorState::Floating => {
@@ -682,7 +752,13 @@ impl LoadedPlugin {
             return;
         }
         match &mut self.instance {
-            Instance::Local(plugin) => plugin.close_editor(),
+            Instance::Local(plugin) => {
+                plugin.close_editor();
+                // After the editor: it was the window's child.
+                if let Some(window) = self.floating.take() {
+                    window.close();
+                }
+            }
             #[cfg(any(unix, windows))]
             Instance::Remote(plugin) => {
                 if let Err(error) = plugin.close_editor() {

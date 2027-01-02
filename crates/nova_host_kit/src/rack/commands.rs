@@ -29,7 +29,7 @@
 //! | `rack.stay` | | `{ ok }`: stay with the current build (leaves standby, declines the offer) |
 //! | `rack.bypass` | `on` | `{ ok }`: the rack's bypass parameter, as the host would set it |
 //! | `rack.isolation` | `mode` (`in-process`, `out-of-process`) | `{ ok }`: reloads in that mode |
-//! | `rack.editorWindow` | `mode` (`attached`, `separate`) | `{ ok }`: where an editor that can't embed shows: over the rack, moving with it, or in a window of its own |
+//! | `rack.editorWindow` | `mode` (`attached`, `separate`) | `{ ok }`: where the hosted editor shows: in the rack's window (kept over it, moving with it, when it can't embed), or in a window of its own, in process too |
 //! | `rack.latency` | `mode` (`{ mode: "exact" }`, `{ mode: "exact-when-stopped" }` or `{ mode: "fixed", samples }`) | `{ ok }` |
 //! | `rack.macros` | | `{ macros: [{ index, name, value, slot, paramId, paramName, present, flag }], params, paramMenu }`; `flag` is `null`, `{ kind: "ambiguous", why, candidates: [{ paramId, name }] }` or `{ kind: "clamped", from, to }`; `paramMenu` is the rack's items for a parameter, as in a plugin's context menu |
 //! | `rack.params.action` | `paramId`, `action` | `{ ok }`: does one of `paramMenu`'s items for the parameter, as picking it in the plugin's own menu would |

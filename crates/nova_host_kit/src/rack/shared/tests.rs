@@ -292,7 +292,7 @@ fn a_hosting_policy_decides_where_plugins_run_and_windows_show() {
                     .is_err()
             );
             // A session's choice gives way to the policy's.
-            main.show_editor_window(EditorWindow::Separate);
+            main.show_editor_window(shared, EditorWindow::Separate);
             assert_eq!(main.settings.editor_window, EditorWindow::Attached);
 
             // Per plugin: this one is left to the user, who keeps it in process.
