@@ -5,6 +5,7 @@
 //! read and set parameters, and makes it again with the state carried over when the host
 //! activates it at another rate or block size.
 
+use std::cell::RefCell;
 use std::ffi::{CStr, CString};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -85,7 +86,6 @@ impl Core {
 
     fn activate(&mut self) {
         let _paused = self.worker.pause();
-        self.worker.clear();
         if let Some(activate) = self.descriptor().activate {
             // SAFETY: a live, inactive instance, its worker paused.
             unsafe { activate(self.handle) };
@@ -106,9 +106,9 @@ impl Core {
         if !std::mem::take(&mut self.active) {
             return;
         }
-        // Work queued while active doesn't run on the inactive instance.
+        // Work queued while active still runs, and its answers come at the next block:
+        // a plugin may wait on them, or free what they carry.
         let _paused = self.worker.pause();
-        self.worker.clear();
         if let Some(deactivate) = self.descriptor().deactivate {
             // SAFETY: an instance activated earlier, its worker paused.
             unsafe { deactivate(self.handle) };
@@ -137,6 +137,10 @@ pub(crate) struct Shared {
     pub(crate) changes: SpscRing<(u32, f32)>,
     /// More changes came than `changes` held: the node takes every value from `values`.
     pub(crate) resync: AtomicBool,
+    /// Patch parameters automation set, and their values, for the main thread.
+    pub(crate) automated: SpscRing<(u32, f64)>,
+    /// More came than `automated` held: the main thread asks the plugin for every value.
+    pub(crate) automated_missed: AtomicBool,
     /// A node is running the instance.
     pub(crate) running: AtomicBool,
     /// Atoms its editor sent an input port (port index and type), for the next block.
@@ -190,6 +194,9 @@ pub struct Lv2Instance {
     log: Arc<Log>,
     /// Requests for the next poll made outside it.
     pending: Vec<HostRequest>,
+    /// The presets as last listed, for loading one without reading every preset bundle
+    /// again.
+    presets: RefCell<Vec<presets::Lv2Preset>>,
 }
 
 /// An instance's state: its control values by port symbol (ports come and go between
@@ -230,7 +237,7 @@ impl Lv2Instance {
                     .ports
                     .iter()
                     .find(|port| port.index as usize == index);
-                AtomicU32::new(port.map_or(0.0, initial).to_bits())
+                AtomicU32::new(port.map_or(0.0, |port| initial(port, FIRST_RATE)).to_bits())
             })
             .collect();
         let paths = Arc::new(Paths::new(paths::folder_for(&plugin.uri)));
@@ -248,6 +255,8 @@ impl Lv2Instance {
             values,
             changes: SpscRing::new(CHANGES),
             resync: AtomicBool::new(false),
+            automated: SpscRing::new(CHANGES),
+            automated_missed: AtomicBool::new(false),
             running: AtomicBool::new(false),
             to_plugin: FrameRing::new(MESSAGES, MESSAGE_BYTES),
             from_plugin: FrameRing::new(MESSAGES, MESSAGE_BYTES),
@@ -269,6 +278,7 @@ impl Lv2Instance {
             editor_parent: None,
             editor_scale: 1.0,
             pending: Vec::new(),
+            presets: RefCell::default(),
         };
         instance.write_controls();
         instance.listen();
@@ -292,9 +302,10 @@ impl Lv2Instance {
             .iter()
             .filter(|port| is_parameter(port))
             .map(|port| {
-                let (min, max) = range(port);
+                let rate = self.made_for.0;
+                let (min, max) = range(port, rate);
                 let mut flags = 0;
-                if port.integer || port.toggled || port.enumeration {
+                if stepped(port) {
                     flags |= STEPPED;
                 }
                 if port.enumeration {
@@ -309,7 +320,7 @@ impl Lv2Instance {
                     module: String::new(),
                     min: f64::from(min),
                     max: f64::from(max),
-                    default: f64::from(initial(port)),
+                    default: f64::from(initial(port, rate)),
                     flags,
                 }
             })
@@ -354,8 +365,11 @@ impl Lv2Instance {
         let port = self
             .parameter(id)
             .ok_or_else(|| HostError::InvalidArgument(format!("no parameter {id}")))?;
-        let (min, max) = range(port);
-        let value = (value as f32).clamp(min.min(max), max.max(min));
+        let (min, max) = range(port, self.made_for.0);
+        let mut value = (value as f32).clamp(min, max);
+        if stepped(port) {
+            value = value.round();
+        }
         if let Some(slot) = self.shared.values.get(id as usize) {
             slot.store(value.to_bits(), Ordering::Release);
         }
@@ -425,14 +439,18 @@ impl Lv2Instance {
     /// The plugin's presets: its own bundle's, then those of preset bundles in the LV2
     /// folders.
     pub fn presets(&self) -> Vec<crate::plugin_presets::PluginPreset> {
+        let found = self.find_presets();
+        let listed = found.iter().map(presets::Lv2Preset::listed).collect();
+        *self.presets.borrow_mut() = found;
+        listed
+    }
+
+    fn find_presets(&self) -> Vec<presets::Lv2Preset> {
         presets::find(
             &self.plugin.uri,
             &self.plugin.bundle,
             &super::lv2_search_paths(),
         )
-        .iter()
-        .map(presets::Lv2Preset::listed)
-        .collect()
     }
 
     /// Loads the preset `uri` names: its port values by symbol, then the plugin's own
@@ -443,14 +461,20 @@ impl Lv2Instance {
     /// [`HostError::InvalidArgument`] when no preset for this plugin has that URI; as
     /// [`set_param`](Self::set_param) for its values.
     pub fn load_preset(&mut self, uri: &str) -> Result<(), HostError> {
-        let preset = presets::find(
-            &self.plugin.uri,
-            &self.plugin.bundle,
-            &super::lv2_search_paths(),
-        )
-        .into_iter()
-        .find(|preset| preset.uri == uri)
-        .ok_or_else(|| HostError::InvalidArgument(format!("no preset {uri}")))?;
+        let listed = self
+            .presets
+            .borrow()
+            .iter()
+            .find(|preset| preset.uri == uri)
+            .cloned();
+        // One not listed yet (or since) is looked for.
+        let preset = listed
+            .or_else(|| {
+                self.find_presets()
+                    .into_iter()
+                    .find(|preset| preset.uri == uri)
+            })
+            .ok_or_else(|| HostError::InvalidArgument(format!("no preset {uri}")))?;
         for (symbol, value) in preset.values {
             let port = self
                 .plugin
@@ -505,6 +529,17 @@ impl Lv2Instance {
             )?;
             self.handle = core.handle;
             *self.shared.core() = core;
+            if self.made_for.0 != sample_rate
+                && self
+                    .plugin
+                    .ports
+                    .iter()
+                    .any(|port| is_parameter(port) && port.rate_relative)
+            {
+                self.pending.push(HostRequest::ParamsRescan(
+                    clap_sys::ext::params::CLAP_PARAM_RESCAN_INFO,
+                ));
+            }
             self.made_for = (sample_rate, max_block);
             self.write_controls();
             self.load_state(&carried)?;
@@ -517,11 +552,19 @@ impl Lv2Instance {
             }
         }
         self.shared.core().activate();
+        // Changes queued for a node that went before its next block: the values have them.
         while self.shared.changes.pop().is_some() {}
+        self.shared.resync.store(false, Ordering::Release);
+        self.write_controls();
         self.shared.running.store(true, Ordering::Release);
         self.reported_latency = Some(self.latency());
         self.ask_patch_values();
-        Ok(Lv2Node::new(self.shared.clone(), &self.plugin, max_block))
+        Ok(Lv2Node::new(
+            self.shared.clone(),
+            &self.plugin,
+            (sample_rate, max_block),
+            self.patch.automation(),
+        ))
     }
 
     /// The latency its latency port reports (0 without one).
@@ -545,6 +588,12 @@ impl Lv2Instance {
             self.reported_latency = Some(latency);
             requests.push(HostRequest::LatencyChanged);
         }
+        while let Some((id, value)) = self.shared.automated.pop() {
+            self.patch.automated(id, value);
+        }
+        if self.shared.automated_missed.swap(false, Ordering::AcqRel) {
+            self.ask_patch_values();
+        }
         self.read_messages(&mut requests);
         self.poll_editor(&mut requests);
         self.log.flush(&self.plugin.name);
@@ -560,7 +609,6 @@ impl Lv2Instance {
         // waits.
         let core = self.shared.core();
         let _paused = core.worker.pause();
-        core.worker.clear();
         state::restore_properties(
             core.descriptor(),
             core.handle,
@@ -679,6 +727,21 @@ pub(crate) fn loadable(plugin: &Plugin) -> Result<(), String> {
     {
         return Err(format!("{} requires {feature}", plugin.name));
     }
+    // Each port is connected by its index: one the description leaves out (or gives a
+    // place another has) would be left unconnected, which no plugin may be run with.
+    if plugin.ports.len() != plugin.ports_listed
+        || plugin
+            .ports
+            .iter()
+            .enumerate()
+            .any(|(at, port)| port.index as usize != at)
+    {
+        return Err(format!(
+            "{} describes its ports incompletely (each needs a direction, a symbol and \
+             its own index)",
+            plugin.name
+        ));
+    }
     if let Some(port) = plugin
         .ports
         .iter()
@@ -764,7 +827,7 @@ fn make_core(
         let index = port.index as usize;
         match port.kind {
             PortKind::Control => {
-                core.controls[index] = initial(port);
+                core.controls[index] = initial(port, sample_rate);
                 let data = (&mut core.controls[index] as *mut f32).cast();
                 core.connect(port.index, data);
             }
@@ -774,8 +837,10 @@ fn make_core(
                 core.sequences[index] = Some(sequence);
                 core.connect(port.index, data);
             }
-            // Connected block by block; an optional unknown one is left unconnected.
-            PortKind::Audio | PortKind::Cv | PortKind::Unknown => {}
+            // An optional port of a type this host doesn't know is connected to nothing.
+            PortKind::Unknown => core.connect(port.index, std::ptr::null_mut()),
+            // Connected block by block.
+            PortKind::Audio | PortKind::Cv => {}
         }
     }
     Ok(core)
@@ -791,20 +856,39 @@ fn port_count(plugin: &Plugin) -> usize {
         .unwrap_or(0)
 }
 
-fn is_parameter(port: &world::Port) -> bool {
+pub(super) fn is_parameter(port: &world::Port) -> bool {
     port.kind == PortKind::Control && port.direction == Direction::Input
 }
 
-fn range(port: &world::Port) -> (f32, f32) {
+/// Whether a port takes whole values only.
+pub(super) fn stepped(port: &world::Port) -> bool {
+    port.integer || port.toggled || port.enumeration
+}
+
+/// A port's lowest and highest value at `sample_rate`.
+pub(super) fn range(port: &world::Port, sample_rate: f64) -> (f32, f32) {
     if port.toggled {
         return (0.0, 1.0);
     }
-    let min = port.minimum.unwrap_or(0.0);
-    let max = port.maximum.unwrap_or(1.0).max(min);
-    (min, max)
+    let min = scaled(port, port.minimum.unwrap_or(0.0), sample_rate);
+    let max = scaled(port, port.maximum.unwrap_or(1.0), sample_rate);
+    (min.min(max), max.max(min))
 }
 
-/// A port's value before anything sets it: its default, else its minimum, else 0.
-fn initial(port: &world::Port) -> f32 {
-    port.default.or(port.minimum).unwrap_or(0.0)
+/// A port's value before anything sets it, at `sample_rate`: its default, else its
+/// minimum, else 0.
+fn initial(port: &world::Port, sample_rate: f64) -> f32 {
+    port.default
+        .or(port.minimum)
+        .map_or(0.0, |value| scaled(port, value, sample_rate))
+}
+
+/// A value from the port's description: a fraction of the sample rate for a port whose
+/// range is given so (`lv2:sampleRate`).
+fn scaled(port: &world::Port, value: f32, sample_rate: f64) -> f32 {
+    if port.rate_relative {
+        (f64::from(value) * sample_rate) as f32
+    } else {
+        value
+    }
 }

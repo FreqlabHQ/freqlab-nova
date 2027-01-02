@@ -21,6 +21,13 @@ use super::ffi::{
 
 const ATOM_URID: &str = "http://lv2plug.in/ns/ext/atom#URID";
 const ATOM_PATH: &str = "http://lv2plug.in/ns/ext/atom#Path";
+/// The atom types whose values are text a plugin may take as a file's name.
+const TEXT_TYPES: [&str; 4] = [
+    ATOM_PATH,
+    "http://lv2plug.in/ns/ext/atom#String",
+    "http://lv2plug.in/ns/ext/atom#URI",
+    "http://lv2plug.in/ns/ext/atom#Literal",
+];
 
 /// The most properties and bytes a state keeps (a plugin that stores more loses the rest).
 const MAX_PROPERTIES: usize = 4096;
@@ -148,10 +155,21 @@ fn ends_in_null(features: &[*const Feature]) -> bool {
     features.last().is_some_and(|last| last.is_null())
 }
 
-/// Whether a value is plain, portable data (`LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE`).
+/// Whether a value is plain data (`LV2_STATE_IS_POD`): bytes to copy, not pointers. One
+/// that isn't portable (native byte order, say) is kept too, for this kind of machine.
 fn plain(flags: u32) -> bool {
-    flags & STATE_POD_PORTABLE == STATE_POD_PORTABLE
+    flags & STATE_IS_POD != 0
 }
+
+/// Whether a value of atom type `kind` is text naming another machine or a device
+/// ([`names_elsewhere`](super::paths::names_elsewhere)). Values of the plugin's own
+/// formats (a chunk, an object) and numbers are its own to read.
+fn names_elsewhere(kind: &str, bytes: &[u8]) -> bool {
+    TEXT_TYPES.contains(&kind) && super::paths::names_elsewhere(bytes)
+}
+
+/// `LV2_STATE_IS_POD`.
+const STATE_IS_POD: u32 = 1;
 
 /// A value's bytes, 8-byte aligned (a plugin reads an integer or a double in place) with
 /// at least one zeroed word after them, so even an empty value has a valid address.
@@ -234,9 +252,9 @@ pub(crate) fn restore_properties(
             .filter(|property| plain(property.flags))
             .filter_map(|property| {
                 let mut bytes = STANDARD.decode(&property.value).ok()?;
-                // Nothing naming another machine or a device is handed over, whatever its
-                // type; a path must name a file here.
-                if super::paths::names_elsewhere(&bytes) {
+                // No text naming another machine or a device is handed over; a path must
+                // name a file here.
+                if names_elsewhere(&property.kind, &bytes) {
                     return None;
                 }
                 if property.kind == ATOM_PATH {
@@ -279,7 +297,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_value_that_isnt_plain_and_portable_isnt_kept() {
+    fn a_value_that_isnt_plain_data_isnt_kept() {
         let mut collector = Collector::default();
         let handle = (&mut collector as *mut Collector).cast::<c_void>();
         let value = 7_i32;
@@ -287,10 +305,21 @@ mod tests {
         // SAFETY: the collector and four readable bytes, as a plugin would store them.
         unsafe {
             assert_eq!(store(handle, 1, data, 4, 2, STATE_POD_PORTABLE), 0);
-            assert_eq!(store(handle, 2, data, 4, 2, 1), 3, "not portable");
+            assert_eq!(store(handle, 2, data, 4, 2, 1), 0, "plain, not portable");
             assert_eq!(store(handle, 3, data, 4, 2, 0), 3, "a pointer, say");
         }
-        assert_eq!(collector.properties.len(), 1);
+        assert_eq!(collector.properties.len(), 2);
+    }
+
+    #[test]
+    fn only_text_is_checked_for_naming_another_machine() {
+        let share = b"//server/share";
+        assert!(names_elsewhere(ATOM_PATH, share));
+        assert!(names_elsewhere(TEXT_TYPES[1], share), "a string");
+        assert!(
+            !names_elsewhere("http://lv2plug.in/ns/ext/atom#Chunk", share),
+            "the plugin's own bytes"
+        );
     }
 
     #[test]

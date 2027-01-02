@@ -148,9 +148,9 @@ pub(crate) fn is_local(path: &str) -> bool {
 /// NT path (`\??\UNC\...`), or a `file:` URI naming a host or, once decoded, one of those.
 /// The value is read as a plugin reads text: up to its first NUL, as bytes.
 ///
-/// Checked on every value a state or a preset gives a plugin, whatever its type, since a
-/// plugin may take a string for a path. What a plugin keeps inside values of its own
-/// format (a chunk, an object) is its own to read, as with any plugin format's state.
+/// Checked on every text value a state or a preset gives a plugin (a path, a string, a
+/// URI), since a plugin may take a string for a path. What a plugin keeps in values of its
+/// own format (a chunk, an object) is its own to read, as with any plugin format's state.
 pub(crate) fn names_elsewhere(value: &[u8]) -> bool {
     let value = value.split(|byte| *byte == 0).next().unwrap_or_default();
     let separator = |byte: &u8| *byte == b'/' || *byte == b'\\';

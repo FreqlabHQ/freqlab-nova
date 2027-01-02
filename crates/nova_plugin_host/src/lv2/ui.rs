@@ -311,6 +311,8 @@ pub(crate) struct Editor {
     resize: Option<&'static Resize>,
     /// The values last sent, by port index, so only changes go.
     sent: Vec<Option<f32>>,
+    /// Which port indexes are control ports, the only ones sent values.
+    controls: Vec<bool>,
     /// An atom being sent, 8-byte aligned as atoms must be.
     scratch: Vec<u64>,
     _given: Given,
@@ -446,6 +448,13 @@ impl Editor {
             idle,
             resize,
             sent: vec![None; ports],
+            controls: (0..ports)
+                .map(|index| {
+                    plugin.ports.iter().any(|port| {
+                        port.index as usize == index && port.kind == world::PortKind::Control
+                    })
+                })
+                .collect(),
             scratch: Vec::new(),
             _given: given,
             _library: Some(library),
@@ -517,12 +526,15 @@ impl Editor {
     }
 
     /// Sends the UI the control values (`values` by port index) that changed since it
-    /// was last sent them.
+    /// was last sent them: control ports' only, as a float is all a UI reads of one.
     pub(crate) fn send(&mut self, values: &[f32]) {
         let Some(port_event) = self.port_event() else {
             return;
         };
         for (port, value) in values.iter().enumerate() {
+            if !self.controls.get(port).copied().unwrap_or(false) {
+                continue;
+            }
             if self.sent.get(port).copied().flatten() != Some(*value) {
                 if let Some(sent) = self.sent.get_mut(port) {
                     *sent = Some(*value);

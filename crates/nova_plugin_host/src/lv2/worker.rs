@@ -233,13 +233,6 @@ impl Worker {
             .unwrap_or_else(|poison| poison.into_inner())
     }
 
-    /// Drops what is queued either way (a fresh activation or state starts without
-    /// work from before). Main thread, paused.
-    pub(crate) fn clear(&self) {
-        self.queues.requests.clear();
-        self.queues.responses.clear();
-    }
-
     /// Stops the thread and waits for it (before the instance goes).
     pub(crate) fn stop(&mut self) {
         self.queues.stop.store(true, Ordering::Release);

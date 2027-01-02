@@ -5,7 +5,7 @@
 //! The host fills an input sequence before `run`; for an output it sets the capacity in
 //! the header, and the plugin writes its events over it.
 
-use nova_graph::{Event, EventBuffer, EventKind, NoteTarget};
+use nova_graph::{Event, EventBuffer, EventKind};
 use nova_midi::message::{note_off_unit, note_on_unit};
 
 use super::features::map;
@@ -96,21 +96,19 @@ impl Sequence {
             put_u32(self.bytes_mut(), 0, body);
             return;
         };
+        // Within the block: its last frame at the latest.
+        let last = frames.saturating_sub(1);
         for event in events.iter() {
-            let (message, length) = match midi(event) {
-                Some(found) => found,
-                None => match event.kind {
-                    EventKind::SysEx { .. } => match events.sysex(event) {
-                        Some(bytes) => {
-                            at = self.push(at, event.time.min(frames), types.midi, bytes);
-                            continue;
-                        }
-                        None => continue,
-                    },
-                    _ => continue,
-                },
-            };
-            at = self.push(at, event.time.min(frames), types.midi, &message[..length]);
+            let time = event.time.min(last);
+            if let EventKind::SysEx { .. } = event.kind {
+                if let Some(bytes) = events.sysex(event) {
+                    at = self.push(at, time, types.midi, bytes);
+                }
+                continue;
+            }
+            each_midi(event, |message| {
+                at = self.push(at, time, types.midi, message);
+            });
         }
         let body = (at - 8) as u32;
         put_u32(self.bytes_mut(), 0, body);
@@ -198,24 +196,40 @@ impl Sequence {
     }
 }
 
-/// An event as MIDI 1.0 bytes, if it is a note or MIDI message.
-fn midi(event: &Event) -> Option<([u8; 3], usize)> {
-    let note = |message: fn(u8, u8, f64) -> [u8; 3], target: NoteTarget, velocity| {
-        let key = u8::try_from(target.key).ok().filter(|key| *key <= 127)?;
-        Some((message(target.channel.clamp(0, 15) as u8, key, velocity), 3))
+/// MIDI 1.0's All Sound Off and All Notes Off controllers.
+const ALL_SOUND_OFF: u8 = 120;
+const ALL_NOTES_OFF: u8 = 123;
+
+/// An event as MIDI 1.0 messages, if it is a note or MIDI message: a note on every
+/// channel (channel -1) is one a channel, and a note off or choke for every key (key -1)
+/// is All Notes Off or All Sound Off.
+fn each_midi(event: &Event, mut each: impl FnMut(&[u8])) {
+    let (target, velocity, on, every_key) = match event.kind {
+        EventKind::NoteOn { note, velocity } => (note, velocity, true, None),
+        EventKind::NoteOff { note, velocity } => (note, velocity, false, Some(ALL_NOTES_OFF)),
+        EventKind::NoteChoke { note } => (note, 0.0, false, Some(ALL_SOUND_OFF)),
+        EventKind::Midi { data, .. } => return each(&data[..message_length(data[0])]),
+        _ => return,
     };
-    match event.kind {
-        EventKind::NoteOn {
-            note: target,
-            velocity,
-        } => note(note_on_unit, target, velocity),
-        EventKind::NoteOff {
-            note: target,
-            velocity,
-        } => note(note_off_unit, target, velocity),
-        EventKind::NoteChoke { note: target } => note(note_off_unit, target, 0.0),
-        EventKind::Midi { data, .. } => Some((data, message_length(data[0]))),
-        _ => None,
+    let channels = if target.channel == -1 {
+        0..=15
+    } else {
+        let channel = target.channel.clamp(0, 15) as u8;
+        channel..=channel
+    };
+    for channel in channels {
+        if target.key == -1 {
+            if let Some(controller) = every_key {
+                each(&[0xB0 | channel, controller, 0]);
+            }
+        } else if let Some(key) = u8::try_from(target.key).ok().filter(|key| *key <= 127) {
+            let message = if on {
+                note_on_unit(channel, key, velocity)
+            } else {
+                note_off_unit(channel, key, velocity)
+            };
+            each(&message);
+        }
     }
 }
 
@@ -244,7 +258,46 @@ fn get_u32(bytes: &[u8], at: usize) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    use nova_graph::NoteTarget;
+
     use super::*;
+
+    #[test]
+    fn a_note_for_every_key_or_channel_is_a_message_for_each() {
+        let messages = |kind| {
+            let mut found = Vec::new();
+            each_midi(&Event { time: 0, kind }, |message| {
+                found.push(message.to_vec())
+            });
+            found
+        };
+        let target = |channel, key| NoteTarget {
+            note_id: -1,
+            port: 0,
+            channel,
+            key,
+        };
+        assert_eq!(
+            messages(EventKind::NoteChoke {
+                note: target(2, -1)
+            }),
+            [vec![0xB2, ALL_SOUND_OFF, 0]]
+        );
+        let every = messages(EventKind::NoteOff {
+            note: target(-1, -1),
+            velocity: 0.0,
+        });
+        assert_eq!(every.len(), 16);
+        assert_eq!(every[15], [0xBF, ALL_NOTES_OFF, 0]);
+        assert_eq!(
+            messages(EventKind::NoteOn {
+                note: target(0, -1),
+                velocity: 1.0
+            }),
+            Vec::<Vec<u8>>::new(),
+            "no note on for every key"
+        );
+    }
 
     #[test]
     fn midi_goes_in_as_a_sequence_and_comes_back_out() {

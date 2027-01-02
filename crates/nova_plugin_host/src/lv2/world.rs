@@ -46,6 +46,9 @@ pub(crate) struct Port {
     pub(crate) hidden: bool,
     /// It may be left unconnected.
     pub(crate) optional: bool,
+    /// Its minimum, maximum and default are fractions of the sample rate
+    /// (`lv2:sampleRate`).
+    pub(crate) rate_relative: bool,
     pub(crate) sidechain: bool,
     /// What it stands for (`lv2:latency`, `lv2:enabled`, ...), as a URI.
     pub(crate) designation: Option<String>,
@@ -114,6 +117,9 @@ pub(crate) struct Plugin {
     /// Its classes (`lv2:ReverbPlugin`, ...), as URIs.
     pub(crate) classes: Vec<String>,
     pub(crate) ports: Vec<Port>,
+    /// How many ports the description lists, the ones it describes too poorly to use
+    /// (no direction, symbol or index) included.
+    pub(crate) ports_listed: usize,
     pub(crate) required_features: Vec<String>,
     pub(crate) uis: Vec<Ui>,
     /// Parameters it takes and reports as patch messages rather than ports.
@@ -286,6 +292,7 @@ fn describe(store: &Store, subject: &Node, bundle: &Path) -> Option<Plugin> {
             .map(str::to_owned)
             .collect()
     };
+    let ports_listed = store.objects(subject, lv2::PORT).count();
     let mut ports: Vec<Port> = store
         .objects(subject, lv2::PORT)
         .filter_map(|port| describe_port(store, port))
@@ -328,6 +335,7 @@ fn describe(store: &Store, subject: &Node, bundle: &Path) -> Option<Plugin> {
             .filter(|class| class != lv2::PLUGIN)
             .collect(),
         ports,
+        ports_listed,
         required_features: uris(lv2::REQUIRED_FEATURE),
         uis,
         parameters: parameters(store, subject),
@@ -425,11 +433,14 @@ fn describe_port(store: &Store, port: &Node) -> Option<Port> {
         logarithmic: has(props::LOGARITHMIC),
         hidden: has(props::NOT_ON_GUI),
         optional: has(lv2::CONNECTION_OPTIONAL),
+        rate_relative: has(lv2::SAMPLE_RATE),
         sidechain: has(lv2::IS_SIDE_CHAIN),
+        // A latency port marked the older way (`lv2:reportsLatency`) stands for latency too.
         designation: store
             .object(port, lv2::DESIGNATION)
             .and_then(Node::uri)
-            .map(str::to_owned),
+            .map(str::to_owned)
+            .or_else(|| has(lv2::REPORTS_LATENCY).then(|| lv2::LATENCY.to_owned())),
         minimum_size: store
             .object(port, MINIMUM_SIZE)
             .and_then(Node::number)

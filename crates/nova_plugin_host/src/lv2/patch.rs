@@ -128,6 +128,90 @@ struct Param {
     writable: bool,
 }
 
+impl Param {
+    /// `value` in range, whole for a stepped one.
+    fn fit(&self, value: f64) -> f64 {
+        let value = value.clamp(self.min, self.max);
+        if self.kind.stepped() {
+            value.round()
+        } else {
+            value
+        }
+    }
+}
+
+/// The most bytes a `patch:Set` body takes.
+const SET_BYTES: usize = 64;
+
+/// Appends a `patch:Set` body giving parameter `param` `value` (already fitted) to `body`.
+fn write_set(urids: &Urids, param: &Param, value: f64, body: &mut Vec<u8>) {
+    start_object(body, urids.set);
+    property(body, urids.property, urids.urid, &param.urid.to_ne_bytes());
+    let (four, eight);
+    let bytes: &[u8] = match param.kind {
+        Kind::Float => {
+            four = (value as f32).to_ne_bytes();
+            &four
+        }
+        Kind::Int | Kind::Bool => {
+            four = (value as i32).to_ne_bytes();
+            &four
+        }
+        Kind::Double => {
+            eight = value.to_ne_bytes();
+            &eight
+        }
+        Kind::Long => {
+            eight = (value as i64).to_ne_bytes();
+            &eight
+        }
+    };
+    property(body, urids.value, urids.type_of(param.kind), bytes);
+}
+
+/// What the audio thread needs to set patch parameters from automation: a copy of the
+/// parameters, made on the main thread.
+#[derive(Debug, Clone)]
+pub(crate) struct Automation {
+    params: Vec<Param>,
+    urids: Urids,
+    input: u32,
+}
+
+impl Automation {
+    /// Appends a `patch:Set` for parameter `id` to `body`, without growing it: the
+    /// message's place in `body` and the value set, or `None` for a parameter the host
+    /// can't set or no room.
+    pub(crate) fn write(&self, id: u32, value: f64, body: &mut Vec<u8>) -> Option<(Placed, f64)> {
+        let param = self.params.get(id.checked_sub(FIRST_ID)? as usize)?;
+        if !param.writable || !value.is_finite() || body.capacity() - body.len() < SET_BYTES {
+            return None;
+        }
+        let value = param.fit(value);
+        let start = body.len();
+        write_set(&self.urids, param, value, body);
+        Some((
+            Placed {
+                port: self.input,
+                kind: self.urids.object,
+                start,
+                len: body.len() - start,
+            },
+            value,
+        ))
+    }
+}
+
+/// A message written among others: the port it goes to, its atom type, and where its body
+/// is.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Placed {
+    pub(crate) port: u32,
+    pub(crate) kind: u32,
+    pub(crate) start: usize,
+    pub(crate) len: usize,
+}
+
 /// A message for the plugin: the port it goes to, its atom type, its body.
 pub(crate) type Message = (u32, u32, Vec<u8>);
 
@@ -231,6 +315,25 @@ impl Patch {
         self.index(id).is_some()
     }
 
+    /// The parameters for a node, when there are any the host can reach.
+    pub(crate) fn automation(&self) -> Option<Automation> {
+        if self.params.is_empty() {
+            return None;
+        }
+        Some(Automation {
+            params: self.params.clone(),
+            urids: self.urids,
+            input: self.input?,
+        })
+    }
+
+    /// Keeps the value automation gave parameter `id`.
+    pub(crate) fn automated(&mut self, id: u32, value: f64) {
+        if let Some(slot) = self.index(id).and_then(|index| self.values.get_mut(index)) {
+            *slot = value;
+        }
+    }
+
     pub(crate) fn value(&self, id: u32) -> Option<f64> {
         self.values.get(self.index(id)?).copied()
     }
@@ -243,33 +346,12 @@ impl Patch {
         if !param.writable || !value.is_finite() {
             return None;
         }
-        let mut value = value.clamp(param.min, param.max);
-        if param.kind.stepped() {
-            value = value.round();
-        }
-        let (urid, kind) = (param.urid, param.kind);
+        let value = param.fit(value);
+        let mut body = Vec::with_capacity(SET_BYTES);
+        write_set(&self.urids, param, value, &mut body);
         if let Some(slot) = self.values.get_mut(index) {
             *slot = value;
         }
-        let mut body = header(self.urids.set);
-        property(
-            &mut body,
-            self.urids.property,
-            self.urids.urid,
-            &urid.to_ne_bytes(),
-        );
-        let bytes: Vec<u8> = match kind {
-            Kind::Float => (value as f32).to_ne_bytes().to_vec(),
-            Kind::Double => value.to_ne_bytes().to_vec(),
-            Kind::Int | Kind::Bool => (value as i32).to_ne_bytes().to_vec(),
-            Kind::Long => (value as i64).to_ne_bytes().to_vec(),
-        };
-        property(
-            &mut body,
-            self.urids.value,
-            self.urids.type_of(kind),
-            &bytes,
-        );
         Some((self.input?, self.urids.object, body))
     }
 
@@ -331,10 +413,15 @@ impl Patch {
 
 /// An object body's start: no subject, the object's type.
 fn header(otype: u32) -> Vec<u8> {
-    let mut body = Vec::with_capacity(64);
+    let mut body = Vec::with_capacity(SET_BYTES);
+    start_object(&mut body, otype);
+    body
+}
+
+/// Appends an object body's start (no subject, the object's type) to `body`.
+fn start_object(body: &mut Vec<u8>, otype: u32) {
     body.extend_from_slice(&0_u32.to_ne_bytes());
     body.extend_from_slice(&otype.to_ne_bytes());
-    body
 }
 
 /// Adds a property (its key, no context, an atom of type `kind`) to an object body.
@@ -385,6 +472,7 @@ mod tests {
             logarithmic: false,
             hidden: false,
             optional: false,
+            rate_relative: false,
             sidechain: false,
             designation: None,
             minimum_size: None,
@@ -412,6 +500,7 @@ mod tests {
                 atom_port(0, Direction::Input),
                 atom_port(1, Direction::Output),
             ],
+            ports_listed: 2,
             required_features: Vec::new(),
             uis: Vec::new(),
             parameters: vec![

@@ -256,6 +256,72 @@ fn more_changes_than_the_queue_holds_arrive_as_the_last_values() {
 }
 
 #[test]
+fn automation_sets_ports_and_patch_parameters_and_the_host_keeps_their_values() {
+    use nova_graph::{Event, EventKind, NoteTarget};
+
+    let dir = common::scratch("lv2-automation");
+    let (bundle, _) = common::lv2_gain(&dir, "");
+    let description = scan_file(&bundle, false).unwrap().remove(0);
+    let mut plugin = create_instance(&description, &Default::default()).unwrap();
+    let mut node = plugin.activate(48_000.0, BLOCK as u32).unwrap();
+    let mut events_in = EventBuffer::default();
+    for (param_id, value) in [
+        (GAIN, 9.0),  // past its maximum of 2
+        (DELAY, 2.6), // an integer port
+        (4, 50.0),    // the latency output, not a parameter
+        (TRIM, 0.5),  // a patch parameter
+    ] {
+        events_in.push(Event {
+            time: 0,
+            kind: EventKind::ParamValue {
+                param_id,
+                note: NoteTarget::ALL,
+                value,
+            },
+        });
+    }
+    let inputs = vec![impulse()];
+    let mut outputs = vec![vec![0.0; BLOCK]];
+    let mut events_out = EventBuffer::default();
+    let mut context = ProcessContext::new(
+        BLOCK,
+        &inputs,
+        &mut outputs,
+        &events_in,
+        &mut events_out,
+        None,
+    );
+    node.process(&mut context);
+    assert_eq!(
+        outputs[0][3],
+        2.0 * 0.5,
+        "clamped, rounded, trimmed: {:?}",
+        outputs[0]
+    );
+    assert_eq!(plugin.param_value(GAIN), Some(2.0));
+    assert_eq!(plugin.param_value(DELAY), Some(3.0));
+    assert_eq!(
+        node.latency(),
+        3,
+        "the plugin's own report, not the event's"
+    );
+    plugin.poll();
+    assert_eq!(plugin.param_value(TRIM), Some(0.5));
+    // Saved mid-automation, the state has the automated values.
+    let state = plugin.save_state().unwrap();
+    let mut other = create_instance(&description, &Default::default()).unwrap();
+    other.load_state(&state).unwrap();
+    assert_eq!(other.param_value(GAIN), Some(2.0));
+
+    // A change queued for a node that goes before its next block reaches the next one.
+    plugin.set_param(GAIN, 0.25).unwrap();
+    drop(node);
+    let mut node = plugin.activate(48_000.0, BLOCK as u32).unwrap();
+    let out = run(node.as_mut(), &impulse());
+    assert_eq!(out[3], 0.25 * 0.5, "{out:?}");
+}
+
+#[test]
 fn work_a_plugin_schedules_is_done_and_its_answer_comes_back() {
     let dir = common::scratch("lv2-worker");
     let (bundle, binary) = common::lv2_gain(&dir, "");

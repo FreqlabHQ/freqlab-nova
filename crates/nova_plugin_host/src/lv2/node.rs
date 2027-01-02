@@ -6,7 +6,8 @@ use std::sync::atomic::Ordering;
 use nova_graph::{EventKind, Node, NodeLayout, ProcessContext};
 
 use super::atom::AtomTypes;
-use super::instance::Shared;
+use super::instance::{Shared, is_parameter, range, stepped};
+use super::patch::{Automation, FIRST_ID};
 use super::uris::lv2;
 use super::world::{Direction, Plugin, PortKind};
 
@@ -20,6 +21,11 @@ pub struct Lv2Node {
     atoms: Vec<(u32, Direction, bool)>,
     /// The control ports the plugin writes, whose values the host reads.
     control_outputs: Vec<u32>,
+    /// What automation may give each port, by index: the range of a parameter, and
+    /// whether it takes whole values only (`None` for a port that isn't one).
+    automatable: Box<[Option<Fit>]>,
+    /// The patch parameters, set from automation by message.
+    patch: Option<Automation>,
     latency_port: Option<u32>,
     types: AtomTypes,
     /// Silence for an audio or CV input the graph gives no channel for, and scratch for an
@@ -42,8 +48,39 @@ impl std::fmt::Debug for Lv2Node {
     }
 }
 
+/// A parameter port's range at the node's rate, and whether it takes whole values only.
+#[derive(Debug, Clone, Copy)]
+struct Fit {
+    min: f32,
+    max: f32,
+    stepped: bool,
+}
+
+impl Fit {
+    fn fit(self, value: f64) -> f32 {
+        let value = (value as f32).clamp(self.min, self.max);
+        if self.stepped { value.round() } else { value }
+    }
+}
+
 impl Lv2Node {
-    pub(crate) fn new(shared: Arc<Shared>, plugin: &Plugin, max_block: u32) -> Self {
+    pub(crate) fn new(
+        shared: Arc<Shared>,
+        plugin: &Plugin,
+        (sample_rate, max_block): (f64, u32),
+        patch: Option<Automation>,
+    ) -> Self {
+        let mut automatable = vec![None; shared.values.len()].into_boxed_slice();
+        for port in plugin.ports.iter().filter(|port| is_parameter(port)) {
+            let (min, max) = range(port, sample_rate);
+            if let Some(slot) = automatable.get_mut(port.index as usize) {
+                *slot = Some(Fit {
+                    min,
+                    max,
+                    stepped: stepped(port),
+                });
+            }
+        }
         let audio = |direction| {
             plugin
                 .buses(direction)
@@ -70,6 +107,8 @@ impl Lv2Node {
                 })
                 .map(|port| port.index)
                 .collect(),
+            automatable,
+            patch,
             latency_port: plugin
                 .designated(lv2::LATENCY, Direction::Output)
                 .map(|port| port.index),
@@ -133,15 +172,6 @@ impl Node for Lv2Node {
             }
         }
         let parts = context.parts();
-        for event in parts.events_in.iter() {
-            if let EventKind::ParamValue {
-                param_id, value, ..
-            } = event.kind
-                && let Some(control) = core.controls.get_mut(param_id as usize)
-            {
-                *control = value as f32;
-            }
-        }
         for (channel, port) in self.audio_in.iter().enumerate() {
             let data = parts
                 .inputs
@@ -170,6 +200,39 @@ impl Node for Lv2Node {
             if frame.copied {
                 let (port, kind) = frame.header;
                 self.messages.push((port, kind, start, frame.len));
+            }
+        }
+        // Automation: a port's value at once, a patch parameter's by message; the host's
+        // values follow.
+        for event in parts.events_in.iter() {
+            let EventKind::ParamValue {
+                param_id, value, ..
+            } = event.kind
+            else {
+                continue;
+            };
+            if param_id >= FIRST_ID {
+                if self.messages.len() < self.messages.capacity()
+                    && let Some(patch) = &self.patch
+                    && let Some((placed, value)) =
+                        patch.write(param_id, value, &mut self.message_bytes)
+                {
+                    self.messages
+                        .push((placed.port, placed.kind, placed.start, placed.len));
+                    if !self.shared.automated.push((param_id, value)) {
+                        self.shared.automated_missed.store(true, Ordering::Release);
+                    }
+                }
+                continue;
+            }
+            let index = param_id as usize;
+            if let (Some(Some(fit)), Some(control), Some(shared)) = (
+                self.automatable.get(index),
+                core.controls.get_mut(index),
+                self.shared.values.get(index),
+            ) {
+                *control = fit.fit(value);
+                shared.store(control.to_bits(), Ordering::Release);
             }
         }
         let (bytes, messages) = (&self.message_bytes, &self.messages);

@@ -45,6 +45,8 @@ pub(crate) mod lv2 {
     pub(crate) const MINOR_VERSION: &str = "http://lv2plug.in/ns/lv2core#minorVersion";
     pub(crate) const MICRO_VERSION: &str = "http://lv2plug.in/ns/lv2core#microVersion";
     pub(crate) const LATENCY: &str = "http://lv2plug.in/ns/lv2core#latency";
+    pub(crate) const REPORTS_LATENCY: &str = "http://lv2plug.in/ns/lv2core#reportsLatency";
+    pub(crate) const SAMPLE_RATE: &str = "http://lv2plug.in/ns/lv2core#sampleRate";
 }
 
 pub(crate) mod props {

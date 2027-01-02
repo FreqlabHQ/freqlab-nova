@@ -172,3 +172,45 @@ fn escaped_dots_and_links_dont_lead_out_of_a_bundle() {
         assert_eq!(plugins[0].binary, library.join("amp.so"));
     }
 }
+
+#[test]
+fn older_latency_ports_rate_relative_ranges_and_poorly_described_ports_are_read() {
+    let dir = PrivateTempDir::new("nova-lv2-older").unwrap();
+    let description = amp_ttl(1)
+        .replace(
+            "lv2:designation lv2:latency ; lv2:portProperty lv2:integer,",
+            "lv2:portProperty lv2:reportsLatency, lv2:integer,",
+        )
+        .replace("pprops:logarithmic", "pprops:logarithmic, lv2:sampleRate")
+        .replace("lv2:maximum 24.0", "lv2:maximum 0.25");
+    let amp = bundle(dir.path(), "amp.lv2", MANIFEST, &description);
+    let plugins = bundle_plugins(&amp);
+    let [plugin] = &plugins[..] else {
+        panic!("{plugins:?}")
+    };
+    let latency = plugin.designated(lv2::LATENCY, Direction::Output).unwrap();
+    assert_eq!(latency.symbol, "latency", "marked the older way");
+    let gain = &plugin.ports[2];
+    assert!(gain.rate_relative);
+    assert_eq!(
+        super::super::instance::range(gain, 48_000.0),
+        (-90.0 * 48_000.0, 12_000.0),
+        "fractions of the rate"
+    );
+    assert!(super::super::instance::loadable(plugin).is_ok());
+
+    // A port with no symbol can't be used, and the plugin can't run without it.
+    let broken = bundle(
+        dir.path(),
+        "broken.lv2",
+        MANIFEST,
+        &amp_ttl(1).replace(r#"lv2:symbol "in""#, ""),
+    );
+    let plugins = bundle_plugins(&broken);
+    let [plugin] = &plugins[..] else {
+        panic!("{plugins:?}")
+    };
+    assert_eq!((plugin.ports.len(), plugin.ports_listed), (4, 5));
+    let refused = super::super::instance::loadable(plugin).unwrap_err();
+    assert!(refused.contains("incompletely"), "{refused}");
+}
