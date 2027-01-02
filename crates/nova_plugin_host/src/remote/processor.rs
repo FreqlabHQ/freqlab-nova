@@ -139,6 +139,7 @@ impl RemoteProcessor {
             let elapsed = started.elapsed();
             if elapsed >= deadline || control.ready.load(Ordering::Acquire) == 0 {
                 self.last = Some(request);
+                spend(link, elapsed);
                 return Err(Unanswered::Late);
             }
             if spins < SPINS {
@@ -155,10 +156,18 @@ impl RemoteProcessor {
             }
             control.host_sleeping.store(0, Ordering::SeqCst);
         }
+        spend(link, started.elapsed());
         let parts = context.parts();
         link.block
             .read_reply(window, parts.outputs, parts.events_out);
         Ok(())
+    }
+}
+
+/// Takes a wait on the helper off the graph's shared block time, if it has one.
+fn spend(link: &AudioLink, waited: Duration) {
+    if let Some(budget) = &link.budget {
+        budget.spend(waited);
     }
 }
 

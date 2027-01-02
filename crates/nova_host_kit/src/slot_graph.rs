@@ -275,13 +275,16 @@ pub struct SlotGraph {
     offline: bool,
     /// The slot whose poll took longest at the last [`poll`](Self::poll), and how long.
     slowest_poll: Option<(SlotId, std::time::Duration)>,
+    /// Slots whose held notes are released again at these times (see `release_cut_off`).
+    releases: Vec<(SlotId, std::time::Instant)>,
     /// Each block's time, shared by the out-of-process slots (see [`BUDGET`]).
     #[cfg(any(unix, windows))]
     budget: Arc<nova_plugin_host::BlockBudget>,
 }
 
 /// The share of a block's time the graph's out-of-process slots wait for their helpers
-/// in all, however many there are: the rest is the in-process slots' and the host's.
+/// in all, however many there are (only their waits count: the in-process slots' work,
+/// and the host's, leave it alone).
 #[cfg(any(unix, windows))]
 const BUDGET: f64 = 0.75;
 
@@ -309,6 +312,7 @@ impl SlotGraph {
             pending: Vec::new(),
             offline: false,
             slowest_poll: None,
+            releases: Vec::new(),
             #[cfg(any(unix, windows))]
             budget: Arc::new(nova_plugin_host::BlockBudget::new()),
         }
@@ -407,6 +411,7 @@ impl SlotGraph {
                 .copied()
                 .collect(),
         };
+        self.release_cut_off(&routing);
         self.routing = routing;
         if let (Some(active), Some(node)) = (&mut self.active, entry.node) {
             // Fades out with its links in the commit that rewires the rest.
@@ -489,6 +494,42 @@ impl SlotGraph {
         }
     }
 
+    /// Releases the notes held by each slot that `routing` cuts off from a source it hears
+    /// now: their note-offs would never come. Once more after the rewire has faded in, for
+    /// a note that came the old way while the old wiring still played.
+    fn release_cut_off(&mut self, routing: &Routing) {
+        let before = event_sources(&self.routing);
+        let after = event_sources(routing);
+        for (id, sources) in &before {
+            let kept = after.get(id);
+            let lost = sources
+                .iter()
+                .any(|source| !kept.is_some_and(|kept| kept.contains(source)));
+            if lost && let Some(entry) = self.slots.get(id) {
+                self.lanes[entry.lane].release_notes(*id);
+                let again = std::time::Instant::now() + self.config.crossfade * 2;
+                self.releases.retain(|(waiting, _)| waiting != id);
+                self.releases.push((*id, again));
+            }
+        }
+    }
+
+    /// The releases due again once their rewire has faded in.
+    fn release_again(&mut self) {
+        let now = std::time::Instant::now();
+        let slots = &self.slots;
+        let lanes = &self.lanes;
+        self.releases.retain(|(id, at)| {
+            if *at > now {
+                return true;
+            }
+            if let Some(entry) = slots.get(id) {
+                lanes[entry.lane].release_notes(*id);
+            }
+            false
+        });
+    }
+
     /// The routing.
     pub fn routing(&self) -> &Routing {
         &self.routing
@@ -505,19 +546,7 @@ impl SlotGraph {
         wiring::check(&routing, &self.config, |id| {
             self.slots.get(&id).map(|entry| entry.slot.config())
         })?;
-        // A slot no longer hearing a source it heard would keep that source's notes
-        // sounding, their note-offs never coming: they are released.
-        let before = event_sources(&self.routing);
-        let after = event_sources(&routing);
-        for (id, sources) in &before {
-            let kept = after.get(id);
-            let lost = sources
-                .iter()
-                .any(|source| !kept.is_some_and(|kept| kept.contains(source)));
-            if lost && let Some(entry) = self.slots.get(id) {
-                self.lanes[entry.lane].release_notes(*id);
-            }
-        }
+        self.release_cut_off(&routing);
         self.routing = routing;
         self.rewire();
         Ok(())
@@ -630,6 +659,7 @@ impl SlotGraph {
     /// out, latency compensation after a slot's latency changed). Call it from the host's
     /// main-thread callbacks or a timer.
     pub fn poll(&mut self) -> Vec<SlotGraphEvent> {
+        self.release_again();
         let mut events = std::mem::take(&mut self.pending);
         self.slowest_poll = None;
         for (id, entry) in &mut self.slots {

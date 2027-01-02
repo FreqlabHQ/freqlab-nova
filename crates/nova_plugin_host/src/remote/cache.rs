@@ -44,15 +44,28 @@ impl ParamCache {
         self.texts.insert((id, value.to_bits()), text);
     }
 
-    /// Forgets what the plugin's requests make stale: everything, once its parameters
-    /// changed.
+    /// Forgets what the plugin's requests make stale: everything once its parameters
+    /// changed, and the texts once any value or its state did (a value's text may follow
+    /// another parameter: a delay's time, by its sync switch).
     pub(super) fn heard(&mut self, requests: &[HostRequest]) {
         if requests
             .iter()
             .any(|request| matches!(request, HostRequest::ParamsRescan(_)))
         {
             self.clear();
+        } else if requests.iter().any(|request| {
+            matches!(
+                request,
+                HostRequest::ParamChanged { .. } | HostRequest::StateDirty
+            )
+        }) {
+            self.forget_texts();
         }
+    }
+
+    /// Forgets the texts (a value changed, or the plugin was activated at another rate).
+    pub(super) fn forget_texts(&mut self) {
+        self.texts.clear();
     }
 
     pub(super) fn clear(&mut self) {
@@ -79,6 +92,8 @@ mod tests {
         assert_eq!(cache.params(), Some(Vec::new()));
         cache.heard(&[HostRequest::ParamChanged { id: 1, value: 0.1 }]);
         assert!(cache.params().is_some());
+        assert_eq!(cache.text(1, 0.5), None, "a value changed: the texts go");
+        cache.keep_text(1, 0.5, Some("50 %".into()));
         cache.heard(&[HostRequest::ParamsRescan(1)]);
         assert_eq!((cache.params(), cache.text(1, 0.5)), (None, None));
     }

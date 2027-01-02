@@ -1,16 +1,7 @@
 // The context menu a hosted plugin asks for (right-click on one of its controls): the
 // rack's items, then the plugin's. Submenus open as columns side by side, so a small
 // window never clips them.
-import {
-  type CSSProperties,
-  type KeyboardEvent,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useRack, useRackStatus } from "./context";
 import type { MenuChoice, MenuItem, PopupMenuStatus } from "./types";
@@ -57,15 +48,13 @@ function columns(top: Item[], open: number[]): { label: string; items: Item[] }[
   return shown;
 }
 
-/** The menu under where the plugin was clicked, when it says: the editor's pixels are the
- * page's times the screen's scale outside macOS, whose editors count in points as pages do.
- * It keeps to the room left on its right. */
-function menuLeft(x: number | null | undefined): CSSProperties | undefined {
-  if (x === null || x === undefined || !Number.isFinite(x)) return undefined;
+/** Where across the page the plugin was clicked, when it says: the editor's pixels are the
+ * page's times the screen's scale outside macOS, whose editors count in points as pages do. */
+function clickedAt(x: number | null | undefined): number | null {
+  if (x === null || x === undefined || !Number.isFinite(x)) return null;
   const mac = /Mac/.test(navigator.platform);
   const scale = mac ? 1 : window.devicePixelRatio || 1;
-  const left = Math.max(8, Math.round(x / scale));
-  return { left: `${left}px`, maxWidth: `calc(100% - ${left + 8}px)` };
+  return Math.round(x / scale);
 }
 
 /**
@@ -80,6 +69,20 @@ export function ContextMenu({ menu, onChoose }: { menu: PopupMenuStatus; onChoos
   const [open, setOpen] = useState<number[]>([]);
   const shown = columns(top, open);
   const root = useRef<HTMLDivElement>(null);
+  // The menu goes under where it was asked for, moved left as far as it must to fit its
+  // width (submenus open included) inside the page; where the stylesheet has it otherwise.
+  const clicked = clickedAt(menu.x);
+  const columnCount = shown.length;
+  useLayoutEffect(() => {
+    const element = root.current;
+    if (!element) return;
+    if (clicked === null) {
+      element.style.left = "";
+      return;
+    }
+    const room = element.offsetParent?.clientWidth ?? window.innerWidth;
+    element.style.left = `${Math.max(8, Math.min(clicked, room - element.offsetWidth - 8))}px`;
+  }, [clicked, columnCount]);
   const items = useRef(new Map<string, HTMLButtonElement>());
   // The item to focus once it is drawn: `column:index`.
   const toFocus = useRef<string | null>(null);
@@ -245,7 +248,6 @@ export function ContextMenu({ menu, onChoose }: { menu: PopupMenuStatus; onChoos
     <div
       ref={root}
       className="nhk-menu"
-      style={menuLeft(menu.x)}
       tabIndex={-1}
       // A menu with nothing to choose has the keyboard itself.
       onKeyDown={(event) => {

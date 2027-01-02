@@ -856,6 +856,8 @@ impl Inner {
     }
 
     fn set_param(&mut self, id: u32, value: f64) -> Result<(), HostError> {
+        // Another parameter's text may follow this one.
+        self.cache.forget_texts();
         if !value.is_finite() {
             return Err(HostError::InvalidArgument(format!(
                 "{value} for parameter {id}"
@@ -910,6 +912,8 @@ impl Inner {
         if self.is_active() {
             return Err(HostError::Active);
         }
+        // A value's text may follow the rate (a time in samples).
+        self.cache.forget_texts();
         crate::limits::check_format(sample_rate, max_block)?;
         let (inputs, outputs, latency) = self.call_activate(sample_rate, max_block)?;
         // The helper's answer sizes the shared block and the graph's delay lines, and the

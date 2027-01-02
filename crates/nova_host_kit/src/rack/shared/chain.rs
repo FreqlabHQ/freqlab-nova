@@ -170,6 +170,8 @@ impl Main {
         }
         self.topology = chain;
         self.rewire();
+        // Slot labels in macro names follow the order.
+        self.sync_macros(shared);
         Ok(())
     }
 

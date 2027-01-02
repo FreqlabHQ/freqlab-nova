@@ -1,43 +1,48 @@
-//! A block's time shared by every out-of-process plugin in one graph: a host that runs
-//! several in series waits on all of them within one block, so each waits only for what
-//! is left of the block's time, not for a block's time of its own.
+//! A block's waiting time shared by every out-of-process plugin in one graph: a host that
+//! runs several in series waits on all of them within one block, so each waits only for
+//! what is left, not for a block's time of its own.
 
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-/// When the current block's shared time runs out. Start it at each block; a processor
-/// given it waits no later than that (and no longer than its own deadline). Lock-free.
+/// The waiting time left to the out-of-process plugins in the current block. Start it
+/// at each block; a processor waits no longer than what is left (and no longer than its
+/// own deadline), and what it waited is taken off. Only waits count, not the time other
+/// nodes take. Lock-free.
 #[derive(Debug, Default)]
 pub struct BlockBudget {
-    /// Nanoseconds after [`epoch`] the time runs out; 0 before the first block.
-    until: AtomicU64,
-}
-
-/// The instant budgets count from.
-fn epoch() -> Instant {
-    static EPOCH: OnceLock<Instant> = OnceLock::new();
-    *EPOCH.get_or_init(Instant::now)
+    /// Nanoseconds of waiting left; `u64::MAX` before the first block.
+    left: AtomicU64,
 }
 
 impl BlockBudget {
     /// A budget no block has started.
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            left: AtomicU64::new(u64::MAX),
+        }
     }
 
-    /// Starts a block with `time` to share, from now (the audio thread, at the block's
-    /// start).
+    /// Starts a block with `time` to share (the audio thread, at the block's start).
     pub fn start(&self, time: Duration) {
-        let until = epoch().elapsed().saturating_add(time);
-        let nanos = u64::try_from(until.as_nanos()).unwrap_or(u64::MAX).max(1);
-        self.until.store(nanos, Ordering::Release);
+        let nanos = u64::try_from(time.as_nanos()).unwrap_or(u64::MAX - 1);
+        self.left.store(nanos.min(u64::MAX - 1), Ordering::Release);
     }
 
-    /// What is left of the block's time; `None` before the first block.
+    /// What is left to wait in this block; `None` before the first block.
     pub fn remaining(&self) -> Option<Duration> {
-        let until = self.until.load(Ordering::Acquire);
-        (until != 0).then(|| Duration::from_nanos(until).saturating_sub(epoch().elapsed()))
+        let left = self.left.load(Ordering::Acquire);
+        (left != u64::MAX).then(|| Duration::from_nanos(left))
+    }
+
+    /// Takes a wait of `waited` off what is left.
+    pub fn spend(&self, waited: Duration) {
+        let waited = u64::try_from(waited.as_nanos()).unwrap_or(u64::MAX);
+        let _ = self
+            .left
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |left| {
+                (left != u64::MAX).then(|| left.saturating_sub(waited))
+            });
     }
 }
 
@@ -46,13 +51,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_block_shares_its_time_until_it_runs_out() {
+    fn waits_are_taken_off_the_block_until_none_is_left() {
         let budget = BlockBudget::new();
         assert_eq!(budget.remaining(), None);
-        budget.start(Duration::from_millis(50));
-        let left = budget.remaining().unwrap();
-        assert!(left <= Duration::from_millis(50) && left > Duration::from_millis(30));
-        budget.start(Duration::ZERO);
+        budget.spend(Duration::from_millis(1));
+        assert_eq!(budget.remaining(), None, "no block yet");
+        budget.start(Duration::from_millis(5));
+        budget.spend(Duration::from_millis(2));
+        assert_eq!(budget.remaining(), Some(Duration::from_millis(3)));
+        budget.spend(Duration::from_millis(9));
         assert_eq!(budget.remaining(), Some(Duration::ZERO));
+        budget.start(Duration::from_millis(5));
+        assert_eq!(
+            budget.remaining(),
+            Some(Duration::from_millis(5)),
+            "a new block"
+        );
     }
 }

@@ -1,6 +1,8 @@
 //! The notes a slot's plugin holds: notes started and not yet released, tracked on the
-//! audio thread as its events go in, so that when the slot stops hearing where they came
-//! from (the chain rewired) they are released rather than left sounding for good.
+//! audio thread as its events go in, so that when the slot stops hearing one of its
+//! sources (the chain rewired) they are released rather than left sounding for good.
+//! Where a note came from isn't tracked: every held note is released, a note still held
+//! through a source the slot keeps included (it sounds again at its next note-on).
 //!
 //! Notes are tracked by port (the first four), channel and key, as note events or as raw
 //! MIDI, and released the way they were started. Nothing allocates.
@@ -69,8 +71,13 @@ impl Held {
         }
     }
 
-    /// A note-off, or a choke, may name several notes (`-1` in a field is any).
+    /// A note-off, or a choke, may name several notes (`-1` in a field is any). One that
+    /// names a note by its ID alone (no key) isn't matched: its key isn't known here, and
+    /// the note stays held until released by key.
     fn release_matching(&mut self, note: NoteTarget) {
+        if note.key == -1 && note.note_id >= 0 {
+            return;
+        }
         let ports = range(note.port, PORTS);
         let channels = range(note.channel, 16);
         let keys = range(note.key, 128);
