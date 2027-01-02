@@ -147,6 +147,8 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   gain-adjustment metering extension.
 - AU hosts show a meter with its unit: a meter in dB in dB, one without a unit as a linear
   gain on a logarithmic scale.
+- MIDI 2.0 per-note controller 77 (vibrato depth) arrives as the vibrato note expression,
+  as AU output sends it.
 - CLAP hosts draw a plugin's response curves (`Dsp::response_curve`) in their mixers
   through the draft mini-curve display extension: the EQ curve as a gain response, the
   dynamics curve as a transfer curve, and the gain-reduction curve.
