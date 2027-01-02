@@ -284,8 +284,7 @@ unsafe fn flush_through_latch(
     let mut lists = unsafe { ClapEventLists::for_flush(in_events, out_events) };
     let context = param_flush_context(&mut lists, in_events, out_events);
     instance
-        .processor_fault
-        .run("params.flush", || flush(context))
+        .run_processor("params.flush", || flush(context))
         .ran()
         .unwrap_or(Ok(()))
 }

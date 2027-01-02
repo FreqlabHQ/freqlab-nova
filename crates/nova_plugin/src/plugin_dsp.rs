@@ -435,14 +435,15 @@ pub trait Dsp: Send + 'static {
 
     // What a host displays.
 
-    /// `[main-thread]` The plugin's response curve for a host's display (AAX draws EQ,
-    /// dynamics and gain-reduction curves on its EQ window and control surfaces). Fill `y`
-    /// with the response at each `x` (same length) for the parameter values `params`
-    /// (plain, by index): [`CurveKind::Eq`] dB over Hz, [`CurveKind::Dynamics`] output dB
-    /// over input dB, [`CurveKind::GainReduction`] dB of reduction over input dB. Return
-    /// false (the default) for a curve the plugin doesn't draw. Reached through Nova's
-    /// `com.freqlab.nova.response-curve/1` CLAP extension, which the AAX wrapper reads; no
-    /// CLAP, VST3 or AU host asks for it.
+    /// `[main-thread]` The plugin's response curve for a host's display: CLAP hosts draw
+    /// the curves small in their mixers (the draft mini-curve display, with the gain
+    /// reduction as an unspecified curve), AAX hosts on their EQ windows and control
+    /// surfaces. Fill `y` with the response at each `x` (same length) for the parameter
+    /// values `params` (plain, by index): [`CurveKind::Eq`] dB over Hz,
+    /// [`CurveKind::Dynamics`] output dB over input dB, [`CurveKind::GainReduction`] dB of
+    /// reduction over input dB. Return false (the default) for a curve the plugin doesn't
+    /// draw, whatever the parameters: CLAP hosts are offered the curves that answer when
+    /// the plugin loads. VST3 and AU hosts don't ask.
     fn response_curve(kind: CurveKind, params: &[f32], x: &[f32], y: &mut [f32]) -> bool {
         let _ = (kind, params, x, y);
         false

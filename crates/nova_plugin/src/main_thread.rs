@@ -157,8 +157,10 @@ impl std::fmt::Debug for MainContext<'_> {
     }
 }
 
-/// The host's automation mode for this instance. VST3 hosts say it (`IAutomationState`);
-/// CLAP and AU have no such mode, so there both flags stay false.
+/// The host's automation mode for this instance. VST3 hosts say it (`IAutomationState`).
+/// CLAP hosts say it per parameter (param-indication): `read` while any parameter's
+/// automation plays or the user overrides it, `write` while any records. AU has no such
+/// mode, so there both flags stay false.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HostAutomation {
     /// The host plays automation back.
@@ -303,7 +305,8 @@ impl MainContext<'_> {
         self.plugin_format
     }
 
-    /// The host's automation mode, as of this call (VST3 only; see [`HostAutomation`]).
+    /// The host's automation mode, as of this call (VST3 and CLAP; see
+    /// [`HostAutomation`]).
     pub fn host_automation(&self) -> HostAutomation {
         self.host_automation
     }

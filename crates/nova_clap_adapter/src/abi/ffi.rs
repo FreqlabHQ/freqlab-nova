@@ -154,6 +154,10 @@ pub(super) fn ffi_u32_or(fallback: u32, f: impl FnOnce() -> u32) -> u32 {
     ffi_guard(fallback, f)
 }
 
+pub(super) fn ffi_f64(f: impl FnOnce() -> f64) -> f64 {
+    ffi_guard(0.0, f)
+}
+
 pub(super) fn ffi_status(f: impl FnOnce() -> clap_process_status) -> clap_process_status {
     ffi_guard(CLAP_PROCESS_ERROR, f)
 }

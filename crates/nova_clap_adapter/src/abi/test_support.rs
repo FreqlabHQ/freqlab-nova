@@ -40,10 +40,13 @@ use nova_plugin_api::{
 };
 
 mod extensions;
+mod host_drafts;
 mod params;
 
+pub(super) use extensions::KEYSWITCHES;
 use extensions::TestExtensions;
-pub(super) use params::{NoParams, TwoParams};
+pub(super) use host_drafts::GAIN_RESPONSE_AXES;
+pub(super) use params::{Metered, NoParams, TwoParams};
 
 /// A CLAP host that records what the adapter asks of it.
 #[derive(Default)]
@@ -75,6 +78,10 @@ pub(super) struct RecordingHost {
     /// When set, `request_restart` answers at once by destroying this plugin.
     pub(super) destroys_on_restart_request: AtomicPtr<clap_plugin>,
     pub(super) params_rescan: AtomicU32,
+    /// `set_dynamic(true)` calls of the mini-curve display.
+    pub(super) curves_set_dynamic: AtomicU32,
+    /// What the plugin logged through the host: severity and message.
+    pub(super) log: Mutex<Vec<(i32, String)>>,
     /// When set, `params.rescan` answers from inside the call by activating this plugin,
     /// as a host that restarts a plugin on a values rescan does; the results land in
     /// `activated_from_rescan`.
@@ -156,6 +163,10 @@ unsafe extern "C" fn host_get_extension(
         (&raw const HOST_PRESET_LOAD).cast()
     } else if id == CLAP_EXT_PARAMS {
         (&raw const HOST_PARAMS).cast()
+    } else if id == clap_sys::ext::log::CLAP_EXT_LOG {
+        (&raw const host_drafts::HOST_LOG).cast()
+    } else if id == crate::clap_draft::CLAP_EXT_MINI_CURVE_DISPLAY {
+        (&raw const host_drafts::HOST_CURVE_DISPLAY).cast()
     } else {
         ptr::null()
     }
@@ -517,6 +528,12 @@ pub(super) struct Behaviour {
     pub(super) panics_in_stop_processing: bool,
     /// Has the parameters of [`TwoParams`] instead of none.
     pub(super) with_params: bool,
+    /// Has the meter and curves of [`Metered`] instead (and no parameters).
+    pub(super) metered: bool,
+    /// Has [`KEYSWITCHES`] and no note names.
+    pub(super) with_keyswitches: bool,
+    /// Logs [`MAIN_THREAD_WARNING`] from `on_main_thread`.
+    pub(super) warns_on_main_thread: bool,
     /// Has one note input port that maps this many MIDI channels.
     pub(super) note_input_channels: Option<u8>,
     /// Has one note output port.
@@ -707,10 +724,21 @@ impl PluginInstance for TestPlugin {
 
     fn on_main_thread(&mut self) {
         self.log.on_main_thread.fetch_add(1, Ordering::Relaxed);
+        if self.behaviour.warns_on_main_thread {
+            // What Nova's logger does with a warning it writes.
+            nova_log::forward(
+                &log::Record::builder()
+                    .level(log::Level::Warn)
+                    .args(format_args!("{MAIN_THREAD_WARNING}"))
+                    .build(),
+            );
+        }
     }
 
     fn params(&self) -> Arc<dyn PluginParamsQuery> {
-        if self.behaviour.with_params {
+        if self.behaviour.metered {
+            Arc::new(Metered)
+        } else if self.behaviour.with_params {
             Arc::new(TwoParams)
         } else {
             Arc::new(NoParams)
@@ -756,6 +784,12 @@ impl PluginInstance for TestPlugin {
     fn param_indication(&self) -> Option<Arc<dyn nova_plugin_api::PluginParamIndicationExtension>> {
         Some(self.extensions.clone())
     }
+
+    fn keyswitches(&self) -> Option<Arc<dyn nova_plugin_api::PluginKeyswitchExtension>> {
+        self.behaviour
+            .with_keyswitches
+            .then(|| self.extensions.clone() as Arc<dyn nova_plugin_api::PluginKeyswitchExtension>)
+    }
 }
 
 /// The general test plugin's note ports: at most one each way.
@@ -797,6 +831,9 @@ impl PluginNotePortsExtension for TestNotePorts {
         }
     }
 }
+
+/// What `Behaviour::warns_on_main_thread` logs.
+pub(super) const MAIN_THREAD_WARNING: &str = "test plugin: a warning from the main thread";
 
 /// The ID of the general test plugin's note output port.
 pub(super) const NOTE_OUTPUT_ID: u32 = TestNotePorts::OUTPUT_ID;

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use nova_params::ParamKind;
+use nova_params::{MeterKind, ParamKind};
 use nova_plugin_api::{
     ParamFlags, ParamInfo, ParamRole, PluginError, PluginParamsQuery, PluginResult,
 };
@@ -144,6 +144,17 @@ fn param_flags(spec: &nova_params::ParamSpec) -> ParamFlags {
     }
 }
 
+/// The meter hosts read as the plugin's gain adjustment: the first `gain-reduction` meter
+/// in dB, else the first `expander-gain-reduction` one.
+fn gain_reduction_meter(params: &[nova_params::ParamSpec]) -> Option<usize> {
+    let in_db = |spec: &nova_params::ParamSpec, kind| {
+        spec.meter == Some(kind) && spec.unit.eq_ignore_ascii_case("dB")
+    };
+    [MeterKind::GainReduction, MeterKind::ExpanderGainReduction]
+        .into_iter()
+        .find_map(|kind| params.iter().position(|spec| in_db(spec, kind)))
+}
+
 impl PluginParamsQuery for ParamsExtension {
     fn count(&self) -> u32 {
         self.0.info.params.len() as u32
@@ -268,6 +279,22 @@ impl PluginParamsQuery for ParamsExtension {
                 .max_by_key(|name| name.chars().count())
                 .map(str::to_string),
         }
+    }
+
+    fn meter(&self, param_id: u32) -> Option<MeterKind> {
+        self.0.params.spec(param_id)?.meter
+    }
+
+    /// The meter's distance from its default, which plugin.toml requires to be no
+    /// reduction: a meter from 0 to 30 dB and one from -30 to 0 dB both read as a cut.
+    fn gain_adjustment_db(&self) -> Option<f64> {
+        let index = gain_reduction_meter(self.0.info.params)?;
+        let reduction = (self.0.params.get_at(index) - self.0.info.params[index].default).abs();
+        Some(if reduction.is_finite() {
+            -reduction
+        } else {
+            0.0
+        })
     }
 
     fn response_curve(&self, kind: u32, x: &[f32], y: &mut [f32]) -> bool {

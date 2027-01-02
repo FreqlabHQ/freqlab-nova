@@ -117,7 +117,7 @@ pub use nova_host_context::{
     DetectedHost, HostContext, HostFamily, HostVersion, LoadedFormat, SystemContext,
 };
 pub use nova_params::state::MAX_STATE_BYTES;
-pub use nova_params::{PARAM_ID_MASK, ParamRole};
+pub use nova_params::{MeterKind, PARAM_ID_MASK, ParamRole};
 pub use params::{DisplayCurve, PluginParamsQuery};
 pub use process::{
     ActiveProcessor, InactiveProcessor, ParamFlushContext, ProcessContext, ProcessStatus,

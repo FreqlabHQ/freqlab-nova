@@ -1,4 +1,4 @@
-use crate::{ParamInfo, ParamRole, PluginResult};
+use crate::{MeterKind, ParamInfo, ParamRole, PluginResult};
 
 /// Parameter metadata, values and text conversion, for every format's parameter queries.
 ///
@@ -80,6 +80,20 @@ pub trait PluginParamsQuery: Send + Sync + 'static {
         false
     }
 
+    /// What a host meter shows for parameter `param_id`, a read-only output (plugin.toml
+    /// `meter`). `None` when it is no meter. `[non-realtime & thread-safe]`
+    fn meter(&self, _param_id: u32) -> Option<MeterKind> {
+        None
+    }
+
+    /// The gain the plugin applies now, in dB, from its gain-reduction meter: negative
+    /// while it reduces the level, 0 when it doesn't (CLAP gain-adjustment metering).
+    /// `None` when it has no such meter in dB; the answer is `Some` for the instance's
+    /// whole life or never. `[realtime-safe & thread-safe]`
+    fn gain_adjustment_db(&self) -> Option<f64> {
+        None
+    }
+
     /// How a control's travel maps to the value, for hosts that draw their own controls
     /// (AU's `Display*` parameter flags).
     fn display_curve(&self, _param_id: u32) -> DisplayCurve {
@@ -88,9 +102,9 @@ pub trait PluginParamsQuery: Send + Sync + 'static {
 
     /// The plugin's response curve of `kind` (0: EQ, dB over Hz; 1:
     /// dynamics, output dB over input dB; 2: gain reduction, dB over input dB) at each
-    /// of `x`, written to `y` (the same length), for the response displays AAX hosts draw
-    /// in their plugin windows and on control surfaces. False when the plugin has no such
-    /// curve. `[main-thread]`
+    /// of `x`, written to `y` (the same length), for the response displays hosts draw
+    /// (CLAP's mini-curve display, AAX's curve data). False when the plugin has no such
+    /// curve, whatever its parameters. `[main-thread]`
     fn response_curve(&self, _kind: u32, _x: &[f32], _y: &mut [f32]) -> bool {
         false
     }

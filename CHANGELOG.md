@@ -118,6 +118,24 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   names, VST3 hosts with the native VST3 backend), which are told when they change. In
   `nova_plugin_api`, `current_names`, `current_pages`, `HostNotePorts::note_names_changed`
   and `HostParams::remote_controls_changed`.
+- CLAP hosts load presets as presets: a preset loaded through `clap.state-context` keeps the
+  plugin's bypass and editor state, as a VST3 preset does (`StateKind` from the host's
+  context).
+- A read-only parameter's `meter` is part of its `ParamSpec` (`nova_params::MeterKind`) and
+  of the core's parameter queries (`PluginParamsQuery::meter`, `gain_adjustment_db`), for
+  every format. CLAP hosts show a gain-reduction meter in dB through the draft
+  gain-adjustment metering extension.
+- CLAP hosts draw a plugin's response curves (`Dsp::response_curve`) in their mixers
+  through the draft mini-curve display extension: the EQ curve as a gain response, the
+  dynamics curve as a transfer curve, and the gain-reduction curve.
+- CLAP hosts show an instrument's `[[keyswitch]]` articulations as the names of the keys
+  they take, where no `[[note_name]]` names them.
+- `MainContext::host_automation` works in CLAP hosts: read while any parameter's automation
+  plays, write while any records, from the states the host reports per parameter.
+- CLAP hosts hear of a plugin's warnings and errors in their log (`clap.log`): those logged
+  while the host calls the plugin on its main thread, and a DSP panic, reported as the
+  plugin misbehaving. `nova_log::forward_warnings` hands a thread's warnings and errors to
+  a callback while its scope lives.
 - The editor calls the plugin's main-thread side (`client.callMain(name, args)`, answered
   by `MainThread::call`) and hears its events (`MainContext::emit`, `client.onEvent`):
   for work that mustn't run on the audio thread, such as licence checks. Native editors

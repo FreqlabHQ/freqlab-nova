@@ -297,3 +297,59 @@ fn without_names_that_follow_state_the_lists_are_plugin_tomls_and_never_change()
     assert_eq!(host.note_names_changed.load(Ordering::Relaxed), 0);
     assert_eq!(host.pages_changed.load(Ordering::Relaxed), 0);
 }
+
+/// A shared state for `params`, with a host that ignores everything.
+fn shared_with(params: &'static [nova_params::ParamSpec]) -> Arc<Shared> {
+    let host = Arc::new(Host::default());
+    let info: &'static crate::PluginInfo = Box::leak(Box::new(crate::PluginInfo {
+        params,
+        ..crate::offline::tests::INFO
+    }));
+    Shared::bare(info, host.clone(), host.clone(), host)
+}
+
+#[test]
+fn a_gain_reduction_meter_in_db_is_the_gain_adjustment() {
+    use nova_params::{MeterKind, ParamKind, ParamSpec};
+
+    static PARAMS: [ParamSpec; 3] = [
+        ParamSpec {
+            unit: "%",
+            readonly: true,
+            meter: Some(MeterKind::GainReduction),
+            ..ParamSpec::new("percent", ParamKind::Float, 0.0, 100.0, 0.0)
+        },
+        ParamSpec {
+            unit: "dB",
+            readonly: true,
+            meter: Some(MeterKind::ExpanderGainReduction),
+            ..ParamSpec::new("gate", ParamKind::Float, 0.0, 60.0, 0.0)
+        },
+        ParamSpec {
+            unit: "dB",
+            readonly: true,
+            meter: Some(MeterKind::GainReduction),
+            ..ParamSpec::new("reduction", ParamKind::Float, -30.0, 0.0, 0.0)
+        },
+    ];
+    let shared = shared_with(&PARAMS);
+    let params = ParamsExtension(shared.clone());
+    assert_eq!(
+        params.meter(PARAMS[1].id),
+        Some(MeterKind::ExpanderGainReduction)
+    );
+    assert_eq!(params.gain_adjustment_db(), Some(0.0));
+    // The compressor's meter, not the gate's or the one in percent.
+    shared.params.set_at(0, 50.0);
+    shared.params.set_at(1, 12.0);
+    shared.params.set_at(2, -6.5);
+    assert_eq!(params.gain_adjustment_db(), Some(-6.5));
+
+    // Without it, the gate's, which counts up from 0 dB.
+    let shared = shared_with(&PARAMS[..2]);
+    shared.params.set_at(1, 12.0);
+    assert_eq!(ParamsExtension(shared).gain_adjustment_db(), Some(-12.0));
+
+    let shared = shared_with(&PARAMS[..1]);
+    assert_eq!(ParamsExtension(shared).gain_adjustment_db(), None);
+}

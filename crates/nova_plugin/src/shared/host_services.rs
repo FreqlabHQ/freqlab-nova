@@ -54,6 +54,9 @@ pub(crate) struct HostServices {
     pub(crate) indication_generation: AtomicU32,
     /// The host's automation mode (VST3 `IAutomationState`): bit 0 read, bit 1 write.
     pub(crate) automation: AtomicU8,
+    /// The mode the parameters' automation states in `indications` add up to, in the
+    /// same bits.
+    pub(crate) indicated_automation: AtomicU8,
     /// The host takes MIDI 2.0 packets from the plugin (asked at activation).
     pub(crate) midi2: AtomicBool,
     /// Set by the host's render mode: true while rendering offline (bounce, freeze).
@@ -90,6 +93,7 @@ impl HostServices {
             indications: Mutex::new(BTreeMap::new()),
             indication_generation: AtomicU32::new(0),
             automation: AtomicU8::new(0),
+            indicated_automation: AtomicU8::new(0),
             midi2: AtomicBool::new(false),
             offline: AtomicBool::new(false),
             min_block: AtomicU32::new(1),
@@ -102,9 +106,11 @@ impl HostServices {
         (services, handles.params)
     }
 
-    /// The host's automation mode, as the backend last reported it.
+    /// The host's automation mode, as the backend last reported it or, in CLAP, as the
+    /// parameters' automation states add up to.
     pub(crate) fn automation(&self) -> crate::HostAutomation {
-        let bits = self.automation.load(Ordering::Acquire);
+        let bits = self.automation.load(Ordering::Acquire)
+            | self.indicated_automation.load(Ordering::Acquire);
         crate::HostAutomation {
             read: bits & 1 != 0,
             write: bits & 2 != 0,
@@ -189,4 +195,20 @@ impl HostServices {
             self.lifecycle.request_restart();
         }
     }
+}
+
+/// The automation mode per-parameter states add up to, in `HostServices::automation`'s
+/// bits: read while any parameter's automation plays (or the user overrides it as it
+/// plays), write while any records.
+pub(crate) fn indicated_automation<'a>(
+    indications: impl IntoIterator<Item = &'a ParamIndication>,
+) -> u8 {
+    use nova_plugin_api::ParamAutomation;
+    indications
+        .into_iter()
+        .fold(0, |bits, indication| match indication.automation {
+            ParamAutomation::Playing | ParamAutomation::Overriding => bits | 1,
+            ParamAutomation::Recording => bits | 2,
+            ParamAutomation::None | ParamAutomation::Present => bits,
+        })
 }

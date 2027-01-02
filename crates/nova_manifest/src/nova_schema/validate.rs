@@ -388,7 +388,7 @@ impl NovaManifest {
         Ok(())
     }
 
-    /// A parameter's `meter`: an AAX meter is a read-only number.
+    /// A parameter's `meter`: a host meter shows a read-only number.
     fn validate_meter(&self, param: &ParamDecl) -> Result<()> {
         let Some(meter) = &param.meter else {
             return Ok(());

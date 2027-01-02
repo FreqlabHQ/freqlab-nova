@@ -122,6 +122,11 @@ impl ParamIndicationExtension {
         if *entry == Default::default() {
             indications.remove(&index);
         }
+        let automation = super::host_services::indicated_automation(indications.values());
+        self.0
+            .host
+            .indicated_automation
+            .store(automation, Ordering::Release);
         drop(indications);
         self.0
             .host

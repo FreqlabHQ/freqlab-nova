@@ -8,12 +8,14 @@
 //! paths are separate, so the order between them isn't kept.
 //!
 //! A plugin's file log is written to the file only. A standalone app's is also copied to
-//! stderr.
+//! stderr. A thread's warnings and errors can also go to a host's log while the host calls
+//! the plugin ([`forward_warnings`]).
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 pub mod dotenv;
 mod file_logger;
+mod forward;
 mod rt;
 
 pub use file_logger::{
@@ -21,6 +23,7 @@ pub use file_logger::{
     StandaloneLogRuntime, collect_recent_log_files, configure_plugin, configure_standalone,
     current_log_dir, current_log_file, flush_pending_logs_blocking,
 };
+pub use forward::{Forward, ForwardScope, forward, forward_warnings};
 pub use rt::rt_log_enabled;
 /// Writes one real-time record: the `rt*` macros' way into the buffer, which other crates'
 /// logging macros forward to.
