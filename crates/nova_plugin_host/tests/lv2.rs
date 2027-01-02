@@ -511,7 +511,11 @@ fn a_gtk_ui_opens_out_of_process_in_the_hosts_x11_window() {
     drop(local);
 
     // The helper does: the label goes in a plug in the host's window.
-    let options = RemoteOptions::new(env!("CARGO_BIN_EXE_nova-plugin-scanner"));
+    let focus = dir.join("focus");
+    let mut options = RemoteOptions::new(env!("CARGO_BIN_EXE_nova-plugin-scanner"));
+    options
+        .envs
+        .push(("NOVA_LV2_FIXTURE_FOCUS".into(), focus.clone().into()));
     let mut remote = RemotePlugin::load(&description, &HostInfo::default(), options).unwrap();
     assert!(remote.has_gui());
     let (width, height) = remote.embed_editor(window as u64).unwrap();
@@ -521,6 +525,10 @@ fn a_gtk_ui_opens_out_of_process_in_the_hosts_x11_window() {
     );
     assert!(!remote.editor_has_own_window());
     wait_for("the plug in the host's window", &|| children() > 0);
+    // The host told the plug what a Gtk socket would: it takes the keyboard.
+    wait_for("the plug to have the focus", &|| {
+        std::fs::read_to_string(&focus).is_ok_and(|text| text == "1")
+    });
     remote.close_editor().unwrap();
     wait_for("the plug to go", &|| children() == 0);
     drop(remote);

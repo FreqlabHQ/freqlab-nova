@@ -10,7 +10,9 @@
 //! `#external` has a window of its own, as an external UI widget: it counts being shown,
 //! run and hidden, and on its second run says the user closed it.
 //!
-//! `#gtk` (Linux) is a Gtk 3 label, from the Gtk the host loaded.
+//! `#gtk` (Linux) is a Gtk 3 label, from the Gtk the host loaded. At each idle it writes
+//! whether its window has the keyboard focus (`1` or `0`) to the file
+//! `NOVA_LV2_FIXTURE_FOCUS` names, if set.
 
 #![allow(clippy::missing_safety_doc)]
 
@@ -136,7 +138,7 @@ static DESCRIPTORS: [Descriptor; 3] = [
         instantiate: instantiate_gtk,
         cleanup: cleanup_gtk,
         port_event: no_port_event,
-        extension_data: no_extension_data,
+        extension_data: gtk_extension_data,
     },
 ];
 static IDLE: Idle = Idle { idle };
@@ -348,11 +350,53 @@ unsafe extern "C" fn instantiate_gtk(
         return std::ptr::null_mut();
     }
     *widget = label;
-    Box::into_raw(Box::new(0_u8)).cast()
+    Box::into_raw(Box::new(label)).cast()
 }
 
 unsafe extern "C" fn cleanup_gtk(ui: *mut c_void) {
-    drop(Box::from_raw(ui as *mut u8));
+    drop(Box::from_raw(ui as *mut *mut c_void));
+}
+
+static GTK_IDLE: Idle = Idle { idle: gtk_idle };
+
+unsafe extern "C" fn gtk_extension_data(uri: *const c_char) -> *const c_void {
+    if CStr::from_ptr(uri) == c"http://lv2plug.in/ns/extensions/ui#idleInterface" {
+        (&GTK_IDLE as *const Idle).cast()
+    } else {
+        std::ptr::null()
+    }
+}
+
+unsafe extern "C" fn gtk_idle(ui: *mut c_void) -> i32 {
+    let label = *(ui as *mut *mut c_void);
+    if let Some(path) = std::env::var_os("NOVA_LV2_FIXTURE_FOCUS") {
+        let focused = gtk_has_focus(label);
+        let _ = std::fs::write(path, if focused { "1" } else { "0" });
+    }
+    0
+}
+
+/// Whether the label's window (the host's plug) has the keyboard focus.
+#[cfg(target_os = "linux")]
+unsafe fn gtk_has_focus(label: *mut c_void) -> bool {
+    const RTLD_NOW: i32 = 2;
+    let gtk = dlopen(c"libgtk-3.so.0".as_ptr(), RTLD_NOW);
+    if gtk.is_null() {
+        return false;
+    }
+    let toplevel = dlsym(gtk, c"gtk_widget_get_toplevel".as_ptr());
+    let focus = dlsym(gtk, c"gtk_window_has_toplevel_focus".as_ptr());
+    if toplevel.is_null() || focus.is_null() {
+        return false;
+    }
+    let toplevel: unsafe extern "C" fn(*mut c_void) -> *mut c_void = std::mem::transmute(toplevel);
+    let focus: unsafe extern "C" fn(*mut c_void) -> i32 = std::mem::transmute(focus);
+    focus(toplevel(label)) != 0
+}
+
+#[cfg(not(target_os = "linux"))]
+unsafe fn gtk_has_focus(_: *mut c_void) -> bool {
+    false
 }
 
 unsafe extern "C" fn no_port_event(_: *mut c_void, _: u32, _: u32, _: u32, _: *const c_void) {}

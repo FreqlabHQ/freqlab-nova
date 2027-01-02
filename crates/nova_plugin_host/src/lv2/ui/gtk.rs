@@ -5,6 +5,10 @@
 //! The helper has no toolkit of its own, so the UI's is the only one there; a host's own
 //! process may run another Gtk, or the same one on a main loop the host doesn't drive,
 //! so Gtk UIs don't open there. The host pumps Gtk's events when it polls the UI.
+//!
+//! The host's window isn't a Gtk socket, so the host tells the plug what a socket would
+//! (XEmbed: it is embedded, its window is active, it has the focus): a plug that never
+//! hears so doesn't take the keyboard.
 
 use std::ffi::{c_char, c_int, c_ulong, c_void};
 use std::sync::OnceLock;
@@ -44,6 +48,7 @@ type Widget = *mut c_void;
 pub(super) struct Toolkit {
     major: Major,
     plug_new: unsafe extern "C" fn(c_ulong) -> Widget,
+    plug_get_id: unsafe extern "C" fn(Widget) -> c_ulong,
     container_add: unsafe extern "C" fn(Widget, Widget),
     show_all: unsafe extern "C" fn(Widget),
     destroy: unsafe extern "C" fn(Widget),
@@ -111,6 +116,7 @@ fn load(major: Major) -> Result<Toolkit, String> {
     Ok(Toolkit {
         major,
         plug_new: get(&library, b"gtk_plug_new\0")?,
+        plug_get_id: get(&library, b"gtk_plug_get_id\0")?,
         container_add: get(&library, b"gtk_container_add\0")?,
         show_all: get(&library, b"gtk_widget_show_all\0")?,
         destroy: get(&library, b"gtk_widget_destroy\0")?,
@@ -160,6 +166,12 @@ impl Plug {
             widget,
         };
         made.pump();
+        // SAFETY: the plug, realised by `show_all`.
+        let window = unsafe { (toolkit.plug_get_id)(plug) };
+        if let Err(error) = xembed::activate(window, parent) {
+            log::debug!(target: "nova_plugin_host::lv2", "the Gtk plug wasn't told it is embedded: {error}");
+        }
+        made.pump();
         Ok(made)
     }
 
@@ -207,5 +219,61 @@ impl Drop for Plug {
         // SAFETY: the plug, destroyed once.
         unsafe { (self.toolkit.destroy)(self.plug) };
         self.pump();
+    }
+}
+
+/// What an XEmbed socket tells its plug, sent from the host's side.
+mod xembed {
+    use std::ffi::{c_long, c_ulong};
+
+    use x11_dl::xlib::{self, Xlib};
+
+    /// `XEMBED_EMBEDDED_NOTIFY`, `XEMBED_WINDOW_ACTIVATE`, `XEMBED_FOCUS_IN` (with
+    /// `XEMBED_FOCUS_CURRENT`).
+    const EMBEDDED_NOTIFY: c_long = 0;
+    const WINDOW_ACTIVATE: c_long = 1;
+    const FOCUS_IN: c_long = 4;
+
+    /// Tells the plug `plug` it is embedded in `parent`, its window is active and it has
+    /// the focus.
+    pub(super) fn activate(plug: c_ulong, parent: c_ulong) -> Result<(), String> {
+        let xlib = Xlib::open().map_err(|error| error.to_string())?;
+        // SAFETY: Xlib's own connection, closed below; the plug's window exists (Gtk just
+        // made and showed it), and each event is a whole client message.
+        unsafe {
+            let display = (xlib.XOpenDisplay)(std::ptr::null());
+            if display.is_null() {
+                return Err("no X display".into());
+            }
+            let atom = (xlib.XInternAtom)(display, c"_XEMBED".as_ptr(), 0);
+            for (message, detail, data) in [
+                (EMBEDDED_NOTIFY, 0, parent as c_long),
+                (WINDOW_ACTIVATE, 0, 0),
+                (FOCUS_IN, 0, 0),
+            ] {
+                let mut longs = xlib::ClientMessageData::new();
+                for (at, value) in [xlib::CurrentTime as c_long, message, detail, data, 0]
+                    .into_iter()
+                    .enumerate()
+                {
+                    longs.set_long(at, value);
+                }
+                let mut event: xlib::XEvent = std::mem::zeroed();
+                event.client_message = xlib::XClientMessageEvent {
+                    type_: xlib::ClientMessage,
+                    serial: 0,
+                    send_event: 1,
+                    display,
+                    window: plug,
+                    message_type: atom,
+                    format: 32,
+                    data: longs,
+                };
+                (xlib.XSendEvent)(display, plug, 0, xlib::NoEventMask, &mut event);
+            }
+            (xlib.XSync)(display, 0);
+            (xlib.XCloseDisplay)(display);
+        }
+        Ok(())
     }
 }
