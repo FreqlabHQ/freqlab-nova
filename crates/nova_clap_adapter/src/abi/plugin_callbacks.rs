@@ -283,6 +283,7 @@ fn activate(
         log::warn!("plugin.activate: inactive processor is unavailable");
         return false;
     };
+    instance.transport_context.clear();
 
     let processor = match core.activate(
         ActivateContext {
@@ -542,6 +543,7 @@ pub(super) unsafe extern "C" fn plugin_process(
                         // -1 when the host has no steady clock.
                         transport.steady_time =
                             (process.steady_time >= 0).then_some(process.steady_time);
+                        instance.transport_context.apply(&mut transport);
                         transport
                     });
                     let context =

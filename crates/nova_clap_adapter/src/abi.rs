@@ -46,6 +46,8 @@ mod identity_extension;
 mod latency_extension;
 mod note_name_extension;
 mod note_ports;
+mod nova_au_extensions;
+mod nova_midi_extensions;
 mod nova_param_extensions;
 mod param_indication_extension;
 mod params_extension;
@@ -63,6 +65,7 @@ mod tail_extension;
 #[cfg(test)]
 mod test_support;
 mod track_info_extension;
+mod transport_context_extension;
 mod voice_info_extension;
 mod vst3_extension;
 
@@ -281,6 +284,8 @@ struct PluginInstanceState {
     stop_pending: AtomicBool,
     /// Blocks refused for invalid audio buffers, for backing off the log.
     refused_blocks: AtomicU64,
+    /// What the wrapper says of the next block's transport beyond CLAP's.
+    transport_context: transport_context_extension::TransportContext,
     /// `latency.get` already said the plugin has no latency extension.
     missing_latency_warned: AtomicBool,
     /// An `on_main_thread` that arrived while the core was being called, and so could not
@@ -337,6 +342,9 @@ struct PluginRuntime {
     latency: Option<Arc<dyn PluginLatencyExtension>>,
     timer_support: Option<Arc<dyn nova_plugin_api::PluginTimerSupportExtension>>,
     posix_fd_support: Option<Arc<dyn nova_plugin_api::PluginPosixFdSupportExtension>>,
+    midi_mapping: Option<Arc<dyn nova_plugin_api::PluginMidiMappingExtension>>,
+    midi_learn: Option<Arc<dyn nova_plugin_api::PluginMidiLearnExtension>>,
+    audio_workgroup: Option<Arc<dyn nova_plugin_api::PluginAudioWorkgroupExtension>>,
     /// Articulation key switches, named as notes.
     keyswitches: &'static [nova_plugin_api::Keyswitch],
     /// The response curves the plugin draws, for CLAP's mini-curve display.
@@ -379,6 +387,9 @@ impl PluginRuntime {
             latency: core.latency(),
             timer_support: core.timer_support(),
             posix_fd_support: core.posix_fd_support(),
+            midi_mapping: core.midi_mapping(),
+            midi_learn: core.midi_learn(),
+            audio_workgroup: core.audio_workgroup(),
             keyswitches: core
                 .keyswitches()
                 .map_or(&[], |keyswitches| keyswitches.keyswitches()),
@@ -505,10 +516,20 @@ impl PluginInstanceState {
             reset_pending: AtomicBool::new(false),
             stop_pending: AtomicBool::new(false),
             refused_blocks: AtomicU64::new(0),
+            transport_context: transport_context_extension::TransportContext::default(),
             missing_latency_warned: AtomicBool::new(false),
             main_thread_callback_missed: AtomicBool::new(false),
             deactivate_missed_by: AtomicUsize::new(NO_THREAD),
         }))
+    }
+
+    /// The plugin's descriptor, for what a wrapper writes of it (the MIDNAM file).
+    fn descriptor(&self) -> Option<nova_plugin_api::PluginDescriptor> {
+        let descriptors = &self.registration.storage().descriptors;
+        descriptors
+            .iter()
+            .map(|descriptor| descriptor.descriptor())
+            .find(|descriptor| descriptor.id == self.plugin_id)
     }
 
     /// Locks the core for a call into it, waiting for a call on another thread to end.

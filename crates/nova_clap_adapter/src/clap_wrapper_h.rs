@@ -229,6 +229,15 @@ pub(crate) struct ClapPluginAaxPageTable {
     pub file_name: *const c_char,
 }
 
+pub(crate) const CLAP_PLUGIN_AAX_PROCESSING: &CStr = c"clap.plugin-aax-processing/1";
+
+/// `clap_plugin_aax_processing_t`.
+#[repr(C)]
+pub(crate) struct ClapPluginAaxProcessing {
+    pub always_process: bool,
+    pub latency: u32,
+}
+
 // SAFETY: as for `ClapPluginFactoryAsAuv2`: the pointers lead to static generated data or
 // to strings owned by the descriptor storage.
 unsafe impl Sync for ClapPluginAaxAuxOutputs {}
@@ -367,6 +376,7 @@ mod tests {
             ("CLAP_PLUGIN_AAX_METERS", CLAP_PLUGIN_AAX_METERS),
             ("CLAP_PLUGIN_AAX_AUDIOSUITE", CLAP_PLUGIN_AAX_AUDIOSUITE),
             ("CLAP_PLUGIN_AAX_PAGE_TABLE", CLAP_PLUGIN_AAX_PAGE_TABLE),
+            ("CLAP_PLUGIN_AAX_PROCESSING", CLAP_PLUGIN_AAX_PROCESSING),
             (
                 "WRAC_PLUGIN_MAIN_THREAD_HOOK",
                 PLUGIN_MAIN_THREAD_HOOK_FACTORY,
@@ -414,7 +424,7 @@ mod tests {
         let aax = declarations(header!("aax.h"));
         let wrac = declarations(header!("wrac.h"));
         let wrapper_host = declarations(header!("wrapper_host.h"));
-        let expected: [(&str, &str, &[&str]); 18] = [
+        let expected: [(&str, &str, &[&str]); 19] = [
             (&auv2, "clap_plugin_info_as_auv2", &["au_type", "au_subt"]),
             (
                 &auv2,
@@ -495,6 +505,11 @@ mod tests {
             (&aax, "clap_plugin_aax_audiosuite", &["get_plugin_id"]),
             (&aax, "clap_plugin_aax_page_table", &["file_name"]),
             (
+                &aax,
+                "clap_plugin_aax_processing",
+                &["always_process", "latency"],
+            ),
+            (
                 &wrac,
                 "wrac_plugin_main_thread_hook",
                 &["attach_main_thread", "detach_main_thread"],
@@ -551,6 +566,8 @@ mod tests {
         assert_eq!(size_of::<ClapPluginAaxSidechain>(), 4);
         assert_eq!(size_of::<ClapPluginAaxAudiosuite>(), 8);
         assert_eq!(size_of::<ClapPluginAaxPageTable>(), 8);
+        assert_eq!(offset_of!(ClapPluginAaxProcessing, latency), 4);
+        assert_eq!(size_of::<ClapPluginAaxProcessing>(), 8);
         assert_eq!(size_of::<ClapPluginAaxStemChannelMaps>(), 8);
 
         assert_eq!(size_of::<PluginMainThreadHook>(), 16);
