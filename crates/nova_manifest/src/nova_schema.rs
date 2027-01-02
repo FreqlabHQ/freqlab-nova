@@ -231,6 +231,9 @@ pub struct NovaManifest {
     /// How `nova build` makes each format.
     #[serde(default)]
     pub build: BuildSection,
+    /// `[lv2]`: which layouts the LV2 build makes plugins of.
+    #[serde(default)]
+    pub lv2: crate::lv2::Lv2Section,
     /// Pages of eight controls for hardware controllers, macros and NKS.
     #[serde(default, rename = "remote_page")]
     pub remote_pages: Vec<RemotePageDecl>,

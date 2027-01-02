@@ -313,6 +313,9 @@ pub struct PluginProduct {
     /// Whether the URI is derived rather than set in plugin.toml, which a build warns about:
     /// it must never change after release.
     pub lv2_uri_derived: bool,
+    /// The main-bus configurations built as LV2 plugins, the main one (the plain URI)
+    /// first ([`lv2::variants`]).
+    pub lv2_variants: Vec<lv2::Lv2Variant>,
     /// The standalone application's file name: `<plugin name> Standalone`.
     pub standalone_name: String,
     /// Whether the development standalone app opens the audio input; the plugin's buses, as
@@ -361,6 +364,8 @@ pub struct PluginProduct {
     pub midi_output: bool,
     /// The plugin takes notes or MIDI (plugin.toml `[midi] input`).
     pub midi_input: bool,
+    /// plugin.toml names keys: `[[note_name]]`s or `[[keyswitch]]`es.
+    pub named_keys: bool,
     /// The plugin has read-only output parameters (meters).
     pub output_params: bool,
     /// The main-bus configurations as (input, output) channel counts, the

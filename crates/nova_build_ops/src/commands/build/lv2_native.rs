@@ -1,6 +1,7 @@
 //! The LV2 bundle: the plugin crate built for LV2 alone (`--cfg nova_format_lv2`: it
 //! exports `lv2_descriptor`, not `clap_entry`), in a `<slug>.lv2` folder with the Turtle
-//! files describing it, written here from plugin.toml and params.lock (`nova_lv2_gen`).
+//! files describing it, written here from plugin.toml and params.lock (`nova_lv2_gen`),
+//! and its factory presets (`nova_export::pset`).
 
 use std::fs;
 use std::path::Path;
@@ -88,13 +89,15 @@ pub(crate) fn binary_name(ctx: &BuildContext) -> String {
     format!("{}.{extension}", ctx.metadata.lv2_bundle_name)
 }
 
-/// `manifest.ttl` and each plugin's description.
+/// `manifest.ttl`, each plugin's description and the factory presets.
 fn write_turtle(ctx: &BuildContext, bundle: &Path, binary: &str) -> Result<()> {
     let crate_dir = ctx
         .manifest_path
         .parent()
         .ok_or("plugin.toml has no folder")?;
-    let files = nova_lv2_gen::crate_bundle_files(crate_dir, binary)
+    let presets = nova_export::pset::crate_bundle_presets(crate_dir)
+        .map_err(|error| format!("LV2 presets: {error}"))?;
+    let files = nova_lv2_gen::crate_bundle_files(crate_dir, binary, Some(&presets))
         .map_err(|error| format!("LV2 description: {error}"))?;
     for (name, text) in files {
         fs::write(bundle.join(name), text)?;

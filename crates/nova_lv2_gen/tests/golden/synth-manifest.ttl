@@ -5,3 +5,8 @@
     a lv2:Plugin ;
     lv2:binary <nova-synth.so> ;
     rdfs:seeAlso <nova-synth.ttl> .
+
+<https://freqlab.com/plugins/nova-synth#mono>
+    a lv2:Plugin ;
+    lv2:binary <nova-synth.so> ;
+    rdfs:seeAlso <nova-synth.ttl> .

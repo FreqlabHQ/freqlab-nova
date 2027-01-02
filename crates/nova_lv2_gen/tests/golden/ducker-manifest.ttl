@@ -1,0 +1,12 @@
+@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<https://freqlab.com/plugins/nova-ducker>
+    a lv2:Plugin ;
+    lv2:binary <nova-ducker.so> ;
+    rdfs:seeAlso <nova-ducker.ttl> .
+
+<https://freqlab.com/plugins/nova-ducker#mono>
+    a lv2:Plugin ;
+    lv2:binary <nova-ducker.so> ;
+    rdfs:seeAlso <nova-ducker.ttl> .

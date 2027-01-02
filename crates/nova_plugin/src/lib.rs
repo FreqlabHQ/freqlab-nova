@@ -470,10 +470,11 @@ pub mod __private {
     #[cfg(not(target_family = "wasm"))]
     pub use nova_lv2;
     pub use nova_plugin_api;
+    pub use nova_plugin_api::layout::{ChannelLayout, IoConfig, LayoutKind};
     pub use nova_plugin_api::{
         AaxAuxOutput, AaxChannelMaps, AaxDescriptor, AaxMeterConfig, AaxStemConfig, Auv2Descriptor,
-        Keyswitch, Lv2Descriptor, NoteName, PluginDescriptor, PluginFeature, PresetDescriptor,
-        RemoteControlsPage, Vst3Descriptor,
+        Keyswitch, Lv2Descriptor, Lv2Variant, NoteName, PluginDescriptor, PluginFeature,
+        PresetDescriptor, RemoteControlsPage, Vst3Descriptor,
     };
     #[cfg(all(not(target_family = "wasm"), feature = "standalone"))]
     pub use nova_standalone;
@@ -514,7 +515,8 @@ macro_rules! include_descriptors {
         mod $module {
             use $crate::__private::{
                 AaxAuxOutput, AaxChannelMaps, AaxDescriptor, AaxMeterConfig, AaxStemConfig,
-                Auv2Descriptor, Lv2Descriptor, PluginDescriptor, PluginFeature, Vst3Descriptor,
+                Auv2Descriptor, ChannelLayout, IoConfig, LayoutKind, Lv2Descriptor, Lv2Variant,
+                PluginDescriptor, PluginFeature, Vst3Descriptor,
             };
             include!(concat!(env!("OUT_DIR"), "/nova_plugin_descriptors.rs"));
         }

@@ -89,6 +89,12 @@ pub(crate) fn rust_str(value: &str) -> String {
 
 /// A channel layout as a `crate::__nova_plugin::ChannelLayout` expression.
 fn layout_expr(spec: &nova_manifest::layouts::LayoutSpec) -> String {
+    channel_layout_expr(spec, "crate::__nova_plugin::")
+}
+
+/// A channel layout as a `ChannelLayout` expression, its types named after `path`
+/// (`crate::__nova_plugin::`, or empty where they are in scope).
+pub fn channel_layout_expr(spec: &nova_manifest::layouts::LayoutSpec, path: &str) -> String {
     use nova_manifest::layouts::LayoutKindSpec;
     let kind = match spec.kind {
         LayoutKindSpec::Mono => "Mono".to_string(),
@@ -105,7 +111,7 @@ fn layout_expr(spec: &nova_manifest::layouts::LayoutSpec) -> String {
         LayoutKindSpec::Discrete => "Discrete".to_string(),
     };
     format!(
-        "crate::__nova_plugin::ChannelLayout {{ name: {}, channels: {}, kind: crate::__nova_plugin::LayoutKind::{kind} }}",
+        "{path}ChannelLayout {{ name: {}, channels: {}, kind: {path}LayoutKind::{kind} }}",
         rust_str(spec.name),
         spec.channels
     )

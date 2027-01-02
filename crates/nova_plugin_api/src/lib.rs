@@ -77,7 +77,7 @@ pub use core::{
 };
 pub use descriptor::{
     AaxAuxOutput, AaxChannelMaps, AaxDescriptor, AaxMeterConfig, AaxStemConfig, Auv2Descriptor,
-    Lv2Descriptor, PluginDescriptor, PluginFeature, Vst3Descriptor,
+    Lv2Descriptor, Lv2Variant, PluginDescriptor, PluginFeature, Vst3Descriptor,
 };
 pub use entry::{
     EntryContext, LogConfig, LogOutput, PluginEntry, PresetFileInfo, UserPresetLocation,

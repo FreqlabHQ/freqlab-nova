@@ -182,6 +182,7 @@ impl NovaManifest {
                     .clone()
                     .unwrap_or_else(|| crate::lv2::derived_uri(&plugin.id)),
                 lv2_uri_derived: ids.lv2_uri.is_none(),
+                lv2_variants: crate::lv2::variants(self)?,
                 standalone_name: format!("{} Standalone", plugin.name),
                 standalone_audio_input: plugin
                     .standalone_audio_input
@@ -227,6 +228,7 @@ impl NovaManifest {
                 icon: plugin.icon.clone(),
                 midi_output: self.midi_output(),
                 midi_input: self.midi_input(),
+                named_keys: !self.note_names.is_empty() || !self.keyswitches.is_empty(),
                 output_params: self.params.iter().any(|param| param.readonly),
                 main_channels,
                 au_channels,

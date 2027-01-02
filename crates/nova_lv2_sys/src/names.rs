@@ -1,5 +1,5 @@
-//! The plugin URI a Nova plugin has when its plugin.toml sets none: the build's Turtle and
-//! the binary's descriptor both follow this rule.
+//! The plugin URI a Nova plugin has when its plugin.toml sets none, and the file names
+//! of its bundles: the build's Turtle and the binary both follow these rules.
 
 /// `com.vendor.delay` becomes `https://vendor.com/plugins/delay`: the first two labels of
 /// the reverse-domain ID reversed are the domain, the rest the path.
@@ -22,6 +22,28 @@ pub fn derived_uri(plugin_id: &str) -> String {
             vendor
         ),
         _ => format!("urn:nova:{plugin_id}"),
+    }
+}
+
+/// `name` as a file name without spaces: lower case, with each run of anything but ASCII
+/// letters and digits as one `-` (`Nova Gain` becomes `nova-gain`); `plugin` when nothing
+/// is left.
+pub fn slug(name: &str) -> String {
+    let mut slug = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            slug.push(c.to_ascii_lowercase());
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    while slug.ends_with('-') {
+        slug.pop();
+    }
+    if slug.is_empty() {
+        "plugin".to_string()
+    } else {
+        slug
     }
 }
 

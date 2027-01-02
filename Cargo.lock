@@ -2974,6 +2974,7 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "nova_codegen",
+ "nova_lv2_gen",
  "nova_manifest",
  "zip",
 ]
@@ -2987,6 +2988,7 @@ dependencies = [
  "libc",
  "nova_build",
  "nova_codegen",
+ "nova_export",
  "nova_files",
  "nova_log",
  "nova_lv2_gen",
@@ -3104,6 +3106,8 @@ dependencies = [
  "flate2",
  "nova_codegen",
  "nova_files",
+ "nova_lv2_gen",
+ "nova_lv2_sys",
  "nova_manifest",
  "nova_params",
  "plist",
@@ -3233,6 +3237,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "log",
+ "nova_files",
  "nova_format_runtime",
  "nova_log",
  "nova_lv2_sys",

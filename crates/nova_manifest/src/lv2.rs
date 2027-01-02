@@ -8,8 +8,158 @@
 //!   plugin's name in lower case with runs of anything but ASCII letters and digits as one
 //!   `-` (`Nova Gain` becomes `nova-gain`), or plugin.toml `[build] lv2_bundle`. Hosts show
 //!   the plugin's name, not the bundle's, and LV2 file names are simplest without spaces.
+//! - Each main-bus configuration (`[audio] layouts` or `configs`) is a plugin of its own,
+//!   since LV2 ports are fixed: the first keeps the plain URI, the others add a fragment
+//!   (`#mono`, `#5.1`, `#mono-to-stereo`). `[lv2] variants` narrows the others.
 
+use serde::Deserialize;
+
+use crate::layouts::{LayoutKindSpec, LayoutSpec};
+use crate::nova_schema::{NovaManifest, PluginKind};
 use crate::{Result, invalid};
+
+/// plugin.toml `[lv2]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Lv2Section {
+    /// `variants`: which main-bus configurations besides the first are built as plugins
+    /// of their own, by [`Lv2Variant::suffix`]. Absent: every one; `[]`: the first only.
+    #[serde(default)]
+    pub variants: Option<Vec<String>>,
+}
+
+/// A main-bus configuration built as an LV2 plugin of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lv2Variant {
+    /// The main input's layout; `None` without one (instruments, note effects).
+    pub input: Option<&'static LayoutSpec>,
+    /// The main output's layout; `None` for note effects, which have no audio.
+    pub output: Option<&'static LayoutSpec>,
+    /// Whether this is the first configuration, the plugin's plain URI.
+    pub main: bool,
+}
+
+impl Lv2Variant {
+    /// The URI fragment: the layout's name (`mono`, `5.1`), or `<input>-to-<output>` when
+    /// they differ; empty for the main one. Never changes once released.
+    pub fn suffix(&self) -> String {
+        if self.main {
+            return String::new();
+        }
+        match (self.input, self.output) {
+            (Some(input), Some(output)) if input.name != output.name => {
+                format!("{}-to-{}", input.name, output.name)
+            }
+            (_, Some(layout)) | (Some(layout), None) => layout.name.to_string(),
+            (None, None) => String::new(),
+        }
+    }
+
+    /// The plugin URI: `base`, with `#<suffix>` for all but the main one.
+    pub fn uri(&self, base: &str) -> String {
+        let suffix = self.suffix();
+        if suffix.is_empty() {
+            base.to_string()
+        } else {
+            format!("{base}#{suffix}")
+        }
+    }
+
+    /// What hosts show after the plugin's name (`Mono`, `5.1`, `Mono to Stereo`); empty
+    /// for the main one.
+    pub fn label(&self) -> String {
+        if self.main {
+            return String::new();
+        }
+        match (self.input, self.output) {
+            (Some(input), Some(output)) if input.name != output.name => {
+                format!("{} to {}", layout_label(input), layout_label(output))
+            }
+            (_, Some(layout)) | (Some(layout), None) => layout_label(layout),
+            (None, None) => String::new(),
+        }
+    }
+}
+
+/// A layout's name as hosts show it: `Mono`, `LCR`, `5.1`, `Ambisonic 1`, `Discrete 4`.
+fn layout_label(layout: &LayoutSpec) -> String {
+    match (layout.kind, layout.name) {
+        (LayoutKindSpec::Ambisonic(order), _) => format!("Ambisonic {order}"),
+        (LayoutKindSpec::Discrete, _) => format!("Discrete {}", layout.channels),
+        (_, "lcr" | "lcrs") => layout.name.to_ascii_uppercase(),
+        (_, name) => {
+            let mut chars = name.chars();
+            chars.next().map_or_else(String::new, |first| {
+                first.to_ascii_uppercase().to_string() + chars.as_str()
+            })
+        }
+    }
+}
+
+/// The plugin's LV2 variants: every main-bus configuration, the first as the main one,
+/// the others as `[lv2] variants` selects. A note effect, which has no audio, has one.
+///
+/// # Errors
+///
+/// [`Error::Invalid`](crate::Error::Invalid) when `[audio]` doesn't resolve, or `[lv2]
+/// variants` names a configuration that isn't declared or names one twice.
+pub fn variants(manifest: &NovaManifest) -> Result<Vec<Lv2Variant>> {
+    let kind = manifest.plugin.kind;
+    if kind == PluginKind::NoteEffect {
+        return Ok(vec![Lv2Variant {
+            input: None,
+            output: None,
+            main: true,
+        }]);
+    }
+    let all: Vec<Lv2Variant> = manifest
+        .audio
+        .io_config_specs(kind == PluginKind::Effect)?
+        .into_iter()
+        .enumerate()
+        .map(|(index, (input, output))| Lv2Variant {
+            input,
+            output: Some(output),
+            main: index == 0,
+        })
+        .collect();
+    let Some(chosen) = &manifest.lv2.variants else {
+        return Ok(all);
+    };
+    let known: Vec<String> = all
+        .iter()
+        .map(|variant| {
+            Lv2Variant {
+                main: false,
+                ..*variant
+            }
+            .suffix()
+        })
+        .collect();
+    for (index, name) in chosen.iter().enumerate() {
+        if !known.contains(name) {
+            return Err(invalid(
+                "lv2.variants",
+                format_args!(
+                    "{name:?} isn't a declared layout (one of {})",
+                    known.join(", ")
+                ),
+            ));
+        }
+        if chosen[..index].contains(name) {
+            return Err(invalid(
+                "lv2.variants",
+                format_args!("{name:?} is listed twice"),
+            ));
+        }
+    }
+    Ok(all
+        .into_iter()
+        .zip(known)
+        .filter(|(variant, name)| variant.main || chosen.contains(name))
+        .map(|(variant, _)| variant)
+        .collect())
+}
 
 /// The URI of a plugin whose plugin.toml sets no `[ids] lv2_uri`.
 pub fn derived_uri(plugin_id: &str) -> String {
@@ -19,22 +169,7 @@ pub fn derived_uri(plugin_id: &str) -> String {
 /// The bundle and binary file name (without extension) for a plugin or bundle called
 /// `name`.
 pub fn slug(name: &str) -> String {
-    let mut slug = String::new();
-    for c in name.chars() {
-        if c.is_ascii_alphanumeric() {
-            slug.push(c.to_ascii_lowercase());
-        } else if !slug.is_empty() && !slug.ends_with('-') {
-            slug.push('-');
-        }
-    }
-    while slug.ends_with('-') {
-        slug.pop();
-    }
-    if slug.is_empty() {
-        "plugin".to_string()
-    } else {
-        slug
-    }
+    nova_lv2_sys::names::slug(name)
 }
 
 /// Checks an `[ids] lv2_uri`: an absolute URI (a scheme, then more), with nothing Turtle

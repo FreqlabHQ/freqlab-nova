@@ -1,5 +1,5 @@
-//! The C interface of LV2 (`lv2/core/lv2.h`, `urid.h`, `options.h`, `state.h`), as both
-//! sides of it use it.
+//! The C interface of LV2 (`lv2/core/lv2.h`, `urid.h`, `options.h`, `state.h`, and
+//! Ardour's `midnam.h`), as both sides of it use it.
 
 use std::ffi::{c_char, c_void};
 
@@ -157,3 +157,30 @@ pub const STATE_IS_POD: u32 = 1;
 pub const STATE_IS_PORTABLE: u32 = 2;
 /// `LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE`: what a state saved for a project must be.
 pub const STATE_POD_PORTABLE: u32 = STATE_IS_POD | STATE_IS_PORTABLE;
+
+/// Ardour's `LV2_Midnam_Interface`, from `extension_data`: the plugin's MIDNAM document
+/// and the model name it gives, each a string the host hands back to `free`.
+#[repr(C)]
+#[derive(Debug)]
+pub struct MidnamInterface {
+    /// The MIDNAM XML, or null for none.
+    pub midnam: Option<unsafe extern "C" fn(Handle) -> *mut c_char>,
+    /// The document's model name, unique to the instance, or null.
+    pub model: Option<unsafe extern "C" fn(Handle) -> *mut c_char>,
+    /// Frees a string `midnam` or `model` returned (null is ignored).
+    pub free: Option<unsafe extern "C" fn(*mut c_char)>,
+}
+
+/// The URI `extension_data` gives the MIDNAM interface for.
+pub const MIDNAM_INTERFACE: &[u8] = b"http://ardour.org/lv2/midnam#interface\0";
+
+/// Ardour's `LV2_Midnam`, the `midnam#update` feature's data: `update` has the host read
+/// the document again. Callable from `run`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct MidnamUpdate {
+    /// Passed back to `update`.
+    pub handle: *mut c_void,
+    /// Tells the host the document changed.
+    pub update: Option<unsafe extern "C" fn(*mut c_void)>,
+}
