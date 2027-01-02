@@ -16,6 +16,8 @@ impl Slot {
             return;
         };
         if let Some(chain) = active.chain.take() {
+            // The rebuilt chain is bypassed at once if the slot is.
+            self.bypass_ring = None;
             self.rewiring = Some(chain.plugin());
             active.remove_nodes(chain.nodes);
             if self.policy.is_none() && self.placeholder.is_none() {

@@ -303,6 +303,13 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   in process: the helper's editor window on macOS and Windows, an X11 window on Linux;
   `can_float_editor`). Out of process on Windows the rack embeds the editor where the
   helper does, and floats it while the helper refuses.
+- Tails are heard out, in every format. A plugin swapped out, reloaded, unloaded or bypassed
+  keeps ringing with its input cut (bypassed, the dry signal passes beside it) until its
+  reported tail has passed and its output is quiet; one that reports no tail (an LV2, one
+  out of process) until its output has been quiet for half a second, two seconds and a
+  little more at most. The host is told a two-second tail for it (`slot::DEFAULT_TAIL`,
+  `Slot::tail`), so a reverb's tail isn't cut when its transport stops. The time is the
+  audio's, so an offline render hears the same tails.
 
 [Unreleased]: https://github.com/FreqlabHQ/freqlab-nova/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/FreqlabHQ/freqlab-nova/releases/tag/v0.1.0

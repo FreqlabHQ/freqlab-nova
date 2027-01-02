@@ -20,6 +20,7 @@
 //! must hear about asks it for a restart (or, with a fixed latency budget, never).
 
 mod builds;
+mod bypass;
 mod chain;
 mod config;
 mod error;
@@ -29,6 +30,7 @@ mod report;
 mod requests;
 mod rewire;
 mod routing;
+mod tails;
 #[cfg(test)]
 mod tests;
 
@@ -49,6 +51,7 @@ use crate::rematch::MappingHint;
 pub use builds::{LastGood, StateOutcome};
 pub use config::{LatencyMode, SlotConfig};
 pub use error::{SlotError, StartError};
+pub use tails::{DEFAULT_TAIL, OVERRUN, QuietMeter, UNKNOWN_HOLD};
 
 use config::{bus_list, channels, counts};
 
@@ -183,6 +186,8 @@ struct Chain {
     output: Option<MatrixHandle>,
     /// The dry/wet mix, for a slot with a main input and output (see [`Slot::set_mix`]).
     mix: Option<MatrixHandle>,
+    /// How long the plugin's output has been quiet (see `tails`).
+    quiet: Arc<QuietMeter>,
 }
 
 impl Chain {
@@ -289,6 +294,10 @@ pub struct Slot {
     retiring: Vec<Retiring>,
     /// The plugin's node while its chain is down to be wired again (see `rewire`).
     rewiring: Option<NodeId>,
+    /// Replaced plugins heard out with their input cut (see `tails`).
+    tailing: Vec<tails::Tailing>,
+    /// The bypassed plugin heard out (see `bypass`).
+    bypass_ring: Option<bypass::BypassRing>,
     /// Events from loads, handed out by the next poll.
     pending: Vec<SlotEvent>,
     /// Bundles this slot loaded in process before (see `load`).
@@ -369,6 +378,8 @@ impl Slot {
             active: None,
             retiring: Vec::new(),
             rewiring: None,
+            tailing: Vec::new(),
+            bypass_ring: None,
             pending: Vec::new(),
             loaded_paths: std::collections::HashSet::new(),
             menu_items: Vec::new(),
@@ -549,14 +560,6 @@ impl Slot {
             || differs(&self.config.outputs, &current.outputs)
     }
 
-    /// Bypasses the hosted plugin (channel `n` to `n`, crossfaded by the graph). The dry
-    /// signal goes around the plugin and its channel mapping only: the output policy still
-    /// runs on it, so bypassing never skips a product's limiter.
-    pub fn set_bypassed(&mut self, bypassed: bool) {
-        self.bypassed = bypassed;
-        self.apply_bypass();
-    }
-
     /// Whether events (notes, MIDI) come out of the slot: its plugin's, when its scan says
     /// it sends them (a MIDI effect or an arpeggiator does), or its input's while it passes
     /// that through (nothing hosted, nothing missing, no output policy).
@@ -577,56 +580,6 @@ impl Slot {
             })
     }
 
-    /// Mixes the plugin's main output with its dry main input: 1 is the plugin alone, 0 the
-    /// input alone. The dry signal is delayed by the plugin's latency, so the two add up
-    /// without combing; gains glide. Bypassed, the chain passes its input whatever the mix,
-    /// and the output policy still runs after it. An instrument (no main input) ignores it.
-    pub fn set_mix(&mut self, mix: f32) {
-        self.mix = if mix.is_finite() {
-            mix.clamp(0.0, 1.0)
-        } else {
-            1.0
-        };
-        if let Some(handle) = self
-            .active
-            .as_ref()
-            .and_then(|active| active.chain.as_ref())
-            .and_then(|chain| chain.mix.as_ref())
-            && let Some(matrix) = self.mix_matrix()
-            && let Err(error) = handle.set(&matrix)
-        {
-            log::warn!("slot: the mix is unchanged: {error}");
-        }
-    }
-
-    /// The mix (see [`set_mix`](Self::set_mix)).
-    pub fn mix(&self) -> f32 {
-        self.mix
-    }
-
-    /// The mix as a matrix: every output channel (the plugin's, at `mix`) and then the
-    /// main input's channels (to the main output as the default mix maps them, at
-    /// `1 - mix`) in; the outputs out. `None` without a main input or output.
-    fn mix_matrix(&self) -> Option<ChannelMatrix> {
-        let (main_in, main_out) = (self.config.inputs.first()?, self.config.outputs.first()?);
-        if main_in.channels == 0 || main_out.channels == 0 {
-            return None;
-        }
-        let wet = self.config.output_channels() as usize;
-        let dry = ChannelMatrix::adapt_shape(main_in, main_out).ok()?;
-        let mut matrix = ChannelMatrix::zeros(wet + dry.inputs(), wet).ok()?;
-        for channel in 0..wet {
-            matrix.set(channel, channel, self.mix).ok()?;
-        }
-        for input in 0..dry.inputs() {
-            for output in 0..dry.outputs() {
-                let gain = dry.gain(input, output) * (1.0 - self.mix);
-                matrix.set(wet + input, output, gain).ok()?;
-            }
-        }
-        Some(matrix)
-    }
-
     /// Offline or realtime rendering, from now on: for the plugin loaded now and every one
     /// the slot loads after it (a swap, a new build, a reload after a crash). Offline, an
     /// out-of-process plugin's blocks are waited for instead of dropped when late. A
@@ -643,39 +596,6 @@ impl Slot {
                 "slot: {} keeps its render mode: {error}",
                 current.plugin.description().name
             );
-        }
-    }
-
-    /// Puts the slot in standby or takes it out: the chain is bypassed as by
-    /// [`set_bypassed`](Self::set_bypassed), so an effect passes its input through dry and
-    /// an instrument (no input) is silent, while the plugin stays loaded for the user to
-    /// stay with it.
-    pub fn set_standby(&mut self, standby: bool) {
-        self.standby = standby;
-        self.apply_bypass();
-    }
-
-    /// Whether the slot is in standby (see [`set_standby`](Self::set_standby)).
-    pub fn is_standby(&self) -> bool {
-        self.standby
-    }
-
-    fn chain_bypassed(&self) -> bool {
-        self.bypassed || self.standby
-    }
-
-    fn apply_bypass(&self) {
-        let bypassed = self.chain_bypassed();
-        if let Some(active) = &self.active
-            && let Some(chain) = &active.chain
-        {
-            for &node in chain
-                .nodes
-                .iter()
-                .filter(|&&node| Some(node) != chain.policy)
-            {
-                active.graph.set_bypassed(node, bypassed);
-            }
         }
     }
 
@@ -707,11 +627,9 @@ impl Slot {
 
     /// Unloads the plugin (fading out while active).
     pub fn unload(&mut self) {
-        let mut node = None;
         if let Some(mut active) = self.active.take() {
             if let Some(chain) = active.chain.take() {
-                node = Some(chain.plugin());
-                active.remove_nodes(chain.nodes);
+                self.release(&mut active, chain);
             }
             if active.through.is_empty() && self.policy.is_none() {
                 active.pass_through(&self.config.inputs, &self.config.outputs);
@@ -720,7 +638,7 @@ impl Slot {
             self.check_latency(&mut active, latency);
             self.active = Some(active);
         }
-        self.retire_current(node);
+        self.retire_current(None);
         self.placeholder = None;
     }
 
@@ -746,11 +664,10 @@ impl Slot {
                 return Err(failed);
             }
         }
-        let old_node = old.as_ref().map(Chain::plugin);
-        if let Some(old) = old {
-            active.remove_nodes(old.nodes);
+        match old {
+            Some(old) => self.release(active, old),
+            None => self.retire_current(None),
         }
-        self.retire_current(old_node);
         let latency = active.graph.commit();
         self.check_latency(active, latency);
         Ok(())
@@ -835,6 +752,8 @@ impl Slot {
     pub fn deactivate(&mut self) {
         self.active = None;
         self.rewiring = None;
+        self.bypass_ring = None;
+        self.tailing.clear();
         self.retiring.clear();
     }
 
@@ -853,6 +772,8 @@ impl Slot {
             self.active = Some(active);
         }
         self.finish_rewire();
+        self.finish_tails();
+        self.finish_bypass_ring();
         let graph = self.active.as_ref().map(|active| &active.graph);
         self.retiring.retain(|retiring| {
             matches!((graph, retiring.node), (Some(graph), Some(node)) if graph.is_leaving(node))

@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use nova_graph::{Node, NodeLayout, ProcessContext};
+
+use crate::slot::QuietMeter;
 use serde::Serialize;
 
 /// The sample rate assumed until the host activates at one.
@@ -67,6 +69,8 @@ pub struct MeteredNode {
     inner: Box<dyn Node>,
     meter: Arc<LoadMeter>,
     sample_rate: f64,
+    /// How long its output has been quiet, when watched.
+    quiet: Option<Arc<QuietMeter>>,
 }
 
 impl std::fmt::Debug for MeteredNode {
@@ -85,7 +89,15 @@ impl MeteredNode {
             inner,
             meter,
             sample_rate: ASSUMED_SAMPLE_RATE,
+            quiet: None,
         }
+    }
+
+    /// Also measures how long `inner`'s output has been quiet into `quiet`.
+    #[must_use]
+    pub fn with_quiet(mut self, quiet: Arc<QuietMeter>) -> Self {
+        self.quiet = Some(quiet);
+        self
     }
 }
 
@@ -114,6 +126,15 @@ impl Node for MeteredNode {
         self.inner.process(context);
         let audio = Duration::from_secs_f64(context.frames() as f64 / self.sample_rate.max(1.0));
         self.meter.record(start.elapsed(), audio);
+        if let Some(quiet) = &self.quiet {
+            let frames = context.frames();
+            let peak = context
+                .outputs()
+                .iter()
+                .flat_map(|channel| &channel[..frames.min(channel.len())])
+                .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+            quiet.record(frames, peak);
+        }
     }
 
     fn reset(&mut self) {
