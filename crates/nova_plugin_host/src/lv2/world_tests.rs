@@ -40,6 +40,7 @@ fn amp_ttl(minor: u32) -> String {
         lv2:designation lv2:latency ; lv2:portProperty lv2:integer, pprops:notOnGUI
     ] , [
         a lv2:InputPort, atom:AtomPort ; lv2:index 4 ; lv2:symbol "events" ;
+        <http://lv2plug.in/ns/ext/resize-port#minimumSize> 524288 ;
         atom:supports <http://lv2plug.in/ns/ext/midi#MidiEvent>
     ] .
 <urn:nova:test:amp#ui> a ui:X11UI ; ui:binary <amp_ui.so> ;
@@ -101,6 +102,7 @@ fn a_bundle_describes_its_plugin_ports_and_ui() {
     let latency = plugin.designated(lv2::LATENCY, Direction::Output).unwrap();
     assert!(latency.integer && latency.hidden);
     assert_eq!(plugin.ports[4].kind, PortKind::Atom { midi: true });
+    assert_eq!(plugin.sequence_bytes(), 524_288, "the size the atom port asks for");
     assert_eq!(
         plugin.uis,
         [Ui {

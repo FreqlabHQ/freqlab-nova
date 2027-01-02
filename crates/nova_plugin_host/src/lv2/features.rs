@@ -30,7 +30,8 @@ const SEQUENCE_SIZE: &str = "http://lv2plug.in/ns/ext/buf-size#sequenceSize";
 const ATOM_FLOAT: &str = "http://lv2plug.in/ns/ext/atom#Float";
 const ATOM_INT: &str = "http://lv2plug.in/ns/ext/atom#Int";
 
-/// The bytes of an atom sequence buffer the host gives a plugin (events in or out).
+/// The bytes of an atom sequence buffer the host gives a plugin (events in or out), unless
+/// a port asks for more.
 pub(crate) const SEQUENCE_BYTES: usize = 64 * 1024;
 
 /// Whether the host can give a plugin that requires `feature` what it needs.
@@ -139,6 +140,7 @@ impl Features {
     pub(crate) fn new(
         sample_rate: f64,
         max_block: u32,
+        sequence_bytes: usize,
         schedule: *mut c_void,
         (paths, log): (Arc<Paths>, Arc<Log>),
     ) -> Self {
@@ -156,7 +158,7 @@ impl Features {
             min_block: 0,
             max_block,
             nominal_block: max_block,
-            sequence_size: SEQUENCE_BYTES as i32,
+            sequence_size: sequence_bytes.min(i32::MAX as usize) as i32,
         });
         let option = |key: &str, kind: &str, value: *const c_void, size: usize| OptionsOption {
             context: 0,
@@ -275,6 +277,7 @@ mod tests {
         let features = Features::new(
             48_000.0,
             512,
+            SEQUENCE_BYTES,
             std::ptr::null_mut(),
             (Arc::new(Paths::new(dir)), Arc::new(Log::new())),
         );

@@ -387,6 +387,7 @@ mod tests {
             optional: false,
             sidechain: false,
             designation: None,
+            minimum_size: None,
         }
     }
 

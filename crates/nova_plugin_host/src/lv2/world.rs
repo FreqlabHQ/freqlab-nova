@@ -48,6 +48,8 @@ pub(crate) struct Port {
     pub(crate) sidechain: bool,
     /// What it stands for (`lv2:latency`, `lv2:enabled`, ...), as a URI.
     pub(crate) designation: Option<String>,
+    /// The smallest buffer an atom port needs (`resize-port:minimumSize`), in bytes.
+    pub(crate) minimum_size: Option<u32>,
 }
 
 /// A user interface a plugin offers.
@@ -99,6 +101,18 @@ impl Plugin {
     /// `minor.micro`, as LV2 versions are written.
     pub(crate) fn version_text(&self) -> String {
         format!("{}.{}", self.version.0, self.version.1)
+    }
+
+    /// The bytes of each atom port's buffer: the host's size, or more when a port asks for
+    /// more (`resize-port:minimumSize`), up to a limit.
+    pub(crate) fn sequence_bytes(&self) -> usize {
+        self.ports
+            .iter()
+            .filter(|port| matches!(port.kind, PortKind::Atom { .. }))
+            .filter_map(|port| port.minimum_size)
+            .map(|size| size as usize)
+            .fold(super::features::SEQUENCE_BYTES, usize::max)
+            .min(MOST_SEQUENCE_BYTES)
     }
 
     /// The first port designated `designation` going `direction`.
@@ -350,8 +364,18 @@ fn describe_port(store: &Store, port: &Node) -> Option<Port> {
             .object(port, lv2::DESIGNATION)
             .and_then(Node::uri)
             .map(str::to_owned),
+        minimum_size: store
+            .object(port, MINIMUM_SIZE)
+            .and_then(Node::number)
+            .filter(|size| *size > 0.0)
+            .map(|size| size.min(f64::from(u32::MAX)) as u32),
     })
 }
+
+/// `resize-port:minimumSize`.
+const MINIMUM_SIZE: &str = "http://lv2plug.in/ns/ext/resize-port#minimumSize";
+/// The most a plugin gets for an atom port's buffer, whatever it asks for.
+const MOST_SEQUENCE_BYTES: usize = 16 * 1024 * 1024;
 
 /// `path` as LV2 gives a bundle to its plugins: text ending in a path separator.
 pub(crate) fn bundle_path(path: &Path) -> Option<String> {

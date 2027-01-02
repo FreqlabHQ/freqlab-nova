@@ -14,7 +14,7 @@ use nova_sync::{FrameRing, SpscRing};
 use serde::{Deserialize, Serialize};
 
 use super::atom::Sequence;
-use super::features::{Features, SEQUENCE_BYTES, supported};
+use super::features::{Features, supported};
 use super::ffi::{DESCRIPTOR_SYMBOL, Descriptor, DescriptorFunction, Feature, Handle};
 use super::logging::Log;
 use super::node::Lv2Node;
@@ -734,7 +734,14 @@ fn make_core(
     services: (Arc<Paths>, Arc<Log>),
 ) -> Result<Core, HostError> {
     let mut worker = Worker::new();
-    let features = Features::new(sample_rate, max_block, worker.schedule(), services);
+    let sequence_bytes = plugin.sequence_bytes();
+    let features = Features::new(
+        sample_rate,
+        max_block,
+        sequence_bytes,
+        worker.schedule(),
+        services,
+    );
     let bundle = world::bundle_path(&plugin.bundle)
         .ok_or_else(|| HostError::CreateFailed("the bundle's path isn't text".into()))?;
     let bundle = CString::new(bundle)
@@ -776,7 +783,7 @@ fn make_core(
                 core.connect(port.index, data);
             }
             PortKind::Atom { .. } => {
-                let mut sequence = Sequence::new(SEQUENCE_BYTES);
+                let mut sequence = Sequence::new(sequence_bytes);
                 let data = sequence.as_mut_ptr();
                 core.sequences[index] = Some(sequence);
                 core.connect(port.index, data);
