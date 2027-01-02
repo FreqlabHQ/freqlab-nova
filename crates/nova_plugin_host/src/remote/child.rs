@@ -112,14 +112,22 @@ pub(crate) fn run() -> i32 {
         windowed: false,
         embedded: false,
     };
+    let mut idled = Instant::now();
     loop {
         match next_request(&mut child.channel) {
             Ok(Some((request, frame))) => {
+                let answered = request.is_answered();
                 let (reply, payload) = child.handle(request, frame);
                 // No limit: the host reads every answer it asked for, or ends this
                 // process.
-                if send(&mut child.channel, &reply, &payload, &[]).is_err() {
+                if answered && send(&mut child.channel, &reply, &payload, &[]).is_err() {
                     break;
+                }
+                // Requests that follow one another are answered one after another: the
+                // host waits on each, and the plugin's own work (its editor's drawing
+                // above all) waits its turn, at most `IDLE`.
+                if idled.elapsed() < IDLE {
+                    continue;
                 }
             }
             Ok(None) => {}
@@ -127,6 +135,7 @@ pub(crate) fn run() -> i32 {
             Err(_) => break,
         }
         child.idle();
+        idled = Instant::now();
     }
     child.stop_audio();
     // The plugin goes first, then the modules it came from, as a host quitting unloads.
@@ -381,12 +390,11 @@ impl Child {
                 done(Reply::Done)
             }
             Request::PlaceEditor { x, y, focus } => {
-                #[cfg(any(target_os = "macos", windows))]
-                if let Some(window) = &self.editor {
-                    window.place(x, y, focus);
-                }
-                #[cfg(not(any(target_os = "macos", windows)))]
-                let _ = (x, y, focus);
+                self.place_editor(x, y, focus);
+                done(Reply::Done)
+            }
+            Request::MoveEditor { x, y } => {
+                self.place_editor(x, y, false);
                 done(Reply::Done)
             }
             Request::EditorPosition => {
@@ -429,6 +437,16 @@ impl Child {
     #[cfg(not(any(target_os = "macos", windows)))]
     fn open_editor(&mut self, _title: &str) -> Result<(Reply, Vec<u8>), HostError> {
         Err(HostError::Unsupported("remote editors on this platform"))
+    }
+
+    /// Moves the editor's window to `x`, `y`, bringing it to the front when `focus`.
+    fn place_editor(&self, x: f64, y: f64, focus: bool) {
+        #[cfg(any(target_os = "macos", windows))]
+        if let Some(window) = &self.editor {
+            window.place(x, y, focus);
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let _ = (x, y, focus);
     }
 
     /// The loaded plugin, for the editor's calls.

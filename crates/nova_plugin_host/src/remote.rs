@@ -211,6 +211,28 @@ impl Inner {
         }
     }
 
+    /// Sends a request the helper doesn't answer.
+    fn tell(&mut self, request: Request) -> Result<(), HostError> {
+        let Some(process) = &mut self.process else {
+            return Err(HostError::Crashed(self.crashed.clone().unwrap_or_default()));
+        };
+        match send(&mut process.channel, &request, &[], &[]) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                let hung = timed_out(&error);
+                let crash = self.lost(hung);
+                Err(if hung {
+                    HostError::TimedOut {
+                        call: request_name(&request).into(),
+                        millis: millis(self.options.call_timeout),
+                    }
+                } else {
+                    HostError::Crashed(crash)
+                })
+            }
+        }
+    }
+
     fn call(&mut self, request: Request, payload: &[u8]) -> Result<(Reply, Vec<u8>), HostError> {
         let timeout = self.options.call_timeout;
         self.call_with(request, payload, &[], timeout)
@@ -510,6 +532,7 @@ fn request_name(request: &Request) -> &'static str {
         Request::OpenEditor { .. } => "open_editor",
         Request::CloseEditor => "close_editor",
         Request::PlaceEditor { .. } => "place_editor",
+        Request::MoveEditor { .. } => "move_editor",
         Request::EditorPosition => "editor_position",
         Request::EmbedEditor { .. } => "embed_editor",
         Request::SetEditorSize { .. } => "set_editor_size",

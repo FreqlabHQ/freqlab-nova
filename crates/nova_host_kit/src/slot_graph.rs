@@ -272,6 +272,8 @@ pub struct SlotGraph {
     pending: Vec<SlotGraphEvent>,
     /// Offline rendering, for every slot (see [`set_offline`](Self::set_offline)).
     offline: bool,
+    /// The slot whose poll took longest at the last [`poll`](Self::poll), and how long.
+    slowest_poll: Option<(SlotId, std::time::Duration)>,
 }
 
 impl fmt::Debug for SlotGraph {
@@ -297,6 +299,7 @@ impl SlotGraph {
             active: None,
             pending: Vec::new(),
             offline: false,
+            slowest_poll: None,
         }
     }
 
@@ -587,13 +590,26 @@ impl SlotGraph {
         })
     }
 
+    /// The slot whose poll took longest at the last [`poll`](Self::poll) (an out-of-process
+    /// slot waits for its helper), and how long: for diagnosing a slow main thread.
+    pub fn slowest_poll(&self) -> Option<(SlotId, std::time::Duration)> {
+        self.slowest_poll
+    }
+
     /// Main-thread work: every slot's, then the graph's (removed slots dropped once faded
     /// out, latency compensation after a slot's latency changed). Call it from the host's
     /// main-thread callbacks or a timer.
     pub fn poll(&mut self) -> Vec<SlotGraphEvent> {
         let mut events = std::mem::take(&mut self.pending);
+        self.slowest_poll = None;
         for (id, entry) in &mut self.slots {
-            for event in entry.slot.poll() {
+            let started = std::time::Instant::now();
+            let polled = entry.slot.poll();
+            let took = started.elapsed();
+            if self.slowest_poll.is_none_or(|(_, slowest)| took > slowest) {
+                self.slowest_poll = Some((*id, took));
+            }
+            for event in polled {
                 match event {
                     // The graph compensates and reports latency as a whole (below).
                     SlotEvent::LatencyChanged(_) => {}

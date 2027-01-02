@@ -402,6 +402,8 @@ pub(crate) struct Main {
     announce_names: bool,
     /// When the sources were last polled and the editor last ticked.
     idled_at: Option<Instant>,
+    /// When slow main-thread work was last logged.
+    slow_logged_at: Option<Instant>,
 }
 
 /// Where a rack's plugins run unless the product's policy or the user decides: the
@@ -605,6 +607,7 @@ impl Main {
             restart_when_stopped: false,
             announce_names: false,
             idled_at: None,
+            slow_logged_at: None,
         };
         main.rewire();
         main
@@ -727,6 +730,38 @@ impl Main {
     }
 
     fn on_main_thread(&mut self, shared: &Shared) {
+        let started = Instant::now();
+        self.main_thread_work(shared);
+        self.note_if_slow(shared, started.elapsed());
+    }
+
+    /// Logs main-thread work long enough to stall the host's own (at most every few
+    /// seconds), with the slot whose poll took longest: an out-of-process slot waits for
+    /// its helper to answer.
+    fn note_if_slow(&mut self, shared: &Shared, took: Duration) {
+        const SLOW: Duration = Duration::from_millis(25);
+        const EVERY: Duration = Duration::from_secs(5);
+        if took < SLOW || self.slow_logged_at.is_some_and(|at| at.elapsed() < EVERY) {
+            return;
+        }
+        self.slow_logged_at = Some(Instant::now());
+        let slowest = self.graph.slowest_poll().map(|(id, poll)| {
+            let name = self
+                .graph
+                .slot(id)
+                .and_then(crate::slot::Slot::plugin)
+                .map_or_else(|| id.to_string(), |plugin| plugin.name());
+            format!(", slowest slot poll {name} {} ms", poll.as_millis())
+        });
+        log::warn!(
+            "{}: main-thread work took {} ms{}",
+            shared.spec.name,
+            took.as_millis(),
+            slowest.unwrap_or_default()
+        );
+    }
+
+    fn main_thread_work(&mut self, shared: &Shared) {
         // A controller learnt on the audio thread is part of the project now.
         if let Some((count, _)) = shared.midi_learn.learnt_since(self.midi_learnt) {
             self.midi_learnt = count;

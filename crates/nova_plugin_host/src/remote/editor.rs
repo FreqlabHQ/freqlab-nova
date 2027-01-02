@@ -165,6 +165,18 @@ impl RemotePlugin {
             .map(drop)
     }
 
+    /// Moves the editor's window as [`place_editor`](Self::place_editor) does without
+    /// bringing it to the front, and without waiting for the helper: for a window kept over
+    /// the host's as it moves.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::Crashed`] if the helper is down, or [`HostError::TimedOut`] if it has
+    /// stopped reading.
+    pub fn move_editor(&mut self, x: f64, y: f64) -> Result<(), HostError> {
+        self.inner.get_mut().tell(Request::MoveEditor { x, y })
+    }
+
     /// Where the editor's window is: its top-left corner in screen coordinates, as
     /// [`place_editor`](Self::place_editor) takes it. `None` without an editor open.
     ///

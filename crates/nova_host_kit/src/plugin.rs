@@ -545,6 +545,10 @@ impl LoadedPlugin {
     pub fn place_floating_editor(&mut self, x: f64, y: f64, focus: bool) -> Result<(), HostError> {
         match &mut self.instance {
             #[cfg(any(unix, windows))]
+            // Following the rack's window doesn't wait on the helper.
+            Instance::Remote(plugin) if self.editor == EditorState::Floating && !focus => {
+                plugin.move_editor(x, y)
+            }
             Instance::Remote(plugin) if self.editor == EditorState::Floating => {
                 plugin.place_editor(x, y, focus)
             }

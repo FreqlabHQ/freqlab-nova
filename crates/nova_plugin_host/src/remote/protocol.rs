@@ -53,6 +53,13 @@ pub(crate) enum Request {
         y: f64,
         focus: bool,
     },
+    /// [`PlaceEditor`](Self::PlaceEditor) without bringing it to the front, and with no
+    /// answer: a floating editor kept over the host's window is moved as fast as the window
+    /// moves, and the host doesn't wait on the helper for each move.
+    MoveEditor {
+        x: f64,
+        y: f64,
+    },
     /// Where the editor's window is ([`Reply::Position`]).
     EditorPosition,
     /// Embeds the editor in the host's X11 window `parent` ([`Reply::Embedded`]).
@@ -79,6 +86,13 @@ pub(crate) enum Request {
     PopupMenu(crate::ContextMenuTarget),
     /// What the user did with it.
     ChooseMenuItem(crate::ContextMenuTarget, crate::MenuChoice),
+}
+
+impl Request {
+    /// Whether the helper answers it (every request but a [`MoveEditor`](Self::MoveEditor)).
+    pub(crate) fn is_answered(&self) -> bool {
+        !matches!(self, Self::MoveEditor { .. })
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
