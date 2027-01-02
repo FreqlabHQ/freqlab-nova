@@ -1,0 +1,5 @@
+# Deliberate exceptions to the repository's source rules (`cargo xtask quality`).
+
+[[file_length.allow]]
+path = "tests/graph.rs"
+reason = "The graph's integration tests share one render harness and the checking allocator that proves the audio thread never allocates; they read as one suite of the graph's behaviour, a few lines past the limit."
