@@ -65,9 +65,36 @@ pub(crate) fn user_preset_has_state(kept: &[(isize, String)], number: isize, nam
         .any(|(kept_number, kept_name)| *kept_number == number && kept_name == name)
 }
 
+/// **Hosts keep the `AUParameter`s they were given**, so a tree the unit replaces may not
+/// reach them: Logic stopped calling the new tree's value observer, and host automation
+/// no longer reached the plugin. The tree is replaced only when the parameter list or a
+/// parameter's info (name, range, flags) changed, which a tree can't say otherwise; a
+/// rescan of value text alone keeps it, as the text comes through the tree's string
+/// callback whenever a host asks. An indexed parameter's value strings, fixed when the
+/// tree is made, then keep their old text until the next new tree.
+///
+/// Source: Apple developer forums 72168 and 829767 (Logic, AUv3; an Apple engineer says
+/// listener fixes are in a recent seed). Remove once hosts follow a replaced tree. Test:
+/// `quirks::tests::only_a_new_list_or_new_info_replaces_the_tree`.
+pub(crate) fn tree_rebuilt_for(flags: nova_plugin_api::ParamRescanFlags) -> bool {
+    use nova_plugin_api::ParamRescanFlags;
+    flags.intersects(ParamRescanFlags::LIST | ParamRescanFlags::INFO)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_new_list_or_new_info_replaces_the_tree() {
+        use nova_plugin_api::ParamRescanFlags;
+        assert!(tree_rebuilt_for(ParamRescanFlags::LIST));
+        assert!(tree_rebuilt_for(
+            ParamRescanFlags::INFO | ParamRescanFlags::TEXT
+        ));
+        assert!(!tree_rebuilt_for(ParamRescanFlags::TEXT));
+        assert!(!tree_rebuilt_for(ParamRescanFlags::VALUES));
+    }
 
     #[test]
     fn a_v3_parameter_does_not_ask_the_host_to_release_its_name() {

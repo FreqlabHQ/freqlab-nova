@@ -285,6 +285,7 @@ unsafe fn queue_render_events(
                 let id = parameter.parameter_address as u32;
                 if parameter.value.is_finite()
                     && let Some(param) = params.get(id)
+                    && !param.is_retired()
                 {
                     let ramp = parameter.ramp_duration_sample_frames;
                     // The value the tree's observers read (the AU v2 build's

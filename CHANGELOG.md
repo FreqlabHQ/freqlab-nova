@@ -303,6 +303,15 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   beside it in `~/Library/Audio/Presets/<vendor>/<plugin>` that loads it, removed with
   it; `.aupreset` files the user saved from a host are never touched. AUv3: they follow
   the presets the host saved in `userPresets`.
+- AU hosts list parameters in the order they were first released, which `params.lock`
+  now records (`order`, written once it differs from the ID order earlier builds used):
+  Logic and GarageBand store automation by position, so a parameter added in an update
+  comes last and a removed one stays as a hidden placeholder, and old projects' automation
+  keeps driving the right controls. `PluginParamsQuery::release_order` carries it.
+- AUv3: a plugin's new value text no longer replaces the parameter tree, which Logic
+  stops sending automation to; a new list or new parameter info still does.
+- AU: a stepped number whose range doesn't start at 0 (voices 1 to 16) is reported with
+  its own unit and text instead of as indexed, whose value strings hosts read one off.
 
 [Unreleased]: https://github.com/FreqlabHQ/freqlab-nova/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/FreqlabHQ/freqlab-nova/releases/tag/v0.1.0

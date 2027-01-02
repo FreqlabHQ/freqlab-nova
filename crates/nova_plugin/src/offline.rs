@@ -600,6 +600,7 @@ pub(crate) mod tests {
         kind: PluginKind::Effect,
         state_version: 1,
         params: PARAMS,
+        param_order: &[],
         signals: SIGNALS,
         buses: &[],
         presets: &[],

@@ -297,3 +297,27 @@ fn without_names_that_follow_state_the_lists_are_plugin_tomls_and_never_change()
     assert_eq!(host.note_names_changed.load(Ordering::Relaxed), 0);
     assert_eq!(host.pages_changed.load(Ordering::Relaxed), 0);
 }
+
+#[test]
+fn hosts_read_the_release_order_params_lock_keeps() {
+    static ORDERED: crate::PluginInfo = crate::PluginInfo {
+        param_order: &[7, 3],
+        ..crate::offline::tests::INFO
+    };
+    let host = Arc::new(Host::default());
+    let shared = Shared::new(
+        &ORDERED,
+        HostHandles {
+            params: host.clone(),
+            state: host.clone(),
+            lifecycle: host,
+            gui: None,
+            audio_ports: None,
+            note_ports: None,
+            #[cfg(any(feature = "editor", feature = "native-editor"))]
+            fault: Arc::default(),
+        },
+        PluginConstants::inert(),
+    );
+    assert_eq!(ParamsExtension(shared).release_order(), [7, 3]);
+}

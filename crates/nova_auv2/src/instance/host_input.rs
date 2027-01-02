@@ -75,6 +75,9 @@ impl Instance {
         let Some(param) = table.get(id) else {
             return kAudioUnitErr_InvalidParameter;
         };
+        if param.is_retired() {
+            return NO_ERR;
+        }
         let value = param.quantize(value);
         param.set_value(value);
         self.engine
@@ -143,6 +146,7 @@ impl Instance {
                             .check_parameter_scope(event.scope, event.element)
                             .is_ok()
                             && let Some(param) = table.get(event.parameter)
+                            && !param.is_retired()
                         {
                             self.engine.pending.lock().push(HostEvent::Ramp {
                                 id: event.parameter,

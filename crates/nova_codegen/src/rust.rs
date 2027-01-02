@@ -158,7 +158,8 @@ fn check_generated_names(manifest: &NovaManifest, params: &[ResolvedParam]) -> R
 }
 
 /// One plugin's bindings as the module `module`: `nova_generated` for a crate with one
-/// plugin, the plugin's own name inside `nova_generated` for a bundle's.
+/// plugin, the plugin's own name inside `nova_generated` for a bundle's. `order` is every
+/// parameter ID in the order hosts list them (`params.lock`), retired ones included.
 ///
 /// # Errors
 ///
@@ -169,6 +170,7 @@ pub fn generate_rust(
     params: &[ResolvedParam],
     presets: &[PresetFile],
     module: &str,
+    order: &[u32],
 ) -> Result<String> {
     check_generated_names(manifest, params)?;
     let mut out = format!(
@@ -179,6 +181,7 @@ pub fn generate_rust(
          #[allow(unused_imports, reason = \"a plugin without buses or signals doesn't use them all\")]\n         use crate::__nova_plugin::{{BusDecl, BusDirection, PluginInfo, PluginKind, SignalDecl, SignalKind, UiInfo, UiKeyboard, UiOption}};\n\n",
     );
     write_params(&mut out, params);
+    write_param_order(&mut out, order);
     write_param_ids(&mut out, manifest, params);
     write_choices(&mut out, params);
     write_signals_and_groups(&mut out, manifest);
@@ -191,6 +194,16 @@ pub fn generate_rust(
     write_rust_presets(&mut out, manifest, presets);
     out.push_str("}\n");
     Ok(out)
+}
+
+/// `PARAM_ORDER`.
+fn write_param_order(out: &mut String, order: &[u32]) {
+    out.push_str(
+        "/// Every parameter ID in the order hosts list them (`params.lock`), retired ones included.\npub static PARAM_ORDER: &[u32] = &[",
+    );
+    let ids: Vec<String> = order.iter().map(|id| format!("0x{id:08x}")).collect();
+    out.push_str(&ids.join(", "));
+    out.push_str("];\n\n");
 }
 
 /// `PARAMS`, and the compile-time check that every ID fits VST3.
@@ -628,7 +641,7 @@ fn write_plugin_info(out: &mut String, manifest: &NovaManifest) -> Result<()> {
     };
     let _ = write!(
         out,
-        "pub static PLUGIN: PluginInfo = PluginInfo {{\n    id: {id},\n    name: {name},\n    vendor: {vendor},\n    version: env!(\"CARGO_PKG_VERSION\"),\n    kind: PluginKind::{kind},\n    state_version: {state},\n    params: PARAMS,\n    signals: SIGNALS,\n    buses: BUSES,\n    presets: PRESETS,\n    remote_pages: REMOTE_PAGES,\n    note_names: NOTE_NAMES,\n    preset_descriptors: PRESET_DESCRIPTORS,\n    midi_input: {midi_input},\n    midi_output: {midi_output},\n    voices: {voices},\n    mpe: {mpe},\n    midi_channels: {midi_channels},\n    midi_learn: {midi_learn},\n    midi_map: MIDI_MAP,\n    keyswitches: KEYSWITCHES,\n    io_configs: IO_CONFIGS,\n    bus_configs: BUS_CONFIGS,\n    main_port_names: ({main_in}, {main_out}),\n    groups: GROUPS,\n    ui: UiInfo {{ option: {option}, size: ({width}, {height}), min_size: ({min_w}, {min_h}), max_size: ({max_w}, {max_h}), resizable: {resizable}, keep_aspect_ratio: {keep_aspect}, keyboard: {keyboard}, allowed_origins: &[{origins}], image_origins: &[{image_origins}], background: {background}, keep_alive: {keep_alive} }},\n    non_portable: {non_portable},\n}};\n",
+        "pub static PLUGIN: PluginInfo = PluginInfo {{\n    id: {id},\n    name: {name},\n    vendor: {vendor},\n    version: env!(\"CARGO_PKG_VERSION\"),\n    kind: PluginKind::{kind},\n    state_version: {state},\n    params: PARAMS,\n    param_order: PARAM_ORDER,\n    signals: SIGNALS,\n    buses: BUSES,\n    presets: PRESETS,\n    remote_pages: REMOTE_PAGES,\n    note_names: NOTE_NAMES,\n    preset_descriptors: PRESET_DESCRIPTORS,\n    midi_input: {midi_input},\n    midi_output: {midi_output},\n    voices: {voices},\n    mpe: {mpe},\n    midi_channels: {midi_channels},\n    midi_learn: {midi_learn},\n    midi_map: MIDI_MAP,\n    keyswitches: KEYSWITCHES,\n    io_configs: IO_CONFIGS,\n    bus_configs: BUS_CONFIGS,\n    main_port_names: ({main_in}, {main_out}),\n    groups: GROUPS,\n    ui: UiInfo {{ option: {option}, size: ({width}, {height}), min_size: ({min_w}, {min_h}), max_size: ({max_w}, {max_h}), resizable: {resizable}, keep_aspect_ratio: {keep_aspect}, keyboard: {keyboard}, allowed_origins: &[{origins}], image_origins: &[{image_origins}], background: {background}, keep_alive: {keep_alive} }},\n    non_portable: {non_portable},\n}};\n",
         id = rust_str(&manifest.plugin.id),
         name = rust_str(&manifest.plugin.name),
         vendor = rust_str(&manifest.plugin.vendor),

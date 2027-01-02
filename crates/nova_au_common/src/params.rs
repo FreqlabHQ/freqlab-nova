@@ -1,7 +1,13 @@
 //! The parameter table the unit answers from: AU parameter IDs (the plugin's own), their
 //! info, flags, units and clumps as the wrapper builds reported them, and each value for a
 //! realtime-safe `AudioUnitGetParameter`.
+//!
+//! Logic and GarageBand store automation by a parameter's position in the list, not its
+//! ID, so the list follows the plugin's release order (`PluginParamsQuery::release_order`):
+//! a new parameter comes last, and one the plugin no longer has keeps its place as a
+//! hidden placeholder ([`Param::is_retired`]). A plugin without that order is listed by ID.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use nova_plugin_api::{CurrentRemoteControlsPage, DisplayCurve, ParamInfo, PluginParamsQuery};
@@ -24,6 +30,8 @@ pub struct Param {
     pub unit: AudioUnitParameterUnit,
     /// 0 for none; otherwise `ParameterClumpName` names it.
     pub clump: u32,
+    /// A placeholder for a parameter the plugin no longer has.
+    retired: bool,
     /// The value the host reads, an `f32` as AU parameters are.
     value: AtomicU32,
 }
@@ -42,6 +50,40 @@ impl std::fmt::Debug for Param {
 }
 
 impl Param {
+    /// The placeholder that keeps the place of `id`, a parameter the plugin no longer has:
+    /// hidden, neither readable nor writable, and never sent to the plugin.
+    fn retired(id: u32) -> Self {
+        let info = ParamInfo {
+            id,
+            name: String::new(),
+            module: String::new(),
+            unit: String::new(),
+            min_value: 0.0,
+            max_value: 1.0,
+            default_value: 0.0,
+            flags: nova_plugin_api::ParamFlags {
+                is_hidden: true,
+                ..nova_plugin_api::ParamFlags::default()
+            },
+        };
+        Self {
+            id,
+            name: CFString::from_str("Unused"),
+            flags: flags(&info, false),
+            unit: AudioUnitParameterUnit::Generic,
+            clump: 0,
+            retired: true,
+            value: AtomicU32::new(0),
+            info,
+        }
+    }
+
+    /// Whether this is a placeholder for a parameter the plugin no longer has: a host's
+    /// value for it is taken and dropped.
+    pub fn is_retired(&self) -> bool {
+        self.retired
+    }
+
     /// The value hosts read, in the parameter's plain range. `[realtime-safe]`
     pub fn value(&self) -> f32 {
         f32::from_bits(self.value.load(Ordering::Acquire))
@@ -110,8 +152,10 @@ unsafe impl Sync for ParamTable {}
 
 /// Every parameter of one plugin instance, by ID, read once per rescan and swapped whole.
 pub struct ParamTable {
-    /// Sorted by ID, the order `AUBase` lists a unit's parameters in.
+    /// In the order hosts list them (see the module).
     params: Vec<Param>,
+    /// Each parameter's ID and index in `params`, sorted by ID.
+    by_id: Vec<(u32, usize)>,
     /// The bypass parameter's ID.
     pub bypass: Option<u32>,
 }
@@ -156,18 +200,47 @@ impl ParamTable {
                 flags: flags(&info, has_text) | display_flag(params.display_curve(info.id)),
                 unit: unit(&info),
                 clump,
+                retired: false,
                 value: AtomicU32::new((value as f32).to_bits()),
                 info,
             });
         }
-        table.sort_by_key(|param| param.id);
+        Self::in_order(table, &params.release_order(), bypass)
+    }
+
+    /// The table of `params` in `order` (by ID without one), with a placeholder for each
+    /// ID in `order` that isn't among them; IDs `order` doesn't have come last, by ID.
+    fn in_order(mut params: Vec<Param>, order: &[u32], bypass: Option<u32>) -> Self {
+        let position: HashMap<u32, usize> = order
+            .iter()
+            .enumerate()
+            .map(|(index, &id)| (id, index))
+            .collect();
+        for &id in order {
+            if !params.iter().any(|param| param.id == id) {
+                params.push(Param::retired(id));
+            }
+        }
+        params.sort_by_key(|param| {
+            (
+                position.get(&param.id).copied().unwrap_or(usize::MAX),
+                param.id,
+            )
+        });
+        let mut by_id: Vec<(u32, usize)> = params
+            .iter()
+            .enumerate()
+            .map(|(index, param)| (param.id, index))
+            .collect();
+        by_id.sort_unstable();
         Self {
-            params: table,
+            params,
+            by_id,
             bypass,
         }
     }
 
-    /// The parameters in ascending ID order.
+    /// The parameters in the order hosts list them.
     pub fn iter(&self) -> impl Iterator<Item = &Param> {
         self.params.iter()
     }
@@ -184,10 +257,10 @@ impl ParamTable {
 
     /// The parameter `id`, or `None` when the plugin has none by that ID. `[realtime-safe]`
     pub fn get(&self, id: u32) -> Option<&Param> {
-        self.params
-            .binary_search_by_key(&id, |param| param.id)
+        self.by_id
+            .binary_search_by_key(&id, |&(id, _)| id)
             .ok()
-            .map(|index| &self.params[index])
+            .map(|found| &self.params[self.by_id[found].1])
     }
 
     /// Reads every value from the plugin again (after a state load or a preset).
@@ -287,12 +360,19 @@ fn display_flag(curve: DisplayCurve) -> AudioUnitParameterOptions {
 /// Stepped parameters are indexed (named values) or boolean, as in the wrapper builds; the
 /// rest take the AU unit their unit text names, so hosts label and scale them (the wrapper
 /// builds reported every one as generic).
+///
+/// A stepped number whose range doesn't start at 0 (voices 1 to 16) is generic: an
+/// indexed parameter's value strings run from its minimum, and hosts disagree on whether
+/// the first names the minimum or 0, which would label every step one off. Hosts show its
+/// value through `ParameterStringFromValue` instead.
 fn unit(info: &ParamInfo) -> AudioUnitParameterUnit {
     if info.flags.is_stepped {
         return if info.min_value == 0.0 && info.max_value == 1.0 && !info.flags.is_enum {
             AudioUnitParameterUnit::Boolean
-        } else {
+        } else if info.min_value == 0.0 || info.flags.is_enum {
             AudioUnitParameterUnit::Indexed
+        } else {
+            unit_from_text(&info.unit)
         };
     }
     unit_from_text(&info.unit)
@@ -414,6 +494,19 @@ mod tests {
             unit(&info(ParamFlags::default(), -60.0, 12.0, "", "dB")),
             AudioUnitParameterUnit::Decibels
         );
+        // Steps from 0 are indexed; from elsewhere, the number's own unit.
+        assert_eq!(
+            unit(&info(stepped, 0.0, 15.0, "", "")),
+            AudioUnitParameterUnit::Indexed
+        );
+        assert_eq!(
+            unit(&info(stepped, 1.0, 16.0, "", "")),
+            AudioUnitParameterUnit::Generic
+        );
+        assert_eq!(
+            unit(&info(stepped, -24.0, 24.0, "", "st")),
+            AudioUnitParameterUnit::RelativeSemiTones
+        );
         assert_eq!(
             unit(&info(ParamFlags::default(), 0.0, 1.0, "", "widgets")),
             AudioUnitParameterUnit::CustomUnit
@@ -434,6 +527,7 @@ mod tests {
             flags: AudioUnitParameterOptions(0),
             unit: unit(&info),
             clump: 0,
+            retired: false,
             value: AtomicU32::new(0),
             info,
         }
@@ -484,8 +578,8 @@ mod tests {
             is_automatable: true,
             ..ParamFlags::default()
         };
-        let table = ParamTable {
-            params: vec![
+        let table = ParamTable::in_order(
+            vec![
                 with(1, automatable),
                 with(2, ParamFlags::default()),
                 with(
@@ -504,8 +598,9 @@ mod tests {
                 ),
                 with(5, automatable),
             ],
-            bypass: None,
-        };
+            &[],
+            None,
+        );
         let page = |params: [u32; 8]| CurrentRemoteControlsPage {
             section: String::new(),
             id: 0,
@@ -519,6 +614,44 @@ mod tests {
         assert_eq!(table.overview(&pages, 2), [5, 2]);
         assert_eq!(table.overview(&[], usize::MAX), [1, 5]);
         assert!(table.overview(&[], 0).is_empty());
+    }
+
+    #[test]
+    fn parameters_are_listed_in_release_order_and_a_retired_one_keeps_its_place() {
+        let with = |id: u32| {
+            let mut param = param(ParamFlags::default(), 0.0, 1.0);
+            param.id = id;
+            param.info.id = id;
+            param
+        };
+        let ids = |table: &ParamTable| table.iter().map(|param| param.id).collect::<Vec<_>>();
+        // Without an order, by ID.
+        let by_id = ParamTable::in_order(vec![with(30), with(10), with(20)], &[], None);
+        assert_eq!(ids(&by_id), [10, 20, 30]);
+        // 20 was released first, 10 second; 40 is gone; 30 is new to this build.
+        let ordered = ParamTable::in_order(vec![with(30), with(10), with(20)], &[20, 40, 10], None);
+        assert_eq!(ids(&ordered), [20, 40, 10, 30]);
+        let retired = ordered.get(40).expect("a placeholder");
+        assert!(retired.is_retired());
+        assert!(
+            !retired
+                .flags
+                .contains(AudioUnitParameterOptions::Flag_IsReadable)
+        );
+        assert!(
+            !retired
+                .flags
+                .contains(AudioUnitParameterOptions::Flag_IsWritable)
+        );
+        assert!(
+            retired
+                .flags
+                .contains(AudioUnitParameterOptions::Flag_ExpertMode)
+        );
+        assert!(!ordered.get(10).expect("a parameter").is_retired());
+        assert!(ordered.get(50).is_none());
+        // Hosts' overviews leave the placeholder out.
+        assert_eq!(ordered.overview(&[], usize::MAX), Vec::<u32>::new());
     }
 
     #[test]

@@ -80,6 +80,15 @@ pub trait PluginParamsQuery: Send + Sync + 'static {
         false
     }
 
+    /// Every parameter ID in the order hosts that store automation by a parameter's
+    /// position list them (AU in Logic and GarageBand): the order each was first
+    /// released, with the IDs of parameters the plugin no longer has, which such hosts
+    /// keep as placeholders. Empty when the plugin records no order: the backend lists
+    /// parameters by ID. `[non-realtime & thread-safe]`
+    fn release_order(&self) -> Vec<u32> {
+        Vec::new()
+    }
+
     /// How a control's travel maps to the value, for hosts that draw their own controls
     /// (AU's `Display*` parameter flags).
     fn display_curve(&self, _param_id: u32) -> DisplayCurve {
