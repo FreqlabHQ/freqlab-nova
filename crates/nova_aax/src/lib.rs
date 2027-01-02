@@ -46,12 +46,14 @@
               build without an SDK"
 )]
 
-// Only the modules that need the SDK use the shared format runtime and the manifest's
-// layouts; a build without an SDK still counts them as used.
+// Only the modules that need the SDK use the shared format runtime, the manifest's layouts
+// and the MIDI messages; a build without an SDK still counts them as used.
 #[cfg(not(nova_aax_sdk))]
 use nova_format_runtime as _;
 #[cfg(not(nova_aax_sdk))]
 use nova_manifest as _;
+#[cfg(not(nova_aax_sdk))]
+use nova_midi as _;
 
 #[cfg(nova_aax_sdk)]
 mod algorithm;
