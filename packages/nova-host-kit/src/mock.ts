@@ -8,7 +8,7 @@
  * @module
  */
 import type { RackClient } from "./client";
-import { chainSlots, locate, withoutSlot, withSlot } from "./topology";
+import { chainSlots, heads, locate, withoutSlot, withSlot } from "./topology";
 import type {
   BusShape,
   CatalogEntry,
@@ -721,8 +721,15 @@ export function createMockRackClient(
       const id = nextSlot;
       const role = roleOf(found.kind);
       slots.set(id, { id, role, bypass: false, solo: false, mix: 1, fields: emptySlot() });
+      // As the rack does: an instrument added after the instruments is layered beside them.
+      const first = heads(topology)[0];
+      const placed = withSlot(topology, id, at);
+      const layered =
+        role === "source" && first !== undefined && placed && !heads(placed).includes(id)
+          ? withSlot(topology, id, { parallelTo: first })
+          : placed;
       try {
-        await placeIn(withSlot(topology, id, at));
+        await placeIn(layered);
       } catch (error) {
         slots.delete(id);
         throw error;

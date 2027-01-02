@@ -4,9 +4,9 @@
 import { memo, useCallback, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 
-import { useRack, useRackStatus } from "./context";
+import { useRack, useRackFailure, useRackStatus } from "./context";
 import { AddIcon, BypassIcon, CloseIcon, EarlierIcon, GripIcon, LaterIcon, ParallelIcon } from "./icons";
-import { type DropSide, dropTarget, moveTarget } from "./topology";
+import { type DropSide, dropTarget, keepsSourcesFirst, moveTarget } from "./topology";
 import type { ChainPosition, RackStatus, SlotId, SlotRole, SlotStatus, Step } from "./types";
 
 /** Asks for a plugin to add at `at`, in a slot of `role` (the browser offers instruments
@@ -44,6 +44,9 @@ function slotReason(slot: SlotStatus): string {
 /** Where a dragged slot would land: on a slot (before, beside or after it) or at the end. */
 type Landing = { target: SlotId | "end"; side: DropSide };
 
+/** Whether the rack takes slot `slot` moved to `to`. */
+type Allows = (slot: SlotId, to: ChainPosition) => boolean;
+
 /** A slot being dragged, and where it would land now. */
 type Drag = { slot: SlotId; landing: Landing | null };
 
@@ -72,7 +75,7 @@ function landingAt(x: number, y: number): Landing | null {
 /** Dragging slots by their grips: the pointer is captured, the chip under it shows where
  * the slot would land, and letting go moves it there (Escape, or losing the pointer, gives
  * up). The move buttons do the same from the keyboard. */
-function useSlotDrag(steps: Step[]) {
+function useSlotDrag(steps: Step[], allows: Allows) {
   const { run } = useRack();
   const [drag, setDrag] = useState<Drag | null>(null);
   const current = useRef<Drag | null>(null);
@@ -97,7 +100,7 @@ function useSlotDrag(steps: Step[]) {
         if (dragged?.slot !== slot) return;
         const landing = landingAt(event.clientX, event.clientY) ?? dragged.landing;
         const to = landing && dropTarget(steps, slot, landing.target, landing.side);
-        if (to) void run((client) => client.moveSlot(slot, to));
+        if (to && allows(slot, to)) void run((client) => client.moveSlot(slot, to));
       },
       onLostPointerCapture: () => {
         if (current.current?.slot === slot) update(null);
@@ -109,13 +112,14 @@ function useSlotDrag(steps: Step[]) {
         }
       },
     }),
-    [run, steps],
+    [run, steps, allows],
   );
   /** Where slot `id` would take the dragged one, when it would move it at all. */
   const landingOn = (id: SlotId | "end"): DropSide | undefined => {
     const landing = drag?.landing;
     if (!drag || !landing || landing.target !== id) return undefined;
-    return dropTarget(steps, drag.slot, landing.target, landing.side) ? landing.side : undefined;
+    const to = dropTarget(steps, drag.slot, landing.target, landing.side);
+    return to && allows(drag.slot, to) ? landing.side : undefined;
   };
   return { dragging: drag?.slot ?? null, grip, landingOn };
 }
@@ -130,10 +134,12 @@ const SlotChip = memo(function SlotChip({
   grip,
   dragging,
   landing,
+  allows,
 }: {
   slot: SlotStatus;
   selected: boolean;
   steps: Step[];
+  allows: Allows;
   onAdd?: AddToChain;
   grip: Grip;
   dragging: boolean;
@@ -143,8 +149,9 @@ const SlotChip = memo(function SlotChip({
   const name = slotName(slot);
   const state = slotState(slot);
   const level = slotLevel(slot);
-  const earlier = moveTarget(steps, slot.id, "earlier");
-  const later = moveTarget(steps, slot.id, "later");
+  const allowed = (to: ChainPosition | null) => (to && allows(slot.id, to) ? to : null);
+  const earlier = allowed(moveTarget(steps, slot.id, "earlier"));
+  const later = allowed(moveTarget(steps, slot.id, "later"));
   const move = (to: ChainPosition | null) => {
     if (to) void run((client) => client.moveSlot(slot.id, to));
   };
@@ -342,9 +349,21 @@ function chainStatus(status: RackStatus | null) {
  */
 export function ChainView({ onAdd }: { onAdd?: AddToChain }) {
   const chain = useRackStatus(useShallow(chainStatus));
-  const { dragging, grip, landingOn } = useSlotDrag(chain?.steps ?? NO_STEPS);
-  if (!chain) return <p className="nhk-muted">This rack hosts one plugin.</p>;
-  const { steps, slots, selected, error } = chain;
+  const failure = useRackFailure();
+  const steps = chain?.steps ?? NO_STEPS;
+  const slots = chain?.slots;
+  // An instrument rack's instruments start the chain: moves that would put one further
+  // along aren't offered.
+  const allows: Allows = useCallback(
+    (slot, to) => {
+      const sources = new Set((slots ?? []).filter((each) => each.role === "source").map((each) => each.id));
+      return keepsSourcesFirst(steps, slot, to, sources);
+    },
+    [steps, slots],
+  );
+  const { dragging, grip, landingOn } = useSlotDrag(steps, allows);
+  if (!chain || !slots) return <p className="nhk-muted">This rack hosts one plugin.</p>;
+  const { selected, error } = chain;
   const byId = new Map(slots.map((slot) => [slot.id, slot]));
   const chip = (id: SlotId) => {
     const slot = byId.get(id);
@@ -357,6 +376,7 @@ export function ChainView({ onAdd }: { onAdd?: AddToChain }) {
         grip={grip}
         dragging={dragging === id}
         landing={landingOn(id)}
+        allows={allows}
       />
     ) : null;
   };
@@ -366,6 +386,11 @@ export function ChainView({ onAdd }: { onAdd?: AddToChain }) {
       {error ? (
         <p className="nhk-error" role="alert">
           {error}
+        </p>
+      ) : null}
+      {failure && failure !== error ? (
+        <p className="nhk-error" role="alert">
+          {failure}
         </p>
       ) : null}
       <ol className="nhk-chain" aria-label="Chain">

@@ -730,6 +730,10 @@ button:disabled {
   gap: 8px;
   min-height: 0;
 }
+/* The search box keeps its own height in the drawer's column. */
+.nhk-presets > .nhk-search {
+  flex: none;
+}
 .nhk-preset-save {
   display: flex;
   gap: 8px;

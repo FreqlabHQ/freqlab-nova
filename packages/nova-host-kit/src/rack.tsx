@@ -668,11 +668,12 @@ const TITLES: Record<DrawerName, string> = {
   chain: "Chain",
 };
 
-/** What the browser opens on: an instrument rack's on instruments (and, adding a slot
- * after them, on effects), any other rack's on its own kind. */
-function browserKinds(kind: RackInfo["kind"] | undefined, adding: SlotRole | null): CatalogQuery {
+/** What the browser opens on: the rack's own kind, adding to the chain too (an instrument
+ * rack layers an instrument added to its chain beside its instruments; the other chips
+ * find effects). */
+function browserKinds(kind: RackInfo["kind"] | undefined): CatalogQuery {
   if (!kind) return {};
-  const kinds: Kind[] = kind === "instrument" && adding === "processor" ? ["effect"] : [kind];
+  const kinds: Kind[] = [kind];
   return { kinds };
 }
 
@@ -712,9 +713,9 @@ export function RackApp({
     // An instrument rack's browser opens on instruments, an effect rack's on effects; the
     // filter can be turned off.
     browser: adding ? (
-      <PluginBrowser key="add" at={adding.at} onLoaded={added} initialQuery={browserKinds(kind, adding.role)} />
+      <PluginBrowser key="add" at={adding.at} onLoaded={added} initialQuery={browserKinds(kind)} />
     ) : (
-      <PluginBrowser onLoaded={close} initialQuery={browserKinds(kind, null)} />
+      <PluginBrowser onLoaded={close} initialQuery={browserKinds(kind)} />
     ),
     presets: <PresetBrowser />,
     changes: <BuildChanges />,

@@ -128,3 +128,26 @@ export function dropTarget(
   const moved = withSlot(without, slot, to);
   return moved && JSON.stringify(moved) !== JSON.stringify(steps) ? to : null;
 }
+
+/** The slots that start the chain: its first step's slot, or the first of each lane of a
+ * split there. */
+export function heads(steps: readonly Step[]): SlotId[] {
+  const first = steps[0];
+  if (!first) return [];
+  return "slot" in first ? [first.slot] : first.split.flatMap((lane) => lane.slice(0, 1));
+}
+
+/** Whether moving `slot` to `to` keeps every one of `sources` starting the chain, as an
+ * instrument rack needs (an instrument further along would take the audio before it and
+ * drop it). A place that doesn't exist is left for the rack to refuse. */
+export function keepsSourcesFirst(
+  steps: readonly Step[],
+  slot: SlotId,
+  to: ChainPosition,
+  sources: ReadonlySet<SlotId>,
+): boolean {
+  const moved = withSlot(withoutSlot(steps, slot), slot, to);
+  if (!moved) return true;
+  const first = heads(moved);
+  return [...sources].every((source) => first.includes(source));
+}

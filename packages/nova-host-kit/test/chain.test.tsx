@@ -247,27 +247,47 @@ describe("the chain view", () => {
     ).toEqual(["Nova Gain", "Dragonfly Hall Reverb"]);
   });
 
-  it("says why an add was refused, and why a slot's plugin didn't load", async () => {
+  it("layers an instrument added to an instrument rack, and offers no move it would refuse", async () => {
     const mock = createMockRackClient({ kind: "instrument" });
     await mock.load("clap:com.surge.xt");
     let chainError: string | null = null;
     const client: RackClient = { ...mock, status: async () => ({ ...(await mock.status()), chainError }) };
+    const move = vi.spyOn(client, "moveSlot");
     renderRack(client);
     let chain = await openChain();
-    // An instrument added after the instrument would be further along the chain.
+    // The browser opens on instruments; one added at the end goes beside the first.
     fireEvent.click(within(chain).getByRole("button", { name: "Add a plugin at the end" }));
     const browser = await screen.findByRole("dialog", { name: "Add a plugin" });
-    // Adding after an instrument, the browser offers effects.
-    expect(within(browser).getByRole("button", { name: "Effects" }).getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(within(browser).getByRole("button", { name: "Effects" }));
-    fireEvent.click(within(browser).getByRole("button", { name: "Instruments" }));
+    expect(within(browser).getByRole("button", { name: "Instruments" }).getAttribute("aria-pressed")).toBe("true");
     fireEvent.keyDown(await within(browser).findByRole("option", { name: /Nova Synth/ }), { key: "Enter" });
-    await within(strip()).findByText(/an instrument starts the chain/);
-    expect(screen.getByRole("dialog", { name: "Add a plugin" })).toBeTruthy();
+    chain = await screen.findByRole("dialog", { name: "Chain" });
+    const lanes = await within(chain).findByRole("list", { name: "Parallel lanes" });
+    expect(
+      within(lanes)
+        .getAllByRole("group")
+        .map((group) => group.getAttribute("aria-label")),
+    ).toEqual(["Surge XT", "Nova Synth"]);
 
+    // An effect after them can't move before an instrument.
+    fireEvent.click(within(chain).getByRole("button", { name: "Add a plugin at the end" }));
+    const effects = await screen.findByRole("dialog", { name: "Add a plugin" });
+    fireEvent.click(within(effects).getByRole("button", { name: "Instruments" }));
+    fireEvent.click(within(effects).getByRole("button", { name: "Effects" }));
+    const [gainOption] = await within(effects).findAllByRole("option", { name: /Nova Gain/ });
+    if (!gainOption) throw new Error("no Nova Gain to add");
+    fireEvent.keyDown(gainOption, { key: "Enter" });
+    chain = await screen.findByRole("dialog", { name: "Chain" });
+    const gain = await within(chain).findByRole("group", { name: "Nova Gain" });
+    const earlier = within(gain).getByRole<HTMLButtonElement>("button", { name: /earlier/i });
+    expect(earlier.disabled).toBe(true);
+    fireEvent.click(earlier);
+    expect(move).not.toHaveBeenCalled();
+
+    // Why a slot's plugin didn't load shows in the chain.
     chainError = "Big Synth didn't load: the file is damaged";
     fireEvent.click(within(strip()).getByRole("button", { name: /^Chain/ }));
-    chain = await screen.findByRole("dialog", { name: "Chain" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Chain" })).toBeNull());
+    chain = await openChain();
     expect((await within(chain).findByRole("alert")).textContent).toBe(chainError);
   });
 });

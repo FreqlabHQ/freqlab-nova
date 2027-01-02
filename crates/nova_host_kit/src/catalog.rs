@@ -226,11 +226,7 @@ pub(crate) fn entry(
 ) -> CatalogEntry {
     let identifier = description.identifier();
     let ports = description.ports.as_ref();
-    let kind = match description.category() {
-        // AU types say what a unit is when the features don't.
-        Category::Other if description.format == PluginFormat::Au => au_kind(&description.id),
-        category => category.into(),
-    };
+    let kind = kind_of(description);
     CatalogEntry {
         id: description.id.clone(),
         name: description.name.clone(),
@@ -250,6 +246,14 @@ pub(crate) fn entry(
             .iter()
             .position(|recent| *recent == identifier),
         identifier,
+    }
+}
+
+/// What a plugin does, from its features (an AU's from its type when they don't say).
+pub(crate) fn kind_of(description: &PluginDescription) -> Kind {
+    match description.category() {
+        Category::Other if description.format == PluginFormat::Au => au_kind(&description.id),
+        category => category.into(),
     }
 }
 

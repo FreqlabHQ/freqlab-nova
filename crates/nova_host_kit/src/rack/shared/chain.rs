@@ -5,6 +5,8 @@ use nova_plugin_host::Tail;
 
 use super::rack_slot::sources_lead;
 use super::{Main, NO_SLOT, Shared, SlotRole, Wanted};
+use crate::catalog::{self, Kind};
+use crate::rack::RackKind;
 use crate::slot::Slot;
 use crate::slot_graph::{MAX_SLOTS, Position, SlotId, Step, Topology};
 
@@ -28,6 +30,7 @@ impl Main {
         // Where it would go, tried on a copy of the chain with an ID no slot has.
         let kind = shared.spec.kind;
         let probe = SlotId(u32::MAX);
+        let at = self.layered(kind, identifier, at);
         let mut chain = self.topology.clone();
         chain.insert(probe, at).map_err(|error| error.to_string())?;
         let role = SlotRole::at(kind, &chain, probe);
@@ -48,6 +51,23 @@ impl Main {
             return Err(error);
         }
         Ok(id)
+    }
+
+    /// Where a plugin added at `at` goes: in an instrument rack an instrument added after
+    /// the instruments is layered beside them (after them it would take their audio and
+    /// drop it); anything else goes where it was asked to.
+    fn layered(&self, kind: RackKind, identifier: &str, at: Position) -> Position {
+        let instrument = kind == RackKind::Instrument
+            && self
+                .installed
+                .catalog()
+                .find(identifier)
+                .is_some_and(|plugin| catalog::kind_of(plugin) == Kind::Instrument);
+        if instrument {
+            beside_the_instruments(&self.topology, at)
+        } else {
+            at
+        }
     }
 
     fn role_of(&self, id: SlotId) -> Option<SlotRole> {
@@ -141,7 +161,7 @@ impl Main {
     ) -> Result<(), String> {
         let mut chain = self.topology.clone();
         chain.move_to(id, to).map_err(|error| error.to_string())?;
-        if shared.spec.kind == crate::rack::RackKind::Instrument
+        if shared.spec.kind == RackKind::Instrument
             && !sources_lead(&chain, |slot| {
                 self.role_of(slot).unwrap_or(SlotRole::Processor)
             })
@@ -208,6 +228,21 @@ impl Main {
     }
 }
 
+/// Where an instrument asked for at `at` goes in an instrument rack's `topology`: there,
+/// if it starts the chain; otherwise in a lane of its own beside the first instrument.
+fn beside_the_instruments(topology: &Topology, at: Position) -> Position {
+    let Some(first) = topology.heads().first().copied() else {
+        return at;
+    };
+    let mut chain = topology.clone();
+    let probe = SlotId(u32::MAX);
+    if chain.insert(probe, at).is_ok() && chain.heads().contains(&probe) {
+        at
+    } else {
+        Position::ParallelTo(first)
+    }
+}
+
 /// `topology`'s tail from each slot's, in samples; an infinite one
 /// ([`Tail::clap_frames`]) stays infinite.
 fn chain_tail(topology: &Topology, tail: impl Fn(SlotId) -> u32) -> u32 {
@@ -229,6 +264,30 @@ fn chain_tail(topology: &Topology, tail: impl Fn(SlotId) -> u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_instrument_added_after_the_instruments_is_layered_beside_them() {
+        let s = SlotId;
+        let chain = Topology::from_steps(vec![Step::Slot(s(1)), Step::Slot(s(2))]).unwrap();
+        // At the end, after an effect: beside the first instrument instead.
+        assert_eq!(
+            beside_the_instruments(&chain, Position::Step(2)),
+            Position::ParallelTo(s(1))
+        );
+        // At the start, or beside the instrument: where it was asked.
+        assert_eq!(
+            beside_the_instruments(&chain, Position::Step(0)),
+            Position::Step(0)
+        );
+        assert_eq!(
+            beside_the_instruments(&chain, Position::ParallelTo(s(1))),
+            Position::ParallelTo(s(1))
+        );
+        assert_eq!(
+            beside_the_instruments(&Topology::default(), Position::Step(0)),
+            Position::Step(0)
+        );
+    }
 
     #[test]
     fn tails_add_up_along_the_chain_and_a_split_takes_its_longest_lane() {
