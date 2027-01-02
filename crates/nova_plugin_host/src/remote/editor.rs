@@ -22,12 +22,12 @@ pub(super) struct Embedded {
 
 impl RemotePlugin {
     /// Opens the plugin's editor in a window the helper owns, titled `title`; returns its
-    /// size. The user closing it is reported as [`HostRequest::GuiClosed`].
+    /// size. The user closing it is reported as [`HostRequest::GuiClosed`](crate::HostRequest::GuiClosed).
     ///
     /// # Errors
     ///
     /// [`HostError::TimedOut`] if the helper doesn't answer within
-    /// [`RemoteOptions::call_timeout`], [`HostError::Crashed`] if it is down or dies, and
+    /// [`RemoteOptions::call_timeout`](crate::RemoteOptions::call_timeout), [`HostError::Crashed`] if it is down or dies, and
     /// [`HostError::Remote`] for the helper's own error.
     pub fn open_editor(&mut self, title: &str) -> Result<(u32, u32), HostError> {
         self.inner.get_mut().open_editor(title)
@@ -38,7 +38,7 @@ impl RemotePlugin {
     /// # Errors
     ///
     /// [`HostError::TimedOut`] if the helper doesn't answer within
-    /// [`RemoteOptions::call_timeout`], [`HostError::Crashed`] if it is down or dies, and
+    /// [`RemoteOptions::call_timeout`](crate::RemoteOptions::call_timeout), [`HostError::Crashed`] if it is down or dies, and
     /// [`HostError::Remote`] for the helper's own error.
     pub fn close_editor(&mut self) -> Result<(), HostError> {
         let inner = self.inner.get_mut();
@@ -153,7 +153,7 @@ impl RemotePlugin {
     /// # Errors
     ///
     /// [`HostError::TimedOut`] if the helper doesn't answer within
-    /// [`RemoteOptions::call_timeout`], [`HostError::Crashed`] if it is down or dies, and
+    /// [`RemoteOptions::call_timeout`](crate::RemoteOptions::call_timeout), [`HostError::Crashed`] if it is down or dies, and
     /// [`HostError::Remote`] for the helper's own error.
     pub fn place_editor(&mut self, x: f64, y: f64, focus: bool) -> Result<(), HostError> {
         let inner = self.inner.get_mut();

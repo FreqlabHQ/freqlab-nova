@@ -5,7 +5,7 @@
 //! Scanning itself is `nova_plugin_host`'s: each file in a helper process with a time
 //! limit, results cached and only changed files rescanned, crashing or hanging files
 //! blocked until the user retries them. Instances sharing a data folder share the cached
-//! list and take turns scanning into it ([`scan`]).
+//! list and take turns scanning into it.
 
 mod scan;
 

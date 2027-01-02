@@ -4,7 +4,7 @@
 //! nothing about plugins or editors.
 //!
 //! On Windows the channel is two named pipes a helper connects to by name
-//! ([`Listener`]), shared memory is an unnamed section, and a [`Signal`] is an event; what
+//! (`Listener`), shared memory is an unnamed section, and a [`Signal`] is an event; what
 //! follows about sockets, futexes and sealing is Linux's and macOS's.
 //!
 //! **Broken pipes.** These run inside other programs (a plugin in a DAW), so a write to a

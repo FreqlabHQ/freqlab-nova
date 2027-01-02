@@ -44,7 +44,7 @@ impl<F: Fn(&GateRequest<'_>) -> GateDecision + Send + Sync> LoadGate for F {
 
 /// Where a product's rack runs each plugin and shows its editor, and what its user may
 /// change. Without one the user chooses both in the rack's settings, starting from
-/// [`RackSpec::isolation`](crate::rack::RackSpec) (and a project never puts a plugin in
+/// the rack's `RackSpec::isolation` (and a project never puts a plugin in
 /// process that the user didn't allow there on this machine).
 ///
 /// Asked on the main thread before every load: keep it quick.
