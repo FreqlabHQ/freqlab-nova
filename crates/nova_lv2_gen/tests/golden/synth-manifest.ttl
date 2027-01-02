@@ -1,12 +1,20 @@
 @prefix lv2: <http://lv2plug.in/ns/lv2core#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix ui: <http://lv2plug.in/ns/extensions/ui#> .
 
 <https://freqlab.com/plugins/nova-synth>
     a lv2:Plugin ;
     lv2:binary <nova-synth.so> ;
-    rdfs:seeAlso <nova-synth.ttl> .
+    rdfs:seeAlso <nova-synth.ttl> , <nova-synth-ui.ttl> ;
+    ui:ui <https://freqlab.com/plugins/nova-synth#ui> .
 
 <https://freqlab.com/plugins/nova-synth#mono>
     a lv2:Plugin ;
     lv2:binary <nova-synth.so> ;
-    rdfs:seeAlso <nova-synth.ttl> .
+    rdfs:seeAlso <nova-synth.ttl> , <nova-synth-ui.ttl> ;
+    ui:ui <https://freqlab.com/plugins/nova-synth#ui> .
+
+<https://freqlab.com/plugins/nova-synth#ui>
+    a ui:X11UI ;
+    ui:binary <nova-synth.so> ;
+    rdfs:seeAlso <nova-synth-ui.ttl> .

@@ -6,6 +6,8 @@
 //! - one description per plugin (`<bundle>.ttl`, or `<bundle>-<member>.ttl` in a bundle
 //!   of several): its name, class, features and ports, for each of its layout variants
 //!   (a plugin of its own, `<uri>#<layout>`, since LV2 ports are fixed);
+//! - one more per plugin with an editor (`<description>-ui.ttl`): its user interface,
+//!   which every variant shares;
 //! - `presets.ttl` when the bundle carries factory presets, written by `nova_export`.
 //!
 //! Port indices follow `nova_lv2_sys::ports`, which the binary follows too, so the two
@@ -22,6 +24,7 @@ mod params;
 mod plugin;
 mod symbols;
 mod turtle;
+mod ui;
 
 /// The file of a bundle that describes its presets.
 pub const PRESETS_FILE: &str = "presets.ttl";
@@ -105,15 +108,7 @@ impl PresetTarget {
     /// What presets of `plugin` name it by.
     pub fn of(plugin: &PluginSource<'_>) -> Self {
         let uri = plugin.product.lv2_uri.clone();
-        let mut plugins: Vec<String> = plugin
-            .product
-            .lv2_variants
-            .iter()
-            .map(|variant| variant.uri(&uri))
-            .collect();
-        if plugins.is_empty() {
-            plugins.push(uri.clone());
-        }
+        let plugins = plugin_uris(plugin);
         let ports = params::slots(plugin, &mut symbols::Symbols::new())
             .into_iter()
             .filter(|slot| slot.port == nova_lv2_sys::ports::ParamPort::Input)
@@ -141,9 +136,26 @@ impl PresetTarget {
     }
 }
 
-/// The Turtle files of a bundle: `manifest.ttl` first, then each plugin's description,
-/// then [`PRESETS_FILE`] when there are `presets`. `binary` is the library's file name in
-/// the bundle (`nova-gain.so`), `version` the plugin's version (`1.2.3`).
+/// Every plugin URI `plugin` is in the bundle under: its own, or its layout variants'
+/// (the main layout's being its own).
+fn plugin_uris(plugin: &PluginSource<'_>) -> Vec<String> {
+    let uri = &plugin.product.lv2_uri;
+    let mut plugins: Vec<String> = plugin
+        .product
+        .lv2_variants
+        .iter()
+        .map(|variant| variant.uri(uri))
+        .collect();
+    if plugins.is_empty() {
+        plugins.push(uri.clone());
+    }
+    plugins
+}
+
+/// The Turtle files of a bundle: `manifest.ttl` first, then each plugin's description and
+/// its UI's, then [`PRESETS_FILE`] when there are `presets`. `binary` is the library's file
+/// name in the bundle (`nova-gain.so`), its extension also naming the window system the UI
+/// embeds in (`ui::class`); `version` is the plugin's version (`1.2.3`).
 ///
 /// # Errors
 ///
@@ -163,19 +175,34 @@ pub fn bundle_files(
         })
         .collect();
     let presets = presets.filter(|presets| !presets.entries.is_empty());
-    let prefixes: &[&str] = if presets.is_some() {
-        &["lv2", "pset", "rdfs"]
-    } else {
-        &["lv2", "rdfs"]
-    };
-    let mut index = turtle::Document::new(prefixes);
+    let mut prefixes = vec!["lv2", "rdfs"];
+    if presets.is_some() {
+        prefixes.push("pset");
+    }
+    if plugins.iter().any(ui::has_editor) {
+        prefixes.push("ui");
+    }
+    let mut index = turtle::Document::new(&prefixes);
     for (plugin, name) in plugins.iter().zip(&names) {
-        for uri in PresetTarget::of(plugin).plugins {
-            index.line(&format!(
-                "<{uri}>\n    a lv2:Plugin ;\n    lv2:binary <{}> ;\n    rdfs:seeAlso <{}> .",
+        let editor = ui::has_editor(plugin);
+        for uri in plugin_uris(plugin) {
+            let mut entry = format!(
+                "<{uri}>\n    a lv2:Plugin ;\n    lv2:binary <{}> ;\n    rdfs:seeAlso <{}>",
                 turtle::iri_text(binary),
                 turtle::iri_text(name)
-            ));
+            );
+            if editor {
+                entry.push_str(&format!(
+                    " , <{}> ;\n    ui:ui <{}>",
+                    turtle::iri_text(&ui::file_name(name)),
+                    ui::uri(&plugin.product.lv2_uri)
+                ));
+            }
+            entry.push_str(" .");
+            index.line(&entry);
+        }
+        if editor {
+            index.line(&ui::manifest_entry(&plugin.product.lv2_uri, binary, name));
         }
     }
     for entry in presets.iter().flat_map(|presets| &presets.entries) {
@@ -183,7 +210,15 @@ pub fn bundle_files(
     }
     let mut files = vec![("manifest.ttl".to_string(), index.finish())];
     for (plugin, name) in plugins.iter().zip(names) {
-        files.push((name, plugin::describe(manifest, plugin, version)?));
+        let description = plugin::describe(manifest, plugin, version)?;
+        let ui_file = ui::has_editor(plugin).then(|| {
+            (
+                ui::file_name(&name),
+                ui::describe(plugin, &plugin_uris(plugin), binary),
+            )
+        });
+        files.push((name, description));
+        files.extend(ui_file);
     }
     if let Some(presets) = presets {
         files.push((PRESETS_FILE.to_string(), presets.file.clone()));

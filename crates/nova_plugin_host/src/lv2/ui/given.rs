@@ -24,12 +24,12 @@ pub(super) const MAKE_SONAME_RESIDENT: &str =
 const NO_USER_RESIZE: &str = "http://lv2plug.in/ns/extensions/ui#noUserResize";
 const FIXED_SIZE: &str = "http://lv2plug.in/ns/extensions/ui#fixedSize";
 
-const SCALE_FACTOR: &str = "http://lv2plug.in/ns/extensions/ui#scaleFactor";
+pub(super) const SCALE_FACTOR: &str = "http://lv2plug.in/ns/extensions/ui#scaleFactor";
 const UPDATE_RATE: &str = "http://lv2plug.in/ns/extensions/ui#updateRate";
 const WINDOW_TITLE: &str = "http://lv2plug.in/ns/extensions/ui#windowTitle";
 const TRANSIENT_WINDOW: &str = "http://lv2plug.in/ns/extensions/ui#transientWindowId";
 const SAMPLE_RATE: &str = "http://lv2plug.in/ns/ext/parameters#sampleRate";
-const ATOM_FLOAT: &str = "http://lv2plug.in/ns/ext/atom#Float";
+pub(super) const ATOM_FLOAT: &str = "http://lv2plug.in/ns/ext/atom#Float";
 const ATOM_LONG: &str = "http://lv2plug.in/ns/ext/atom#Long";
 const ATOM_STRING: &str = "http://lv2plug.in/ns/ext/atom#String";
 
@@ -250,9 +250,13 @@ impl Given {
             (PORT_MAP, (&mut *port_map as *mut PortMap).cast()),
             (TOUCH, (&mut *touch as *mut Touch).cast()),
             (IDLE_INTERFACE, std::ptr::null_mut()),
-            (INSTANCE_ACCESS, setup.instance),
-            (DATA_ACCESS, (&mut *data_access as *mut DataAccess).cast()),
         ];
+        if !setup.instance.is_null() {
+            given.push((INSTANCE_ACCESS, setup.instance));
+        }
+        if setup.plugin_data.is_some() {
+            given.push((DATA_ACCESS, (&mut *data_access as *mut DataAccess).cast()));
+        }
         match setup.parent {
             Some(parent) => given.push((PARENT, parent)),
             None => {

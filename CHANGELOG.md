@@ -41,12 +41,16 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   control ports in their own units at indices that never move, the bypass is the enabled
   port, and MIDI (SysEx included), the host's transport, latency, free-wheeling and state
   work as in the other formats. `[ids] lv2_uri` and `[build] lv2_bundle` name it;
-  `nova install` puts it where LV2 hosts look. The editor and installers come later.
+  `nova install` puts it where LV2 hosts look. Installers come later.
 - **LV2 layouts and presets:** each `[audio]` layout is an LV2 plugin of its own
   (`[lv2] variants` narrows them), with port groups, side-chains and optional buses.
   Factory presets ship in the bundle and as `nova export lv2`; the editor's user presets
   are mirrored as an LV2 preset bundle. Ardour gets key names (MIDNAM), Carla the
   `[[midi_map]]` controllers.
+- **LV2 editor:** the plugin's editor is its LV2 UI, embedded in the host's window (X11,
+  Cocoa, Windows), sized both ways and scaled; its edits reach the host's ports with
+  touch gestures. A host that gives the UI no plugin instance still gets the whole
+  editor, through the plugin's event ports.
 - `[ui] keep_alive` in plugin.toml (off by default): a closed web editor keeps running,
   hidden, and reopens at once. macOS only.
 - `nova_editor_handle` in nova_editor.h: a C editor's parameter and message calls for any

@@ -92,6 +92,18 @@ fn the_gain_example_is_a_plugin_per_layout_with_surround_groups() {
     // Parameters keep their indices in every layout; audio follows them.
     let gain_port = |node: &str| node.contains("lv2:index 5 ;\n        lv2:symbol \"gain\"");
     assert!(gain_port(main) && gain_port(surround));
+    // One UI, which every variant names.
+    assert_eq!(files[2].0, "nova-gain-ui.ttl");
+    for variant in ["", "#mono", "#5.1"] {
+        assert!(
+            manifest.contains(&format!(
+                "<{uri}{variant}>\n    a lv2:Plugin ;\n    lv2:binary <nova-gain.so> ;\n    \
+                 rdfs:seeAlso <nova-gain.ttl> , <nova-gain-ui.ttl> ;\n    ui:ui <{uri}#ui> ."
+            )),
+            "{variant}: {manifest}"
+        );
+    }
+    assert_eq!(manifest.matches("a ui:X11UI").count(), 1, "{manifest}");
     check_golden("gain", &files);
 }
 
@@ -280,4 +292,91 @@ fn lv2_variants_must_name_declared_layouts() {
         let error = manifest(bad).unwrap_err().to_string();
         assert!(error.contains("lv2.variants"), "{error}");
     }
+}
+
+/// The gain example's UI file, for the binary `binary`.
+fn gain_ui(binary: &str) -> String {
+    let files = crate_bundle_files(&example("gain"), binary, None).unwrap();
+    let (_, text) = files
+        .into_iter()
+        .find(|(name, _)| name == "nova-gain-ui.ttl")
+        .expect("the gain example has an editor");
+    text
+}
+
+#[test]
+fn the_ui_requires_the_instance_and_sends_the_notify_port() {
+    let text = gain_ui("nova-gain.so");
+    // A host that bridges UIs into another process leaves one that requires the instance
+    // in its own (see the host notes on bridged UIs).
+    let required = text
+        .lines()
+        .find(|line| line.contains("lv2:requiredFeature"))
+        .unwrap();
+    assert!(
+        required.contains("<http://lv2plug.in/ns/ext/instance-access>"),
+        "{required}"
+    );
+    assert!(required.contains("ui:parent") && required.contains("urid:map"));
+    let optional = text
+        .lines()
+        .find(|line| line.contains("lv2:optionalFeature"))
+        .unwrap();
+    assert!(optional.contains("ui:idleInterface") && optional.contains("ui:resize"));
+    assert!(!optional.contains("ui:noUserResize"), "the gain resizes");
+    assert!(text.contains("ui:protocol atom:eventTransfer"));
+    // Every layout variant names the one UI, and has its notify port sent to it.
+    let uri = "https://freqlab.com/plugins/nova-gain";
+    for variant in ["", "#mono", "#5.1"] {
+        assert!(text.contains(&format!("<{uri}{variant}>\n    ui:ui <{uri}#ui> .")));
+        assert!(text.contains(&format!("ui:plugin <{uri}{variant}> ;")));
+    }
+}
+
+#[test]
+fn the_ui_class_follows_the_binarys_platform() {
+    assert!(gain_ui("nova-gain.so").contains("a ui:X11UI ;"));
+    assert!(gain_ui("nova-gain.dylib").contains("a ui:CocoaUI ;"));
+    assert!(gain_ui("nova-gain.dll").contains("a ui:WindowsUI ;"));
+    let files = crate_bundle_files(&example("gain"), "nova-gain.dylib", None).unwrap();
+    assert!(
+        files[0]
+            .1
+            .contains("a ui:CocoaUI ;\n    ui:binary <nova-gain.dylib>")
+    );
+}
+
+/// The scratch plugin of [`scratch_plugin`] with `ui` as its `[ui]` section.
+fn scratch_files(name: &str, ui: &str) -> Vec<File> {
+    let dir = std::env::temp_dir().join(format!("nova-lv2-gen-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    scratch_plugin(&dir);
+    let manifest = dir.join("plugin.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let text = text.replacen("[ids]", &format!("{ui}\n[ids]"), 1);
+    std::fs::write(&manifest, text).unwrap();
+    let result = crate_bundle_files(&dir, "scratch_pad.so", None);
+    let _ = std::fs::remove_dir_all(&dir);
+    result.unwrap()
+}
+
+#[test]
+fn a_plugin_without_an_editor_has_no_ui_and_a_fixed_one_no_user_resize() {
+    let files = scratch_files("no-ui", "[ui]\noption = \"none\"");
+    assert_eq!(
+        files.len(),
+        2,
+        "{:?}",
+        files.iter().map(|(name, _)| name).collect::<Vec<_>>()
+    );
+    assert!(!files[0].1.contains("ui:ui"), "{}", files[0].1);
+
+    let files = scratch_files("fixed-ui", "[ui]\nresizable = false");
+    assert_eq!(files[2].0, "scratch_pad-ui.ttl");
+    assert!(files[2].1.contains("ui:noUserResize"), "{}", files[2].1);
+    assert!(
+        files[0]
+            .1
+            .contains("rdfs:seeAlso <scratch_pad.ttl> , <scratch_pad-ui.ttl>")
+    );
 }

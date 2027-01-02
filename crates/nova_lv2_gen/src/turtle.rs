@@ -28,6 +28,9 @@ const PREFIXES: &[(&str, &str)] = &[
     ("xsd", "http://www.w3.org/2001/XMLSchema#"),
 ];
 
+/// The user-interface vocabulary: declared only by the files that describe a UI.
+const UI_PREFIX: (&str, &str) = ("ui", "http://lv2plug.in/ns/extensions/ui#");
+
 /// A Turtle file being written.
 pub(crate) struct Document {
     text: String,
@@ -37,7 +40,8 @@ impl Document {
     /// A file declaring the prefixes named in `used`.
     pub(crate) fn new(used: &[&str]) -> Self {
         let mut text = String::new();
-        for (name, iri) in PREFIXES.iter().filter(|(name, _)| used.contains(name)) {
+        let known = PREFIXES.iter().chain(std::iter::once(&UI_PREFIX));
+        for (name, iri) in known.filter(|(name, _)| used.contains(name)) {
             let _ = writeln!(text, "@prefix {name}: <{iri}> .");
         }
         Self { text }

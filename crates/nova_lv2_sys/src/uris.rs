@@ -329,4 +329,40 @@ pub mod ui {
     pub const GTK: &str = "http://lv2plug.in/ns/extensions/ui#GtkUI";
     /// A GTK 3 UI.
     pub const GTK3: &str = "http://lv2plug.in/ns/extensions/ui#Gtk3UI";
+    /// A UI embedded in an X11 window.
+    pub const X11: &str = "http://lv2plug.in/ns/extensions/ui#X11UI";
+    /// A UI embedded in an `NSView`.
+    pub const COCOA: &str = "http://lv2plug.in/ns/extensions/ui#CocoaUI";
+    /// A UI embedded in an `HWND`.
+    pub const WINDOWS: &str = "http://lv2plug.in/ns/extensions/ui#WindowsUI";
+    /// `ui:parent`: the window an embedded UI goes in.
+    pub const PARENT: &str = "http://lv2plug.in/ns/extensions/ui#parent";
+    /// `ui:resize`: the host's feature, and the UI's extension data.
+    pub const RESIZE: &str = "http://lv2plug.in/ns/extensions/ui#resize";
+    /// `ui:idleInterface`.
+    pub const IDLE_INTERFACE: &str = "http://lv2plug.in/ns/extensions/ui#idleInterface";
+    /// `ui:touch`: the host hears a control being dragged.
+    pub const TOUCH: &str = "http://lv2plug.in/ns/extensions/ui#touch";
+    /// `ui:portMap`.
+    pub const PORT_MAP: &str = "http://lv2plug.in/ns/extensions/ui#portMap";
+    /// `ui:portNotification`: which output port a UI is sent, and how.
+    pub const PORT_NOTIFICATION: &str = "http://lv2plug.in/ns/extensions/ui#portNotification";
+    /// `ui:plugin`, in a port notification.
+    pub const PLUGIN: &str = "http://lv2plug.in/ns/extensions/ui#plugin";
+    /// `ui:protocol`, in a port notification.
+    pub const PROTOCOL: &str = "http://lv2plug.in/ns/extensions/ui#protocol";
+    /// `ui:scaleFactor`: the display's pixels per logical point.
+    pub const SCALE_FACTOR: &str = "http://lv2plug.in/ns/extensions/ui#scaleFactor";
+    /// `ui:updateRate`: how often the host calls the UI, per second.
+    pub const UPDATE_RATE: &str = "http://lv2plug.in/ns/extensions/ui#updateRate";
+    /// `ui:windowTitle`.
+    pub const WINDOW_TITLE: &str = "http://lv2plug.in/ns/extensions/ui#windowTitle";
+    /// `ui:transientWindowId`: the window a UI's own window stays above.
+    pub const TRANSIENT_WINDOW_ID: &str = "http://lv2plug.in/ns/extensions/ui#transientWindowId";
+}
+
+/// Instance access: a UI is given its plugin instance.
+pub mod instance_access {
+    /// The feature; its data is the instance's `LV2_Handle`.
+    pub const INSTANCE_ACCESS: &str = "http://lv2plug.in/ns/ext/instance-access";
 }

@@ -3239,11 +3239,18 @@ dependencies = [
  "log",
  "nova_files",
  "nova_format_runtime",
+ "nova_gui_host",
  "nova_log",
  "nova_lv2_sys",
  "nova_midi",
  "nova_plugin_api",
+ "nova_sync",
+ "objc2 0.6.4",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "parking_lot",
+ "windows-sys 0.59.0",
+ "x11-dl",
 ]
 
 [[package]]

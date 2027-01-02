@@ -107,13 +107,25 @@ impl Lv2Instance {
         )
     }
 
-    /// The display scale for the user interface, which it is given when it opens.
+    /// The display scale for the user interface: given when it opens, and to an open one
+    /// that takes options later (`opts:interface`). False for a bad scale, or one an open
+    /// UI refused.
     pub fn set_editor_scale(&mut self, scale: f64) -> bool {
         if !(scale.is_finite() && scale > 0.0) {
             return false;
         }
         self.editor_scale = scale as f32;
-        true
+        self.editor
+            .as_ref()
+            .is_none_or(|(editor, _)| editor.set_scale(scale as f32))
+    }
+
+    /// Whether the user interface is given the plugin instance when it opens
+    /// (`instance-access` and `data-access`). On by default; off, the host is one that runs
+    /// user interfaces apart from their plugin, which a UI's other way to its plugin is
+    /// tested with.
+    pub fn set_editor_instance_access(&mut self, given: bool) {
+        self.editor_instance_access = given;
     }
 
     /// Opens the user interface in `parent`; returns its size (the one it asked for, else
@@ -133,9 +145,14 @@ impl Lv2Instance {
             &self.plugin,
             ui::Opening {
                 parent,
-                instance: self.handle,
+                instance: if self.editor_instance_access {
+                    self.handle
+                } else {
+                    std::ptr::null_mut()
+                },
                 // SAFETY: static data of the plugin's library, which the instance keeps.
-                plugin_data: unsafe { (*self.descriptor).extension_data },
+                plugin_data: unsafe { (*self.descriptor).extension_data }
+                    .filter(|_| self.editor_instance_access),
                 scale: self.editor_scale,
                 sample_rate: self.made_for.0 as f32,
                 title: &self.plugin.name,
@@ -199,7 +216,13 @@ impl Lv2Instance {
 
     /// Closes the UI, if open.
     pub fn close_editor(&mut self) {
-        self.editor = None;
+        if let Some((editor, _)) = self.editor.take() {
+            for (port, kind, body) in editor.close().messages {
+                if self.is_atom_input(port) {
+                    self.shared.to_plugin.push((port, kind), &body);
+                }
+            }
+        }
         self.editor_parent = None;
         self.listen();
     }

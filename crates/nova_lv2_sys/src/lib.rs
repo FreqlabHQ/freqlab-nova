@@ -2,6 +2,7 @@
 //! once so the two can't drift:
 //!
 //! - [`ffi`]: the C structs and function types of `lv2.h` and the extensions Nova uses;
+//! - [`ui`]: the same for user interfaces (`ui.h`);
 //! - [`uris`]: the URIs of the LV2 vocabulary (and the RDF terms it builds on);
 //! - [`atom`]: atom sequences and objects, read and written in place without allocating;
 //! - [`time`]: `time:Position` objects, read leniently and written in one fixed shape;
@@ -19,4 +20,5 @@ pub mod names;
 pub mod ports;
 pub mod time;
 pub mod turtle;
+pub mod ui;
 pub mod uris;

@@ -66,8 +66,12 @@ impl HostProxy {
 
 impl HostParams for HostProxy {
     /// `run` is called for every block while the plugin is active and carries the
-    /// plugin's own events; there is nothing to flush outside it.
-    fn request_flush(&self) {}
+    /// plugin's own events; while inactive, the main thread flushes, so an editor's edits
+    /// reach the host's ports then too.
+    fn request_flush(&self) {
+        self.with((), |instance| instance.editor.want_flush());
+        crate::main_thread::wake();
+    }
 
     fn rescan(&self, flags: ParamRescanFlags) {
         // Values reach the host's ports only through the editor (which writes them); the
@@ -128,9 +132,11 @@ impl HostLifecycle for HostProxy {
 }
 
 impl HostGui for HostProxy {
-    /// No editor yet: there is nothing to resize.
-    fn request_resize(&self, _size: GuiSize) -> PluginResult<()> {
-        Err(PluginError::InvalidState)
+    /// Passed to the host by the UI, which then gives the editor the size.
+    fn request_resize(&self, size: GuiSize) -> PluginResult<()> {
+        self.with(Err(PluginError::InvalidState), |instance| {
+            instance.editor.request_resize(size)
+        })
     }
 }
 

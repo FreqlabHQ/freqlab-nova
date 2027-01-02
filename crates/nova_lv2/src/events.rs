@@ -101,7 +101,8 @@ impl Notify<'_> {
         }
     }
 
-    fn push(&mut self, time: u32, kind: u32, body: &[u8]) {
+    /// Writes an atom of type `kind` at `time`, or counts it dropped when it doesn't fit.
+    pub(crate) fn push(&mut self, time: u32, kind: u32, body: &[u8]) {
         if let Some(writer) = &mut self.writer
             && !writer.push(i64::from(time), kind, body)
         {

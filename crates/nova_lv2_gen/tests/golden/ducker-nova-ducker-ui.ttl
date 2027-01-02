@@ -1,0 +1,28 @@
+@prefix atom: <http://lv2plug.in/ns/ext/atom#> .
+@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
+@prefix opts: <http://lv2plug.in/ns/ext/options#> .
+@prefix urid: <http://lv2plug.in/ns/ext/urid#> .
+@prefix ui: <http://lv2plug.in/ns/extensions/ui#> .
+
+<https://freqlab.com/plugins/nova-ducker>
+    ui:ui <https://freqlab.com/plugins/nova-ducker#ui> .
+
+<https://freqlab.com/plugins/nova-ducker#mono>
+    ui:ui <https://freqlab.com/plugins/nova-ducker#ui> .
+
+<https://freqlab.com/plugins/nova-ducker#ui>
+    a ui:X11UI ;
+    ui:binary <nova-ducker.so> ;
+    lv2:requiredFeature ui:parent , urid:map , <http://lv2plug.in/ns/ext/instance-access> ;
+    lv2:optionalFeature ui:resize , ui:touch , ui:idleInterface , opts:options ;
+    opts:supportedOption ui:scaleFactor , ui:windowTitle , ui:transientWindowId ;
+    lv2:extensionData ui:idleInterface , ui:resize , opts:interface ;
+    ui:portNotification [
+        ui:plugin <https://freqlab.com/plugins/nova-ducker> ;
+        lv2:symbol "notify" ;
+        ui:protocol atom:eventTransfer
+    ] , [
+        ui:plugin <https://freqlab.com/plugins/nova-ducker#mono> ;
+        lv2:symbol "notify" ;
+        ui:protocol atom:eventTransfer
+    ] .

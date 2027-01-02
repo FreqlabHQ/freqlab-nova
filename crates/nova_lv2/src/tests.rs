@@ -23,6 +23,7 @@ use crate::Lv2Entry;
 use crate::instance::{Instance, RENDER_OFFLINE};
 
 mod probe;
+mod ui;
 
 /// The host's URID table, shared by every test in the process.
 static URIDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
