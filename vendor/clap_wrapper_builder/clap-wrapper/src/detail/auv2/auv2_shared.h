@@ -37,6 +37,9 @@ typedef struct ui_connection
   std::function<void(clap_window_t *, uint32_t *)> _registerWindow = nullptr;
   std::function<void()> _createWindow = nullptr;
   std::function<bool(clap_window_t *, uint32_t *, const char *)> _destroyWindow = nullptr;
+  // [Freqlab Nova] Whether this view (and canary) is the one the CLAP GUI is parented to now:
+  // a host may have made a replacement view since.
+  std::function<bool(clap_window_t *, uint32_t *)> _ownsWindow = nullptr;
 } ui_connection;
 
 // Implemented in auv2_shared.mm. Sets the Cocoa view behind `win` to a size the

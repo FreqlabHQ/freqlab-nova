@@ -1276,6 +1276,9 @@ OSStatus WrapAsAUV2::GetProperty(AudioUnitPropertyID inID, AudioUnitScope inScop
           }
           return true;
         };
+        // [Freqlab Nova] for the view to show and hide the GUI only while it is the GUI's.
+        _uiconn._ownsWindow = [this](clap_window_t *window, uint32_t *canary)
+        { return this->_uiconn._window == window && this->_uiconn._canary == canary; };
         *static_cast<ui_connection *>(outData) = _uiconn;
         return noErr;
 

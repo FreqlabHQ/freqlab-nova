@@ -135,13 +135,14 @@ void CLAP_WRAPPER_TIMER_CALLBACK(CFRunLoopTimerRef timer, void *info)
     size = [self frame].size;
   }
 
-  // gui->show(ui._plugin->_plugin);
-
   clap_window_t m;
   m.api = CLAP_WINDOW_API_COCOA;
   m.ptr = self;
 
   gui->set_parent(ui._plugin->_plugin, &m);
+  // [Freqlab Nova] An embedded CLAP GUI is shown once parented (CLAP's gui.h); a plugin that
+  // opens windows of its own with its GUI waits for show().
+  gui->show(ui._plugin->_plugin);
   // gui->set_scale is intentionally not called because
   // AUv2 gui always uses logical size
 
@@ -200,10 +201,20 @@ void CLAP_WRAPPER_TIMER_CALLBACK(CFRunLoopTimerRef timer, void *info)
     // WebView to redraw, which shows up as a blank editor on the next transport transition.
     LOGINFO("[clap-wrapper] - view removed from a window; keeping CLAP GUI alive until dealloc");
     [self stopIdleTimer];
+    // [Freqlab Nova] ...but hidden meanwhile, as CLAP hosts hide a GUI whose window closes.
+    if (canary && ui._ownsWindow && ui._ownsWindow((clap_window_t *)self, &canary))
+    {
+      ui._plugin->_ext._gui->hide(ui._plugin->_plugin);
+    }
   }
   else
   {
     [self startIdleTimer];
+    // [Freqlab Nova] Shown again when the view is back in a window.
+    if (canary && ui._ownsWindow && ui._ownsWindow((clap_window_t *)self, &canary))
+    {
+      ui._plugin->_ext._gui->show(ui._plugin->_plugin);
+    }
   }
   [super viewDidMoveToWindow];
 }
