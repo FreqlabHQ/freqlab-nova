@@ -137,6 +137,8 @@ pub(crate) struct Shared {
     pub(crate) values: Box<[AtomicU32]>,
     /// Parameter changes for the running instance: port index and value.
     pub(crate) changes: SpscRing<(u32, f32)>,
+    /// More changes came than `changes` held: the node takes every value from `values`.
+    pub(crate) resync: AtomicBool,
     /// A node is running the instance.
     pub(crate) running: AtomicBool,
     /// Atoms its editor sent an input port (port index and type), for the next block.
@@ -247,6 +249,7 @@ impl Lv2Instance {
             core: Mutex::new(core),
             values,
             changes: SpscRing::new(CHANGES),
+            resync: AtomicBool::new(false),
             running: AtomicBool::new(false),
             to_plugin: FrameRing::new(MESSAGES, MESSAGE_BYTES),
             from_plugin: FrameRing::new(MESSAGES, MESSAGE_BYTES),
@@ -337,7 +340,8 @@ impl Lv2Instance {
     /// # Errors
     ///
     /// [`HostError::InvalidArgument`] for a port that isn't a parameter or a value that
-    /// isn't a number; [`HostError::Refused`] when a running instance's queue is full.
+    /// isn't a number; [`HostError::Refused`] for a patch parameter the plugin only
+    /// reports, or when the plugin's message queue is full.
     pub fn set_param(&mut self, id: u32, value: f64) -> Result<(), HostError> {
         if !value.is_finite() {
             return Err(HostError::InvalidArgument(format!("{value} for port {id}")));
@@ -357,13 +361,7 @@ impl Lv2Instance {
         if let Some(slot) = self.shared.values.get(id as usize) {
             slot.store(value.to_bits(), Ordering::Release);
         }
-        if self.shared.running.load(Ordering::Acquire) {
-            if !self.shared.changes.push((id, value)) {
-                return Err(HostError::Refused("the parameter queue is full"));
-            }
-        } else if let Some(control) = self.shared.core().controls.get_mut(id as usize) {
-            *control = value;
-        }
+        self.apply(id, value);
         Ok(())
     }
 
@@ -638,14 +636,21 @@ impl Lv2Instance {
         if let Some(slot) = self.shared.values.get(index as usize) {
             slot.store(f32::from(u8::from(offline)).to_bits(), Ordering::Release);
         }
-        if self.shared.running.load(Ordering::Acquire) {
-            self.shared
-                .changes
-                .push((index, f32::from(u8::from(offline))));
-        } else if let Some(control) = self.shared.core().controls.get_mut(index as usize) {
-            *control = f32::from(u8::from(offline));
-        }
+        self.apply(index, f32::from(u8::from(offline)));
         Ok(())
+    }
+
+    /// Gives the plugin a control input's value (already in `values`): queued for a
+    /// running instance's next block, which takes every value when the queue is full;
+    /// written straight in otherwise.
+    fn apply(&self, port: u32, value: f32) {
+        if self.shared.running.load(Ordering::Acquire) {
+            if !self.shared.changes.push((port, value)) {
+                self.shared.resync.store(true, Ordering::Release);
+            }
+        } else if let Some(control) = self.shared.core().controls.get_mut(port as usize) {
+            *control = value;
+        }
     }
 
     /// Copies the values into the (inactive) instance's control buffers.

@@ -18,6 +18,8 @@ pub struct Lv2Node {
     audio_out: Vec<u32>,
     /// Atom ports: index, direction and whether they carry MIDI.
     atoms: Vec<(u32, Direction, bool)>,
+    /// The control ports the plugin writes, whose values the host reads.
+    control_outputs: Vec<u32>,
     latency_port: Option<u32>,
     types: AtomTypes,
     /// Silence for an audio input the graph gives no channel for, and scratch for an
@@ -60,6 +62,14 @@ impl Lv2Node {
                     PortKind::Atom { midi } => Some((port.index, port.direction, midi)),
                     _ => None,
                 })
+                .collect(),
+            control_outputs: plugin
+                .ports
+                .iter()
+                .filter(|port| {
+                    port.kind == PortKind::Control && port.direction == Direction::Output
+                })
+                .map(|port| port.index)
                 .collect(),
             latency_port: plugin
                 .designated(lv2::LATENCY, Direction::Output)
@@ -115,6 +125,12 @@ impl Node for Lv2Node {
         while let Some((port, value)) = self.shared.changes.pop() {
             if let Some(control) = core.controls.get_mut(port as usize) {
                 *control = value;
+            }
+        }
+        // More changes than the queue held: every value is taken as the host has it.
+        if self.shared.resync.swap(false, Ordering::AcqRel) {
+            for (control, value) in core.controls.iter_mut().zip(self.shared.values.iter()) {
+                *control = f32::from_bits(value.load(Ordering::Acquire));
             }
         }
         let parts = context.parts();
@@ -199,8 +215,14 @@ impl Node for Lv2Node {
                 });
             }
         }
-        for (value, control) in self.shared.values.iter().zip(core.controls.iter()) {
-            value.store(control.to_bits(), Ordering::Release);
+        // The inputs' values are the host's; the outputs' the plugin's.
+        for port in &self.control_outputs {
+            if let (Some(value), Some(control)) = (
+                self.shared.values.get(*port as usize),
+                core.controls.get(*port as usize),
+            ) {
+                value.store(control.to_bits(), Ordering::Release);
+            }
         }
     }
 }

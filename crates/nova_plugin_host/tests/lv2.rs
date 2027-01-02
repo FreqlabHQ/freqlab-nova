@@ -171,6 +171,24 @@ fn a_preset_sets_the_ports_and_gives_the_plugin_its_state() {
 }
 
 #[test]
+fn more_changes_than_the_queue_holds_arrive_as_the_last_values() {
+    let dir = common::scratch("lv2-many-changes");
+    let (bundle, _) = common::lv2_gain(&dir, "");
+    let description = scan_file(&bundle, false).unwrap().remove(0);
+    let mut plugin = create_instance(&description, &Default::default()).unwrap();
+    let mut node = plugin.activate(48_000.0, BLOCK as u32).unwrap();
+    // A state with hundreds of ports, say, between two blocks.
+    for step in 0..5000 {
+        plugin
+            .set_param(GAIN, if step % 2 == 0 { 2.0 } else { 0.25 })
+            .unwrap();
+    }
+    let out = run(node.as_mut(), &impulse());
+    assert_eq!(out[0], 0.25);
+    assert_eq!(plugin.param_value(GAIN), Some(0.25));
+}
+
+#[test]
 fn work_a_plugin_schedules_is_done_and_its_answer_comes_back() {
     let dir = common::scratch("lv2-worker");
     let (bundle, binary) = common::lv2_gain(&dir, "");
