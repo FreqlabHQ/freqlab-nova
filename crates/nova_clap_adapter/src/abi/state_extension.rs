@@ -89,6 +89,7 @@ unsafe extern "C" fn state_save(plugin: *const clap_plugin, stream: *const clap_
             nova_log::rtwarn!("state.save: rejected from realtime callback");
             return false;
         }
+        let _log = instance.forward_log();
         let prepared = match state_support.save_state() {
             Ok(prepared) => prepared,
             Err(error) => {
@@ -158,6 +159,7 @@ unsafe fn load(
         nova_log::rtwarn!("{callback}: rejected from realtime callback");
         return false;
     }
+    let _log = instance.forward_log();
     // SAFETY: checked non-null; the host's stream for the call.
     let Some(bytes) = (unsafe { read_stream_to_end(stream, MAX_STATE_BYTES) }) else {
         log::warn!("{callback}: failed to read state stream");

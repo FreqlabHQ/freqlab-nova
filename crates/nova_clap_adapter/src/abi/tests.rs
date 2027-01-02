@@ -37,6 +37,7 @@ use crate::entry::EntryRegistration;
 use crate::nova_h::{AUTOMATION_READ, AUTOMATION_WRITE, PLUGIN_AUTOMATION_STATE};
 
 mod curves;
+mod host_log;
 mod indications;
 mod lifecycle;
 mod metering;

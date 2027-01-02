@@ -132,6 +132,10 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   they take, where no `[[note_name]]` names them.
 - `MainContext::host_automation` works in CLAP hosts: read while any parameter's automation
   plays, write while any records, from the states the host reports per parameter.
+- CLAP hosts hear of a plugin's warnings and errors in their log (`clap.log`): those logged
+  while the host calls the plugin on its main thread, and a DSP panic, reported as the
+  plugin misbehaving. `nova_log::forward_warnings` hands a thread's warnings and errors to
+  a callback while its scope lives.
 - The editor calls the plugin's main-thread side (`client.callMain(name, args)`, answered
   by `MainThread::call`) and hears its events (`MainContext::emit`, `client.onEvent`):
   for work that mustn't run on the audio thread, such as licence checks. Native editors

@@ -1,7 +1,9 @@
-//! The recording host's side of draft extensions.
+//! The recording host's side of the log and of draft extensions.
 
+use std::ffi::{CStr, c_char};
 use std::sync::atomic::Ordering;
 
+use clap_sys::ext::log::{clap_host_log, clap_log_severity};
 use clap_sys::host::clap_host;
 
 use super::recorder;
@@ -44,5 +46,21 @@ unsafe extern "C" fn host_curve_set_dynamic(host: *const clap_host, is_dynamic: 
         unsafe { recorder(host) }
             .curves_set_dynamic
             .fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+pub(super) static HOST_LOG: clap_host_log = clap_host_log {
+    log: Some(host_log),
+};
+
+unsafe extern "C" fn host_log(
+    host: *const clap_host,
+    severity: clap_log_severity,
+    message: *const c_char,
+) {
+    // SAFETY: the adapter passes back its host and a NUL-terminated message.
+    unsafe {
+        let message = CStr::from_ptr(message).to_string_lossy().into_owned();
+        recorder(host).log.lock().push((severity, message));
     }
 }

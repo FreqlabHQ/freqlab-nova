@@ -10,6 +10,7 @@
 mod audio_ports;
 mod curve_display;
 mod gui;
+mod host_log;
 mod latency;
 mod lifecycle;
 mod note_ports;
@@ -30,6 +31,7 @@ use crate::yield_wait::YieldWait;
 pub(crate) use audio_ports::HostAudioPortsProxy;
 pub(crate) use curve_display::HostCurveDisplayProxy;
 pub(crate) use gui::HostGuiProxy;
+pub(crate) use host_log::HostLogProxy;
 pub(crate) use latency::HostLatencyProxy;
 pub(crate) use lifecycle::HostLifecycleProxy;
 pub(crate) use note_ports::HostNotePortsProxy;

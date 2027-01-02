@@ -24,7 +24,7 @@ use std::thread::ThreadId;
 
 use clap_sys::host::clap_host;
 use clap_sys::plugin::clap_plugin;
-use nova_format_runtime::FaultLatch;
+use nova_format_runtime::{FaultLatch, Outcome};
 use nova_host_context::{AuHostIdentifierWriter, HostContext, LoadedFormat};
 use parking_lot::{Mutex, MutexGuard};
 
@@ -80,8 +80,8 @@ pub(crate) use self::preset_discovery::PresetFactoryState;
 use crate::entry::EntryRegistration;
 use crate::host_proxy::{
     HostAudioPortsProxy, HostCurveDisplayProxy, HostGate, HostGuiProxy, HostLatencyProxy,
-    HostLifecycleProxy, HostNotePortsProxy, HostParamsProxy, HostPtr, HostRunLoopProxy,
-    HostStateProxy, HostTailFactory,
+    HostLifecycleProxy, HostLogProxy, HostNotePortsProxy, HostParamsProxy, HostPtr,
+    HostRunLoopProxy, HostStateProxy, HostTailFactory,
 };
 use crate::yield_wait::YieldWait;
 use nova_plugin_api::{
@@ -213,6 +213,11 @@ struct PluginInstanceState {
     host_latency: HostLatencyProxy,
     host_tail: HostTailFactory,
     host_curve_display: HostCurveDisplayProxy,
+    /// The host's log, and the forward that sends this instance's warnings there.
+    host_log: Arc<HostLogProxy>,
+    host_log_forward: nova_log::Forward,
+    /// The fault generation last reported to the host's log.
+    fault_reported: AtomicU32,
     // Host extension proxies are passed to plugin code before the plugin instance exists.
     // The gate keeps them inert until capability freeze completes. CLAP permits
     // `get_extension` during `plugin.init`; allowing plugin constructors to trigger host
@@ -436,6 +441,7 @@ impl PluginInstanceState {
         // tests), which CLAP keeps valid until `plugin.destroy` returns.
         let host_ptr = unsafe { HostPtr::new(host) };
         let gate = || host_gate.clone();
+        let host_log = Arc::new(HostLogProxy::new(host_ptr, gate()));
         let descriptor = registration.storage().descriptors.get(descriptor_index)?;
 
         Some(Box::new(Self {
@@ -466,6 +472,9 @@ impl PluginInstanceState {
             host_latency: HostLatencyProxy::new(host_ptr, gate()),
             host_tail: HostTailFactory::new(host_ptr, gate()),
             host_curve_display: HostCurveDisplayProxy::new(host_ptr, gate()),
+            host_log_forward: host_log.forward(),
+            host_log,
+            fault_reported: AtomicU32::new(0),
             host_params: Arc::new(HostParamsProxy::new(host_ptr, gate())),
             host_state: Arc::new(HostStateProxy::new(host_ptr, gate())),
             host_audio_ports: Arc::new(HostAudioPortsProxy::new(host_ptr, gate())),
@@ -750,6 +759,48 @@ impl PluginInstanceState {
         self.with_slot_blocking(&self.inactive_processor, |slot| {
             drop(slot.replace(processor))
         });
+    }
+
+    /// Until the scope drops, the warnings and errors this thread logs also go to the
+    /// host's log: for main-thread calls that run the plugin's own code.
+    fn forward_log(&self) -> nova_log::ForwardScope {
+        nova_log::forward_warnings(self.host_log_forward.clone())
+    }
+
+    /// Runs a call into the processor through the fault latch. A panic also asks for a
+    /// main-thread callback, where [`report_fault`](Self::report_fault) tells the host.
+    /// `[thread-safe & realtime-safe]` but for the panic itself.
+    fn run_processor<R>(&self, what: &str, call: impl FnOnce() -> R) -> Outcome<R> {
+        let outcome = self.processor_fault.run(what, call);
+        if matches!(outcome, Outcome::Panicked) {
+            nova_plugin_api::HostLifecycle::request_callback(self.host_lifecycle.as_ref());
+        }
+        outcome
+    }
+
+    /// `[main-thread]` Tells the host's log of a processor panic it hasn't heard of. The
+    /// panic's text goes with it in debug builds, as the editor's banner shows it.
+    fn report_fault(&self) {
+        let fault = self.processor_fault.fault();
+        let generation = fault.generation();
+        if !fault.is_tripped()
+            || self.fault_reported.swap(generation, Ordering::AcqRel) == generation
+        {
+            return;
+        }
+        let detail = fault
+            .message()
+            .filter(|_| cfg!(debug_assertions))
+            .map(|text| format!(" ({text})"))
+            .unwrap_or_default();
+        self.host_log.log(
+            clap_sys::ext::log::CLAP_LOG_PLUGIN_MISBEHAVING,
+            &format!(
+                "{}: the audio processing panicked{detail}; the plugin outputs silence until \
+                 it is restarted",
+                self.plugin_id
+            ),
+        );
     }
 
     /// Whether an active processor exists. Reads the flag the processor slot keeps in

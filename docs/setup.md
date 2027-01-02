@@ -107,6 +107,8 @@ the VST3 validator, auval and pluginval. Run it before you share a build.
   build. See [cli.md](cli.md#dsp-hot-reload).
 - Debug builds write logs to `.log/` in the project. `.log/<plugin name> Latest.log` is
   always the newest one, so you can `tail -f` it.
+- In a CLAP host, warnings and errors the plugin logs while the host calls it also go to
+  the host's log, and so does a panic in the DSP.
 - `nova record` captures what a running plugin sends its editor, and `nova replay` plays
   it back in the browser.
 
