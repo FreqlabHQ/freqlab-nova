@@ -28,6 +28,8 @@ mod persistence;
 mod pipeline;
 mod port_selection;
 pub(crate) mod sysex_queue;
+#[cfg(test)]
+mod tests;
 
 use activation::Activation;
 pub(crate) use constants::PluginConstants;
@@ -275,6 +277,13 @@ impl Shared {
         f: impl FnOnce(&mut crate::MainContext<'_>) -> R,
     ) -> R {
         let wake = || self.host.lifecycle.request_process();
+        let request_aux_active = |is_input: bool, bus: usize, active: bool| {
+            let (Some(ports), Some(port)) = (&self.host.audio_ports, self.aux_port(is_input, bus))
+            else {
+                return false;
+            };
+            ports.request_bus_active(is_input, port, active)
+        };
         let mut context = crate::MainContext {
             to_dsp: &self.editor.to_dsp,
             to_editor: &self.editor.from_main,
@@ -288,6 +297,8 @@ impl Shared {
             bus_config_request: &self.ports.bus_config_request,
             bus_config: self.ports.bus_config.load(Ordering::Acquire),
             bus_config_count: self.info.bus_config_count(),
+            request_aux_active: &request_aux_active,
+            host_state: &*self.host.state,
             track: self.host.track.lock().clone(),
             midi_map: &self.midi.map,
             midi_learn: self.info.midi_learn,
@@ -303,6 +314,45 @@ impl Shared {
             self.host.mark_dirty();
         }
         result
+    }
+
+    /// The audio port of extra bus `bus` of one direction, when the selected bus set gives
+    /// it one: the main port, if any, is port 0.
+    pub(crate) fn aux_port(&self, is_input: bool, bus: usize) -> Option<u32> {
+        let info = self.info;
+        let config = info
+            .bus_config(self.ports.bus_config.load(Ordering::Acquire) as usize)
+            .or_else(|| info.bus_config(0))?;
+        let (main, ports) = if is_input {
+            (info.has_main_input(), config.inputs)
+        } else {
+            (info.has_main_output(), config.outputs)
+        };
+        let bus = u32::try_from(bus).ok().filter(|&bus| bus < ports)?;
+        Some(bus + u32::from(main))
+    }
+
+    /// `{ index, names }`: the selected `[audio] bus_configs` entry and every entry's name
+    /// (none without `[audio] bus_configs`), as editors show them.
+    #[cfg(any(feature = "editor", feature = "native-editor"))]
+    pub(crate) fn bus_config_json(&self) -> serde_json::Value {
+        let names: Vec<&str> = self.info.bus_configs.iter().map(|set| set.name).collect();
+        serde_json::json!({
+            "index": self.ports.bus_config.load(Ordering::Acquire),
+            "names": names,
+        })
+    }
+
+    /// `[main-thread]` An editor asks for bus set `index`, as
+    /// `MainContext::request_bus_config` does: false when it is out of range. Applied in
+    /// the next main-thread callback.
+    #[cfg(any(feature = "editor", feature = "native-editor"))]
+    pub(crate) fn request_bus_config(&self, index: usize) -> bool {
+        let asked = self.with_main_context(|context| context.request_bus_config(index));
+        if asked {
+            self.host.lifecycle.request_callback();
+        }
+        asked
     }
 
     /// `[main-thread]` Starts the background worker if it isn't running: it prepares
@@ -349,6 +399,13 @@ impl Shared {
                     // The audio thread takes it at the next process call; a host that put
                     // a quiet plugin to sleep has to be woken for that.
                     shared.host.lifecycle.request_process();
+                }
+                if !shared.pipeline.worker.has_request() {
+                    // A state load's data is ready (`apply_state` started the progress).
+                    shared
+                        .host
+                        .state
+                        .progress(nova_plugin_api::ProgressKind::StateLoad, None);
                 }
             }
             if shared

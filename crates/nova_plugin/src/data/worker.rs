@@ -227,6 +227,11 @@ impl Worker {
         self.wake.notify_one();
     }
 
+    /// Whether data waits to be prepared (a request the thread hasn't taken yet).
+    pub(crate) fn has_request(&self) -> bool {
+        self.queue.lock().data.is_some()
+    }
+
     /// `[audio-thread]` The DSP queued a task: poll for tasks from now on. Returns true
     /// the first time, when the worker may not be running yet (the caller asks for a
     /// main-thread callback, which starts it). Atomic loads only after that.

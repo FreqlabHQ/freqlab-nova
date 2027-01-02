@@ -452,6 +452,33 @@ impl EditorContext {
         index < self.param_count() && crate::param_menu::perform(&self.inner.shared, index, action)
     }
 
+    /// plugin.toml's `[audio] bus_configs` entry in use (0 without any).
+    pub fn bus_config(&self) -> usize {
+        self.shared().ports.bus_config.load(Ordering::Acquire) as usize
+    }
+
+    /// The names of plugin.toml's `[audio] bus_configs` entries, in order; empty without
+    /// any.
+    pub fn bus_config_names(&self) -> Vec<&'static str> {
+        self.shared()
+            .info
+            .bus_configs
+            .iter()
+            .map(|set| set.name)
+            .collect()
+    }
+
+    /// Asks for `[audio] bus_configs` entry `index`, as the web editor's
+    /// `client.requestBusConfig` and [`MainContext::request_bus_config`] do: the plugin
+    /// changes its own buses (while inactive; the host restarts it first).
+    /// [`bus_config`](Self::bus_config) follows once it's applied. False for an index out
+    /// of range.
+    ///
+    /// [`MainContext::request_bus_config`]: crate::MainContext::request_bus_config
+    pub fn request_bus_config(&self, index: usize) -> bool {
+        self.shared().request_bus_config(index)
+    }
+
     /// The format the host loaded the plugin as.
     pub fn plugin_format(&self) -> PluginFormat {
         self.shared().constants.plugin_format
@@ -539,14 +566,46 @@ mod tests {
     }
 
     pub(super) fn context() -> (Arc<Shared>, EditorContext) {
-        let shared = Shared::bare(
-            &crate::offline::tests::INFO,
-            Arc::new(NoHost),
-            Arc::new(NoHost),
-            Arc::new(NoHost),
-        );
+        context_for(&crate::offline::tests::INFO)
+    }
+
+    pub(super) fn context_for(info: &'static crate::PluginInfo) -> (Arc<Shared>, EditorContext) {
+        let shared = Shared::bare(info, Arc::new(NoHost), Arc::new(NoHost), Arc::new(NoHost));
         let context = EditorContext::new(shared.clone(), Rc::new(NoWindow));
         (shared, context)
+    }
+
+    pub(super) static BUS_SETS: crate::PluginInfo = crate::PluginInfo {
+        bus_configs: &[
+            crate::BusConfig {
+                name: "Stereo",
+                inputs: 0,
+                outputs: 0,
+            },
+            crate::BusConfig {
+                name: "With side-chain",
+                inputs: 1,
+                outputs: 0,
+            },
+        ],
+        ..crate::offline::tests::INFO
+    };
+
+    #[test]
+    fn the_editor_reads_and_asks_for_bus_sets() {
+        let (shared, editor) = context_for(&BUS_SETS);
+        assert_eq!(editor.bus_config(), 0);
+        assert_eq!(editor.bus_config_names(), ["Stereo", "With side-chain"]);
+        assert!(!editor.request_bus_config(2), "out of range");
+        assert!(editor.request_bus_config(1));
+        assert_eq!(
+            shared.ports.bus_config_request.load(Ordering::Acquire),
+            2,
+            "as MainContext::request_bus_config leaves it"
+        );
+        let (_, plain) = context();
+        assert!(plain.bus_config_names().is_empty());
+        assert!(plain.request_bus_config(0), "the one default set");
     }
 
     #[test]

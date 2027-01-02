@@ -31,6 +31,7 @@ use crate::controller::ControllerObject;
 use crate::processor::Processor;
 
 mod hosts;
+mod plugin_requests;
 
 const FRAMES: usize = 64;
 /// What the host's output buffers hold before a block: neither silence nor the plugin's

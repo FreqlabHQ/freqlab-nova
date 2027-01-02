@@ -270,6 +270,17 @@ struct nova_editor_host {
     /* Performs a numeric `action` of `param_menu` (MIDI learn, the plugin's own items);
      * false for one the menu doesn't have. */
     bool (*perform_param_menu)(const nova_editor_host *host, uint32_t index, uint32_t action);
+
+    /* Appended within version 1: check `NOVA_EDITOR_HOST_HAS(host, request_bus_config)`
+     * first (the two arrived together).
+     *
+     * plugin.toml's `[audio] bus_configs`: the set in use and every set's name, as JSON
+     * into `buffer` as `format_param` does: `{"index":0,"names":["Stereo","Side-chain"]}`
+     * (no names without bus sets). */
+    size_t (*bus_config)(const nova_editor_host *host, char *buffer, size_t capacity);
+    /* Asks for bus set `index`: the plugin changes its own buses (while inactive; the host
+     * restarts it first), and `bus_config` follows once it's applied. False out of range. */
+    bool (*request_bus_config)(const nova_editor_host *host, uint32_t index);
 };
 
 /*

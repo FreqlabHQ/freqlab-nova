@@ -281,6 +281,10 @@ outputs. Up to 63 in each direction. Note effects can't have them.
 | `layout` | none | A layout name, instead of `channels` |
 | `default_active` | `true` | `false` makes VST3 hosts show the bus as off until the user turns it on. CLAP buses always start active |
 
+A plugin can ask a VST3 host to switch a bus on or off, such as its side-chain when the
+user picks a side-chain mode: `MainContext::request_aux_bus_active(is_input, bus, active)`
+on the main thread. Other formats have no such request (it returns false).
+
 ## `[audio]`
 
 The layouts the host may pick for the main bus. Set `layouts` or `configs`, not both.
@@ -299,8 +303,10 @@ first set is the default. A bus outside the current set reads as inactive, so
 `aux_output_mut` returns `None` for it.
 
 The plugin can pick a set itself: `MainContext::request_bus_config(index)` on the main
-thread, or `client.requestBusConfig(index)` in the editor (`useBusConfig` in React, which
-also gives the set in use and every set's name). The host may restart the plugin first.
+thread, `client.requestBusConfig(index)` in a web editor (`useBusConfig` in React, which
+also gives the set in use and every set's name), or `EditorContext::request_bus_config` in
+a native one (`request_bus_config` in `nova_editor.h`). The host may restart the plugin
+first.
 
 Layout names are `mono`, `stereo`, `lcr`, `lcrs`, `quad`, `5.0`, `5.1`, `6.0`, `6.1`,
 `7.0`, `7.1`, `5.1.2`, `7.0.2`, `7.1.2`, `5.1.4`, `7.0.4`, `7.1.4`, `7.1.6`,

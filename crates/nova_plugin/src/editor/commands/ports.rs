@@ -14,11 +14,7 @@ use crate::shared::Shared;
 /// `{ index, names }`: the selected bus set and every set's name (none without
 /// `[audio] bus_configs`).
 pub(super) fn bus_config_json(shared: &Shared) -> Value {
-    let names: Vec<&str> = shared.info.bus_configs.iter().map(|set| set.name).collect();
-    json!({
-        "index": shared.ports.bus_config.load(Ordering::Acquire),
-        "names": names,
-    })
+    shared.bus_config_json()
 }
 
 impl EditorSession {
@@ -30,14 +26,7 @@ impl EditorSession {
 
     /// `[main-thread]` Asks for bus set `index`: false when it is out of range.
     pub(super) fn request_bus_config(&self, index: usize) -> bool {
-        let asked = self
-            .shared
-            .with_main_context(|context| context.request_bus_config(index));
-        if asked {
-            // The request is applied in the next main-thread callback.
-            self.shared.host.lifecycle.request_callback();
-        }
-        asked
+        self.shared.request_bus_config(index)
     }
 }
 
