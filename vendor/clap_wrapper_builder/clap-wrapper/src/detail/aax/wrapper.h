@@ -195,6 +195,24 @@ class AAXProcessAdapter
   // is inside process() and _outputNode is valid.
   void postMIDI1(uint32_t timestamp, const uint8_t *bytes, uint32_t length);
 
+  // [Freqlab Nova] \see process.cpp
+  bool novaFeedSysEx(uint32_t time, const AAX_CMidiPacket *packet);
+  static constexpr size_t kNovaMaxSysExBytes = 64 * 1024;
+  static constexpr size_t kNovaMaxSysExMessages = 256;
+  struct NovaSysEx
+  {
+    uint32_t time;
+    uint32_t start;
+    uint32_t size;
+  };
+  std::vector<uint8_t> _novaSysExPartial;
+  std::vector<uint8_t> _novaSysExComplete;
+  std::vector<NovaSysEx> _novaSysExMessages;
+  bool _novaSysExActive = false;
+  bool _novaSysExOverflowed = false;
+  // frames the oldest automation value has waited for its packet
+  uint32_t _novaHeldFrames = 0;
+
   // Post a (possibly long) SysEx message as a series of <=4-byte AAX packets
   // sharing one timestamp. Best-effort: Pro Tools does not route plug-in SysEx.
   void postSysEx(uint32_t timestamp, const uint8_t *data, uint32_t size);
@@ -314,6 +332,8 @@ class ClapAsAAX : public AAX_CEffectParameters,
   AAX_Result NotificationReceived(/* AAX_ENotificationEvent */ AAX_CTypeID inNotificationType,
                                   const void *inNotificationData,
                                   uint32_t inNotificationDataSize) override;
+  // [Freqlab Nova] releases queued automation with its audio (\see wrapper.cpp)
+  AAX_Result GenerateCoefficients() override;
 
   //---Clap::IHost------------------------------------------------------------------------
 
@@ -427,6 +447,13 @@ class ClapAsAAX : public AAX_CEffectParameters,
   std::atomic<bool> _flushRequested = false;
   // Set from AAX_eNotificationEvent_TransportStateChanged (main thread).
   std::atomic<bool> _isRecording = false;
+  // [Freqlab Nova] the latest automation value's number, and the last one posted
+  std::atomic<uint64_t> _novaParamSeq{0};
+  uint64_t _novaPostedSeq = 0;
+  // [Freqlab Nova] from AAX_eNotificationEvent_TrackNameChanged
+  std::mutex _novaTrackNameLock;
+  std::string _novaTrackName;
+  void novaSetRenderMode(clap_plugin_render_mode mode);
   // The latency Pro Tools last accepted through SetSignalLatency().
   uint32_t _latency = 0;
 

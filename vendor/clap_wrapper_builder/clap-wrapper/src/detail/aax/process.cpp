@@ -169,6 +169,10 @@ void AAXProcessAdapter::setupProcessing(
   _ext_param = ext_param;
   _automation = automation;
   _inqueue = &inqueue;
+  // [Freqlab Nova] \see novaFeedSysEx()
+  _novaSysExPartial.reserve(kNovaMaxSysExBytes);
+  _novaSysExComplete.reserve(kNovaMaxSysExBytes);
+  _novaSysExMessages.reserve(kNovaMaxSysExMessages);
   _gesturedparameters = &gesturedparameters;
   _bypassParameter = bypassParameter;
   _lastBypassState = -1;
@@ -380,54 +384,75 @@ void AAXProcessAdapter::process(SAAX_Wrapper_AlgorithmicContext *context)
   this->_eventindices.clear();
 
   // check transport
+  // [Freqlab Nova] Read as Nova's own AAX backend reads it: the playhead's ticks at the block's
+  // timeline sample while playing (GetCurrentTickPosition isn't delay-compensated), at the edit
+  // selection's start while stopped; beats are fractional quarter notes from the ticks, a bar
+  // is the time signature's beats of its beat unit, and the loop bounds are ticks too.
+  _transport.flags = 0;
   if (aax_transport)
   {
-    bool tmp;
-
+    bool playing = false;
     if (aax_transport->GetCurrentTempo(&_transport.tempo) == AAX_SUCCESS)
       _transport.flags |= CLAP_TRANSPORT_HAS_TEMPO;
-    if (aax_transport->IsTransportPlaying(&tmp) == AAX_SUCCESS)
+    if (aax_transport->IsTransportPlaying(&playing) == AAX_SUCCESS && playing)
       _transport.flags |= CLAP_TRANSPORT_IS_PLAYING;
 
+    int32_t numerator = 4, denominator = 4;
+    if (aax_transport->GetCurrentMeter(&numerator, &denominator) == AAX_SUCCESS && numerator > 0 &&
+        denominator > 0)
+      _transport.flags |= CLAP_TRANSPORT_HAS_TIME_SIGNATURE;
+    else
+      numerator = denominator = 4;
+    _transport.tsig_num = (uint16_t)numerator;
+    _transport.tsig_denom = (uint16_t)denominator;
+
+    int64_t sample = 0;
+    bool haveSample = aax_transport->GetCurrentNativeSampleLocation(&sample) == AAX_SUCCESS;
+    int64_t selection = 0;
+    if (!playing && aax_transport->GetTimelineSelectionStartPosition(&selection) == AAX_SUCCESS)
     {
-      int64_t samplelocation;
-      if (aax_transport->GetCurrentNativeSampleLocation(&samplelocation) == AAX_SUCCESS)
+      sample = selection;
+      haveSample = true;
+    }
+    _transport.song_pos_seconds = 0;
+    if (haveSample && _samplerate > 0)
+    {
+      _transport.song_pos_seconds = doubleToSecTime((double)sample / _samplerate);
+      _transport.flags |= CLAP_TRANSPORT_HAS_SECONDS_TIMELINE;
+    }
+
+    _transport.song_pos_beats = 0;
+    _transport.bar_start = 0;
+    _transport.bar_number = 0;
+    _transport.loop_start_beats = _transport.loop_end_beats = 0;
+    _transport.loop_start_seconds = _transport.loop_end_seconds = 0;
+    uint32_t ticksPerQuarter = 0;
+    int64_t ticks = 0;
+    if (aax_transport->GetTicksPerQuarter(&ticksPerQuarter) == AAX_SUCCESS && ticksPerQuarter > 0 &&
+        ((haveSample && aax_transport->GetCustomTickPosition(&ticks, sample) == AAX_SUCCESS) ||
+         aax_transport->GetCurrentTickPosition(&ticks) == AAX_SUCCESS))
+    {
+      const double perQuarter = (double)ticksPerQuarter;
+      _transport.song_pos_beats = doubleToBeatTime((double)ticks / perQuarter);
+      _transport.flags |= CLAP_TRANSPORT_HAS_BEATS_TIMELINE;
+      int32_t bars = 0, beats = 0;
+      int64_t displayTicks = 0;
+      if (haveSample && aax_transport->GetBarBeatPosition(&bars, &beats, &displayTicks, sample) == AAX_SUCCESS &&
+          bars >= 1)
       {
-        double loc = (double)samplelocation;
-        _transport.song_pos_seconds = doubleToSecTime(loc / this->_samplerate);
-        _transport.flags |= CLAP_TRANSPORT_HAS_SECONDS_TIMELINE;
-        int32_t bars, beats;
-        int64_t displayticks;
-        if (aax_transport->GetBarBeatPosition(&bars, &beats, &displayticks, samplelocation) ==
-            AAX_SUCCESS)
-        {
-          int32_t numerator = 4, denominator = 4;
-          aax_transport->GetCurrentMeter(&numerator, &denominator);
-          // bars and beats from AAX are 1-based; convert to beat count from song start
-          double bar_start_beats = (double)(bars - 1) * numerator;
-          double song_pos_beats = bar_start_beats + (double)(beats - 1);
-          _transport.song_pos_beats = doubleToBeatTime(song_pos_beats);
-          _transport.bar_start = doubleToBeatTime(bar_start_beats);
-          _transport.bar_number = bars - 1;
-          _transport.tsig_num = (uint16_t)numerator;
-          _transport.tsig_denom = (uint16_t)denominator;
-          _transport.flags |= CLAP_TRANSPORT_HAS_BEATS_TIMELINE | CLAP_TRANSPORT_HAS_TIME_SIGNATURE;
-        }
-        // loop position
-        bool loops;
-        int64_t loopstart, loopend;
-        if (aax_transport->GetCurrentLoopPosition(&loops, &loopstart, &loopend) == AAX_SUCCESS)
-        {
-          if (loops)
-          {
-            _transport.flags |= CLAP_TRANSPORT_IS_LOOP_ACTIVE;
-          }
-          _transport.loop_start_seconds = doubleToSecTime((double)(loopstart) / _samplerate);
-          _transport.loop_end_seconds = doubleToSecTime((double)(loopend) / _samplerate);
-        }
+        const double quartersPerBar = (double)numerator * 4.0 / (double)denominator;
+        _transport.bar_start = doubleToBeatTime((double)(bars - 1) * quartersPerBar);
+        _transport.bar_number = bars - 1;
+      }
+      bool looping = false;
+      int64_t loopStart = 0, loopEnd = 0;
+      if (aax_transport->GetCurrentLoopPosition(&looping, &loopStart, &loopEnd) == AAX_SUCCESS && looping)
+      {
+        _transport.loop_start_beats = doubleToBeatTime((double)loopStart / perQuarter);
+        _transport.loop_end_beats = doubleToBeatTime((double)loopEnd / perQuarter);
+        _transport.flags |= CLAP_TRANSPORT_IS_LOOP_ACTIVE;
       }
     }
-    // TODO: More flags when appropriate
   }
 
   // From the TransportStateChanged notification; the transport node has no
@@ -448,9 +473,22 @@ void AAXProcessAdapter::process(SAAX_Wrapper_AlgorithmicContext *context)
 
     // check inserted automation events, we do this before the MIDI notes, so param changes are already applied
     // to NOTE_ONs
+    // [Freqlab Nova] only those the packet on mCurrentStateNum has released (\see
+    // ClapAsAAX::GenerateCoefficients); one no packet releases goes after kNovaPacketWaitLimit
+    // frames, for a host that never delivers the packet
+    static constexpr uint32_t kNovaPacketWaitLimit = 16384;
+    const uint64_t released =
+        context->mCurrentStateNum ? (uint64_t)*context->mCurrentStateNum : UINT64_MAX;
+    bool held = false;
     ParamChange c;
-    while (_inqueue->pop(c))
+    while (_inqueue->peek(c))
     {
+      if (c.seq > released && _novaHeldFrames < kNovaPacketWaitLimit)
+      {
+        held = true;
+        break;
+      }
+      _inqueue->pop(c);
       n.param.param_id = c.paramID;
       n.param.value = c.value;
       n.param.cookie = c.cookie;
@@ -458,6 +496,7 @@ void AAXProcessAdapter::process(SAAX_Wrapper_AlgorithmicContext *context)
       _eventindices.push_back(_events.size());
       _events.emplace_back(n);
     }
+    _novaHeldFrames = held ? _novaHeldFrames + (uint32_t)*(context->mNumSamples) : 0;
   }
 
   // check MIDI IN, the same way: only a described node is a node
@@ -466,6 +505,8 @@ void AAXProcessAdapter::process(SAAX_Wrapper_AlgorithmicContext *context)
     auto midiInputStream = context->mInputNode->GetNodeBuffer();
     const AAX_CMidiPacket *midiInPacketPtr = midiInputStream->mBuffer;
     auto numevents = midiInputStream->mBufferSize;
+    const uint32_t lastFrame = (uint32_t)std::max<int32_t>(*(context->mNumSamples) - 1, 0);  // [Freqlab Nova]
+    _novaSysExComplete.clear();  // [Freqlab Nova] last block's messages were delivered
 
     clap_multi_event_t n;  // re-using the event
     n.note.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
@@ -474,8 +515,17 @@ void AAXProcessAdapter::process(SAAX_Wrapper_AlgorithmicContext *context)
     {
       // this is the same for all packets
       n.note.header.flags = (midiInPacketPtr->mIsImmediate) ? CLAP_EVENT_IS_LIVE : 0;
-      n.note.header.time = midiInPacketPtr->mTimestamp;
+      // [Freqlab Nova] clamped into the block, as a CLAP event must be
+      n.note.header.time = std::min<uint32_t>(midiInPacketPtr->mTimestamp, lastFrame);
       n.note.header.size = sizeof(clap_event_note);
+
+      // [Freqlab Nova] SysEx arrives as runs of packets of up to four bytes \see novaFeedSysEx()
+      if (novaFeedSysEx(n.note.header.time, midiInPacketPtr))
+      {
+        ++midiInPacketPtr;
+        --numevents;
+        continue;
+      }
 
       if (AAX::IsNoteOff(midiInPacketPtr) && !_midi_prefer_mididialect)
       {
@@ -512,14 +562,23 @@ void AAXProcessAdapter::process(SAAX_Wrapper_AlgorithmicContext *context)
         _eventindices.push_back(_events.size());
         _events.emplace_back(n);
       }
-      else
-      {
-        // no sysex for now
-      }
 
       ++midiInPacketPtr;
       --numevents;
     }
+    // [Freqlab Nova] the SysEx messages the packets completed
+    for (const auto &message : _novaSysExMessages)
+    {
+      clap_multi_event_t sysex;
+      sysex.sysex.header = {sizeof(clap_event_midi_sysex_t), message.time, CLAP_CORE_EVENT_SPACE_ID,
+                            CLAP_EVENT_MIDI_SYSEX, 0};
+      sysex.sysex.port_index = _midi_first_portid;
+      sysex.sysex.buffer = _novaSysExComplete.data() + message.start;
+      sysex.sysex.size = message.size;
+      _eventindices.push_back(_events.size());
+      _events.emplace_back(sysex);
+    }
+    _novaSysExMessages.clear();
   }
 
   _proc.frames_count = *(context->mNumSamples);
@@ -957,4 +1016,47 @@ const clap_event_header_t *AAXProcessAdapter::input_events_get(const struct clap
     return &(self->_events[realindex].header);
   }
   return nullptr;
+}
+
+// [Freqlab Nova] SysEx from the MIDI node, as Nova's own AAX backend takes it: runs of packets of
+// up to four bytes, the first starting with F0 and the last holding F7. A message may span
+// blocks; one that ends is delivered with the block it ends in. Returns true when the packet
+// was SysEx. The buffers are sized once, so nothing allocates on the audio thread.
+bool AAXProcessAdapter::novaFeedSysEx(uint32_t time, const AAX_CMidiPacket *packet)
+{
+  const uint32_t length = std::min<uint32_t>(packet->mLength, 4);
+  if (length == 0) return false;
+  const uint8_t first = packet->mData[0];
+  if (first == 0xF0)
+  {
+    _novaSysExPartial.clear();
+    _novaSysExOverflowed = false;
+    _novaSysExActive = true;
+  }
+  else if (!_novaSysExActive || (first >= 0x80 && first != 0xF7))
+  {
+    // a status byte ends any message without its F7
+    if (_novaSysExActive && first < 0xF8) _novaSysExActive = false;
+    return false;
+  }
+  for (uint32_t i = 0; i < length; ++i)
+  {
+    const uint8_t byte = packet->mData[i];
+    if (_novaSysExPartial.size() < _novaSysExPartial.capacity())
+      _novaSysExPartial.push_back(byte);
+    else
+      _novaSysExOverflowed = true;
+    if (byte != 0xF7) continue;
+    _novaSysExActive = false;
+    const size_t start = _novaSysExComplete.size();
+    if (!_novaSysExOverflowed && start + _novaSysExPartial.size() <= _novaSysExComplete.capacity() &&
+        _novaSysExMessages.size() < _novaSysExMessages.capacity())
+    {
+      _novaSysExComplete.insert(_novaSysExComplete.end(), _novaSysExPartial.begin(),
+                                _novaSysExPartial.end());
+      _novaSysExMessages.push_back({time, (uint32_t)start, (uint32_t)_novaSysExPartial.size()});
+    }
+    break;
+  }
+  return true;
 }

@@ -23,6 +23,7 @@ struct ParamChange
   clap_id paramID;  // we are using the clap_id
   double value;     // applied to clap value range
   void *cookie;     // cookie from param_info
+  uint64_t seq;     // [Freqlab Nova] the number GenerateCoefficients() releases it by
 };
 
 class ParamChangeQueue
@@ -82,6 +83,15 @@ class ParamChangeQueue
 
     outChange = _buffer[read & _indexMask];
     _readIndex.store(read + 1, std::memory_order_release);
+    return true;
+  }
+
+  // [Freqlab Nova] The oldest change, left queued. Consumer thread (Audio thread)
+  bool peek(ParamChange &outChange) const
+  {
+    const uint64_t read = _readIndex.load(std::memory_order_relaxed);
+    if (read == _writeIndex.load(std::memory_order_acquire)) return false;  // empty
+    outChange = _buffer[read & _indexMask];
     return true;
   }
 
