@@ -1,26 +1,17 @@
 //! Atom sequences: how LV2 plugins take and send events (MIDI here) in time with a block.
-//!
-//! A sequence is an atom header (`size`, `type`), a body header (`unit`, `pad`), then
-//! events: a frame time (64 bits), an atom header and its bytes, each padded to 8 bytes.
-//! The host fills an input sequence before `run`; for an output it sets the capacity in
-//! the header, and the plugin writes its events over it.
+//! The layout is `nova_lv2_sys::atom`'s; this is the host's side of it, between sequences
+//! and the graph's events.
 
 use nova_graph::{Event, EventBuffer, EventKind};
+use nova_lv2_sys::atom::{SequenceWriter, events, object_class, prepare_output};
+use nova_lv2_sys::uris;
 use nova_midi::message::{note_off_unit, note_on_unit};
 
 use super::features::map;
 
-const ATOM_SEQUENCE: &str = "http://lv2plug.in/ns/ext/atom#Sequence";
-const ATOM_CHUNK: &str = "http://lv2plug.in/ns/ext/atom#Chunk";
-const ATOM_OBJECT: &str = "http://lv2plug.in/ns/ext/atom#Object";
-const MIDI_EVENT: &str = "http://lv2plug.in/ns/ext/midi#MidiEvent";
-/// The object a plugin sends when its state changed in a way the host can't know.
-const STATE_CHANGED: &str = "http://lv2plug.in/ns/ext/state#StateChanged";
-
 /// Bytes of the atom header and the sequence body header before the first event.
-const HEADER: usize = 16;
-/// An event's frame time and atom header, before its bytes.
-const EVENT_HEADER: usize = 16;
+#[cfg(test)]
+const HEADER: usize = nova_lv2_sys::atom::SEQUENCE_HEADER;
 
 /// The numbers of the atom types a sequence uses, mapped once.
 #[derive(Debug, Clone, Copy)]
@@ -35,19 +26,17 @@ pub(crate) struct AtomTypes {
 impl AtomTypes {
     pub(crate) fn new() -> Self {
         Self {
-            sequence: map(ATOM_SEQUENCE),
-            chunk: map(ATOM_CHUNK),
-            object: map(ATOM_OBJECT),
-            midi: map(MIDI_EVENT),
-            state_changed: map(STATE_CHANGED),
+            sequence: map(uris::atom::SEQUENCE),
+            chunk: map(uris::atom::CHUNK),
+            object: map(uris::atom::OBJECT),
+            midi: map(uris::midi::MIDI_EVENT),
+            state_changed: map(uris::state::STATE_CHANGED),
         }
     }
 
     /// Whether an event (its atom type and body) is a `state:StateChanged` object.
     pub(crate) fn is_state_changed(&self, kind: u32, body: &[u8]) -> bool {
-        // An object body: its subject, then its type.
-        kind == self.object
-            && body.get(4..8).map(|otype| get_u32(otype, 0)) == Some(self.state_changed)
+        kind == self.object && object_class(body) == Some(self.state_changed)
     }
 }
 
@@ -60,7 +49,12 @@ impl Sequence {
     /// A buffer of `bytes` (rounded up to whole words).
     pub(crate) fn new(bytes: usize) -> Self {
         Self {
-            words: vec![0; bytes.div_ceil(8).max(HEADER / 8)],
+            words: vec![
+                0;
+                bytes
+                    .div_ceil(8)
+                    .max(nova_lv2_sys::atom::SEQUENCE_HEADER / 8)
+            ],
         }
     }
 
@@ -81,15 +75,6 @@ impl Sequence {
         }
     }
 
-    /// An empty input sequence.
-    pub(crate) fn clear_input(&mut self, types: AtomTypes) {
-        let bytes = self.bytes_mut();
-        put_u32(bytes, 0, 8);
-        put_u32(bytes, 4, types.sequence);
-        put_u32(bytes, 8, 0);
-        put_u32(bytes, 12, 0);
-    }
-
     /// The block's notes and MIDI as MIDI events, in time order, after `messages` (atoms
     /// the plugin's editor sent this port: type and body, at the block's start); what
     /// doesn't fit is dropped. Doesn't allocate.
@@ -100,57 +85,34 @@ impl Sequence {
         types: AtomTypes,
         messages: impl Iterator<Item = (u32, &'a [u8])>,
     ) {
-        self.clear_input(types);
-        let mut at = HEADER;
+        let Some(mut writer) = SequenceWriter::new(self.bytes_mut(), types.sequence) else {
+            return;
+        };
         for (kind, body) in messages {
-            at = self.push(at, 0, kind, body);
+            writer.push(0, kind, body);
         }
         let Some(events) = events else {
-            let body = (at - 8) as u32;
-            put_u32(self.bytes_mut(), 0, body);
             return;
         };
         // Within the block: its last frame at the latest.
         let last = frames.saturating_sub(1);
         for event in events.iter() {
-            let time = event.time.min(last);
+            let time = i64::from(event.time.min(last));
             if let EventKind::SysEx { .. } = event.kind {
                 if let Some(bytes) = events.sysex(event) {
-                    at = self.push(at, time, types.midi, bytes);
+                    writer.push(time, types.midi, bytes);
                 }
                 continue;
             }
             each_midi(event, |message| {
-                at = self.push(at, time, types.midi, message);
+                writer.push(time, types.midi, message);
             });
         }
-        let body = (at - 8) as u32;
-        put_u32(self.bytes_mut(), 0, body);
-    }
-
-    /// Adds one event (an atom of type `kind`) at `at`; returns where the next goes (`at`
-    /// when it didn't fit).
-    fn push(&mut self, at: usize, time: u32, kind: u32, message: &[u8]) -> usize {
-        let size = EVENT_HEADER + message.len();
-        let next = at + size.next_multiple_of(8);
-        let bytes = self.bytes_mut();
-        if next > bytes.len() {
-            return at;
-        }
-        bytes[at..at + 8].copy_from_slice(&i64::from(time).to_ne_bytes());
-        put_u32(bytes, at + 8, message.len() as u32);
-        put_u32(bytes, at + 12, kind);
-        bytes[at + EVENT_HEADER..at + size].copy_from_slice(message);
-        bytes[at + size..next].fill(0);
-        next
     }
 
     /// Readies an output: the whole buffer is the plugin's to write a sequence into.
     pub(crate) fn prepare_output(&mut self, types: AtomTypes) {
-        let capacity = (self.words.len() * 8 - 8) as u32;
-        let bytes = self.bytes_mut();
-        put_u32(bytes, 0, capacity);
-        put_u32(bytes, 4, types.chunk);
+        prepare_output(self.bytes_mut(), types.chunk);
     }
 
     /// Every event the plugin wrote into an output, in order: its frame (clamped to the
@@ -161,24 +123,9 @@ impl Sequence {
         types: AtomTypes,
         mut each: impl FnMut(u32, u32, &[u8]),
     ) {
-        let bytes = self.bytes();
-        if get_u32(bytes, 4) != types.sequence {
-            return;
-        }
-        let end = (8 + get_u32(bytes, 0) as usize).min(bytes.len());
-        let mut at = HEADER;
-        while at + EVENT_HEADER <= end {
-            let mut time = [0; 8];
-            time.copy_from_slice(&bytes[at..at + 8]);
-            let time =
-                i64::from_ne_bytes(time).clamp(0, i64::from(frames.saturating_sub(1))) as u32;
-            let size = get_u32(bytes, at + 8) as usize;
-            let kind = get_u32(bytes, at + 12);
-            let Some(body) = bytes.get(at + EVENT_HEADER..at + EVENT_HEADER + size) else {
-                break;
-            };
+        for (time, kind, body) in events(self.bytes(), types.sequence) {
+            let time = time.clamp(0, i64::from(frames.saturating_sub(1))) as u32;
             each(time, kind, body);
-            at += (EVENT_HEADER + size).next_multiple_of(8);
         }
     }
 
@@ -265,16 +212,6 @@ fn message_length(status: u8) -> usize {
         },
         _ => 3,
     }
-}
-
-fn put_u32(bytes: &mut [u8], at: usize, value: u32) {
-    bytes[at..at + 4].copy_from_slice(&value.to_ne_bytes());
-}
-
-fn get_u32(bytes: &[u8], at: usize) -> u32 {
-    let mut word = [0; 4];
-    word.copy_from_slice(&bytes[at..at + 4]);
-    u32::from_ne_bytes(word)
 }
 
 #[cfg(test)]

@@ -7,63 +7,13 @@
 //! them: the tempo too, which the host gives in quarter notes.
 
 use nova_graph::Transport;
+use nova_lv2_sys::time::{POSITION_BYTES, Position as Sent, Urids};
 
 use super::features::map;
-
-const ATOM: &str = "http://lv2plug.in/ns/ext/atom#";
-const TIME: &str = "http://lv2plug.in/ns/ext/time#";
-/// `time:Position`, the class an atom port supports to be sent positions.
-pub(crate) const POSITION: &str = "http://lv2plug.in/ns/ext/time#Position";
-
-/// The most bytes a position's body takes: the object's start, then eight properties of
-/// at most 24 bytes each.
-pub(crate) const POSITION_BYTES: usize = 8 + 8 * 24;
 
 /// How far a beat may stray from where playing on put it (rounding in the host's
 /// figures) and still count as playing on: about two frames at 120 beats a minute.
 const BEAT_SLACK: f64 = 1e-4;
-
-/// The URIDs a position is made of.
-#[derive(Debug, Clone, Copy)]
-struct Urids {
-    object: u32,
-    position: u32,
-    frame: u32,
-    speed: u32,
-    bar: u32,
-    bar_beat: u32,
-    beat: u32,
-    beat_unit: u32,
-    beats_per_bar: u32,
-    beats_per_minute: u32,
-    int: u32,
-    long: u32,
-    float: u32,
-    double: u32,
-}
-
-impl Urids {
-    fn new() -> Self {
-        let atom = |name: &str| map(&format!("{ATOM}{name}"));
-        let time = |name: &str| map(&format!("{TIME}{name}"));
-        Self {
-            object: atom("Object"),
-            position: map(POSITION),
-            frame: time("frame"),
-            speed: time("speed"),
-            bar: time("bar"),
-            bar_beat: time("barBeat"),
-            beat: time("beat"),
-            beat_unit: time("beatUnit"),
-            beats_per_bar: time("beatsPerBar"),
-            beats_per_minute: time("beatsPerMinute"),
-            int: atom("Int"),
-            long: atom("Long"),
-            float: atom("Float"),
-            double: atom("Double"),
-        }
-    }
-}
 
 /// Where the song is in bars and beats.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -177,52 +127,19 @@ impl Position {
             && beats_match
     }
 
-    /// Writes this position's object body into `body`, which has room for it.
-    fn write(&self, urids: &Urids, body: &mut Vec<u8>) {
-        body.extend_from_slice(&0_u32.to_ne_bytes());
-        body.extend_from_slice(&urids.position.to_ne_bytes());
-        if let Some(frame) = self.frame {
-            property(body, urids.frame, urids.long, &frame.to_ne_bytes());
-        }
-        property(body, urids.speed, urids.float, &self.speed.to_ne_bytes());
-        if let Some(tempo) = self.tempo {
-            let tempo = tempo as f32;
-            property(
-                body,
-                urids.beats_per_minute,
-                urids.float,
-                &tempo.to_ne_bytes(),
-            );
-        }
-        if let Some((per_bar, unit)) = self.metre {
-            let per_bar = f32::from(per_bar);
-            property(
-                body,
-                urids.beats_per_bar,
-                urids.float,
-                &per_bar.to_ne_bytes(),
-            );
-            let unit = i32::from(unit);
-            property(body, urids.beat_unit, urids.int, &unit.to_ne_bytes());
-        }
-        if let Some(beats) = self.beats {
-            property(body, urids.beat, urids.double, &beats.beat.to_ne_bytes());
-            property(body, urids.bar, urids.long, &beats.bar.to_ne_bytes());
-            let bar_beat = beats.bar_beat as f32;
-            property(body, urids.bar_beat, urids.float, &bar_beat.to_ne_bytes());
+    /// What is sent for this position: speed always, the rest as far as the host knows.
+    fn sent(&self) -> Sent {
+        Sent {
+            frame: self.frame,
+            speed: Some(f64::from(self.speed)),
+            beats_per_minute: self.tempo,
+            beats_per_bar: self.metre.map(|(per_bar, _)| f64::from(per_bar)),
+            beat_unit: self.metre.map(|(_, unit)| i64::from(unit)),
+            beat: self.beats.map(|beats| beats.beat),
+            bar: self.beats.map(|beats| beats.bar),
+            bar_beat: self.beats.map(|beats| beats.bar_beat),
         }
     }
-}
-
-/// Appends a property (its key, no context, an atom of type `kind`) to an object body,
-/// padded to 8 bytes.
-fn property(body: &mut Vec<u8>, key: u32, kind: u32, value: &[u8]) {
-    body.extend_from_slice(&key.to_ne_bytes());
-    body.extend_from_slice(&0_u32.to_ne_bytes());
-    body.extend_from_slice(&(value.len() as u32).to_ne_bytes());
-    body.extend_from_slice(&kind.to_ne_bytes());
-    body.extend_from_slice(value);
-    body.resize(body.len().next_multiple_of(8), 0);
 }
 
 /// Follows the host's transport for one running instance and says when its plugin is to
@@ -241,7 +158,7 @@ pub(crate) struct Clock {
 impl Clock {
     pub(crate) fn new(sample_rate: f64) -> Self {
         Self {
-            urids: Urids::new(),
+            urids: Urids::new(map),
             sample_rate,
             expected: None,
             body: Vec::with_capacity(POSITION_BYTES),
@@ -269,7 +186,7 @@ impl Clock {
             return None;
         }
         self.body.clear();
-        now.write(&self.urids, &mut self.body);
+        now.sent().write(&self.urids, &mut self.body);
         Some((self.urids.object, &self.body))
     }
 }

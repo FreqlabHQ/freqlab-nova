@@ -44,7 +44,7 @@ const CHANGES: usize = 1024;
 pub(crate) const MESSAGES: usize = 256;
 pub(crate) const MESSAGE_BYTES: usize = 256 * 1024;
 /// `lv2:freeWheeling`: an input port set to 1 while the host renders offline.
-const FREE_WHEELING: &str = "http://lv2plug.in/ns/lv2core#freeWheeling";
+const FREE_WHEELING: &str = lv2::FREE_WHEELING;
 
 /// An instance and the buffers its control and atom ports are connected to, shared by the
 /// main thread (making, activating, ending it) and the audio thread (running it).

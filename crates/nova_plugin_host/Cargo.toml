@@ -40,6 +40,8 @@ libloading = { workspace = true }
 log = { workspace = true }
 nova_files = { workspace = true }
 nova_graph = { workspace = true }
+# The LV2 C interface, URIs, atoms and time positions, shared with the LV2 plugin backend.
+nova_lv2_sys = { workspace = true }
 # MIDI conversions for the VST3 and AU processors: with `vst3`, and always on macOS.
 nova_midi = { workspace = true }
 # How VST3 speaker arrangements and AU channel layouts spell a port's speakers: the same

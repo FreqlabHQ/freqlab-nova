@@ -3227,6 +3227,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "nova_lv2_sys"
+version = "0.1.0"
+
+[[package]]
 name = "nova_manifest"
 version = "0.1.0"
 dependencies = [
@@ -3376,6 +3380,7 @@ dependencies = [
  "nova_files",
  "nova_graph",
  "nova_ipc",
+ "nova_lv2_sys",
  "nova_midi",
  "nova_speakers",
  "nova_sync",

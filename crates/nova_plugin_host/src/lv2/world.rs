@@ -4,7 +4,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use super::store::{Node, Store, file_uri_to_path};
-use super::uris::{atom, doap, foaf, lv2, midi, patch, pg, props, rdf, rdfs, rdfs_label, ui};
+use super::uris::{atom, doap, foaf, lv2, midi, patch, pg, props, rdf, rdfs, ui};
 use crate::extensions::{PortLayout, PortShape};
 
 /// Which way a port goes.
@@ -384,7 +384,7 @@ fn parameters(store: &Store, plugin: &Node) -> Vec<Parameter> {
             }
             let number = |predicate| store.object(node, predicate).and_then(Node::number);
             let name = store
-                .object(node, rdfs_label::LABEL)
+                .object(node, rdfs::LABEL)
                 .or_else(|| store.object(node, lv2::NAME))
                 .and_then(Node::literal)
                 .map_or_else(
@@ -432,7 +432,7 @@ fn describe_port(store: &Store, port: &Node) -> Option<Port> {
             position: store.says(
                 port,
                 atom::SUPPORTS,
-                &Node::Uri(super::time::POSITION.into()),
+                &Node::Uri(super::uris::time::POSITION.into()),
             ),
         }
     } else if is(lv2::CV_PORT) {
@@ -494,7 +494,7 @@ fn scale_points(store: &Store, node: &Node) -> Vec<(f32, String)> {
         .objects(node, lv2::SCALE_POINT)
         .filter_map(|point| {
             let value = store.object(point, rdf::VALUE)?.number()?;
-            let label = store.object(point, rdfs_label::LABEL)?.literal()?;
+            let label = store.object(point, rdfs::LABEL)?.literal()?;
             Some((value as f32, label.to_owned()))
         })
         .collect()
@@ -511,7 +511,7 @@ fn unit(store: &Store, node: &Node) -> Option<String> {
 /// else its label, else its symbol (which every group has).
 fn group(store: &Store, node: &Node) -> Option<String> {
     let group = store.object(node, pg::GROUP)?;
-    [lv2::NAME, rdfs_label::LABEL, lv2::SYMBOL]
+    [lv2::NAME, rdfs::LABEL, lv2::SYMBOL]
         .into_iter()
         .find_map(|predicate| store.object(group, predicate).and_then(Node::literal))
         .filter(|name| !name.is_empty())

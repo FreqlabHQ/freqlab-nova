@@ -1,0 +1,12 @@
+[package]
+name = "nova_lv2_sys"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The LV2 C interface, URIs, atom sequences and time:Position objects, shared by Freqlab Nova's LV2 host and its LV2 plugin backend"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true

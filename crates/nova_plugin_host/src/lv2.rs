@@ -6,7 +6,6 @@
 
 mod atom;
 mod features;
-mod ffi;
 mod instance;
 mod logging;
 mod node;
@@ -19,13 +18,13 @@ mod store;
 mod time;
 mod ui;
 mod units;
-mod uris;
 mod worker;
 mod world;
 
 use std::path::{Path, PathBuf};
 
 use nova_graph::Node;
+use nova_lv2_sys::{ffi, uris};
 
 pub use instance::Lv2Instance;
 pub use node::Lv2Node;
