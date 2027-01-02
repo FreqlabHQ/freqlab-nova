@@ -192,6 +192,14 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
 - The editor asks for one of plugin.toml's `[audio] bus_configs`:
   `client.requestBusConfig(index)`, `useBusConfig` in React, as
   `MainContext::request_bus_config` does, with the set in use in the store (`busConfig`).
+  Native editors have `EditorContext::request_bus_config`, `bus_config` and
+  `bus_config_names`, also in `nova_editor_host`.
+- A plugin asks a VST3 host to switch an extra bus on or off, such as its side-chain
+  (`MainContext::request_aux_bus_active`, `IComponentHandlerBusActivation`). CLAP, AU,
+  AAX and the standalone have no such request.
+- Hosts that show progress (VST3 `IProgress`) show a state load while the plugin's data is
+  prepared in the background, and work the plugin reports with
+  `MainContext::report_progress`.
 - Cubase and Nuendo take a plugin's remote pages as Quick Controls and remote-device pages
   (`IXmlRepresentationController`), with the native VST3 backend.
 - Studio One and Reaper show a plugin's gain-reduction meter in their mixers (PreSonus
@@ -200,6 +208,14 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   locate, play, stop, record and the loop region.
 - MIDI 2.0 VST3 hosts map controllers through `IMidiMapping2` and `IMidiLearn2`, to the
   same parameters as `IMidiMapping`.
+- MIDI 2.0 registered and assignable controllers map to parameters (`[[midi_map]]`
+  `controller = "registered-0-5"` or `"assignable-1-20"`, and MIDI learn): from CLAP and
+  AU hosts' MIDI 2.0, and through VST3's `IMidiMapping2` and `IMidiLearn2`.
+- A VST3 plugin's names for keys reach Nova's host (`Vst3Instance::note_names`, from its
+  program lists' pitch names), and a Nova VST3 with key names but no presets or MIDI
+  proxies carries them in a program list of their own.
+- AAX: a default the host sets for a parameter (`SetParameterDefaultNormalizedValue`) is
+  the one it reads back.
 - A VST3 host's own gestures on a parameter (`IEditControllerHostEditing`) reach the plugin
   as gesture events, as in CLAP; edits the plugin makes to several parameters at once reach
   the host as one group edit.
@@ -211,7 +227,8 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   no edit per parameter; Live 10.1.13's track-name buffer, Studio One's size queries after
   `removed` and Live's partial track-info updates; Dorico, VST Live and BandLab's Sonar are
   recognised, and Dorico and VST Live get Cubase's preset-selector handling; on Linux, the
-  idle tick polls the fds the host doesn't watch (Ardour watches only sockets).
+  idle tick polls the fds the host doesn't watch (Ardour watches only sockets), and the
+  run loop's wake fd is a socket, so Ardour runs an open editor's work without waiting.
 - The editor calls the plugin's main-thread side (`client.callMain(name, args)`, answered
   by `MainThread::call`) and hears its events (`MainContext::emit`, `client.onEvent`):
   for work that mustn't run on the audio thread, such as licence checks. Native editors

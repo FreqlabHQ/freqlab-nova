@@ -766,3 +766,23 @@ fn a_host_process_ends_cleanly_with_or_without_unloading() {
         );
     }
 }
+
+#[test]
+fn a_plugins_key_names_come_from_its_program_lists() {
+    let Some(path) = common::native_bundle("latency-probe", "Nova Latency Probe", "vst3") else {
+        return;
+    };
+    let probe = Vst3Instance::load(&path, None).unwrap();
+    // plugin.toml names key 36 on every channel and key 38 on channel 10. Without presets
+    // or MIDI, the plugin's one list carries them, and VST3 keeps no channel for them.
+    let names = probe.note_names();
+    let names: Vec<(i16, &str, i16)> = names
+        .iter()
+        .map(|name| (name.key, name.name.as_str(), name.channel))
+        .collect();
+    assert_eq!(names, [(36, "Kick", -1), (38, "Snare", -1)]);
+    assert!(
+        probe.programs().is_empty(),
+        "a list no parameter selects holds no presets"
+    );
+}

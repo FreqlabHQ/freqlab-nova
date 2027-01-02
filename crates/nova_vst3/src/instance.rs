@@ -427,6 +427,7 @@ fn table_sources<'a>(
                     .chain(user_presets.iter().map(|preset| preset.name.clone()))
                     .collect()
             }),
+        note_names: caps.note_name.is_some(),
         mpe: caps.input_dialects().contains(NoteDialects::MIDI_MPE),
         page_order: caps
             .remote_controls

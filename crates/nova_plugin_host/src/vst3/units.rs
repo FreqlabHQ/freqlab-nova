@@ -1,5 +1,6 @@
-//! Units (VST3's parameter groups, and the owners of program lists), program lists, and
-//! which parameter a MIDI program change on a channel selects through.
+//! Units (VST3's parameter groups, and the owners of program lists), program lists, the
+//! names their programs give keys, and which parameter a MIDI program change on a channel
+//! selects through.
 
 use super::*;
 
@@ -183,6 +184,68 @@ impl Vst3Instance {
         }
         let list = units.iter().find(|u| u.id == unit)?.program_list?;
         self.program_param(list)
+    }
+
+    /// The plugin's names for keys (a drum map): what the current program of the program
+    /// list each MIDI channel of the first event input plays gives them
+    /// (`IUnitInfo::getProgramPitchName`). A channel plays its unit's list when that list
+    /// names keys (`getUnitByBus`), else the root unit's. Names every channel shares come
+    /// once, for every channel (-1); otherwise each channel's come with its channel.
+    /// [`HostRequest::NoteNamesChanged`] means they changed.
+    pub fn note_names(&self) -> Vec<crate::NoteName> {
+        let units = self.units();
+        let list_of = |unit: i32| units.iter().find(|u| u.id == unit)?.program_list;
+        let root = list_of(ROOT_UNIT);
+        // The (list, program) each channel reads its names from.
+        let sources: Vec<Option<(i32, i32)>> = (0..16)
+            .map(|channel| {
+                let mut unit = 0;
+                // SAFETY: a live plugin; `unit` is a local the shim writes during the call.
+                let own = unsafe { nova_vst3_unit_by_bus(self.raw(), 0, channel, &mut unit) }
+                    .then(|| list_of(unit))
+                    .flatten();
+                [own, root].into_iter().flatten().find_map(|list| {
+                    let program = self.current_program(list);
+                    // SAFETY: a live plugin.
+                    unsafe { nova_vst3_has_pitch_names(self.raw(), list, program) }
+                        .then_some((list, program))
+                })
+            })
+            .collect();
+        let names_of = |(list, program): (i32, i32), channel: i16| {
+            (0..128_i16).filter_map(move |key| {
+                let mut name: ffi::Text = [0; 128];
+                // SAFETY: a live plugin on the main thread; `name` is a local the shim
+                // fills during the call.
+                unsafe { nova_vst3_pitch_name(self.raw(), list, program, key, &mut name) }.then(
+                    || crate::NoteName {
+                        name: fixed_utf16(&name),
+                        port: 0,
+                        key,
+                        channel,
+                    },
+                )
+            })
+        };
+        if sources.iter().all(|source| *source == sources[0]) {
+            return sources[0]
+                .map(|source| names_of(source, -1).collect())
+                .unwrap_or_default();
+        }
+        sources
+            .iter()
+            .zip(0..)
+            .filter_map(|(source, channel)| source.map(|source| names_of(source, channel)))
+            .flatten()
+            .collect()
+    }
+
+    /// The program list `list` has selected, from its program-change parameter; 0 when
+    /// it has none.
+    fn current_program(&self, list: i32) -> i32 {
+        self.program_param(list).map_or(0, |(id, steps)| {
+            (self.param_value(id) * f64::from(steps.max(0))).round() as i32
+        })
     }
 
     fn step_count(&self, id: u32) -> Option<i32> {

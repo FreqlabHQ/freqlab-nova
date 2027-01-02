@@ -136,11 +136,13 @@ struct MenuAction
 
 class HostMenu;
 
-class Handler : public U::Implements<U::Directly<IComponentHandler, IComponentHandler2, IComponentHandler3>>
+class Handler : public U::Implements<U::Directly<IComponentHandler, IComponentHandler2, IComponentHandler3, IUnitHandler>>
 {
 public:
   std::atomic<int32> restartFlags{0};
   std::atomic<bool> dirty{false};
+  // A program list changed (IUnitHandler): its names, or the keys' names its programs give.
+  std::atomic<bool> programListChanged{false};
   std::mutex mutex;
   std::vector<Edit> edits;
   // The host's own context-menu items (set by the application), put in every menu a
@@ -189,6 +191,12 @@ public:
   tresult PLUGIN_API startGroupEdit() override { return kResultOk; }
   tresult PLUGIN_API finishGroupEdit() override { return kResultOk; }
   IContextMenu *PLUGIN_API createContextMenu(IPlugView *view, const ParamID *paramID) override;
+  tresult PLUGIN_API notifyUnitSelection(UnitID) override { return kResultOk; }
+  tresult PLUGIN_API notifyProgramListChange(ProgramListID, int32) override
+  {
+    programListChanged = true;
+    return kResultOk;
+  }
 };
 
 // What a host item of a menu does when chosen: the application hears about it from poll.
@@ -1402,6 +1410,29 @@ bool nova_vst3_program_name(NovaVst3Plugin *plugin, int32_t list_id, int32_t ind
   auto units = U::cast<IUnitInfo>(plugin->controller);
   String128 name{};
   if (!units || units->getProgramName(list_id, index, name) != kResultOk) return false;
+  copyOut(out, name);
+  return true;
+}
+
+bool nova_vst3_take_program_list_changed(NovaVst3Plugin *plugin) noexcept
+{
+  return plugin->handler->programListChanged.exchange(false);
+}
+
+// Whether program `program` of list `list_id` names keys (IUnitInfo::hasProgramPitchNames).
+bool nova_vst3_has_pitch_names(NovaVst3Plugin *plugin, int32_t list_id, int32_t program) noexcept
+{
+  auto units = U::cast<IUnitInfo>(plugin->controller);
+  return units && units->hasProgramPitchNames(list_id, program) == kResultTrue;
+}
+
+// The name program `program` of list `list_id` gives key `pitch` (IUnitInfo::getProgramPitchName).
+bool nova_vst3_pitch_name(NovaVst3Plugin *plugin, int32_t list_id, int32_t program, int16_t pitch,
+                          NovaVst3Text out) noexcept
+{
+  auto units = U::cast<IUnitInfo>(plugin->controller);
+  String128 name{};
+  if (!units || units->getProgramPitchName(list_id, program, pitch, name) != kResultTrue) return false;
   copyOut(out, name);
   return true;
 }
