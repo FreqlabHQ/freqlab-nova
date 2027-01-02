@@ -15,7 +15,7 @@
 //!   but those two wakes. A block the helper doesn't finish by the deadline is silent,
 //!   and the next blocks are silent until it catches up (a dropout, never a stall).
 //! - **Crashes**: a helper that dies, or doesn't finish a block for
-//!   [`RemoteOptions::hang_timeout`], is detected by [`RemotePlugin::poll`] (or the call
+//!   [`RemoteOptions::hang_timeout`], is detected by [`poll`](crate::HostedPlugin::poll) (or the call
 //!   that found it). The processor goes silent and `poll` reports
 //!   [`HostRequest::Crashed`]; with [`OnCrash::Restart`] a new helper is started with the
 //!   last state, parameters, port layouts and activation, on the same shared memory, so
@@ -548,7 +548,7 @@ impl Inner {
 }
 
 /// A plugin hosted in a helper process: the main-thread half. Implements
-/// [`HostedPlugin`], so it can stand in for an in-process instance.
+/// [`HostedPlugin`](crate::HostedPlugin), so it can stand in for an in-process instance.
 ///
 /// Every call is a request to the helper, answered within
 /// [`RemoteOptions::call_timeout`]; one that isn't answered stops the helper
@@ -599,7 +599,7 @@ impl RemotePlugin {
     }
 
     /// Whether a restart would bring back the plugin as it is now: no change since the
-    /// last state the host read, and none still being read. [`poll`](HostedPlugin::poll)
+    /// last state the host read, and none still being read. [`poll`](crate::HostedPlugin::poll)
     /// keeps it so, about once a second.
     pub fn state_is_current(&self) -> bool {
         let inner = self.inner.borrow();
@@ -618,7 +618,7 @@ impl RemotePlugin {
     }
 
     /// Offline or realtime rendering, from now on: the plugin is told (as
-    /// [`HostedPlugin::set_offline`]), and offline the audio thread waits for every block
+    /// [`HostedPlugin::set_offline`](crate::HostedPlugin::set_offline)), and offline the audio thread waits for every block
     /// (up to the hang timeout) instead of dropping late ones. Kept across activations and
     /// restarts.
     ///
