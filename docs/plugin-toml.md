@@ -163,7 +163,7 @@ you, so don't declare one.
 | `hidden` | `false` | Hides it from host parameter lists. It's still saved and the editor can still set it |
 | `polyphonic` | `false` | Per-voice modulation (CLAP only), received as `EventKind::ParamMod` |
 | `readonly` | `false` | An output the DSP writes with `Block::set_output`, such as gain reduction for a host meter. The host can't set or automate it |
-| `meter` | none | Read-only float or int params only. Makes it a Pro Tools meter: `"input"`, `"output"`, `"gain-reduction"`, `"expander-gain-reduction"`, `"analysis"` or `"other"`. For gain reduction, `default` means no reduction and must be one end of the range |
+| `meter` | none | Read-only float or int params only. Makes it a Pro Tools meter: `"input"`, `"output"`, `"gain-reduction"`, `"expander-gain-reduction"`, `"analysis"` or `"other"`. For gain reduction, `default` means no reduction and must be one end of the range. A gain-reduction meter with `unit = "dB"` is also the gain reduction CLAP hosts show in their mixers |
 | `short_name` | none | 1 to 31 characters, for hosts with little room. VST3 uses it if it's 8 characters or fewer; AAX uses the longest name that fits |
 | `role` | none | `"dry-wet"`, `"gain-reduction"`, `"low-latency"` or `"randomize"`, so VST3 hosts can find the parameter. One parameter per role |
 | `smoothing_ms` | `10` for float, else `0` | Ramp time for `Block::smoothed` and `Block::fill_smoothed` |
@@ -214,7 +214,7 @@ key = "gain_reduction"
 range = [0.0, 30.0]
 unit = "dB"
 readonly = true
-meter = "gain-reduction"   # Pro Tools' gain-reduction meter
+meter = "gain-reduction"   # Pro Tools' gain-reduction meter, and CLAP hosts' in dB
 ```
 
 These are also errors: duplicate keys or hashes, `readonly` with `polyphonic`, an unknown

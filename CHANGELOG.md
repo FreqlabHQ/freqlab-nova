@@ -121,6 +121,10 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
 - CLAP hosts load presets as presets: a preset loaded through `clap.state-context` keeps the
   plugin's bypass and editor state, as a VST3 preset does (`StateKind` from the host's
   context).
+- A read-only parameter's `meter` is part of its `ParamSpec` (`nova_params::MeterKind`) and
+  of the core's parameter queries (`PluginParamsQuery::meter`, `gain_adjustment_db`), for
+  every format. CLAP hosts show a gain-reduction meter in dB through the draft
+  gain-adjustment metering extension.
 - The editor calls the plugin's main-thread side (`client.callMain(name, args)`, answered
   by `MainThread::call`) and hears its events (`MainContext::emit`, `client.onEvent`):
   for work that mustn't run on the audio thread, such as licence checks. Native editors

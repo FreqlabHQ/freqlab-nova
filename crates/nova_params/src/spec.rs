@@ -135,6 +135,9 @@ pub struct ParamSpec {
     /// VST3 parameter IDs this parameter had in the plugins this one replaces (VST3
     /// `IRemapParamID`; plugin.toml `vst3_old_ids`); empty for none.
     pub vst3_old_ids: &'static [u32],
+    /// What a host meter shows for this read-only parameter (plugin.toml `meter`); `None`
+    /// when it is no meter.
+    pub meter: Option<crate::MeterKind>,
 }
 
 /// The part of a parameter that maps values to 0..1 control positions: its kind, range
@@ -253,6 +256,7 @@ impl ParamSpec {
             short_name: "",
             role: None,
             vst3_old_ids: &[],
+            meter: None,
         }
     }
 

@@ -181,6 +181,10 @@ impl NovaManifest {
                 .as_deref()
                 .and_then(nova_params::ParamRole::from_name),
             vst3_old_ids: param.vst3_old_ids.clone(),
+            meter: param
+                .meter
+                .as_deref()
+                .and_then(nova_params::MeterKind::from_name),
             labels: {
                 let mut labels = Vec::new();
                 for (value, text) in &param.labels {
@@ -259,6 +263,7 @@ impl NovaManifest {
             role: None,
             vst3_old_ids: Vec::new(),
             labels: Vec::new(),
+            meter: None,
         });
         // Explicit host IDs (or a rare hash collision) mustn't give two parameters one ID.
         for (index, param) in params.iter().enumerate() {

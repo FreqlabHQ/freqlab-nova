@@ -75,3 +75,49 @@ impl PluginParamsQuery for TwoParams {
         Err(PluginError::InvalidParameter)
     }
 }
+
+/// No parameters but a gain-reduction meter reading [`Metered::GAIN_DB`], and response
+/// curves: an EQ curve of `x / 1000` dB and a gain-reduction curve of `x / 2` dB.
+pub(in crate::abi) struct Metered;
+
+impl Metered {
+    pub(in crate::abi) const GAIN_DB: f64 = -4.5;
+}
+
+impl PluginParamsQuery for Metered {
+    fn count(&self) -> u32 {
+        0
+    }
+
+    fn get_info(&self, _index: u32) -> Option<nova_plugin_api::ParamInfo> {
+        None
+    }
+
+    fn get_value(&self, _param_id: u32) -> PluginResult<f64> {
+        Err(PluginError::InvalidParameter)
+    }
+
+    fn value_to_text(&self, _param_id: u32, _value: f64) -> PluginResult<String> {
+        Err(PluginError::InvalidParameter)
+    }
+
+    fn text_to_value(&self, _param_id: u32, _text: &str) -> PluginResult<f64> {
+        Err(PluginError::InvalidParameter)
+    }
+
+    fn gain_adjustment_db(&self) -> Option<f64> {
+        Some(Self::GAIN_DB)
+    }
+
+    fn response_curve(&self, kind: u32, x: &[f32], y: &mut [f32]) -> bool {
+        let scale = match kind {
+            0 => 1000.0,
+            2 => 2.0,
+            _ => return false,
+        };
+        for (y, x) in y.iter_mut().zip(x) {
+            *y = x / scale;
+        }
+        true
+    }
+}

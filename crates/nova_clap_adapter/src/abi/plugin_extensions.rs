@@ -37,17 +37,19 @@ use clap_sys::ext::timer_support::CLAP_EXT_TIMER_SUPPORT;
 use clap_sys::ext::track_info::{CLAP_EXT_TRACK_INFO, CLAP_EXT_TRACK_INFO_COMPAT};
 use clap_sys::ext::voice_info::CLAP_EXT_VOICE_INFO;
 
+use crate::clap_draft::CLAP_EXT_GAIN_ADJUSTMENT_METERING;
 #[cfg(target_os = "macos")]
 use crate::clap_wrapper_h::AU_HOST_IDENTIFIER_EXTENSION;
 use crate::clap_wrapper_h::CLAP_PLUGIN_AS_VST3;
 
 use super::{
     PluginRuntime, audio_ports, audio_ports_activation_extension, audio_ports_config_extension,
-    automation_state_extension, configurable_audio_ports, context_menu_extension, gui_extension,
-    latency_extension, note_name_extension, note_ports, nova_param_extensions as nova_params,
-    param_indication_extension, params_extension, preset_discovery, remote_controls_extension,
-    render_extension, run_loop_extensions, state_extension, surround_extension, tail_extension,
-    track_info_extension, voice_info_extension, vst3_extension,
+    automation_state_extension, configurable_audio_ports, context_menu_extension,
+    gain_adjustment_extension, gui_extension, latency_extension, note_name_extension, note_ports,
+    nova_param_extensions as nova_params, param_indication_extension, params_extension,
+    preset_discovery, remote_controls_extension, render_extension, run_loop_extensions,
+    state_extension, surround_extension, tail_extension, track_info_extension,
+    voice_info_extension, vst3_extension,
 };
 use crate::nova_h;
 
@@ -200,6 +202,12 @@ const EXTENSIONS: &[PluginExtension] = &[
         ids: &[CLAP_EXT_PRESET_LOAD],
         availability: Availability::Provided(|r| r.preset_load.is_some()),
         vtable: vtable(&preset_discovery::PRESET_LOAD),
+    },
+    // A draft extension: Bitwig shows the gain reduction in its mixer.
+    PluginExtension {
+        ids: &[CLAP_EXT_GAIN_ADJUSTMENT_METERING],
+        availability: Availability::Provided(gain_adjustment_extension::provided),
+        vtable: vtable(&gain_adjustment_extension::GAIN_ADJUSTMENT_METERING),
     },
     PluginExtension {
         ids: &[CLAP_EXT_RENDER],

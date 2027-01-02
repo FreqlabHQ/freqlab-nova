@@ -630,9 +630,10 @@ pub struct ParamDecl {
     /// reordered or inserted later and old sessions still load the same choice.
     #[serde(default)]
     pub choice_keys: Vec<String>,
-    /// What an AAX host meter shows for this read-only output: `input`, `output`,
-    /// `gain-reduction` and the others in [`crate::aax::METER_KINDS`]. Pro Tools draws it
-    /// on the plugin's track meters; other formats ignore it.
+    /// What a host meter shows for this read-only output: `input`, `output`,
+    /// `gain-reduction` and the others in [`nova_params::MeterKind`]. Pro Tools draws it on
+    /// the plugin's track meters; CLAP hosts show a gain-reduction meter in dB as the
+    /// plugin's gain adjustment.
     #[serde(default)]
     pub meter: Option<String>,
     /// Text for exact values, e.g. `labels = { "-60" = "-inf" }`.
@@ -836,6 +837,8 @@ pub struct ResolvedParam {
     pub vst3_old_ids: Vec<u32>,
     /// `(plain value, text)`, sorted by value.
     pub labels: Vec<(f64, String)>,
+    /// The `meter` a host draws for this read-only parameter; `None` when unset.
+    pub meter: Option<nova_params::MeterKind>,
 }
 
 /// A parameter's host ID, the runtime's own (`nova_params`).

@@ -798,6 +798,23 @@ fn reversed_meta_hidden_from_generic_ui_and_choice_keys() {
 }
 
 #[test]
+fn a_meter_resolves_to_its_kind() {
+    let text = format!(
+        "{MINIMAL}\n[[param]]\nkey = \"reduction\"\nrange = [0.0, 30.0]\nunit = \"dB\"\nreadonly = true\nmeter = \"expander-gain-reduction\"\n"
+    );
+    let params = NovaManifest::parse(&text)
+        .unwrap()
+        .resolved_params()
+        .unwrap();
+    let meter = |key: &str| params.iter().find(|param| param.key == key).unwrap().meter;
+    assert_eq!(
+        meter("reduction"),
+        Some(nova_params::MeterKind::ExpanderGainReduction)
+    );
+    assert_eq!(meter("cutoff"), None);
+}
+
+#[test]
 fn every_meter_kind_has_its_aax_meter_code() {
     for (kind, code) in [
         ("input", 0),

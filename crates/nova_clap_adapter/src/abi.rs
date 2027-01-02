@@ -38,6 +38,7 @@ mod context_menu_extension;
 mod entry_callbacks;
 mod events;
 mod ffi;
+mod gain_adjustment_extension;
 mod gui_extension;
 #[cfg(target_os = "macos")]
 mod identity_extension;

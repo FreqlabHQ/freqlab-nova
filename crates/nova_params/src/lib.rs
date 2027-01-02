@@ -19,6 +19,7 @@ static ALLOC: nova_alloc_check::CheckingAllocator = nova_alloc_check::CheckingAl
 
 mod format;
 pub mod formatters;
+mod meter;
 mod role;
 mod smoothing;
 mod spec;
@@ -26,6 +27,7 @@ pub mod state;
 mod store;
 
 pub use format::{NOTE_NAMES, format_value, parse_text};
+pub use meter::MeterKind;
 pub use role::ParamRole;
 pub use smoothing::{Declick, LogRamp, ParamSmoother, Ramp, Smoother, Switch};
 pub use spec::{

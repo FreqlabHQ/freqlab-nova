@@ -43,7 +43,7 @@ mod extensions;
 mod params;
 
 use extensions::TestExtensions;
-pub(super) use params::{NoParams, TwoParams};
+pub(super) use params::{Metered, NoParams, TwoParams};
 
 /// A CLAP host that records what the adapter asks of it.
 #[derive(Default)]
@@ -517,6 +517,8 @@ pub(super) struct Behaviour {
     pub(super) panics_in_stop_processing: bool,
     /// Has the parameters of [`TwoParams`] instead of none.
     pub(super) with_params: bool,
+    /// Has the meter and curves of [`Metered`] instead (and no parameters).
+    pub(super) metered: bool,
     /// Has one note input port that maps this many MIDI channels.
     pub(super) note_input_channels: Option<u8>,
     /// Has one note output port.
@@ -710,7 +712,9 @@ impl PluginInstance for TestPlugin {
     }
 
     fn params(&self) -> Arc<dyn PluginParamsQuery> {
-        if self.behaviour.with_params {
+        if self.behaviour.metered {
+            Arc::new(Metered)
+        } else if self.behaviour.with_params {
             Arc::new(TwoParams)
         } else {
             Arc::new(NoParams)

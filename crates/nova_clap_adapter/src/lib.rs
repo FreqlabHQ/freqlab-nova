@@ -4,6 +4,7 @@
 mod abi;
 #[cfg(test)]
 mod c_header;
+mod clap_draft;
 mod clap_wrapper_h;
 mod convert;
 mod descriptor;

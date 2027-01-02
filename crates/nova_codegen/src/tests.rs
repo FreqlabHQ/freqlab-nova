@@ -89,6 +89,25 @@ fn curves_snaps_smoothing_and_inversion_reach_both_bindings() {
 }
 
 #[test]
+fn a_meter_reaches_the_rust_bindings() {
+    let text = format!(
+        "{MANIFEST}\n[[param]]\nkey = \"reduction\"\nrange = [-30.0, 0.0]\ndefault = 0.0\nunit = \"dB\"\nreadonly = true\nmeter = \"gain-reduction\"\n"
+    );
+    let manifest = NovaManifest::parse(&text).unwrap();
+    let params = manifest.resolved_params().unwrap();
+    let rust = generate_rust(&manifest, &params, &[], "nova_generated").unwrap();
+    assert!(
+        rust.contains("meter: Some(crate::__nova_plugin::params::MeterKind::GainReduction) },")
+    );
+    assert!(rust.contains("key: \"time\""));
+    assert_eq!(
+        rust.matches("meter: None }").count(),
+        3,
+        "time, mode and bypass"
+    );
+}
+
+#[test]
 fn param_arrays_expand_and_generate_index_arrays() {
     let text = format!(
         "{MANIFEST}\n[[param]]\nkey = \"band_gain\"\nname = \"Band {{n}} Gain\"\nrange = [-12.0, 12.0]\ndefault = 0.0\nunit = \"dB\"\ncount = 3\n"

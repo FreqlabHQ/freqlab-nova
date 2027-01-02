@@ -370,6 +370,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_meter_kind_has_an_aax_code() {
+        let names: Vec<&str> = METER_KINDS.iter().map(|(name, _)| *name).collect();
+        let kinds: Vec<&str> = nova_params::MeterKind::ALL
+            .iter()
+            .map(|kind| kind.as_str())
+            .collect();
+        assert_eq!(names, kinds);
+    }
+
+    #[test]
     fn each_stem_format_is_one_layout() {
         for stem in AAX_STEMS {
             assert_eq!(

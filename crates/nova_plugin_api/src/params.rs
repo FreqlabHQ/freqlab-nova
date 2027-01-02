@@ -1,4 +1,4 @@
-use crate::{ParamInfo, ParamRole, PluginResult};
+use crate::{MeterKind, ParamInfo, ParamRole, PluginResult};
 
 /// Parameter metadata, values and text conversion, for every format's parameter queries.
 ///
@@ -78,6 +78,20 @@ pub trait PluginParamsQuery: Send + Sync + 'static {
     /// when it answers.
     fn has_param_roles(&self) -> bool {
         false
+    }
+
+    /// What a host meter shows for parameter `param_id`, a read-only output (plugin.toml
+    /// `meter`). `None` when it is no meter. `[non-realtime & thread-safe]`
+    fn meter(&self, _param_id: u32) -> Option<MeterKind> {
+        None
+    }
+
+    /// The gain the plugin applies now, in dB, from its gain-reduction meter: negative
+    /// while it reduces the level, 0 when it doesn't (CLAP gain-adjustment metering).
+    /// `None` when it has no such meter in dB; the answer is `Some` for the instance's
+    /// whole life or never. `[realtime-safe & thread-safe]`
+    fn gain_adjustment_db(&self) -> Option<f64> {
+        None
     }
 
     /// How a control's travel maps to the value, for hosts that draw their own controls

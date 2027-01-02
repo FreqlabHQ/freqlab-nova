@@ -219,7 +219,7 @@ fn write_params(out: &mut String, params: &[ResolvedParam]) {
             .join(", ");
         let _ = writeln!(
             out,
-            "    ParamSpec {{ key: {key}, id: 0x{id:08x}, name: {name}, kind: ParamKind::{kind}, min: {min}, max: {max}, default: {default}, unit: {unit}, taper: Taper::{taper}, skew: {skew}, step: {step}, snap: &[{snap}], curve: &[{curve}], custom_text: {custom_text}, precision: {precision}, choices: &[{choices}], group: {group}, automatable: {automatable}, hidden: {hidden}, bypass: {bypass}, polyphonic: {polyphonic}, smoothing_ms: {smoothing}_f32, smoothing: Smoothing::{style:?}, inverted: {inverted}, readonly: {readonly}, reversed: {reversed}, meta: {meta}, hide_in_generic_ui: {hide_in_generic_ui}, choice_keys: &[{choice_keys}], labels: &[{labels}], short_name: {short_name}, role: {role}, vst3_old_ids: &[{vst3_old_ids}] }},",
+            "    ParamSpec {{ key: {key}, id: 0x{id:08x}, name: {name}, kind: ParamKind::{kind}, min: {min}, max: {max}, default: {default}, unit: {unit}, taper: Taper::{taper}, skew: {skew}, step: {step}, snap: &[{snap}], curve: &[{curve}], custom_text: {custom_text}, precision: {precision}, choices: &[{choices}], group: {group}, automatable: {automatable}, hidden: {hidden}, bypass: {bypass}, polyphonic: {polyphonic}, smoothing_ms: {smoothing}_f32, smoothing: Smoothing::{style:?}, inverted: {inverted}, readonly: {readonly}, reversed: {reversed}, meta: {meta}, hide_in_generic_ui: {hide_in_generic_ui}, choice_keys: &[{choice_keys}], labels: &[{labels}], short_name: {short_name}, role: {role}, vst3_old_ids: &[{vst3_old_ids}], meter: {meter} }},",
             key = rust_str(&param.key),
             id = param.id,
             name = rust_str(&param.name),
@@ -263,6 +263,10 @@ fn write_params(out: &mut String, params: &[ResolvedParam]) {
             short_name = rust_str(&param.short_name),
             role = match param.role {
                 Some(role) => format!("Some(crate::__nova_plugin::params::ParamRole::{role:?})"),
+                None => "None".to_owned(),
+            },
+            meter = match param.meter {
+                Some(kind) => format!("Some(crate::__nova_plugin::params::MeterKind::{kind:?})"),
                 None => "None".to_owned(),
             },
             vst3_old_ids = param
