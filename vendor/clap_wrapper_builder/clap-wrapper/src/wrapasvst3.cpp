@@ -2904,9 +2904,9 @@ double PLUGIN_API ClapAsVst3::getGainReductionValueInDb()
   auto *gr = _plugin->_ext._gainreduc;
   if (gr)
   {
-    // [Freqlab Nova] 0 or below, as the interface asks
+    // [Freqlab Nova] 0 or below, as the interface asks (parenthesised past windows.h's min)
     const auto gain = gr->get(_plugin->_plugin);
-    return std::isfinite(gain) ? std::min(gain, 0.0) : 0.0;
+    return std::isfinite(gain) ? (std::min)(gain, 0.0) : 0.0;
   }
   return 0.0;
 }
