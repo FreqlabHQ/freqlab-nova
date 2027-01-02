@@ -114,8 +114,19 @@ impl Drop for Container {
         run_sync(move || {
             if let Some(connection) = inner.connection.lock().take() {
                 connection.trapped(|xlib, display| {
-                    // SAFETY: an open connection and this container's window.
-                    unsafe { (xlib.XDestroyWindow)(display, inner.window) };
+                    // An editor still inside is one a bridged plugin hasn't closed yet: it
+                    // moves out, hidden, so its window outlives this one until the plugin
+                    // closes it (destroying a window someone else already destroyed is an
+                    // error its own connection may not expect).
+                    // SAFETY: an open connection, this container's window and its children.
+                    unsafe {
+                        let root = (xlib.XDefaultRootWindow)(display);
+                        for child in children(xlib, display, inner.window) {
+                            (xlib.XUnmapWindow)(display, child);
+                            (xlib.XReparentWindow)(display, child, root, 0, 0);
+                        }
+                        (xlib.XDestroyWindow)(display, inner.window);
+                    }
                 });
                 // SAFETY: the connection, closed once, with nothing of it left in use.
                 unsafe { (connection.xlib.XCloseDisplay)(connection.display) };
@@ -231,34 +242,35 @@ fn read_events(inner: &Inner, connection: &Connection) {
     }
 }
 
+/// The windows inside `window`, bottom to top; none when it has gone. `[main-thread]`,
+/// inside a trap.
+fn children(xlib: &Xlib, display: *mut xlib::Display, window: xlib::Window) -> Vec<xlib::Window> {
+    let (mut root, mut parent) = (0, 0);
+    let mut list: *mut xlib::Window = std::ptr::null_mut();
+    let mut count = 0;
+    // SAFETY: an open connection; the list Xlib returns is copied and freed here.
+    unsafe {
+        (xlib.XQueryTree)(
+            display,
+            window,
+            &mut root,
+            &mut parent,
+            &mut list,
+            &mut count,
+        );
+        if list.is_null() {
+            return Vec::new();
+        }
+        let found = std::slice::from_raw_parts(list, count as usize).to_vec();
+        (xlib.XFree)(list.cast());
+        found
+    }
+}
+
 /// Passes a key the host sent the container to the editor's window inside it.
 fn forward_key(inner: &Inner, connection: &Connection, mut event: xlib::XEvent) {
     connection.trapped(|xlib, display| {
-        let (mut root, mut parent) = (0, 0);
-        let mut children: *mut xlib::Window = std::ptr::null_mut();
-        let mut count = 0;
-        // SAFETY: an open connection and this container's window; the list Xlib returns
-        // is freed below.
-        unsafe {
-            (xlib.XQueryTree)(
-                display,
-                inner.window,
-                &mut root,
-                &mut parent,
-                &mut children,
-                &mut count,
-            );
-        }
-        if children.is_null() {
-            return;
-        }
-        // SAFETY: Xlib's list of `count` children, topmost last.
-        let editor = unsafe { std::slice::from_raw_parts(children, count as usize) }
-            .last()
-            .copied();
-        // SAFETY: the list Xlib allocated.
-        unsafe { (xlib.XFree)(children.cast()) };
-        let Some(editor) = editor else {
+        let Some(editor) = children(xlib, display, inner.window).last().copied() else {
             return;
         };
         let press = event.get_type() == xlib::KeyPress;
