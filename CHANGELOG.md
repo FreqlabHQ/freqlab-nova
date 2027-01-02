@@ -145,6 +145,8 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   of the core's parameter queries (`PluginParamsQuery::meter`, `gain_adjustment_db`), for
   every format. CLAP hosts show a gain-reduction meter in dB through the draft
   gain-adjustment metering extension.
+- AU hosts show a meter with its unit: a meter in dB in dB, one without a unit as a linear
+  gain on a logarithmic scale.
 - CLAP hosts draw a plugin's response curves (`Dsp::response_curve`) in their mixers
   through the draft mini-curve display extension: the EQ curve as a gain response, the
   dynamics curve as a transfer curve, and the gain-reduction curve.

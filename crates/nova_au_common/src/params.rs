@@ -10,7 +10,9 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use nova_plugin_api::{CurrentRemoteControlsPage, DisplayCurve, ParamInfo, PluginParamsQuery};
+use nova_plugin_api::{
+    CurrentRemoteControlsPage, DisplayCurve, MeterKind, ParamInfo, PluginParamsQuery,
+};
 use objc2_core_foundation::{CFRetained, CFString};
 use parking_lot::Mutex;
 
@@ -175,9 +177,12 @@ impl ParamTable {
         let mut table = Vec::new();
         let mut bypass = None;
         for index in 0..params.count() {
-            let Some(info) = params.get_info(index) else {
+            let Some(mut info) = params.get_info(index) else {
                 continue;
             };
+            let meter = params.meter(info.id);
+            // A meter is an output of the plugin whatever its flags say.
+            info.flags.is_readonly |= meter.is_some();
             let Ok(value) = params.get_value(info.id) else {
                 continue;
             };
@@ -190,6 +195,7 @@ impl ParamTable {
             if info.flags.is_bypass {
                 bypass = Some(info.id);
             }
+            let (unit, display) = unit_and_display(&info, meter, params.display_curve(info.id));
             table.push(Param {
                 id: info.id,
                 name: CFString::from_str(if info.name.is_empty() {
@@ -197,8 +203,8 @@ impl ParamTable {
                 } else {
                     &info.name
                 }),
-                flags: flags(&info, has_text) | display_flag(params.display_curve(info.id)),
-                unit: unit(&info),
+                flags: flags(&info, has_text) | display,
+                unit,
                 clump,
                 retired: false,
                 value: AtomicU32::new((value as f32).to_bits()),
@@ -343,6 +349,30 @@ fn flags(info: &ParamInfo, has_text: bool) -> AudioUnitParameterOptions {
     flags
 }
 
+/// The unit and display flag a parameter is reported with. A meter in dB is shown in dB; a
+/// meter without a unit and with no negative values is a linear gain, which hosts draw on a
+/// logarithmic scale as they draw their own level meters. Any other meter, and every other
+/// parameter, takes its unit text's unit and the plugin's curve.
+fn unit_and_display(
+    info: &ParamInfo,
+    meter: Option<MeterKind>,
+    curve: DisplayCurve,
+) -> (AudioUnitParameterUnit, AudioUnitParameterOptions) {
+    let unit = unit(info);
+    let is_linear_gain = meter.is_some()
+        && unit == AudioUnitParameterUnit::Generic
+        && !info.flags.is_stepped
+        && info.min_value >= 0.0;
+    if is_linear_gain {
+        (
+            AudioUnitParameterUnit::LinearGain,
+            AudioUnitParameterOptions::Flag_DisplayLogarithmic,
+        )
+    } else {
+        (unit, display_flag(curve))
+    }
+}
+
 /// AU's flag for the curve a host's own control follows. AU names what the host does to the
 /// value to get the travel: a value that grows with the travel squared is shown through its
 /// square root.
@@ -432,6 +462,132 @@ mod tests {
         assert_eq!(
             display_flag(DisplayCurve::CubeRoot),
             AudioUnitParameterOptions::Flag_DisplayCubed
+        );
+    }
+
+    #[test]
+    fn meters_are_shown_in_db_or_as_linear_gain_on_a_log_scale() {
+        let readonly = ParamFlags {
+            is_readonly: true,
+            ..ParamFlags::default()
+        };
+        let gain = |min, max, unit| {
+            unit_and_display(
+                &info(readonly, min, max, "", unit),
+                Some(MeterKind::Output),
+                DisplayCurve::Linear,
+            )
+        };
+        assert_eq!(
+            gain(0.0, 1.0, ""),
+            (
+                AudioUnitParameterUnit::LinearGain,
+                AudioUnitParameterOptions::Flag_DisplayLogarithmic
+            )
+        );
+        assert_eq!(
+            gain(-60.0, 6.0, "dB"),
+            (
+                AudioUnitParameterUnit::Decibels,
+                AudioUnitParameterOptions(0)
+            )
+        );
+        // A unitless meter with negative values is no gain: generic, as any parameter.
+        assert_eq!(
+            gain(-1.0, 1.0, ""),
+            (
+                AudioUnitParameterUnit::Generic,
+                AudioUnitParameterOptions(0)
+            )
+        );
+        assert_eq!(
+            gain(0.0, 100.0, "%"),
+            (
+                AudioUnitParameterUnit::Percent,
+                AudioUnitParameterOptions(0)
+            )
+        );
+        // A read-only parameter that is no meter keeps its own unit and curve.
+        assert_eq!(
+            unit_and_display(
+                &info(readonly, 0.0, 1.0, "", ""),
+                None,
+                DisplayCurve::Squared
+            ),
+            (
+                AudioUnitParameterUnit::Generic,
+                AudioUnitParameterOptions::Flag_DisplaySquareRoot
+            )
+        );
+        let meter_flags = flags(&info(readonly, 0.0, 1.0, "", ""), true);
+        assert!(meter_flags.contains(AudioUnitParameterOptions::Flag_MeterReadOnly));
+        assert!(!meter_flags.contains(AudioUnitParameterOptions::Flag_IsWritable));
+    }
+
+    #[test]
+    fn a_meter_is_reported_read_only_with_its_unit() {
+        use nova_plugin_api::PluginResult;
+
+        /// Parameter 1, an output level without a unit the plugin forgot to mark
+        /// read-only; parameter 2, a gain reduction in dB.
+        struct Meters;
+        impl PluginParamsQuery for Meters {
+            fn count(&self) -> u32 {
+                2
+            }
+            fn get_info(&self, index: u32) -> Option<ParamInfo> {
+                let unit = if index == 0 { "" } else { "dB" };
+                let mut info = info(ParamFlags::default(), 0.0, 1.0, "", unit);
+                info.id = index + 1;
+                Some(info)
+            }
+            fn get_value(&self, _param_id: u32) -> PluginResult<f64> {
+                Ok(0.0)
+            }
+            fn value_to_text(&self, _param_id: u32, value: f64) -> PluginResult<String> {
+                Ok(value.to_string())
+            }
+            fn text_to_value(&self, _param_id: u32, _text: &str) -> PluginResult<f64> {
+                Ok(0.0)
+            }
+            fn meter(&self, param_id: u32) -> Option<MeterKind> {
+                Some(if param_id == 1 {
+                    MeterKind::Output
+                } else {
+                    MeterKind::GainReduction
+                })
+            }
+        }
+
+        let table = ParamTable::build(&Meters, &Clumps::default());
+        let level = table.get(1).expect("the level meter");
+        assert_eq!(level.unit, AudioUnitParameterUnit::LinearGain);
+        assert!(
+            level
+                .flags
+                .contains(AudioUnitParameterOptions::Flag_DisplayLogarithmic)
+        );
+        assert!(
+            level
+                .flags
+                .contains(AudioUnitParameterOptions::Flag_MeterReadOnly)
+        );
+        assert!(
+            !level
+                .flags
+                .contains(AudioUnitParameterOptions::Flag_IsWritable)
+        );
+        let reduction = table.get(2).expect("the gain-reduction meter");
+        assert_eq!(reduction.unit, AudioUnitParameterUnit::Decibels);
+        assert!(
+            !reduction
+                .flags
+                .contains(AudioUnitParameterOptions::Flag_DisplayLogarithmic)
+        );
+        assert!(
+            reduction
+                .flags
+                .contains(AudioUnitParameterOptions::Flag_MeterReadOnly)
         );
     }
 
