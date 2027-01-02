@@ -21,13 +21,6 @@ use super::ffi::{
 
 const ATOM_URID: &str = "http://lv2plug.in/ns/ext/atom#URID";
 const ATOM_PATH: &str = "http://lv2plug.in/ns/ext/atom#Path";
-/// The atom types whose values are text a plugin may take as a file's name.
-const TEXT_TYPES: [&str; 4] = [
-    ATOM_PATH,
-    "http://lv2plug.in/ns/ext/atom#String",
-    "http://lv2plug.in/ns/ext/atom#URI",
-    "http://lv2plug.in/ns/ext/atom#Literal",
-];
 
 /// The most properties and bytes a state keeps (a plugin that stores more loses the rest).
 const MAX_PROPERTIES: usize = 4096;
@@ -161,13 +154,6 @@ fn plain(flags: u32) -> bool {
     flags & STATE_IS_POD != 0
 }
 
-/// Whether a value of atom type `kind` is text naming another machine or a device
-/// ([`names_elsewhere`](super::paths::names_elsewhere)). Values of the plugin's own
-/// formats (a chunk, an object) and numbers are its own to read.
-fn names_elsewhere(kind: &str, bytes: &[u8]) -> bool {
-    TEXT_TYPES.contains(&kind) && super::paths::names_elsewhere(bytes)
-}
-
 /// `LV2_STATE_IS_POD`.
 const STATE_IS_POD: u32 = 1;
 
@@ -252,9 +238,10 @@ pub(crate) fn restore_properties(
             .filter(|property| plain(property.flags))
             .filter_map(|property| {
                 let mut bytes = STANDARD.decode(&property.value).ok()?;
-                // No text naming another machine or a device is handed over; a path must
-                // name a file here.
-                if names_elsewhere(&property.kind, &bytes) {
+                // Nothing naming another machine or a device is handed over, whatever the
+                // type the state gives it (a state file's type is no guarantee of how the
+                // plugin reads the value); a path must name a file here.
+                if super::paths::names_elsewhere(&bytes) {
                     return None;
                 }
                 if property.kind == ATOM_PATH {
@@ -309,17 +296,6 @@ mod tests {
             assert_eq!(store(handle, 3, data, 4, 2, 0), 3, "a pointer, say");
         }
         assert_eq!(collector.properties.len(), 2);
-    }
-
-    #[test]
-    fn only_text_is_checked_for_naming_another_machine() {
-        let share = b"//server/share";
-        assert!(names_elsewhere(ATOM_PATH, share));
-        assert!(names_elsewhere(TEXT_TYPES[1], share), "a string");
-        assert!(
-            !names_elsewhere("http://lv2plug.in/ns/ext/atom#Chunk", share),
-            "the plugin's own bytes"
-        );
     }
 
     #[test]
