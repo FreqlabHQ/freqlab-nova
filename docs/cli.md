@@ -93,7 +93,7 @@ flags, which are the same as `cargo xtask`'s:
 | `--plugin-id` | build, launch | Only this plugin, for crates with several |
 | `--features` | build | Cargo features for the plugin crate, comma-separated |
 | `--clean` | build | Remove previous outputs first |
-| `-s, --scope` | install, uninstall | For `install`: `default` (your user folders, or the system folder for AAX), `user` or `system`. For `uninstall`: `all` (default), `user` or `system` |
+| `-s, --scope` | install, uninstall | For `install`: `default`, `user` or `system` (see [install folders](#install-folders)). For `uninstall`: `all` (default), `user` or `system` |
 | `--dry-run` | build, validate, install, uninstall | Print what would run without running it |
 | `--continue-on-error` | build, validate, install, uninstall | Keep going when one target fails |
 | `--checks` | validate | `build-artifacts`, `external-validators` or both (default) |
@@ -107,6 +107,25 @@ VST3, AU and the standalone app build with Nova's native backends unless plugin.
 builds don't need CMake. Their bundles go to `nova/plugins/<profile>/native/`, next to the
 wrapper builds. `-t auv3` builds the AUv3 app extension inside its container
 app. It's never built by default and needs `"au"` in `formats`.
+
+### Install folders
+
+`install` puts each format in your own plug-in folders by default, and AAX in the system's,
+the only place Pro Tools looks. On Windows the default is the system's folders for every
+format (`%COMMONPROGRAMFILES%\CLAP`, `\VST3`): FL Studio scans CLAP only there, and
+Steinberg calls the per-user VST3 folder one for development. Without administrator rights
+`install` puts them in your own folders instead (`%LOCALAPPDATA%\Programs\Common`) and warns.
+Run it from a terminal opened as administrator to reach every host, or pass
+`--scope=user` to choose your own folders. On macOS, FL Studio also scans CLAP only in
+`/Library/Audio/Plug-Ins/CLAP`: use `--scope=system` for it.
+
+Logic and GarageBand cache an AU's buses and parameters by its version. `install` warns
+when they changed since the last install but the version didn't: bump it, or use Logic's
+Plug-in Manager › Reset & Rescan Selection.
+
+`validate` explains the auval failures it recognises. "a Meta Param Flag is NOT set"
+means a parameter changes others: mark it `meta = true` (see
+[plugin-toml.md](plugin-toml.md#param)).
 
 ### Render
 
@@ -224,7 +243,10 @@ These are read from the environment. The project's `.env` file is only read for
 | `NOVA_NOTARY_PROFILE` | For `bundle` on macOS: an `xcrun notarytool` keychain profile, to notarize the `.pkg`. Needs both identities above |
 | `NOVA_WINDOWS_SIGN_COMMAND` | For `bundle` on Windows: a command run on each binary and on the installer to sign it |
 | `NOVA_PACE_WRAPTOOL`, `NOVA_PACE_ACCOUNT`, `NOVA_PACE_WCGUID` | For `bundle`: AAX signing with PACE's `wraptool` |
-| `NOVA_PACE_KEYFILE`, `NOVA_PACE_KEYPASSWORD` | For `bundle` on Windows: the `.pfx` certificate and password `wraptool` signs AAX with |
+| `NOVA_PACE_SIGNID` | For `bundle` on Windows: the thumbprint of the certificate `wraptool` signs AAX with, from the Windows certificate store. Use this for a certificate on a token, an HSM or a cloud signing service |
+| `NOVA_PACE_SIGNTOOL` | With `NOVA_PACE_SIGNID`: the `signtool.exe` `wraptool` runs, if it doesn't find one |
+| `NOVA_PACE_KEYFILE`, `NOVA_PACE_KEYPASSWORD` | For `bundle` on Windows, instead of `NOVA_PACE_SIGNID`: a `.pfx` certificate and its password |
+| `NOVA_PACE_EXTRA_SIGNING_OPTIONS` | For `bundle`: passed to `wraptool --extrasigningoptions`, for example `digest_sha256` |
 
 `NOVA_WINDOWS_ARCH=arm64` needs `rustup target add aarch64-pc-windows-msvc` and Visual
 Studio's ARM64 build tools. Output goes to an `arm64` folder next to the x64 build. AAX
