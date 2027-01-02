@@ -19,13 +19,14 @@
 //! own [`LatencyMode`] decides what the host hears.
 
 mod bypassing;
+mod held;
 mod node;
 #[cfg(test)]
 mod tests;
 pub mod topology;
 mod wiring;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -490,6 +491,19 @@ impl SlotGraph {
         wiring::check(&routing, &self.config, |id| {
             self.slots.get(&id).map(|entry| entry.slot.config())
         })?;
+        // A slot no longer hearing a source it heard would keep that source's notes
+        // sounding, their note-offs never coming: they are released.
+        let before = event_sources(&self.routing);
+        let after = event_sources(&routing);
+        for (id, sources) in &before {
+            let kept = after.get(id);
+            let lost = sources
+                .iter()
+                .any(|source| !kept.is_some_and(|kept| kept.contains(source)));
+            if lost && let Some(entry) = self.slots.get(id) {
+                self.lanes[entry.lane].release_notes(*id);
+            }
+        }
         self.routing = routing;
         self.rewire();
         Ok(())
@@ -733,6 +747,17 @@ fn add_node(active: &mut Active, entry: &mut Entry, id: SlotId, lanes: &Arc<[Lan
         (capacity.event_capacity, capacity.sysex_capacity),
     );
     active.graph.add_node(node)
+}
+
+/// Where each slot's events come from.
+fn event_sources(routing: &Routing) -> BTreeMap<SlotId, BTreeSet<Terminal>> {
+    let mut sources: BTreeMap<SlotId, BTreeSet<Terminal>> = BTreeMap::new();
+    for link in &routing.events {
+        if let Terminal::Slot(id) = link.to {
+            sources.entry(id).or_default().insert(link.from);
+        }
+    }
+    sources
 }
 
 /// The channels of `buses` together.
