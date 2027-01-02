@@ -762,7 +762,10 @@ impl InProcessPlugin {
         match &mut self.instance {
             FormatInstance::Clap(plugin) => plugin.set_gui_scale(scale),
             FormatInstance::Lv2(plugin) => plugin.set_editor_scale(scale),
-            _ => false,
+            #[cfg(feature = "vst3")]
+            FormatInstance::Vst3(_) => false,
+            #[cfg(target_os = "macos")]
+            FormatInstance::Au(_) => false,
         }
     }
 
