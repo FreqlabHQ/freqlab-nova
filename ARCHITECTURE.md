@@ -77,6 +77,7 @@ Format backends:
 | `nova_vst3` | Native VST3 |
 | `nova_auv2`, `nova_auv3`, `nova_au_common` | Native AU v2 (macOS) and AUv3 (macOS, iOS), and what the two share |
 | `nova_aax`, `nova_aax_gen` | Native AAX, and the generator that makes its bindings from your AAX SDK at build time |
+| `nova_lv2`, `nova_lv2_gen`, `nova_lv2_sys` | Native LV2: the plugin backend, the generator of its Turtle description, and the LV2 types, URIs, atoms and transport it shares with the plugin host |
 | `nova_standalone`, `nova_audio_device`, `nova_midi_device` | The native standalone app, and its audio devices and MIDI ports |
 | `vendor/clap_wrapper_builder` | clap-wrapper with Nova's patches, its CMake build and C++ regression hosts |
 
