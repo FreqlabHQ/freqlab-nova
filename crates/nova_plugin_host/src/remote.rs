@@ -30,6 +30,7 @@ pub(crate) mod block;
 pub(crate) mod child;
 mod editor;
 mod options;
+mod poll;
 mod process;
 mod processor;
 pub(crate) mod protocol;
@@ -58,10 +59,10 @@ use crate::{
 /// The argument that makes a program serve one plugin for a host.
 pub const REMOTE_ARG: &str = "--nova-host-plugin";
 
-/// How long a poll waits for a state snapshot's answer. A slower save is read by a later
-/// poll, which doesn't wait, so the main thread is never held for a snapshot. One still
+/// How long a poll waits for a state snapshot's answer: barely, so the main thread isn't
+/// held while the helper saves. A later poll, which doesn't wait, reads it. One still
 /// unanswered after [`RemoteOptions::call_timeout`] is a hung helper.
-const SNAPSHOT_WAIT: Duration = Duration::from_millis(50);
+const SNAPSHOT_WAIT: Duration = Duration::from_millis(1);
 
 /// A state snapshot that was asked for and whose answer hasn't been read.
 struct DueSnapshot {
@@ -110,6 +111,8 @@ struct Inner {
     state_stale: bool,
     state_read: Option<Instant>,
     snapshot_due: Option<DueSnapshot>,
+    /// When the poll whose answer hasn't been read was asked ([`poll`](poll)).
+    poll_owed: Option<Instant>,
     restarts: u32,
     crashed: Option<CrashInfo>,
     restarting: bool,
@@ -148,6 +151,7 @@ impl Inner {
             state_stale: false,
             state_read: None,
             snapshot_due: None,
+            poll_owed: None,
             restarts: 0,
             crashed: None,
             restarting: false,
@@ -165,7 +169,8 @@ impl Inner {
     }
 
     fn start(&mut self) -> Result<(), HostError> {
-        // A new helper has no editor open.
+        // A new helper has no editor open, and owes no answer.
+        self.poll_owed = None;
         self.embedded = None;
         self.own_window = false;
         self.process = Some(Process::spawn(&self.options)?);
@@ -246,7 +251,16 @@ impl Inner {
         timeout: Duration,
     ) -> Result<(Reply, Vec<u8>), HostError> {
         let name = request_name(&request);
-        // Answers come in the order of the requests: a snapshot's comes first.
+        // Answers come in the order of the requests: an owed poll's or a snapshot's comes
+        // first.
+        if matches!(self.settle_poll(timeout), poll::Owed::Pending) {
+            self.poll_owed = None;
+            self.lost(true);
+            return Err(HostError::TimedOut {
+                call: name.into(),
+                millis: millis(timeout),
+            });
+        }
         if self.snapshot_due.is_some() {
             match self.take_snapshot(timeout) {
                 Snapshot::Taken => {}
@@ -302,6 +316,7 @@ impl Inner {
         }
         self.crashed = Some(info.clone());
         self.stall = None;
+        self.poll_owed = None;
         // An answer that will never come: what was set before asking is restored again.
         if let Some(due) = self.snapshot_due.take() {
             let mut before = due.params;
@@ -936,43 +951,6 @@ impl Inner {
         self.call_with(Request::Attach, &[], &passed, timeout)?;
         self.wait_ready(&link)?;
         Ok(link)
-    }
-
-    fn poll(&mut self) -> Vec<HostRequest> {
-        self.watch();
-        if !self.snapshot_pending()
-            && self.process.is_some()
-            && let Ok((Reply::Requests(requests), _)) = self.call(Request::Poll, &[])
-        {
-            if requests.iter().any(|request| {
-                matches!(
-                    request,
-                    HostRequest::StateDirty | HostRequest::ParamChanged { .. }
-                )
-            }) {
-                self.state_stale = true;
-            }
-            self.reports.extend(requests);
-        }
-        if self
-            .link
-            .as_ref()
-            .is_some_and(|link| link.automated.swap(false, Ordering::AcqRel))
-        {
-            self.state_stale = true;
-        }
-        // Keep what a restart restores close to what the plugin holds, without asking for
-        // its whole state on every poll.
-        if self.state_stale
-            && self.snapshot_due.is_none()
-            && self.process.is_some()
-            && self
-                .state_read
-                .is_none_or(|read| read.elapsed() >= Duration::from_secs(1))
-        {
-            self.ask_for_snapshot();
-        }
-        std::mem::take(&mut self.reports)
     }
 }
 

@@ -303,7 +303,7 @@ fn a_killed_helper_is_restarted_with_its_last_state_under_the_same_graph_node() 
     let before = render(node.as_mut(), &input, &EventBuffer::default(), None).0;
     let first = remote.process_id();
     remote.kill();
-    let requests = remote.poll();
+    let requests = next_requests(&mut remote);
     assert!(
         matches!(requests[..], [HostRequest::Crashed(ref crash), HostRequest::Restarted, ..] if killed(crash)),
         "{requests:?}"
@@ -333,7 +333,7 @@ fn a_remote_plugin_is_configured_to_5_1_and_7_1_4_and_a_restart_keeps_its_layout
     let configured = remote.port_shapes();
     let node = remote.activate(48_000.0, BLOCK as u32).unwrap();
     remote.kill();
-    let requests = remote.poll();
+    let requests = next_requests(&mut remote);
     assert!(
         matches!(
             requests[..],
@@ -367,7 +367,7 @@ fn a_restart_that_changes_the_latency_is_reported() {
     // in the graph was made with.
     remote.set_param(0, 2.0).unwrap();
     remote.kill();
-    let requests = remote.poll();
+    let requests = next_requests(&mut remote);
     assert!(
         matches!(
             requests[..],
@@ -387,7 +387,7 @@ fn a_restart_that_changes_the_latency_is_reported() {
 
     // A restart that changes nothing reports none.
     remote.kill();
-    let requests = remote.poll();
+    let requests = next_requests(&mut remote);
     assert!(
         matches!(
             requests[..],
@@ -412,7 +412,7 @@ fn a_restart_that_fails_leaves_the_crash_it_followed_reported_once() {
     // The restart restores this state, and the plugin crashes loading it.
     remote.save_state().unwrap();
     remote.kill();
-    let requests = remote.poll();
+    let requests = next_requests(&mut remote);
     assert!(
         matches!(requests[..], [HostRequest::Crashed(ref crash)] if killed(crash)),
         "{requests:?}"
@@ -454,6 +454,19 @@ fn a_helper_that_takes_nothing_cannot_hold_the_host_in_a_send() {
     );
     assert!(started.elapsed() < Duration::from_secs(5));
     assert!(remote.process_id().is_none(), "the hung helper was stopped");
+}
+
+/// The first poll that reports anything, within five seconds: what a plugin (or its
+/// helper's end) asks of the host arrives a poll or two after it happens.
+fn next_requests(remote: &mut RemotePlugin) -> Vec<HostRequest> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let requests = remote.poll();
+        if !requests.is_empty() || Instant::now() > deadline {
+            return requests;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// The fixture's plugins, each misbehaving in a way that ends its process.
@@ -879,13 +892,50 @@ fn a_remote_plugins_menus_have_the_hosts_items_even_after_a_restart() {
     remote
         .choose_context_menu_item(target, MenuChoice::Host(101))
         .unwrap();
-    assert!(remote.poll().contains(&HostRequest::ContextMenuAction {
-        target,
-        action: 101
-    }));
+    assert!(
+        next_requests(&mut remote).contains(&HostRequest::ContextMenuAction {
+            target,
+            action: 101
+        })
+    );
     // A new helper is told the items again.
     remote.kill();
-    let requests = remote.poll();
+    let requests = next_requests(&mut remote);
     assert!(requests.contains(&HostRequest::Restarted), "{requests:?}");
     assert_eq!(remote.popup_menu(target).unwrap().host, items);
+}
+
+/// How long the host's main thread spends in each poll of a helper whose plugin keeps its
+/// own main thread busy (40 ms at a time, as a heavily drawing editor does), over a second
+/// of polls at a host's pace: the host must not wait on the helper's work.
+#[test]
+fn polling_a_helper_busy_on_its_main_thread_costs_the_host_nothing() {
+    let (bundle, options) = misbehaving("slow-main");
+    let mut plugin = RemotePlugin::load(
+        &description(&bundle, &common::misbehave_id("slow-main")),
+        &HostInfo::default(),
+        options,
+    )
+    .unwrap();
+    let mut times = Vec::new();
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(1) {
+        let poll = Instant::now();
+        plugin.poll();
+        times.push(poll.elapsed());
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    times.sort();
+    let worst = times.last().copied().unwrap_or_default();
+    let median = times[times.len() / 2];
+    println!(
+        "{} polls: median {:.2} ms, worst {:.2} ms",
+        times.len(),
+        median.as_secs_f64() * 1e3,
+        worst.as_secs_f64() * 1e3
+    );
+    assert!(
+        worst < Duration::from_millis(5),
+        "a poll waited {worst:?} on the helper"
+    );
 }

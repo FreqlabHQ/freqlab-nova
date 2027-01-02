@@ -66,6 +66,9 @@ enum Behaviour {
     HangMain,
     /// Takes [`SLOW_SAVE`] in `state.save`.
     SlowSave,
+    /// Takes [`SLOW_MAIN`] in every `on_main_thread` and asks for the next one at once, as
+    /// a plugin whose editor draws heavily on the main thread keeps it busy.
+    SlowMain,
     /// Takes [`SLOW_SAVE`] in `state.save`, then aborts.
     CrashSlowSave,
     /// From `process`, calls host functions that belong to the main thread.
@@ -201,6 +204,11 @@ const BEHAVIOURS: &[(Behaviour, &CStr, &CStr)] = &[
     ),
     (Behaviour::Leak, c"com.nova.test.misbehave.leak", c"Leak"),
     (
+        Behaviour::SlowMain,
+        c"com.nova.test.misbehave.slow-main",
+        c"Slow Main",
+    ),
+    (
         Behaviour::Overrun,
         c"com.nova.test.misbehave.overrun",
         c"Overrun",
@@ -285,7 +293,7 @@ unsafe extern "C" fn init(plugin: *const clap_plugin) -> bool {
     let this = this(plugin);
     match this.behaviour {
         Behaviour::CrashInit => std::process::abort(),
-        Behaviour::Reentrant => {
+        Behaviour::Reentrant | Behaviour::SlowMain => {
             if let Some(request) = unsafe { (*this.host).request_callback } {
                 // SAFETY: thread-safe host call.
                 unsafe { request(this.host) };
@@ -530,7 +538,10 @@ unsafe extern "C" fn get_extension(plugin: *const clap_plugin, id: *const c_char
 unsafe extern "C" fn on_main_thread(plugin: *const clap_plugin) {
     let this = this(plugin);
     MAIN_THREAD_CALLBACKS.fetch_add(1, Ordering::Relaxed);
-    if this.behaviour == Behaviour::Reentrant
+    if this.behaviour == Behaviour::SlowMain {
+        std::thread::sleep(SLOW_MAIN);
+    }
+    if matches!(this.behaviour, Behaviour::Reentrant | Behaviour::SlowMain)
         && let Some(request) = unsafe { (*this.host).request_callback }
     {
         // SAFETY: thread-safe host call; asks again from inside the callback.
@@ -680,6 +691,8 @@ static NULL_STATE: clap_plugin_state = clap_plugin_state {
 /// How long the slow-saving plugins take in `state.save`: several times what a host's
 /// poll waits for a state it asked for in the background.
 const SLOW_SAVE: std::time::Duration = std::time::Duration::from_millis(400);
+/// What `slow-main` takes in each `on_main_thread`.
+const SLOW_MAIN: std::time::Duration = std::time::Duration::from_millis(40);
 
 unsafe extern "C" fn state_save(plugin: *const clap_plugin, stream: *const clap_ostream) -> bool {
     let this = this(plugin);

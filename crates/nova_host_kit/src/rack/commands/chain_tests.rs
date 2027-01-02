@@ -154,6 +154,36 @@ fn a_slot_an_online_editor_adds_runs_out_of_process() {
     assert_eq!(running, Some(crate::plugin::Isolation::OutOfProcess));
 }
 
+/// The rack's main-thread callback with four out-of-process slots, at a host's pace: it
+/// asks each helper and reads what it answered before, waiting on none of them.
+#[test]
+fn the_main_thread_callback_with_four_out_of_process_slots_waits_on_no_helper() {
+    let (shared, _, gain) =
+        gain_rack_of(&crate::rack::testing::ONLINE_SPEC, "chain-main-thread-cost");
+    for step in 1..4 {
+        add(&shared, json!({ "step": step }), &gain);
+    }
+    let mut times = Vec::new();
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_millis(600) {
+        let callback = Instant::now();
+        shared.on_main_thread();
+        times.push(callback.elapsed());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    times.sort();
+    let median = times[times.len() / 2];
+    let worst = times.last().copied().unwrap_or_default();
+    println!(
+        "{} callbacks: median {:.2} ms, worst {:.2} ms",
+        times.len(),
+        median.as_secs_f64() * 1e3,
+        worst.as_secs_f64() * 1e3
+    );
+    assert!(median < Duration::from_millis(5), "median {median:?}");
+    assert!(worst < Duration::from_millis(50), "worst {worst:?}");
+}
+
 #[test]
 fn slots_are_added_moved_selected_and_removed() {
     let (shared, host, gain) = gain_rack("chain-edits");
