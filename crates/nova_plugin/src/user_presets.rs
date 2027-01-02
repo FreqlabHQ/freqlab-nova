@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use serde_json::Value;
-#[cfg(feature = "editor")]
 use serde_json::json;
 
 use crate::info::PluginInfo;
@@ -207,7 +206,6 @@ pub(crate) fn list(info: &PluginInfo) -> Vec<PresetFile> {
 }
 
 /// The file contents for a saved state chunk.
-#[cfg(feature = "editor")]
 pub(crate) fn encode(
     info: &PluginInfo,
     name: &str,
@@ -227,7 +225,6 @@ pub(crate) fn encode(
 }
 
 /// Where a new preset called `name` goes in the user folder.
-#[cfg(feature = "editor")]
 pub(crate) fn path_for(info: &PluginInfo, name: &str) -> Result<PathBuf, String> {
     let dir = dir(info).ok_or("no user preset folder (no home directory)")?;
     Ok(dir.join(format!("{}.{EXTENSION}", safe_name(name))))

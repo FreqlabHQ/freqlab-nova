@@ -348,7 +348,6 @@ impl Shared {
 
     /// `[main-thread]` Saves the current state as a user preset: into the user preset
     /// folder under `name`, or at `path` (a save dialog's choice).
-    #[cfg(feature = "editor")]
     pub(crate) fn save_user_preset(
         &self,
         name: &str,
@@ -702,5 +701,27 @@ mod tests {
         // Plugin data is the plugin's state: changing it marks the session.
         crate::midi_ci::CiState::set_data(&*first, DataMap::new());
         assert_eq!(marks.0.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_host_saves_a_user_preset_where_the_user_chose_and_loads_it_back() {
+        use nova_plugin_api::PluginPresetLoadExtension;
+        let shared = shared();
+        let presets = crate::shared::PresetLoadExtension(shared.clone());
+        let folder = std::env::temp_dir().join(format!("nova-host-preset-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("Loud.novapreset");
+        shared.params.set_at(0, 6.0);
+        presets.save_user_preset("Loud", &path).unwrap();
+        shared.params.set_at(0, -30.0);
+        let location = path.to_string_lossy().into_owned();
+        presets.load_preset(Some(&location), "").unwrap();
+        assert_eq!(shared.params.get_at(0), 6.0);
+        assert!(
+            presets
+                .save_user_preset("Nowhere", &folder.join("missing/x.novapreset"))
+                .is_err()
+        );
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }

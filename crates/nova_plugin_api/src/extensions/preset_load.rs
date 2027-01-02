@@ -50,4 +50,23 @@ pub trait PluginPresetLoadExtension: Send + Sync + 'static {
     fn user_presets(&self) -> Vec<UserPreset> {
         Vec::new()
     }
+
+    /// The folder [`user_presets`](Self::user_presets) lists; `None` when the plugin keeps
+    /// no user presets. `[main-thread]`
+    fn user_preset_folder(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    /// Saves the plugin's state now as a user preset named `name`, in the file at `path`
+    /// (one the user chose, usually in [`user_preset_folder`](Self::user_preset_folder)).
+    /// For hosts that keep no preset files of their own: the standalone app. `[main-thread]`
+    ///
+    /// # Errors
+    ///
+    /// When the plugin keeps no user presets, or the file can't be written.
+    fn save_user_preset(&self, _name: &str, _path: &std::path::Path) -> PluginResult<()> {
+        Err(crate::PluginError::Message(
+            "the plugin keeps no user presets".into(),
+        ))
+    }
 }

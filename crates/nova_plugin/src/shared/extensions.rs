@@ -56,6 +56,17 @@ impl PluginPresetLoadExtension for PresetLoadExtension {
             })
             .collect()
     }
+
+    fn user_preset_folder(&self) -> Option<std::path::PathBuf> {
+        crate::user_presets::dir(self.0.info)
+    }
+
+    fn save_user_preset(&self, name: &str, path: &std::path::Path) -> PluginResult<()> {
+        self.0
+            .save_user_preset(name, "", Some(path.to_path_buf()))
+            .map(|_| ())
+            .map_err(|error| PluginError::Message(error.into()))
+    }
 }
 
 /// CLAP render mode: tells the DSP (`Block::is_offline`) when the host renders offline.
