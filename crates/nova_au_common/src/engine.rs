@@ -66,6 +66,7 @@ pub use idle::TICK_MS;
 pub use kernel::{InputBus, Kernel, RenderCall, RenderError, RenderHost, render_silence};
 pub use lifecycle::{Activation, ActivationError, MAX_FRAMES_LIMIT};
 pub use main_hop::{activate_from_host, deactivate_from_host};
+pub use presets::{user_preset_by_file, user_preset_number};
 pub use silence::Silence;
 
 /// The capabilities the plugin returned when the instance was created; frozen.
@@ -279,6 +280,9 @@ pub struct Requests {
     /// `ParamRescanFlags` bits of rescans made off the main thread, for the tick to
     /// announce.
     pub param_rescan: AtomicU32,
+    /// The plugin's own user presets changed (or haven't been read yet): hosts' lists
+    /// follow from the tick.
+    pub presets_changed: AtomicBool,
     /// The editor size the plugin asked for off the main thread.
     pub resize: PendingResize,
 }

@@ -40,6 +40,7 @@ mod state;
 mod sys;
 #[cfg(test)]
 mod tests;
+mod user_presets;
 mod view;
 
 // What the AUv3 backend shares, under the names the modules here use.

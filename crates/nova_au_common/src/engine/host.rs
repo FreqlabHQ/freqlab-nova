@@ -179,6 +179,10 @@ impl<U: UnitHost> HostState for HostProxy<U> {
     fn preset_loaded(&self, load_key: &str) {
         self.with((), |unit| unit.preset_loaded(load_key));
     }
+
+    fn presets_changed(&self) {
+        self.raise(&self.requests.presets_changed);
+    }
 }
 
 impl<U: UnitHost> HostAudioPorts for HostProxy<U> {

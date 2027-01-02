@@ -140,3 +140,31 @@ fn a_parameter_without_a_unit_names_none() {
     drop(unsafe { objc2_core_foundation::CFRetained::from_raw(name) });
     instance.close();
 }
+
+#[test]
+fn an_aupreset_that_names_a_preset_the_plugin_does_not_list_is_refused() {
+    use nova_au_common::cf::cf_string;
+    use nova_au_common::class_info;
+
+    let (instance, faults) = open();
+    let state = class_info::write(&instance.description, b"", &cf_string("Warm"));
+    state.set(
+        &cf_string(class_info::PRESET_FILE_KEY),
+        &cf_string("Warm.novapreset"),
+    );
+    let pointer = objc2_core_foundation::CFRetained::as_ptr(&state)
+        .as_ptr()
+        .cast_const()
+        .cast::<std::ffi::c_void>();
+    assert_eq!(
+        set(
+            &instance,
+            kAudioUnitProperty_ClassInfo,
+            kAudioUnitScope_Global,
+            &pointer
+        ),
+        kAudioUnitErr_InvalidPropertyValue
+    );
+    assert_eq!(faults.restores(), 0, "the empty data isn't restored");
+    instance.close();
+}

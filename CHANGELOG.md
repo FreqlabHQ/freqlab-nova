@@ -299,6 +299,10 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   too) and `FrequencyResponse`, from the plugin's EQ response curve.
 - AU: parameters hidden from hosts or from generic editors are marked expert-only, and a
   unit AU has no type for is shown as the plugin names it.
+- AU: the plugin's own user presets are listed by hosts. AU v2: each gets an `.aupreset`
+  beside it in `~/Library/Audio/Presets/<vendor>/<plugin>` that loads it, removed with
+  it; `.aupreset` files the user saved from a host are never touched. AUv3: they follow
+  the presets the host saved in `userPresets`.
 
 [Unreleased]: https://github.com/FreqlabHQ/freqlab-nova/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/FreqlabHQ/freqlab-nova/releases/tag/v0.1.0

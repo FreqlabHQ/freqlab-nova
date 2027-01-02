@@ -76,6 +76,14 @@ impl Unit {
         if self.requests.preset_changed.swap(false, Ordering::AcqRel) {
             changed(object, "currentPreset");
         }
+        if self
+            .engine
+            .requests
+            .presets_changed
+            .swap(false, Ordering::AcqRel)
+        {
+            changed(object, "userPresets");
+        }
         // A state the plugin changed outside its parameters (other AUv3 plugins say so the
         // same way): hosts mark the document edited.
         let dirty = self
