@@ -325,6 +325,31 @@ impl Child {
             Request::ParamToText(id, value) => {
                 done(Reply::Text(self.plugin()?.param_to_text(id, value)))
             }
+            Request::TextToParam(id, text) => {
+                done(Reply::Value(self.plugin()?.text_to_param(id, &text)))
+            }
+            Request::Tail(sample_rate) => {
+                let plugin = self.plugin()?;
+                done(Reply::Tail {
+                    tail: plugin.tail(sample_rate),
+                    estimate: plugin.tail_is_estimate(),
+                })
+            }
+            Request::RemoteControls => {
+                done(Reply::RemoteControls(self.plugin()?.remote_control_pages()))
+            }
+            Request::NoteNames => done(Reply::NoteNames(self.plugin()?.note_names())),
+            Request::VoiceInfo => done(Reply::Voices(self.plugin()?.voice_info())),
+            Request::SetTrackInfo(info) => done(Reply::Flag(self.plugin()?.set_track_info(&info))),
+            Request::CanSavePresets => done(Reply::Flag(self.plugin()?.can_save_presets())),
+            Request::SavePreset(name) => done(Reply::Preset(self.plugin()?.save_preset(&name)?)),
+            Request::DeletePreset(preset) => {
+                self.plugin()?.delete_preset(&preset)?;
+                done(Reply::Done)
+            }
+            Request::SetEditorScale(scale) => {
+                done(Reply::Flag(self.loaded_mut()?.set_editor_scale(scale)))
+            }
             Request::SaveState => Ok((Reply::State, self.plugin()?.save_state()?)),
             Request::LoadState => {
                 self.plugin()?.load_state(&frame.payload)?;

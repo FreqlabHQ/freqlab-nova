@@ -145,6 +145,22 @@ impl RemotePlugin {
         .unwrap_or((width, height))
     }
 
+    /// Passes the host's display scale to the editor in the helper, as
+    /// [`InProcessPlugin::set_editor_scale`](crate::InProcessPlugin::set_editor_scale)
+    /// does in process; kept for a restarted helper. False when the editor doesn't take
+    /// one or the helper doesn't answer.
+    pub fn set_editor_scale(&mut self, scale: f64) -> bool {
+        if !(scale.is_finite() && scale > 0.0) {
+            return false;
+        }
+        self.inner.get_mut().editor_scale = Some(scale);
+        self.ask(Request::SetEditorScale(scale), |reply| match reply {
+            Reply::Flag(taken) => Some(taken),
+            _ => None,
+        })
+        .unwrap_or(false)
+    }
+
     /// Moves the editor's window (see [`open_editor`](Self::open_editor)) so its top-left
     /// corner is at `x`, `y` (screen coordinates; see the module), bringing it to the front when
     /// `focus`: a host keeps it over its own window this way, since another process's

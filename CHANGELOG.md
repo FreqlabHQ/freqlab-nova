@@ -284,6 +284,18 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   the size of the view it made; and a plugin with more ports than the change queue holds
   takes a whole state while running.
 - A hosted plugin's context menu opens under where it was clicked in an embedded editor.
+- `HostedPlugin` asks every format, in process or through the helper, for text to values
+  (`text_to_param`), its tail (`tail`, `tail_is_estimate`), CLAP remote-control pages,
+  note names and voice info, tells it its track (CLAP track-info, VST3 `IInfoListener`),
+  and saves and deletes presets the plugin keeps (`can_save_presets`, `save_preset`,
+  `delete_preset`). An out-of-process plugin's tail is cached like its value texts.
+- A plugin that can't report its tail (LV2) has a 2-second one as an estimate
+  (`default_tail`), and `TailWatch` ends an estimated tail once the output has stayed
+  silent for half a second, the same on every platform.
+- LV2: automation takes effect at its frame (a block runs in pieces between automation
+  events); NaN or infinite output is silenced, a write past a buffer stops the plugin
+  being called and a stalled `run` is reported, as for the other formats; a
+  `state:StateChanged` from the plugin marks its state changed (`HostRequest::StateDirty`).
 
 [Unreleased]: https://github.com/FreqlabHQ/freqlab-nova/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/FreqlabHQ/freqlab-nova/releases/tag/v0.1.0

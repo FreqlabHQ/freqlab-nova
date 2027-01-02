@@ -176,7 +176,7 @@ pub struct NotePortInfo {
 }
 
 /// How long a hosted plugin keeps sounding after its input stops.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Tail {
     /// Silent as soon as the input is.
     None,

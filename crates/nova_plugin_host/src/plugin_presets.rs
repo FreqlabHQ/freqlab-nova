@@ -76,6 +76,11 @@ pub enum PresetRef {
         /// The preset's URI.
         uri: String,
     },
+    /// An Audio Unit v3 user preset (`AUAudioUnit.userPresets`).
+    AuUser {
+        /// The unit's number for it (below zero).
+        number: i64,
+    },
 }
 
 impl PluginPreset {
@@ -95,6 +100,20 @@ impl PluginPreset {
                 load_key: preset.load_key,
             },
             name: preset.name,
+        }
+    }
+
+    /// An Audio Unit v3 user preset.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn au_user(preset: crate::au::AuUserPreset) -> Self {
+        Self {
+            name: preset.name,
+            category: String::new(),
+            creator: String::new(),
+            factory: false,
+            preset: PresetRef::AuUser {
+                number: preset.number,
+            },
         }
     }
 

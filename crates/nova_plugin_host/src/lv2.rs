@@ -235,6 +235,13 @@ impl HostedPlugin for Lv2Instance {
             _ => Err(HostError::Unsupported("a preset of another format")),
         }
     }
+    /// LV2 has no way to report a tail: the default, as an estimate.
+    fn tail(&self, sample_rate: f64) -> Option<crate::Tail> {
+        Some(crate::default_tail(sample_rate))
+    }
+    fn tail_is_estimate(&self) -> bool {
+        true
+    }
 }
 
 /// LV2's folders on this OS: `LV2_PATH` when set (its folders, in order), then the

@@ -245,7 +245,7 @@ pub(crate) fn check_requests(requests: &[PortRequest]) -> Result<(), HostError> 
 }
 
 /// A page of eight parameters for a controller (CLAP remote-controls).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RemoteControlsPage {
     /// The section the page belongs to, for grouping pages.
     pub section: String,
@@ -261,7 +261,7 @@ pub struct RemoteControlsPage {
 }
 
 /// A note's name (drum maps).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct NoteName {
     /// The name to show for the note.
     pub name: String,
@@ -274,7 +274,7 @@ pub struct NoteName {
 }
 
 /// An instrument's voices.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct VoiceInfo {
     /// Voices the instrument plays with now (its polyphony setting).
     pub voice_count: u32,

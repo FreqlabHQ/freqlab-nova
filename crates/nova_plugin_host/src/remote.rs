@@ -31,6 +31,7 @@ mod budget;
 mod cache;
 pub(crate) mod child;
 mod editor;
+mod hosted;
 mod options;
 mod poll;
 mod process;
@@ -52,12 +53,8 @@ use self::processor::AudioLink;
 pub use self::processor::RemoteProcessor;
 use self::protocol::{Reply, Request, recv, recv_if_started_within, send, timed_out};
 use crate::error::millis;
-use crate::format::HostedPlugin;
 use crate::ipc;
-use crate::{
-    CrashInfo, HostError, HostInfo, HostRequest, ParamInfo, PluginDescription, PortRequest,
-    PortShapes,
-};
+use crate::{CrashInfo, HostError, HostInfo, HostRequest, PluginDescription, PortRequest};
 
 /// The argument that makes a program serve one plugin for a host.
 pub const REMOTE_ARG: &str = "--nova-host-plugin";
@@ -104,8 +101,11 @@ struct Inner {
     /// Offline rendering: told to the helper, kept by each activation's link, and
     /// restored with the rest after a restart.
     offline: bool,
-    /// The host's context-menu items, restored after a restart.
+    /// The host's context-menu items, the track and the editor's display scale, restored
+    /// after a restart.
     menu: Vec<crate::MenuItem>,
+    track: Option<crate::TrackInfo>,
+    editor_scale: Option<f64>,
     /// What a restart restores: the port layouts asked for, the last state seen, and
     /// parameters set since.
     ports: Vec<PortRequest>,
@@ -150,6 +150,8 @@ impl Inner {
             activation: None,
             offline: false,
             menu: Vec::new(),
+            track: None,
+            editor_scale: None,
             ports: Vec::new(),
             state: None,
             params_since: Vec::new(),
@@ -235,7 +237,7 @@ impl Inner {
                 let crash = self.lost(hung);
                 Err(if hung {
                     HostError::TimedOut {
-                        call: request_name(&request).into(),
+                        call: request.name().into(),
                         millis: millis(self.options.call_timeout),
                     }
                 } else {
@@ -257,7 +259,7 @@ impl Inner {
         passed: &[protocol::Passed],
         timeout: Duration,
     ) -> Result<(Reply, Vec<u8>), HostError> {
-        let name = request_name(&request);
+        let name = request.name();
         // Answers come in the order of the requests: an owed poll's or a snapshot's comes
         // first.
         if matches!(self.settle_poll(timeout), poll::Owed::Pending) {
@@ -381,6 +383,12 @@ impl Inner {
         }
         if !self.menu.is_empty() {
             self.call(Request::SetMenuItems(self.menu.clone()), &[])?;
+        }
+        if let Some(track) = self.track.clone() {
+            self.call(Request::SetTrackInfo(track), &[])?;
+        }
+        if let Some(scale) = self.editor_scale {
+            self.call(Request::SetEditorScale(scale), &[])?;
         }
         let (Some(activation), Some(link)) = (self.activation, self.link.clone()) else {
             return Ok(None);
@@ -535,38 +543,6 @@ impl Inner {
     }
 }
 
-fn request_name(request: &Request) -> &'static str {
-    match request {
-        Request::Load { .. } => "load",
-        Request::Params => "params",
-        Request::ParamValue(_) => "param_value",
-        Request::SetParam(..) => "set_param",
-        Request::ParamToText(..) => "param_to_text",
-        Request::SaveState => "save_state",
-        Request::LoadState => "load_state",
-        Request::ConfigurePorts(_) => "configure_ports",
-        Request::PortShapes => "port_shapes",
-        Request::SetOffline(_) => "set_offline",
-        Request::Activate { .. } => "activate",
-        Request::Attach => "attach",
-        Request::Deactivate => "deactivate",
-        Request::Poll => "poll",
-        Request::OpenEditor { .. } => "open_editor",
-        Request::CloseEditor => "close_editor",
-        Request::PlaceEditor { .. } => "place_editor",
-        Request::MoveEditor { .. } => "move_editor",
-        Request::EditorPosition => "editor_position",
-        Request::EmbedEditor { .. } => "embed_editor",
-        Request::SetEditorSize { .. } => "set_editor_size",
-        Request::AdjustEditorSize { .. } => "adjust_editor_size",
-        Request::Presets => "presets",
-        Request::LoadPreset(_) => "load_preset",
-        Request::SetMenuItems(_) => "set_context_menu_items",
-        Request::PopupMenu(_) => "popup_menu",
-        Request::ChooseMenuItem(..) => "choose_context_menu_item",
-    }
-}
-
 /// A plugin hosted in a helper process: the main-thread half. Implements
 /// [`HostedPlugin`], so it can stand in for an in-process instance.
 ///
@@ -654,32 +630,6 @@ impl RemotePlugin {
     pub fn kill(&mut self) {
         self.inner.get_mut().kill();
     }
-
-    /// Asks the helper something [`HostedPlugin`] has no error for: `None` without an
-    /// answer. A helper that died or hung is logged and reported by `poll` already; any
-    /// other failure is logged here.
-    fn ask<T>(&self, request: Request, answer: impl FnOnce(Reply) -> Option<T>) -> Option<T> {
-        let mut inner = self.inner.borrow_mut();
-        let name = request_name(&request);
-        match inner.call(request, &[]) {
-            Ok((reply, _)) => {
-                let answered = answer(reply);
-                if answered.is_none() {
-                    log::warn!(
-                        target: "nova_plugin_host::remote",
-                        "{}: unexpected answer to {name}",
-                        inner.name
-                    );
-                }
-                answered
-            }
-            Err(HostError::Crashed(_) | HostError::TimedOut { .. }) => None,
-            Err(error) => {
-                log::warn!(target: "nova_plugin_host::remote", "{}: {name}: {error}", inner.name);
-                None
-            }
-        }
-    }
 }
 
 impl std::fmt::Debug for RemotePlugin {
@@ -696,130 +646,6 @@ impl std::fmt::Debug for RemotePlugin {
                 .field("crashed", &inner.crashed);
         }
         debug.finish_non_exhaustive()
-    }
-}
-
-impl HostedPlugin for RemotePlugin {
-    fn format(&self) -> crate::PluginFormat {
-        self.inner.borrow().description.format
-    }
-
-    fn name(&self) -> String {
-        self.inner.borrow().name.clone()
-    }
-
-    fn params(&self) -> Vec<ParamInfo> {
-        if let Some(params) = self.inner.borrow().cache.params() {
-            return params;
-        }
-        let Some(params) = self.ask(Request::Params, |reply| match reply {
-            Reply::Params(params) => Some(params),
-            _ => None,
-        }) else {
-            return Vec::new();
-        };
-        self.inner.borrow_mut().cache.keep_params(&params);
-        params
-    }
-
-    fn param_value(&self, id: u32) -> Option<f64> {
-        self.ask(Request::ParamValue(id), |reply| match reply {
-            Reply::Value(value) => Some(value),
-            _ => None,
-        })
-        .flatten()
-    }
-
-    fn set_param(&mut self, id: u32, value: f64) -> Result<(), HostError> {
-        self.inner.get_mut().set_param(id, value)
-    }
-
-    fn param_to_text(&self, id: u32, value: f64) -> Option<String> {
-        if let Some(text) = self.inner.borrow().cache.text(id, value) {
-            return text;
-        }
-        let text = self.ask(Request::ParamToText(id, value), |reply| match reply {
-            Reply::Text(text) => Some(text),
-            _ => None,
-        })?;
-        self.inner
-            .borrow_mut()
-            .cache
-            .keep_text(id, value, text.clone());
-        text
-    }
-
-    fn save_state(&self) -> Result<Vec<u8>, HostError> {
-        self.inner.borrow_mut().save_state()
-    }
-
-    fn load_state(&mut self, bytes: &[u8]) -> Result<(), HostError> {
-        // A value's text may follow other state (a synced time, say).
-        let inner = self.inner.get_mut();
-        inner.cache.clear();
-        inner.load_state(bytes)
-    }
-
-    fn is_active(&self) -> bool {
-        self.inner.borrow().is_active()
-    }
-
-    fn activate(&mut self, sample_rate: f64, max_block: u32) -> Result<Box<dyn Node>, HostError> {
-        self.inner.get_mut().activate(sample_rate, max_block)
-    }
-
-    fn poll(&mut self) -> Vec<HostRequest> {
-        self.inner.get_mut().poll()
-    }
-
-    fn configure_ports(&mut self, requests: &[PortRequest]) -> Result<(), HostError> {
-        self.inner.get_mut().configure_ports(requests)
-    }
-
-    fn port_shapes(&self) -> PortShapes {
-        self.ask(Request::PortShapes, |reply| match reply {
-            Reply::Shapes(shapes) => Some(shapes),
-            _ => None,
-        })
-        .unwrap_or_default()
-    }
-    fn set_offline(&mut self, offline: bool) -> Result<(), HostError> {
-        RemotePlugin::set_offline(self, offline)
-    }
-    /// Asked of the helper, which runs the plugin's preset discovery: it may crawl many
-    /// files, so it has as long as a load.
-    fn presets(&mut self) -> Vec<crate::PluginPreset> {
-        let inner = self.inner.get_mut();
-        let timeout = inner.options.load_timeout;
-        match inner.call_with(Request::Presets, &[], &[], timeout) {
-            Ok((Reply::Presets(presets), _)) => presets,
-            Ok(_) => Vec::new(),
-            Err(error) => {
-                log::warn!(target: "nova_plugin_host::remote", "{}: presets: {error}", inner.name);
-                Vec::new()
-            }
-        }
-    }
-    fn load_preset(&mut self, preset: &crate::PresetRef) -> Result<(), HostError> {
-        let inner = self.inner.get_mut();
-        inner.cache.clear();
-        let timeout = inner.options.load_timeout;
-        inner
-            .call_with(Request::LoadPreset(preset.clone()), &[], &[], timeout)
-            .map(drop)
-    }
-    fn set_context_menu_items(&mut self, items: &[crate::MenuItem]) {
-        self.set_menu_items(items);
-    }
-    fn popup_menu(&mut self, target: crate::ContextMenuTarget) -> Option<crate::PopupMenu> {
-        self.menu(target)
-    }
-    fn choose_context_menu_item(
-        &mut self,
-        target: crate::ContextMenuTarget,
-        choice: crate::MenuChoice,
-    ) -> Result<(), HostError> {
-        self.choose(target, choice)
     }
 }
 

@@ -79,6 +79,7 @@ mod quirks;
 pub mod remote;
 mod scan;
 mod strings;
+mod tail;
 mod threads;
 #[cfg(feature = "vst3")]
 pub mod vst3;
@@ -117,5 +118,8 @@ pub use remote::{BlockBudget, OnCrash, REMOTE_ARG, RemoteOptions, RemotePlugin, 
 pub use scan::{
     DEFAULT_SCAN_TIMEOUT, InProcessScanner, OutOfProcessScanner, SCAN_ARG, ScanControl, Scanner,
     helper_main, helper_main_from, scan_file,
+};
+pub use tail::{
+    DEFAULT_TAIL_SECONDS, SILENCE_WINDOW_SECONDS, SILENT_LEVEL, TailWatch, default_tail, is_silent,
 };
 pub use threads::{ThreadRule, ThreadViolation};
