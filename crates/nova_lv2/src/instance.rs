@@ -586,12 +586,14 @@ impl Instance {
         if self.requests.user_presets.swap(false, Ordering::AcqRel) {
             crate::user_presets::mirror(self);
         }
-        let mode = self
-            .requests
-            .render_mode
-            .swap(RENDER_UNCHANGED, Ordering::AcqRel);
-        if mode != RENDER_UNCHANGED
-            && let Some(render) = &self.caps.render
+        // Taken only by a plugin with render modes to set; for any other it stays as the
+        // free-wheeling port last left it.
+        if let Some(render) = &self.caps.render
+            && let mode = self
+                .requests
+                .render_mode
+                .swap(RENDER_UNCHANGED, Ordering::AcqRel)
+            && mode != RENDER_UNCHANGED
         {
             let mode = if mode == RENDER_OFFLINE {
                 PluginRenderMode::Offline
