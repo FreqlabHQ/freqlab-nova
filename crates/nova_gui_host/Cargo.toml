@@ -30,7 +30,7 @@ nova_files = { workspace = true }
 # libX11 for the notice, opened at run time so the plugin links no X library.
 x11-dl = { workspace = true }
 
-# Cubase's scale correction reads the parent window's DPI (`quirks::scale_from_parent_window`);
+# The editor's scale reads the parent window's DPI (`quirks::window_scale`);
 # the notice is a static control and a button.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }

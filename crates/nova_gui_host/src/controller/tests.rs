@@ -5,6 +5,8 @@ use nova_plugin_api::GuiSizeUnit;
 
 /// The notice shown in place of an editor that can't open.
 mod notice;
+/// The system's scale for hosts that send none.
+mod scale;
 
 #[test]
 fn clamps_a_logical_resize_request_to_logical_limits_at_any_scale() {

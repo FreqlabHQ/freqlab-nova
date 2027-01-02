@@ -82,9 +82,10 @@ pub(crate) struct GuiThreadLease {
 /// A method's error is the editor's own; the controller logs it and, for a call the host
 /// made directly, fails that call.
 pub trait GuiRuntime: 'static {
-    /// The host's scale factor (physical pixels per logical point). Called once after the
-    /// editor is made, with the session's scale, and whenever the host's changes; on macOS,
-    /// where sizes are logical and hosts send no scale, it stays 1.
+    /// The editor's scale factor (physical pixels per logical point): the host's, or the
+    /// system's while the host sends none (Windows, Linux). Called once after the editor is
+    /// made, with the session's scale, and whenever it changes; on macOS, where sizes are
+    /// logical and hosts send no scale, it stays 1.
     ///
     /// # Errors
     ///
@@ -167,7 +168,8 @@ pub struct GuiRuntimeRequest {
     pub configuration: GuiConfig,
     /// The size the host accepted, in the host's units.
     pub size: GuiSize,
-    /// The host's scale factor so far (1 until the host sets one, and always on macOS).
+    /// The editor's scale factor so far: the host's, or the system's while the host sends
+    /// none (always 1 on macOS).
     pub scale: f64,
     /// Where the editor goes.
     pub window: GuiWindow,

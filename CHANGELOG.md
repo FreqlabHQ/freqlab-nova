@@ -136,6 +136,12 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   while the host calls the plugin on its main thread, and a DSP panic, reported as the
   plugin misbehaving. `nova_log::forward_warnings` hands a thread's warnings and errors to
   a callback while its scope lives.
+- Editors come out at the right size in hosts that send no scale: on Windows (Live with
+  "Auto-Scale Plug-In Window" off, FL Studio, Renoise) they take the parent window's DPI
+  and follow it to another monitor; on Linux (Ardour, REAPER, Carla, Qtractor) the
+  desktop's scale (`Xft.dpi`, `GDK_SCALE`, `QT_SCALE_FACTOR`). A scale the host sends
+  replaces it, and a window Windows stretches itself keeps its own scale, so nothing is
+  scaled twice.
 - The editor calls the plugin's main-thread side (`client.callMain(name, args)`, answered
   by `MainThread::call`) and hears its events (`MainContext::emit`, `client.onEvent`):
   for work that mustn't run on the audio thread, such as licence checks. Native editors
