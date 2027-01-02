@@ -690,6 +690,7 @@ impl Inner {
             )));
         }
         self.call(Request::SetParam(id, value), &[])?;
+        self.cache.set_value(id, value);
         self.params_since.retain(|(known, _)| *known != id);
         self.params_since.push((id, value));
         Ok(())

@@ -318,6 +318,10 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   loaded, saved and deleted (`PresetRef::AuUser`), and an LV2 preset is saved as other
   LV2 hosts save one, a preset bundle in the user's LV2 folder (`~/.lv2`,
   `%APPDATA%\LV2`) with the control values and the plugin's state.
+- An out-of-process plugin's parameter values are read on the host's side after the first
+  time: the host's changes and the plugin's are there at once, and after automation or a
+  state change the helper's next poll brings the values back, so reading one doesn't
+  wait on a busy helper.
 
 [Unreleased]: https://github.com/FreqlabHQ/freqlab-nova/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/FreqlabHQ/freqlab-nova/releases/tag/v0.1.0

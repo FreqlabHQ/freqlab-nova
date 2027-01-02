@@ -34,12 +34,18 @@ impl HostedPlugin for RemotePlugin {
         params
     }
 
+    /// Asked of the helper the first time; after that the value kept on the host's side,
+    /// which the plugin's own changes, the host's and each poll after automation refresh.
     fn param_value(&self, id: u32) -> Option<f64> {
-        self.ask(Request::ParamValue(id), |reply| match reply {
+        if let Some(value) = self.inner.borrow().cache.value(id) {
+            return value;
+        }
+        let value = self.ask(Request::ParamValue(id), |reply| match reply {
             Reply::Value(value) => Some(value),
             _ => None,
-        })
-        .flatten()
+        })?;
+        self.inner.borrow_mut().cache.keep_value(id, value);
+        value
     }
 
     fn set_param(&mut self, id: u32, value: f64) -> Result<(), HostError> {

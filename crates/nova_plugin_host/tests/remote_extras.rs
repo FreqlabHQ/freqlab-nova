@@ -136,3 +136,53 @@ fn a_remote_lv2_plugin_saves_presets_in_the_users_lv2_folder() {
     remote.delete_preset(&saved.preset).unwrap();
     assert!(!remote.presets().contains(&saved));
 }
+
+#[test]
+fn a_remote_value_is_read_on_the_hosts_side_and_follows_automation() {
+    use nova_graph::{Event, EventBuffer, EventKind, NoteTarget, ProcessContext};
+
+    const GAIN: &str = "com.freqlab.nova-gain";
+    let dir = common::scratch("remote-extras-values");
+    let path = common::gain(&dir);
+    let mut remote =
+        RemotePlugin::load(&description(&path, GAIN), &HostInfo::default(), options()).unwrap();
+    let level = remote
+        .params()
+        .into_iter()
+        .find(|param| param.name == "Gain")
+        .unwrap()
+        .id;
+    let before = remote.param_value(level).unwrap();
+    // The host's own change is there at once.
+    remote.set_param(level, 0.25).unwrap();
+    assert_eq!(remote.param_value(level), Some(0.25));
+    // Automation changes it in the helper; a poll or two later the host has it.
+    let mut node = remote.activate(48_000.0, 64).unwrap();
+    let mut events = EventBuffer::default();
+    events.push(Event {
+        time: 0,
+        kind: EventKind::ParamValue {
+            param_id: level,
+            note: NoteTarget::ALL,
+            value: 0.75,
+        },
+    });
+    let inputs = vec![vec![0.0_f32; 64]; 2];
+    let mut outputs = vec![vec![0.0_f32; 64]; 2];
+    let mut events_out = EventBuffer::default();
+    node.process(&mut ProcessContext::new(
+        64,
+        &inputs,
+        &mut outputs,
+        &events,
+        &mut events_out,
+        None,
+    ));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while remote.param_value(level) != Some(0.75) && Instant::now() < deadline {
+        remote.poll();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(remote.param_value(level), Some(0.75), "was {before}");
+    drop(node);
+}

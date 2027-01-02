@@ -405,9 +405,17 @@ impl Child {
                 self.node = None;
                 done(Reply::Done)
             }
-            Request::Poll => {
+            Request::Poll(ids) => {
                 self.poll_plugin();
-                done(Reply::Requests(std::mem::take(&mut self.requests)))
+                let plugin = self.plugin()?;
+                let values = ids
+                    .into_iter()
+                    .map(|id| (id, plugin.param_value(id)))
+                    .collect();
+                done(Reply::Polled {
+                    requests: std::mem::take(&mut self.requests),
+                    values,
+                })
             }
             Request::OpenEditor { title } => self.open_editor(&title),
             Request::CloseEditor => {

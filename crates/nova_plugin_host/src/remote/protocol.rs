@@ -38,8 +38,9 @@ pub(crate) enum Request {
     /// Carries the audio region's descriptor; the child starts its audio thread on it.
     Attach,
     Deactivate,
-    /// What the plugin asked for since the last poll.
-    Poll,
+    /// What the plugin asked for since the last poll, and the values of these parameters
+    /// ([`Reply::Polled`]).
+    Poll(Vec<u32>),
     /// Opens the plugin's editor in a window the child owns.
     OpenEditor {
         title: String,
@@ -130,7 +131,7 @@ impl Request {
             Self::Activate { .. } => "activate",
             Self::Attach => "attach",
             Self::Deactivate => "deactivate",
-            Self::Poll => "poll",
+            Self::Poll(_) => "poll",
             Self::OpenEditor { .. } => "open_editor",
             Self::CloseEditor => "close_editor",
             Self::PlaceEditor { .. } => "place_editor",
@@ -175,7 +176,11 @@ pub(crate) enum Reply {
         outputs: u32,
         latency: u32,
     },
-    Requests(Vec<HostRequest>),
+    /// What the plugin asked for, and the values a poll asked for.
+    Polled {
+        requests: Vec<HostRequest>,
+        values: Vec<(u32, Option<f64>)>,
+    },
     /// The audio ports as they are now.
     Shapes(PortShapes),
     Editor {
