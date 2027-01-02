@@ -517,6 +517,38 @@ pub(crate) fn check_four_ascii(key: impl std::fmt::Display, value: &str) -> Resu
         .map_err(|_| invalid(key, format_args!("{FOUR_CHARACTER_RULE} (got {value:?})")))
 }
 
+/// Checks that `value`, plugin.toml's `key`, is an AU manufacturer code: four characters
+/// with at least one upper-case letter. Apple reserves all-lower-case codes for itself,
+/// and auval warns about them.
+pub(crate) fn check_au_manufacturer(key: impl std::fmt::Display, value: &str) -> Result<()> {
+    check_four_ascii(&key, value)?;
+    if !value.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        return Err(invalid(
+            key,
+            format_args!(
+                "needs at least one upper-case letter: Apple reserves codes without one (got {value:?}; try {:?})",
+                capitalized(value)
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// `code` with its first letter upper case.
+fn capitalized(code: &str) -> String {
+    let mut done = false;
+    code.chars()
+        .map(|c| {
+            if !done && c.is_ascii_alphabetic() {
+                done = true;
+                c.to_ascii_uppercase()
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -534,6 +566,25 @@ mod tests {
             let read = PluginFormat::deserialize(StrDeserializer::<Error>::new(format.key()));
             assert_eq!(read, Ok(format));
         }
+    }
+
+    #[test]
+    fn an_au_manufacturer_code_needs_an_upper_case_letter() {
+        assert!(check_au_manufacturer("ids.au_manufacturer", "Frql").is_ok());
+        assert!(check_au_manufacturer("ids.au_manufacturer", "abC1").is_ok());
+        let error = check_au_manufacturer("ids.au_manufacturer", "frql")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("ids.au_manufacturer"), "{error}");
+        assert!(error.contains("upper-case"), "{error}");
+        assert!(error.contains("\"Frql\""), "{error}");
+        // Digits alone have no upper-case letter either.
+        assert!(check_au_manufacturer("ids.au_manufacturer", "1234").is_err());
+        // The four-character rule still comes first.
+        let error = check_au_manufacturer("ids.au_manufacturer", "FRQLX")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("4 printable"), "{error}");
     }
 
     #[test]

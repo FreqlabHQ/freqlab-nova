@@ -117,8 +117,9 @@ pub struct WorkspacePackage {
 /// Where `nova install` puts bundles.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum InstallScope {
-    /// Each format's usual place: the user's plugin folders, except where a format is
-    /// installed system-wide only (AAX).
+    /// Each format's usual place: the user's plugin folders, except for a format installed
+    /// system-wide only (AAX) and on Windows, where some hosts scan only the system's
+    /// folders. A Windows install without administrator rights falls back to the user's.
     #[default]
     Default,
     /// The current user's plugin folders.

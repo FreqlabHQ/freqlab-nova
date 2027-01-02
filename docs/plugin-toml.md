@@ -62,6 +62,14 @@ The AU type follows `kind`: `aumu` for instruments, `aumi` for note effects and 
 effects. An effect with `[midi] input = true` becomes `aumf`, since Logic only sends MIDI
 to that type.
 
+Logic and GarageBand have two limits the AU format doesn't state, and an AU build warns
+when a plugin runs into them:
+
+- They drop the MIDI an instrument sends (`[midi] output = true`). Only a note effect, in a
+  MIDI FX slot, passes MIDI on. Ship the MIDI part as a `kind = "note-effect"` plugin.
+- An `aumf` goes in the instrument slot, and its main input comes from the side-chain
+  menu, which offers mono and stereo only. Give `[audio]` a mono or stereo input.
+
 The plugin's version is its crate's `version` in Cargo.toml, as hosts and installers show
 it. `version.workspace = true` takes it from the workspace's `[workspace.package]`, so the
 plugins of one workspace can share a version; `repository` inherits the same way.
@@ -73,7 +81,7 @@ saved sessions.
 
 | Key | Needed for | Rule |
 | --- | --- | --- |
-| `au_manufacturer` | always | 4 printable ASCII characters, no `/`, at least one uppercase (Apple reserves all-lowercase codes) |
+| `au_manufacturer` | always | 4 printable ASCII characters, no `/`, at least one uppercase letter. Apple reserves codes without one, and Nova refuses them |
 | `au_subtype` | always | 4 printable ASCII characters, no `/`, unique among your plugins |
 | `vst3_component` | always | A UUID. `nova new` generates one |
 | `vst3_replaces` | optional | VST3 class IDs of plugins this one replaces, as 32 hex digits or a UUID. Hosts then load this plugin in sessions saved with the old one |
@@ -129,6 +137,13 @@ for images. Each entry is `https://host` or `https://host:port`, with no path or
 wildcard. `http://` is allowed only for `localhost` and `127.0.0.1`. If you set this, tell
 your users the plugin makes network calls, and keep the DSP and saving working offline.
 
+The AU marks a plugin "sandbox-safe" only when it doesn't reach the network: no
+`allowed_origins` or `network` here, and no sockets (`nova_osc`). Apple's `AudioComponent.h`
+defines the flag as "can be loaded directly into a sandboxed process". A sandboxed host
+whose sandbox has no network access, such as Final Cut Pro, then runs the other plugins
+out of process, where they can reach it. A web editor that loads only its own bundle
+stays sandbox-safe.
+
 A web editor needs `nova`'s `editor` feature, and a native one `native-editor`. The
 templates turn on the right one. Without it, a web `option` falls back to the host's
 generic controls and logs a warning. See [modules.md](modules.md).
@@ -170,7 +185,7 @@ you, so don't declare one.
 | `smoothing` | `"exponential"` | `"exponential"` (a one-pole filter with `smoothing_ms` as its time constant), `"linear"` (reaches the target in exactly `smoothing_ms`) or `"multiplicative"` (like linear but in equal ratios; needs `min > 0`) |
 | `inverted` | `false` | Controls show the range reversed, with the maximum at the left or bottom |
 | `reversed` | `false` | The host value runs the other way, so automation and generic host sliders are reversed. The plain value, state and editor are not. Not for read-only params |
-| `meta` | `false` | Changing it changes other parameters, as a preset selector or macro does. Logic then doesn't record the others as separate edits |
+| `meta` | `false` | Changing it changes other parameters, as a preset selector or macro does. Logic then doesn't record the others as separate edits. Without it, auval fails the plugin ("a Meta Param Flag is NOT set") and Logic won't load it |
 | `hide_in_generic_ui` | `false` | Leave it out of generic editors, including `ParamPanel` without `keys`. It's still automatable |
 | `choice_keys` | none | One unique, stable key per choice. State then saves the key, so you can reorder or insert choices later. Without it, state saves the index and you can only append |
 | `count` | none | Makes an array: `count = 8` creates `key_1` to `key_8`. `{n}` in `name` is replaced by the number (otherwise it's appended). The editor reads them with `useParamArray`. Up to 128 |

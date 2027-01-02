@@ -176,6 +176,16 @@ impl UiSection {
             .unwrap_or(self.layout == UiLayout::Scale)
     }
 
+    /// Whether a web editor declares origins beyond its own bundle (`allowed_origins`,
+    /// `network.connect` or `network.images`), so it reaches the network. Other editors
+    /// don't read these keys.
+    pub fn reaches_network(&self) -> bool {
+        self.option.is_web()
+            && !(self.allowed_origins.is_empty()
+                && self.network.connect.is_empty()
+                && self.network.images.is_empty())
+    }
+
     /// Every origin the page may connect to: `allowed_origins` and `network.connect`.
     pub fn connect_origins(&self) -> Vec<String> {
         let mut origins = self.allowed_origins.clone();

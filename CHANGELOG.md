@@ -156,6 +156,24 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   while the host calls the plugin on its main thread, and a DSP panic, reported as the
   plugin misbehaving. `nova_log::forward_warnings` hands a thread's warnings and errors to
   a callback while its scope lives.
+- `nova install` on Windows puts every format in the system's plug-in folders, where FL
+  Studio and Cubase scan, and falls back to the user's folders, with a warning, without
+  administrator rights. `--scope=user` still picks the user's.
+- `nova install` warns when an AU's buses or parameters changed since the last install but
+  its version didn't, since Logic and GarageBand cache them by version.
+- AU builds warn about Logic's unstated limits: it drops the MIDI an instrument sends, and
+  gives an effect with a note input only a mono or stereo main input.
+- The AU is marked sandbox-safe only when the plugin doesn't reach the network (no editor
+  origins, no sockets), so sandboxed hosts without network access load the rest out of
+  process.
+- `nova validate` explains auval's "Meta Param Flag is NOT set" failure: mark the
+  parameter that changes others `meta = true`.
+- plugin.toml refuses an AU manufacturer code with no upper-case letter, which Apple
+  reserves.
+- Windows AAX signing with PACE takes a certificate from the Windows certificate store
+  (`NOVA_PACE_SIGNID`, for tokens, HSMs and cloud signing), passes
+  `NOVA_PACE_EXTRA_SIGNING_OPTIONS` to wraptool, and signs the code inside the AAX with
+  `NOVA_WINDOWS_SIGN_COMMAND` before wrapping it.
 - The editor calls the plugin's main-thread side (`client.callMain(name, args)`, answered
   by `MainThread::call`) and hears its events (`MainContext::emit`, `client.onEvent`):
   for work that mustn't run on the audio thread, such as licence checks. Native editors

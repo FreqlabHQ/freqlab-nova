@@ -28,7 +28,7 @@ use crate::commands::sdk::{
     ensure_vst3_sdk_input,
 };
 use crate::context::BuildContext;
-use crate::metadata::PluginProductMetadata;
+use crate::metadata::{PluginMetadata, PluginProductMetadata};
 use crate::paths::ensure_exists;
 use crate::process::run;
 use crate::profile::BuildProfile;
@@ -404,6 +404,11 @@ fn build_wrapper_target_in_dir(
             ensure_exists(&artifact, "AU artifact")?;
             finish_release_binaries(ctx, profile, &artifact)?;
             embed(&artifact, &format!("{id}.component"))?;
+            for key in not_sandbox_safe(&ctx.metadata, ctx.opens_sockets) {
+                run(Command::new("plutil")
+                    .args(["-remove", &key])
+                    .arg(artifact.join("Contents").join("Info.plist")))?;
+            }
             // AudioComponentRegistrar loads only signed components, local builds included.
             sign_bundle(&artifact, Signer::AdHoc)?;
         }
@@ -456,6 +461,19 @@ fn state_identity(ctx: &BuildContext, bundle: &Path, bundle_id: &str) -> Result<
             .arg(&plist))?;
     }
     super::macos_bundle::merge_info_plist(ctx, bundle)
+}
+
+/// The `sandboxSafe` keys to take out of clap-wrapper's AU `Info.plist`, which marks every
+/// plugin safe: one per plugin that isn't ([`sandbox_safe`](super::au_native::sandbox_safe)),
+/// in the plugins' order, as the entries are.
+fn not_sandbox_safe(metadata: &PluginMetadata, opens_sockets: bool) -> Vec<String> {
+    metadata
+        .plugins
+        .iter()
+        .enumerate()
+        .filter(|(_, plugin)| !super::au_native::sandbox_safe(plugin, opens_sockets))
+        .map(|(index, _)| format!("AudioComponents.{index}.sandboxSafe"))
+        .collect()
 }
 
 /// A format a configured [`WrapperBuild`] builds.
@@ -523,6 +541,25 @@ fn standalone_asio_arg(platform: Platform, value: Option<&str>) -> Option<&'stat
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_plugins_that_reach_the_network_lose_the_wrappers_sandbox_safe_flag() {
+        let mut metadata = crate::metadata::tests::metadata();
+        let mut second = metadata.plugins[0].clone();
+        second.editor_network = true;
+        metadata.plugins.push(second);
+        assert_eq!(
+            super::not_sandbox_safe(&metadata, false),
+            ["AudioComponents.1.sandboxSafe"]
+        );
+        assert_eq!(
+            super::not_sandbox_safe(&metadata, true),
+            [
+                "AudioComponents.0.sandboxSafe",
+                "AudioComponents.1.sandboxSafe"
+            ]
+        );
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn a_wrapper_bundle_states_the_plugins_id_and_minimum_macos() {

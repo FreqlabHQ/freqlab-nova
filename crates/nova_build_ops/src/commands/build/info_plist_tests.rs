@@ -52,11 +52,11 @@ fn aax() {
 #[test]
 fn au_with_and_without_tags_and_network_use() {
     assert_matches(
-        au_native::info_plist(&metadata(), true),
+        au_native::info_plist(&metadata(), true, false),
         include_str!("../../../fixtures/info_plists/au.plist"),
     );
     assert_matches(
-        au_native::info_plist(&without_tags(metadata()), false),
+        au_native::info_plist(&without_tags(metadata()), false, false),
         include_str!("../../../fixtures/info_plists/au_without_tags_or_network.plist"),
     );
 }

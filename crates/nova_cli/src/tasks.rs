@@ -193,8 +193,8 @@ pub struct InstallArgs {
     #[arg(long)]
     release: bool,
     /// Where to install: `user` (your own plug-in folders), `system` (the machine's; may
-    /// need administrator rights) or `default` (`user`, except AAX, which only has
-    /// `system`).
+    /// need administrator rights) or `default` (`system` on Windows, falling back to `user`
+    /// without administrator rights, and for AAX; `user` otherwise).
     #[arg(short = 's', long, value_enum, default_value_t = InstallScopeArg::Default)]
     scope: InstallScopeArg,
     #[command(flatten)]

@@ -231,7 +231,8 @@ pub(crate) fn appex_info_plist(
     let components = metadata
         .plugins
         .iter()
-        .map(|plugin| audio_component(metadata, plugin, &principal_class, None));
+        // The extension runs in its own sandbox, whose entitlements say what it reaches.
+        .map(|plugin| audio_component(metadata, plugin, &principal_class, true, None));
     Dict::new()
         .string("CFBundleDevelopmentRegion", "en")
         .string("CFBundleDisplayName", &metadata.bundle_name)

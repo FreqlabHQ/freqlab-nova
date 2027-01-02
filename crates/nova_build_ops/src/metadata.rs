@@ -71,6 +71,9 @@ pub(crate) struct PluginProductMetadata {
     /// Whether the editor is a web page (`[ui] option` is `dom` or an `r3f` one), which
     /// WebKit shows.
     pub(crate) web_editor: bool,
+    /// Whether the web editor declares origins beyond its own bundle
+    /// ([`UiSection::reaches_network`](nova_manifest::nova_schema::UiSection::reaches_network)).
+    pub(crate) editor_network: bool,
 }
 
 /// Environment variable read by the embedded wry's build script.
@@ -107,10 +110,10 @@ impl PluginMetadata {
             nova_manifest::discover_manifest(manifest_path).map_err(crate::error::manifest)?;
         let crate_manifest =
             nova_manifest::CrateManifest::read(&path).map_err(crate::error::manifest)?;
-        let web_editors: Vec<bool> = crate_manifest
+        let editors: Vec<(bool, bool)> = crate_manifest
             .plugins()
             .iter()
-            .map(|(_, plugin)| plugin.ui.option.is_web())
+            .map(|(_, plugin)| (plugin.ui.option.is_web(), plugin.ui.reaches_network()))
             .collect();
         let mut manifest = crate_manifest
             .to_plugin_manifest()
@@ -144,8 +147,9 @@ impl PluginMetadata {
         }
         let mut metadata =
             Self::from_manifest(manifest, factory_presets).map_err(crate::error::manifest)?;
-        for (plugin, web_editor) in metadata.plugins.iter_mut().zip(web_editors) {
+        for (plugin, (web_editor, editor_network)) in metadata.plugins.iter_mut().zip(editors) {
             plugin.web_editor = web_editor;
+            plugin.editor_network = editor_network;
         }
         Ok(metadata)
     }
@@ -266,6 +270,7 @@ impl PluginMetadata {
                         icon: plugin.icon,
                         // Read from each plugin's `[ui]` by `read_discovered`.
                         web_editor: false,
+                        editor_network: false,
                     })
                 })
                 .collect::<Result<_>>()?,
@@ -416,6 +421,7 @@ pub(crate) mod tests {
                 vst3_snapshot: None,
                 icon: None,
                 web_editor: true,
+                editor_network: false,
             }],
         }
     }

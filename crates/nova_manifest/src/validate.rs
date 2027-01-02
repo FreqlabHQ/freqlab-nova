@@ -8,8 +8,8 @@ use std::collections::HashSet;
 
 use crate::{
     PluginFormat, PluginManifest, PluginProduct, Result, aax, aax_category_bits,
-    aax_stem_format_value, check_four_ascii, clap_feature_variant, file_name, invalid,
-    vst3_class_id, vst3_component_id_bytes,
+    aax_stem_format_value, check_au_manufacturer, check_four_ascii, clap_feature_variant,
+    file_name, invalid, vst3_class_id, vst3_component_id_bytes,
 };
 
 fn required(key: &str, value: &str) -> Result<()> {
@@ -28,10 +28,10 @@ impl PluginManifest {
     /// [`Error::Invalid`](crate::Error::Invalid), with the plugin.toml key at fault, when: the
     /// vendor, description, copyright, a plugin ID or a VST3 subcategory string is empty; the
     /// bundle identifier isn't reverse-DNS; the bundle name or a standalone name isn't a file
-    /// name; an AU or AAX code isn't four printable ASCII characters; `formats` is empty or
-    /// lists one twice; there are no plugins; a CLAP feature, VST3 component ID, replaced
-    /// class ID, AAX category, stem layout or meter kind isn't recognised; AAX is listed
-    /// without its manufacturer, product, categories or plugin IDs; `[resources] shared` is
+    /// name; an AU or AAX code isn't four printable ASCII characters, or the AU manufacturer
+    /// code has no upper-case letter; `formats` is empty or lists one twice; there are no
+    /// plugins; a CLAP feature, VST3 component ID, replaced class ID, AAX category, stem
+    /// layout or meter kind isn't recognised; AAX is listed without its manufacturer, product, categories or plugin IDs; `[resources] shared` is
     /// set and the vendor isn't a file name; or two plugins share an ID, a standalone name,
     /// an AU type and subtype, a VST3 component ID, or an AAX product and plugin ID.
     pub fn validate(&self) -> Result<()> {
@@ -43,7 +43,7 @@ impl PluginManifest {
             ("plugin.name", "plugin.id")
         };
         required("plugin.vendor", &self.company_name)?;
-        check_four_ascii("ids.au_manufacturer", &self.auv2_manufacturer_code)?;
+        check_au_manufacturer("ids.au_manufacturer", &self.auv2_manufacturer_code)?;
         file_name::check(name_key, &self.bundle_name)?;
         crate::text::check_reverse_dns(id_key, &self.bundle_identifier)?;
         // The shared content folder and the apps' folder are `<vendor>/<name>`.

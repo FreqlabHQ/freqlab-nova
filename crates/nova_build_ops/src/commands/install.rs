@@ -4,16 +4,23 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::build::{artifact_helper, artifact_resources};
-use crate::console::print_detail;
+use crate::console::{print_detail, print_warning};
 use crate::context::BuildContext;
 use crate::paths::{copy_path, ensure_exists, remove_inside, replace_inside};
 use crate::targets::{Platform, PluginFormat, PluginTarget};
-use crate::{BuildProfile, InstallScope, Result, UninstallScope};
+use crate::{BuildProfile, InstallScope, OpsError, Result, UninstallScope};
+
+mod au_shape;
 
 /// Copies `target`'s `profile` build into its plug-in folder for `scope`, replacing an
 /// installed bundle of the same name whole (a failed copy leaves the old one in place). A
 /// single-file CLAP gets its bundled resources beside it, and the helper when the plugin
 /// hosts plugins.
+///
+/// On Windows the default scope is the system's folders, the only ones some hosts scan.
+/// Without the rights to write there, it installs to the user's folders instead and says
+/// so. An AU install warns when the plugin's buses or parameters changed since the last
+/// install but its version didn't.
 ///
 /// # Errors
 ///
@@ -28,37 +35,110 @@ pub fn install_plugin_target(
     scope: InstallScope,
     target: PluginTarget,
 ) -> Result<()> {
-    match target {
-        PluginTarget::Clap => {
-            let install_dir = destination(ctx, scope, PluginFormat::Clap)?;
-            let clap = ctx.clap_bundle(profile);
-            install_artifact(&clap, &install_dir)?;
-            // A single-file CLAP (Windows, Linux) finds its plugin-hosting helper and its
-            // resources beside it.
-            if ctx.hosts_plugins() && clap.is_file() {
-                install_artifact(&artifact_helper(ctx, &clap)?, &install_dir)?;
+    let format = target.format();
+    let install = |install_dir: &Path| -> Result<()> {
+        match target {
+            PluginTarget::Clap => {
+                let clap = ctx.clap_bundle(profile);
+                install_artifact(&clap, install_dir)?;
+                // A single-file CLAP (Windows, Linux) finds its plugin-hosting helper and
+                // its resources beside it.
+                if ctx.hosts_plugins() && clap.is_file() {
+                    install_artifact(&artifact_helper(ctx, &clap)?, install_dir)?;
+                }
+                if clap.is_file() {
+                    install_resources(&artifact_resources(&clap)?, install_dir)?;
+                }
+                Ok(())
             }
-            if clap.is_file() {
-                install_resources(&artifact_resources(&clap)?, &install_dir)?;
-            }
+            PluginTarget::Vst3 => install_artifact(&ctx.vst3_bundle(profile), install_dir),
+            PluginTarget::Aax => install_artifact(&ctx.aax_bundle(profile), install_dir),
+            PluginTarget::Au => install_artifact(&ctx.au_bundle(profile), install_dir),
         }
-        PluginTarget::Vst3 => install_artifact(
-            &ctx.vst3_bundle(profile),
-            &destination(ctx, scope, PluginFormat::Vst3)?,
-        )?,
-        PluginTarget::Aax => install_artifact(
-            &ctx.aax_bundle(profile),
-            &destination(ctx, scope, PluginFormat::Aax)?,
-        )?,
-        PluginTarget::Au => {
-            install_artifact(
-                &ctx.au_bundle(profile),
-                &destination(ctx, scope, PluginFormat::Au)?,
-            )?;
-            refresh_au_registry();
+    };
+    let install_dir = destination(ctx, scope, format)?;
+    match install(&install_dir) {
+        Err(error)
+            if falls_back_to_user(
+                ctx.platform,
+                scope,
+                format,
+                custom_dir(ctx, format).is_some(),
+                &error,
+            ) =>
+        {
+            let user_dir = install_dir_for(ctx, Place::User, format)?;
+            print_warning(&user_fallback_warning(&install_dir, &user_dir));
+            install(&user_dir)?;
+        }
+        result => {
+            result?;
+            if ctx.platform == Platform::Windows
+                && scope == InstallScope::Default
+                && custom_dir(ctx, format).is_none()
+                && format != PluginFormat::Aax
+            {
+                let user_dir = install_dir_for(ctx, Place::User, format)?;
+                if let Some(copy) = other_copy(&user_dir, &bundle_name(ctx, target)) {
+                    print_warning(&format!(
+                        "an earlier install is still in {}; hosts that scan both folders may \
+                         load it instead. Remove it with `nova uninstall --scope=user`",
+                        copy.display()
+                    ));
+                }
+            }
         }
     }
+    if target == PluginTarget::Au {
+        refresh_au_registry();
+        au_shape::note_install(ctx);
+    }
     Ok(())
+}
+
+/// Whether an install that failed with `error` goes to the user's folder instead: a
+/// Windows install to the system folder that the default scope chose, refused for want of
+/// administrator rights. An explicit `--scope=system`, a custom folder, or AAX (Pro Tools
+/// scans only the system folder) fails instead.
+fn falls_back_to_user(
+    platform: Platform,
+    scope: InstallScope,
+    format: PluginFormat,
+    custom_folder: bool,
+    error: &OpsError,
+) -> bool {
+    platform == Platform::Windows
+        && scope == InstallScope::Default
+        && !custom_folder
+        && format != PluginFormat::Aax
+        && place(platform, scope, format) == Place::System
+        && is_permission_denied(error)
+}
+
+/// The bundle called `name` in `folder`, if there is one.
+fn other_copy(folder: &Path, name: &str) -> Option<PathBuf> {
+    let path = folder.join(name);
+    fs::symlink_metadata(&path).is_ok().then_some(path)
+}
+
+/// Whether `error` is the system refusing a write, at any depth.
+fn is_permission_denied(error: &OpsError) -> bool {
+    match error {
+        OpsError::Io(error) => error.kind() == std::io::ErrorKind::PermissionDenied,
+        OpsError::Kind { source, .. } => is_permission_denied(source),
+        _ => false,
+    }
+}
+
+fn user_fallback_warning(system_dir: &Path, user_dir: &Path) -> String {
+    format!(
+        "no permission to write {}: installed to {} instead, which FL Studio and some \
+         Cubase versions don't scan. Run `nova install` from a terminal opened as \
+         administrator to install for every host, or pass --scope=user to choose the user \
+         folder",
+        system_dir.display(),
+        user_dir.display()
+    )
 }
 
 /// Restarts macOS's Audio Unit registry, which caches what each component is: a build
@@ -161,12 +241,15 @@ enum Place {
     System,
 }
 
-/// Where `scope` puts `format`. Left to the default, AAX goes system-wide (the only
-/// place Pro Tools looks) and everything else to the user's own folders.
-fn place(scope: InstallScope, format: PluginFormat) -> Place {
+/// Where `scope` puts `format` on `platform`. Left to the default, AAX goes system-wide
+/// (the only place Pro Tools looks), as does everything on Windows: FL Studio scans CLAP
+/// only in the system folder, and Steinberg calls the per-user VST3 folder one for
+/// development. Elsewhere the default is the user's own folders.
+fn place(platform: Platform, scope: InstallScope, format: PluginFormat) -> Place {
     match (scope, format) {
         (InstallScope::User, _) => Place::User,
         (InstallScope::System, _) | (InstallScope::Default, PluginFormat::Aax) => Place::System,
+        (InstallScope::Default, _) if platform == Platform::Windows => Place::System,
         (InstallScope::Default, _) => Place::User,
     }
 }
@@ -198,11 +281,11 @@ fn custom_dir(ctx: &BuildContext, format: PluginFormat) -> Option<PathBuf> {
 fn destination(ctx: &BuildContext, scope: InstallScope, format: PluginFormat) -> Result<PathBuf> {
     match custom_dir(ctx, format) {
         Some(dir) if scope == InstallScope::Default => Ok(dir),
-        _ => install_dir(ctx, place(scope, format), format),
+        _ => install_dir_for(ctx, place(ctx.platform, scope, format), format),
     }
 }
 
-fn install_dir(ctx: &BuildContext, place: Place, format: PluginFormat) -> Result<PathBuf> {
+fn install_dir_for(ctx: &BuildContext, place: Place, format: PluginFormat) -> Result<PathBuf> {
     let dir = match (ctx.platform, place, format) {
         (Platform::Macos, Place::User, PluginFormat::Aax) => {
             return Err(
@@ -256,10 +339,6 @@ fn install_dir(ctx: &BuildContext, place: Place, format: PluginFormat) -> Result
     Ok(dir)
 }
 
-/// Puts `artifact` in `destination_dir` under its own name, replacing a bundle of that
-/// name whole: nothing of the old one stays, and it is only removed once the new copy is
-/// complete, so a failed copy leaves it installed and a host scanning the folder never
-/// loads half a bundle.
 /// Installs the bundled `resources` built beside a one-file plugin into `destination_dir`,
 /// or removes an installed copy when the build has none.
 fn install_resources(resources: &Path, destination_dir: &Path) -> Result<()> {
@@ -272,6 +351,10 @@ fn install_resources(resources: &Path, destination_dir: &Path) -> Result<()> {
     remove_inside(destination_dir, &destination_dir.join(name))
 }
 
+/// Puts `artifact` in `destination_dir` under its own name, replacing a bundle of that
+/// name whole: nothing of the old one stays, and it is only removed once the new copy is
+/// complete, so a failed copy leaves it installed and a host scanning the folder never
+/// loads half a bundle.
 fn install_artifact(artifact: &Path, destination_dir: &Path) -> Result<()> {
     ensure_exists(artifact, "install artifact")?;
     let name = artifact
@@ -294,12 +377,7 @@ fn installed_artifacts(
     target: PluginTarget,
 ) -> Result<Vec<(PathBuf, PathBuf)>> {
     let format = target.format();
-    let bundle_name = match target {
-        PluginTarget::Clap => ctx.metadata.clap_bundle_name(),
-        PluginTarget::Vst3 => ctx.metadata.vst3_bundle_name(),
-        PluginTarget::Aax => ctx.metadata.aax_bundle_name(),
-        PluginTarget::Au => ctx.metadata.au_bundle_name(),
-    };
+    let bundle_name = bundle_name(ctx, target);
     let mut artifacts = Vec::new();
     // `all` also covers the custom folder an install without `--scope` used.
     if let Some(folder) = custom_dir(ctx, format).filter(|_| scope == UninstallScope::All) {
@@ -307,11 +385,21 @@ fn installed_artifacts(
         artifacts.push((folder, path));
     }
     for place in uninstall_places(ctx.platform, scope, format) {
-        let folder = install_dir(ctx, *place, format)?;
+        let folder = install_dir_for(ctx, *place, format)?;
         let path = folder.join(&bundle_name);
         artifacts.push((folder, path));
     }
     Ok(artifacts)
+}
+
+/// The installed bundle's name for `target`.
+fn bundle_name(ctx: &BuildContext, target: PluginTarget) -> String {
+    match target {
+        PluginTarget::Clap => ctx.metadata.clap_bundle_name(),
+        PluginTarget::Vst3 => ctx.metadata.vst3_bundle_name(),
+        PluginTarget::Aax => ctx.metadata.aax_bundle_name(),
+        PluginTarget::Au => ctx.metadata.au_bundle_name(),
+    }
 }
 
 fn uninstall_places(
@@ -408,9 +496,71 @@ mod tests {
     }
 
     #[test]
+    fn only_a_default_windows_install_refused_by_the_system_folder_falls_back_to_the_user_one() {
+        let denied = OpsError::wrap(
+            crate::ErrorKind::Build,
+            std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+        );
+        let other: OpsError = std::io::Error::from(std::io::ErrorKind::NotFound).into();
+        let falls_back = |platform, scope, format, custom, error: &OpsError| {
+            falls_back_to_user(platform, scope, format, custom, error)
+        };
+        let (windows, default, vst3) =
+            (Platform::Windows, InstallScope::Default, PluginFormat::Vst3);
+        assert!(falls_back(windows, default, vst3, false, &denied));
+        assert!(falls_back(
+            windows,
+            default,
+            PluginFormat::Clap,
+            false,
+            &denied
+        ));
+        // Any other failure is the install's own.
+        assert!(!falls_back(windows, default, vst3, false, &other));
+        // Asked for the system folder, a custom folder, or AAX: the failure stands.
+        assert!(!falls_back(
+            windows,
+            InstallScope::System,
+            vst3,
+            false,
+            &denied
+        ));
+        assert!(!falls_back(windows, default, vst3, true, &denied));
+        assert!(!falls_back(
+            windows,
+            default,
+            PluginFormat::Aax,
+            false,
+            &denied
+        ));
+        // macOS and Linux default to the user's folders already.
+        assert!(!falls_back(Platform::Macos, default, vst3, false, &denied));
+        assert!(!falls_back(Platform::Linux, default, vst3, false, &denied));
+
+        let warning = user_fallback_warning(
+            Path::new(r"C:\Program Files\Common Files\VST3"),
+            Path::new(r"C:\Users\me\AppData\Local\Programs\Common\VST3"),
+        );
+        assert!(warning.contains("administrator"), "{warning}");
+        assert!(warning.contains("--scope=user"), "{warning}");
+    }
+
+    #[test]
+    fn an_earlier_copy_in_the_other_folder_is_found() {
+        let (base, plugins, _) = folder_with_a_victim("other-copy");
+        assert_eq!(other_copy(&plugins, "Gain.vst3"), None);
+        fs::create_dir_all(plugins.join("Gain.vst3")).unwrap();
+        assert_eq!(
+            other_copy(&plugins, "Gain.vst3"),
+            Some(plugins.join("Gain.vst3"))
+        );
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
     fn macos_user_folders_are_the_system_ones_under_the_home_folder() {
         let ctx = BuildContext::for_tests(Path::new("/project"), Platform::Macos);
-        let dir = |place, format| install_dir(&ctx, place, format);
+        let dir = |place, format| install_dir_for(&ctx, place, format);
         let home = home_dir().unwrap();
         assert_eq!(
             dir(Place::User, PluginFormat::Au).unwrap(),
@@ -507,20 +657,39 @@ mod tests {
     }
 
     #[test]
-    fn the_default_scope_is_the_user_folder_except_for_aax() {
+    fn the_default_scope_is_the_user_folder_except_for_aax_and_on_windows() {
+        let place = |platform, scope, format| place(platform, scope, format);
+        for platform in [Platform::Macos, Platform::Linux] {
+            assert_eq!(
+                place(platform, InstallScope::Default, PluginFormat::Clap),
+                Place::User
+            );
+            assert_eq!(
+                place(platform, InstallScope::Default, PluginFormat::Aax),
+                Place::System
+            );
+        }
+        // FL Studio scans CLAP only in the system folder, and Cubase may skip the user's
+        // VST3 folder.
+        for format in [PluginFormat::Clap, PluginFormat::Vst3, PluginFormat::Aax] {
+            assert_eq!(
+                place(Platform::Windows, InstallScope::Default, format),
+                Place::System
+            );
+        }
+        // Explicit scopes stay as asked.
         assert_eq!(
-            place(InstallScope::Default, PluginFormat::Clap),
+            place(Platform::Windows, InstallScope::User, PluginFormat::Vst3),
             Place::User
         );
         assert_eq!(
-            place(InstallScope::Default, PluginFormat::Aax),
+            place(Platform::Macos, InstallScope::System, PluginFormat::Vst3),
             Place::System
         );
         assert_eq!(
-            place(InstallScope::System, PluginFormat::Vst3),
-            Place::System
+            place(Platform::Macos, InstallScope::User, PluginFormat::Aax),
+            Place::User
         );
-        assert_eq!(place(InstallScope::User, PluginFormat::Aax), Place::User);
         assert_eq!(
             uninstall_places(Platform::Macos, UninstallScope::All, PluginFormat::Aax),
             [Place::System]
