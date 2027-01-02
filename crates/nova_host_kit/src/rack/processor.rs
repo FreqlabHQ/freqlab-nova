@@ -13,6 +13,7 @@ use nova_plugin_api::{
     OutputEvent, ParamFlushContext, ParamValueEvent, PluginResult, ProcessContext, ProcessStatus,
 };
 
+use super::automation::AutomationSender;
 use super::layout::RackLayout;
 use super::params::host_param;
 use super::shared::Shared;
@@ -33,6 +34,7 @@ pub(crate) struct RackProcessor {
     max_block: usize,
     events_in: EventBuffer,
     events_out: EventBuffer,
+    automation: AutomationSender,
 }
 
 /// Each bus's channels among a side's, bus after bus at its layout's width.
@@ -90,6 +92,7 @@ impl RackProcessor {
             host_tail,
             events_in: EventBuffer::default(),
             events_out: EventBuffer::default(),
+            automation: AutomationSender::default(),
         }
     }
 
@@ -119,6 +122,12 @@ impl ActiveProcessor for RackProcessor {
         let frames = (context.frames_count as usize).min(self.max_block);
         self.events_in.clear();
         self.events_out.clear();
+        // First: they are at the block's start.
+        self.automation.send(
+            &self.shared.automation,
+            self.shared.spec.macro_ids,
+            &mut context.events.output,
+        );
         for index in 0..self.shared.macros.len() {
             if self.shared.macros[index]
                 .pending
@@ -249,7 +258,12 @@ impl ActiveProcessor for RackProcessor {
         Ok(ProcessStatus::Continue)
     }
 
-    fn flush_params(&mut self, context: ParamFlushContext<'_>) -> PluginResult<()> {
+    fn flush_params(&mut self, mut context: ParamFlushContext<'_>) -> PluginResult<()> {
+        self.automation.send(
+            &self.shared.automation,
+            self.shared.spec.macro_ids,
+            &mut context.events.output,
+        );
         for change in context.events.input.parameter_values() {
             if let Some(index) = host_param(&self.shared, change.param_id, change.value) {
                 self.shared.macros[index]
@@ -262,19 +276,38 @@ impl ActiveProcessor for RackProcessor {
 }
 
 /// The rack while inactive: parameter flushes only.
-pub(crate) struct InactiveRack(pub(crate) Arc<Shared>);
+pub(crate) struct InactiveRack {
+    shared: Arc<Shared>,
+    automation: AutomationSender,
+}
+
+impl InactiveRack {
+    pub(crate) fn new(shared: Arc<Shared>) -> Self {
+        Self {
+            shared,
+            automation: AutomationSender::default(),
+        }
+    }
+}
 
 impl InactiveProcessor for InactiveRack {
     fn into_any(self: Box<Self>) -> Box<dyn Any + Send> {
         self
     }
 
-    fn flush_params(&mut self, context: ParamFlushContext<'_>) -> PluginResult<()> {
+    fn flush_params(&mut self, mut context: ParamFlushContext<'_>) -> PluginResult<()> {
+        self.automation.send(
+            &self.shared.automation,
+            self.shared.spec.macro_ids,
+            &mut context.events.output,
+        );
         let (mut macros, mut bypass) = (false, false);
         for change in context.events.input.parameter_values() {
-            match host_param(&self.0, change.param_id, change.value) {
+            match host_param(&self.shared, change.param_id, change.value) {
                 Some(index) => {
-                    self.0.macros[index].pending.store(true, Ordering::Release);
+                    self.shared.macros[index]
+                        .pending
+                        .store(true, Ordering::Release);
                     macros = true;
                 }
                 None => bypass = true,
@@ -284,11 +317,11 @@ impl InactiveProcessor for InactiveRack {
         // bypass, and the macros when the main side is busy, wait for the next callback.
         let applied = macros
             && self
-                .0
+                .shared
                 .with_main(|main, shared| main.apply_macros_inactive(shared))
                 .is_some();
         if bypass || (macros && !applied) {
-            self.0.request_callback();
+            self.shared.request_callback();
         }
         Ok(())
     }

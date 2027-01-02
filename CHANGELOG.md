@@ -284,6 +284,13 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   the size of the view it made; and a plugin with more ports than the change queue holds
   takes a whole state while running.
 - A hosted plugin's context menu opens under where it was clicked in an embedded editor.
+- Moving a parameter a macro drives in the hosted plugin's own editor writes automation on
+  the macro: the host hears the gesture's begin, its values and its end as the rack's own,
+  in every format (a change without a gesture is one of its own). A plugin unloaded in the
+  middle of a gesture ends it.
+- A hosted plugin that changes its buses or note ports is wired again without a reload,
+  keeping its state and the user's routing where the new buses still have the channels. A
+  preset the plugin loads from its own browser is named in the strip (`SlotEvent::PresetLoaded`).
 
 [Unreleased]: https://github.com/FreqlabHQ/freqlab-nova/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/FreqlabHQ/freqlab-nova/releases/tag/v0.1.0

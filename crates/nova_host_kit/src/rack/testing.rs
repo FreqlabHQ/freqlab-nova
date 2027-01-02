@@ -64,6 +64,7 @@ pub(crate) struct Host {
     pub(crate) callbacks: AtomicU32,
     pub(crate) restarts: AtomicU32,
     pub(crate) dirty: AtomicU32,
+    pub(crate) flushes: AtomicU32,
 }
 
 impl Host {
@@ -73,7 +74,9 @@ impl Host {
 }
 
 impl HostParams for Host {
-    fn request_flush(&self) {}
+    fn request_flush(&self) {
+        self.flushes.fetch_add(1, Ordering::AcqRel);
+    }
 }
 
 impl HostState for Host {

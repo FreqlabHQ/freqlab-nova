@@ -140,6 +140,7 @@ impl Main {
 
     /// Takes slot `id` out of the graph, the chain and the macros.
     fn drop_slot(&mut self, shared: &Shared, id: SlotId) {
+        self.end_gestures(shared, Some(id));
         self.abandon_load(id);
         self.close_child_editor(id);
         self.slots.remove(&id);

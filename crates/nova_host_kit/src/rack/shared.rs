@@ -14,6 +14,7 @@ use nova_plugin_api::{
 use nova_plugin_host::HostInfo;
 
 use super::RackSpec;
+use super::automation::MacroAutomation;
 use super::layout::RackLayout;
 use crate::binding::SlotState;
 use crate::catalog::{Catalog, CatalogConfig};
@@ -33,6 +34,7 @@ use crate::trust::LocalTrust;
 
 mod chain;
 mod follow;
+mod gestures;
 mod hosting;
 mod loading;
 mod macro_cell;
@@ -98,6 +100,8 @@ pub(crate) struct Shared {
     pub(crate) macros: Vec<MacroCell>,
     /// MIDI controllers bound to the macros, read on the audio thread.
     pub(crate) midi_learn: MidiLearn,
+    /// Macro gestures and values for the host, sent by the audio thread.
+    pub(crate) automation: MacroAutomation,
     /// Macro names for `params.get_info`, which may come from any thread.
     pub(crate) names: Mutex<Vec<String>>,
     /// The last state saved on the main thread, for a save asked from another thread.
@@ -196,6 +200,7 @@ impl Shared {
             tail: AtomicU32::new(0),
             tail_dirty: AtomicBool::new(false),
             midi_learn: MidiLearn::new(spec.macro_ids.len()),
+            automation: MacroAutomation::new(),
             macros,
             names: Mutex::new(names),
             saved: Mutex::new(RackSnapshot::default().encode()),
@@ -366,6 +371,8 @@ pub(crate) struct Main {
     pub(crate) menu: Option<menus::OpenMenu>,
     /// The last MIDI learn heard of ([`MidiLearn::learnt_since`]).
     midi_learnt: u64,
+    /// Hosted parameters held in their editors' gestures.
+    held: gestures::HeldParams,
     /// The folder the slots' bundle copies are in. Declared after the graph, so the slots'
     /// plugins are unloaded and their copies deleted before the folder goes.
     _copies: Option<Arc<ProcessFolder>>,
@@ -589,6 +596,7 @@ impl Main {
             chain_error: None,
             menu: None,
             midi_learnt: 0,
+            held: gestures::HeldParams::default(),
             _copies: copies,
             _temporary: temporary,
             installed: ScannedSource::new(Catalog::open(catalog_config)),
@@ -864,18 +872,14 @@ impl Main {
                 }
                 self.sync_macros(shared);
             }
+            SlotEvent::ParamGesture { id: param, begin } => {
+                self.param_gesture(shared, id, param, begin)
+            }
             SlotEvent::ParamChanged { id: param, value } => {
-                let changed = self.macros.follow_hosted(id, param, value);
-                if !changed.is_empty() {
-                    shared.publish_values(self.values_generation, || {
-                        for (index, value) in changed {
-                            if let Some(cell) = shared.macros.get(index) {
-                                cell.value.set(value);
-                            }
-                        }
-                    });
-                    shared.host_params.rescan(ParamRescanFlags::VALUES);
-                }
+                self.param_moved(shared, id, param, value)
+            }
+            SlotEvent::PresetLoaded { location, load_key } => {
+                self.preset_loaded(id, &location, &load_key)
             }
             SlotEvent::StateDirty => shared.host_state.mark_dirty(),
             SlotEvent::TailChanged => {

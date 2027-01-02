@@ -407,6 +407,7 @@ impl Main {
     /// After a successful load into slot `id`: macros, names, the recent list, watching,
     /// the editor.
     pub(super) fn loaded(&mut self, shared: &Shared, id: SlotId, rebinding: Rebinding<'_>) {
+        self.end_gestures(shared, Some(id));
         if let Some(rack_slot) = self.slots.get_mut(&id) {
             rack_slot.presets.plugin_changed();
         }
@@ -557,6 +558,7 @@ impl Main {
     /// Unloads slot `id`'s plugin, leaving the slot empty; its macros are unmapped, their
     /// mapping remembered for a swap back.
     pub(crate) fn unload(&mut self, shared: &Shared, id: SlotId) {
+        self.end_gestures(shared, Some(id));
         self.abandon_load(id);
         self.close_child_editor(id);
         if let Some(key) = self.mapping_key(id) {

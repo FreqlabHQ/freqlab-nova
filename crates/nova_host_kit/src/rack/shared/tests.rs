@@ -1,10 +1,15 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use nova_plugin_api::OutputEvent;
+use nova_plugin_host::ParamInfo;
+
 use super::{Refused, Shared};
 use crate::hooks::{GateDecision, GateRequest, LoadGate};
 use crate::plugin::Isolation;
-use crate::rack::testing::{Host, SPEC, rack};
+use crate::rack::automation::{AutomationSender, MacroEdit};
+use crate::rack::testing::{Host, MACROS, SPEC, rack};
+use crate::slot::SlotEvent;
 use crate::slot_graph::SlotId;
 use crate::testing::{helper, mutant, scratch};
 
@@ -402,4 +407,149 @@ fn a_placeholder_runs_in_process_only_as_the_plugin_scanned_at_its_path() {
             );
         })
         .unwrap();
+}
+
+/// What the audio thread would tell the host of the macros now.
+fn automation_sent(shared: &Shared) -> Vec<(u32, MacroEdit)> {
+    let mut buffer = nova_plugin_api::EventBuffer::with_capacity(64, 0);
+    AutomationSender::default().send(
+        &shared.automation,
+        shared.spec.macro_ids,
+        &mut nova_plugin_api::OutputEvents::from_buffer(&mut buffer),
+    );
+    buffer
+        .iter()
+        .filter_map(|event| match event {
+            OutputEvent::ParamGestureBegin(g) => Some((g.param_id, MacroEdit::Begin)),
+            OutputEvent::ParamGestureEnd(g) => Some((g.param_id, MacroEdit::End)),
+            OutputEvent::ParamValue(v) => Some((v.param_id, MacroEdit::Value(v.value))),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A rack with macro 0 mapped to parameter 10 (0..100) of its first slot's plugin.
+fn mapped_rack(test: &str) -> (Arc<Shared>, Arc<Host>) {
+    let (shared, host, _) = rack(&SPEC, test);
+    let cutoff = ParamInfo {
+        id: 10,
+        name: "Cutoff".into(),
+        module: String::new(),
+        min: 0.0,
+        max: 100.0,
+        default: 0.0,
+        flags: 0,
+    };
+    shared
+        .with_main(|main, _| main.macros.map(0, FIRST, &cutoff, Some(0.0)))
+        .unwrap();
+    (shared, host)
+}
+
+fn event(shared: &Shared, event: SlotEvent) {
+    shared
+        .with_main(|main, shared| main.slot_event(shared, FIRST, event))
+        .unwrap();
+}
+
+#[test]
+fn a_mapped_parameter_moved_in_its_editor_is_a_gesture_on_the_macro() {
+    let (shared, host) = mapped_rack("editor-gesture");
+    let gesture = |begin| SlotEvent::ParamGesture { id: 10, begin };
+    let moved = |value| SlotEvent::ParamChanged { id: 10, value };
+    event(&shared, gesture(true));
+    event(&shared, moved(25.0));
+    event(&shared, moved(50.0));
+    event(&shared, gesture(false));
+    let macro_0 = MACROS[0];
+    assert_eq!(
+        automation_sent(&shared),
+        [
+            (macro_0, MacroEdit::Begin),
+            (macro_0, MacroEdit::Value(0.25)),
+            (macro_0, MacroEdit::Value(0.5)),
+            (macro_0, MacroEdit::End),
+        ]
+    );
+    assert_eq!(shared.macros[0].value.get(), 0.5);
+    assert!(
+        Host::count(&host.flushes) >= 1,
+        "the host is asked to flush"
+    );
+    // A change outside a gesture (a plugin that reports none) is a gesture of its own.
+    event(&shared, moved(100.0));
+    assert_eq!(
+        automation_sent(&shared),
+        [
+            (macro_0, MacroEdit::Begin),
+            (macro_0, MacroEdit::Value(1.0)),
+            (macro_0, MacroEdit::End),
+        ]
+    );
+    // A parameter no macro drives tells the host nothing.
+    event(
+        &shared,
+        SlotEvent::ParamGesture {
+            id: 11,
+            begin: true,
+        },
+    );
+    event(&shared, SlotEvent::ParamChanged { id: 11, value: 3.0 });
+    assert!(automation_sent(&shared).is_empty());
+}
+
+#[test]
+fn a_plugin_leaving_in_the_middle_of_a_gesture_ends_it() {
+    let (shared, _) = mapped_rack("gesture-unload");
+    event(
+        &shared,
+        SlotEvent::ParamGesture {
+            id: 10,
+            begin: true,
+        },
+    );
+    // A second begin without an end doesn't begin twice.
+    event(
+        &shared,
+        SlotEvent::ParamGesture {
+            id: 10,
+            begin: true,
+        },
+    );
+    shared
+        .with_main(|main, shared| main.unload(shared, FIRST))
+        .unwrap();
+    assert_eq!(
+        automation_sent(&shared),
+        [(MACROS[0], MacroEdit::Begin), (MACROS[0], MacroEdit::End)]
+    );
+    // Its late end has nothing left to end.
+    event(
+        &shared,
+        SlotEvent::ParamGesture {
+            id: 10,
+            begin: false,
+        },
+    );
+    assert!(automation_sent(&shared).is_empty());
+}
+
+#[test]
+fn the_strip_names_a_preset_the_plugin_loaded_by_itself() {
+    let (shared, _, _) = rack(&SPEC, "preset-loaded");
+    event(
+        &shared,
+        SlotEvent::PresetLoaded {
+            location: nova_plugin_host::PresetLocation::Plugin,
+            load_key: "Glass Pad".into(),
+        },
+    );
+    let current = shared
+        .with_main(|main, _| {
+            main.slots
+                .get(&FIRST)
+                .and_then(|slot| slot.presets.current().map(str::to_owned))
+        })
+        .unwrap();
+    assert_eq!(current.as_deref(), Some("Glass Pad"));
 }

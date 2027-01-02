@@ -26,6 +26,8 @@ mod error;
 mod load;
 mod menus;
 mod report;
+mod requests;
+mod rewire;
 mod routing;
 #[cfg(test)]
 mod tests;
@@ -35,9 +37,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use nova_graph::{Connection, Graph, GraphConfig, GraphProcessor, NodeId};
-use nova_plugin_host::{
-    ContextMenuTarget, CrashInfo, HostRequest, MenuItem, PluginDescription, PortShape,
-};
+use nova_plugin_host::{ContextMenuTarget, CrashInfo, MenuItem, PluginDescription, PortShape};
 
 use crate::copies::BundleCopy;
 use crate::diagnostics::{EventLog, Level, LoadMeter, Timings};
@@ -64,6 +64,14 @@ pub enum SlotEvent {
     /// The hosted plugin's parameters changed (another plugin, a new build, a rescan):
     /// rebind macros and rename them.
     ParamsChanged,
+    /// The plugin's editor took hold of a parameter (`begin`) or let go of it: the
+    /// changes in between are one gesture.
+    ParamGesture {
+        /// The parameter's ID.
+        id: u32,
+        /// True when the gesture starts, false when it ends.
+        begin: bool,
+    },
     /// A hosted parameter moved by itself (its editor).
     ParamChanged {
         /// The parameter's ID.
@@ -102,6 +110,13 @@ pub enum SlotEvent {
         target: ContextMenuTarget,
         /// The item's action.
         action: u32,
+    },
+    /// The plugin loaded one of its presets by itself (its own preset browser).
+    PresetLoaded {
+        /// Where the preset came from.
+        location: nova_plugin_host::PresetLocation,
+        /// Its key within the location (for some formats its name).
+        load_key: String,
     },
     /// The plugin's process died; it is silent until reloaded.
     Crashed(String),
@@ -272,6 +287,8 @@ pub struct Slot {
     active: Option<Active>,
     /// Replaced plugins whose nodes the audio thread may still run.
     retiring: Vec<Retiring>,
+    /// The plugin's node while its chain is down to be wired again (see `rewire`).
+    rewiring: Option<NodeId>,
     /// Events from loads, handed out by the next poll.
     pending: Vec<SlotEvent>,
     /// Bundles this slot loaded in process before (see `load`).
@@ -351,6 +368,7 @@ impl Slot {
             placeholder: None,
             active: None,
             retiring: Vec::new(),
+            rewiring: None,
             pending: Vec::new(),
             loaded_paths: std::collections::HashSet::new(),
             menu_items: Vec::new(),
@@ -674,8 +692,9 @@ impl Slot {
     /// Sets the current plugin aside until `node`, its node in the graph, has left the
     /// audio thread (see [`Retiring`]); the next poll drops it otherwise. Its editor closes
     /// now: the plugin only fades out, and a window left open would show it over its
-    /// replacement until then.
+    /// replacement until then. A chain down to be wired again still has its node leaving.
     fn retire_current(&mut self, node: Option<NodeId>) {
+        let node = node.or(self.rewiring.take());
         if let Some(old) = self.current.take() {
             let mut plugin = old.plugin;
             plugin.close_editor();
@@ -815,6 +834,7 @@ impl Slot {
     /// After the host deactivated (and dropped the processor, with the plugin's node).
     pub fn deactivate(&mut self) {
         self.active = None;
+        self.rewiring = None;
         self.retiring.clear();
     }
 
@@ -823,73 +843,7 @@ impl Slot {
     /// callbacks or a timer.
     pub fn poll(&mut self) -> Vec<SlotEvent> {
         let mut events = std::mem::take(&mut self.pending);
-        let reported = self.active.as_ref().map(|active| active.reported_latency);
-        if let Some(current) = self.current.as_mut() {
-            for request in current.plugin.poll() {
-                match request {
-                    HostRequest::Restart | HostRequest::LatencyChanged => {
-                        // The running node keeps its old compensation; restarting the host
-                        // re-activates the plugin, which then reports the new latency.
-                        if reported.is_some() {
-                            events.push(SlotEvent::RestartRequested);
-                        }
-                    }
-                    HostRequest::ParamsRescan(_) => events.push(SlotEvent::ParamsChanged),
-                    HostRequest::ParamChanged { id, value } => {
-                        events.push(SlotEvent::ParamChanged { id, value })
-                    }
-                    HostRequest::StateDirty => {
-                        events.push(SlotEvent::StateDirty);
-                        if self
-                            .last_state_at
-                            .is_none_or(|at| at.elapsed() >= STATE_REFRESH)
-                            && let Ok(bytes) = current.plugin.save_state()
-                        {
-                            self.last_state = Some(bytes);
-                            self.last_state_at = Some(Instant::now());
-                        }
-                    }
-                    HostRequest::TailChanged => events.push(SlotEvent::TailChanged),
-                    HostRequest::GuiResize { width, height } => {
-                        events.push(SlotEvent::EditorResize { width, height })
-                    }
-                    HostRequest::GuiResizeHintsChanged => {
-                        events.push(SlotEvent::EditorHintsChanged)
-                    }
-                    HostRequest::GuiClosed { .. } => {
-                        current.plugin.editor_closed();
-                        events.push(SlotEvent::EditorClosed);
-                    }
-                    HostRequest::ContextMenu { target, x, .. } => {
-                        let embedded =
-                            current.plugin.editor_state() == crate::plugin::EditorState::Embedded;
-                        events.push(SlotEvent::ContextMenu {
-                            target,
-                            x: embedded.then_some(x),
-                        })
-                    }
-                    HostRequest::ContextMenuAction { target, action } => {
-                        events.push(SlotEvent::ContextMenuAction { target, action })
-                    }
-                    HostRequest::Fault(fault) => self.log.push(Level::Warning, fault.to_string()),
-                    HostRequest::Crashed(crash) => {
-                        let text = crash.to_string();
-                        self.log.push(
-                            Level::Error,
-                            format!("{} crashed: {text}", current.plugin.name()),
-                        );
-                        self.crash = Some(crash);
-                        events.push(SlotEvent::Crashed(text));
-                    }
-                    HostRequest::Restarted => {
-                        self.crash = None;
-                        self.log
-                            .push(Level::Info, "the plugin's process was restarted");
-                    }
-                    _ => {}
-                }
-            }
-        }
+        self.take_requests(&mut events, self.active.is_some());
         if let Some(mut active) = self.active.take() {
             active.graph.poll();
             if active.graph.latency_changed() || active.graph.has_uncommitted_changes() {
@@ -898,6 +852,7 @@ impl Slot {
             }
             self.active = Some(active);
         }
+        self.finish_rewire();
         let graph = self.active.as_ref().map(|active| &active.graph);
         self.retiring.retain(|retiring| {
             matches!((graph, retiring.node), (Some(graph), Some(node)) if graph.is_leaving(node))
