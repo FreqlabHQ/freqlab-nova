@@ -8,5 +8,6 @@ import { uncompiledFunctions } from "../../../../packages/nova-react/test/compil
 describe("React Compiler", () => {
   it("compiles every component and hook in the settings page", () => {
     expect(uncompiledFunctions(new URL("../src/", import.meta.url))).toEqual([]);
-  });
+    // Compiling a whole package takes seconds on a slow CI runner.
+  }, 30_000);
 });

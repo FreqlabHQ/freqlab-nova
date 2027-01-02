@@ -7,5 +7,6 @@ import { uncompiledFunctions } from "./compiler";
 describe("React Compiler", () => {
   it("compiles every component and hook in nova-react", () => {
     expect(uncompiledFunctions(new URL("../src/", import.meta.url))).toEqual([]);
-  });
+    // Compiling a whole package takes seconds on a slow CI runner.
+  }, 30_000);
 });
