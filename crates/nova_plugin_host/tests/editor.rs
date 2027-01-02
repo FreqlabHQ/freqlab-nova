@@ -297,10 +297,21 @@ fn main() {
             "the VST3 editor is inside the parent"
         );
         assert_eq!(gain.gui_size(), Some((width, height)));
+        // A size asked for is the one its constraints give (its own, for a fixed view),
+        // and sizing it takes that.
+        let adjusted = gain
+            .adjust_gui_size(width + 40, height + 20)
+            .expect("a view is open");
         if gain.can_resize_gui() {
             gain.set_gui_size(width + 40, height + 20)
                 .expect("IPlugView::onSize");
+            assert_eq!(gain.gui_size(), Some(adjusted), "within its constraints");
+        } else {
+            assert_eq!(adjusted, (width, height), "a fixed view keeps its size");
         }
+        // A display scale reaches the view, or is kept for the next one; a bad one isn't.
+        let _ = gain.set_gui_scale(1.5);
+        assert!(!gain.set_gui_scale(0.0));
         gain.poll();
         gain.destroy_gui();
         pump(0.2);

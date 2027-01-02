@@ -120,6 +120,7 @@ fn a_bundle_describes_its_plugin_ports_and_ui() {
             kind: "http://lv2plug.in/ns/extensions/ui#X11UI".into(),
             binary: amp.join("amp_ui.so"),
             required_features: vec!["http://lv2plug.in/ns/ext/instance-access".into()],
+            fixed_size: false,
         }]
     );
 }
@@ -281,4 +282,18 @@ fn a_plugin_with_a_midi_input_takes_midi_1_only() {
         (ports.note_dialects_in, ports.note_dialects_out),
         (clap_sys::ext::note_ports::CLAP_NOTE_DIALECT_MIDI, 0)
     );
+}
+
+#[test]
+fn a_ui_that_says_it_has_one_size_is_known_by_it() {
+    let dir = PrivateTempDir::new("nova-lv2-fixed-ui").unwrap();
+    let description = amp_ttl(1).replace(
+        "lv2:requiredFeature <http://lv2plug.in/ns/ext/instance-access> .",
+        "lv2:requiredFeature <http://lv2plug.in/ns/ext/instance-access> ;
+        lv2:optionalFeature <http://lv2plug.in/ns/extensions/ui#noUserResize> .",
+    );
+    let amp = bundle(dir.path(), "amp.lv2", MANIFEST, &description);
+    assert!(bundle_plugins(&amp)[0].uis[0].fixed_size);
+    let plain = bundle(dir.path(), "plain.lv2", MANIFEST, &amp_ttl(1));
+    assert!(!bundle_plugins(&plain)[0].uis[0].fixed_size);
 }

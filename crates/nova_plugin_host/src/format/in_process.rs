@@ -188,20 +188,30 @@ impl InProcessPlugin {
             #[cfg(feature = "vst3")]
             FormatInstance::Vst3(plugin) => plugin.can_resize_gui().then_some(free),
             #[cfg(target_os = "macos")]
-            FormatInstance::Au(_) => None,
-            FormatInstance::Lv2(_) => None,
+            FormatInstance::Au(_) => self
+                .au_editor
+                .as_ref()
+                .and_then(crate::au::AuGui::resize_hints),
+            FormatInstance::Lv2(plugin) => plugin.editor_resize_hints(),
         }
     }
 
-    /// The nearest size to `width` × `height` the editor accepts (CLAP `adjust_size`;
-    /// the other formats are given what was asked).
+    /// The nearest size to `width` × `height` the editor accepts (CLAP `adjust_size`, VST3
+    /// `checkSizeConstraint`, an Audio Unit's or LV2 UI's fixed size); what was asked when
+    /// it doesn't say.
     pub fn adjust_editor_size(&self, width: u32, height: u32) -> (u32, u32) {
         match &self.instance {
-            FormatInstance::Clap(plugin) => plugin
-                .adjust_gui_size(width, height)
-                .unwrap_or((width, height)),
-            _ => (width, height),
+            FormatInstance::Clap(plugin) => plugin.adjust_gui_size(width, height),
+            #[cfg(feature = "vst3")]
+            FormatInstance::Vst3(plugin) => plugin.adjust_gui_size(width, height),
+            #[cfg(target_os = "macos")]
+            FormatInstance::Au(_) => self
+                .au_editor
+                .as_ref()
+                .map(|editor| editor.adjust_size(width, height)),
+            FormatInstance::Lv2(plugin) => plugin.adjust_editor_size(width, height),
         }
+        .unwrap_or((width, height))
     }
 
     /// Resizes the open editor (after the host resized its parent).
@@ -227,14 +237,16 @@ impl InProcessPlugin {
         }
     }
 
-    /// Passes the host's display scale to the editor (CLAP `set_scale`); false when the
-    /// format or the editor doesn't take one.
+    /// Passes the host's display scale to the editor (CLAP `set_scale`, VST3
+    /// `IPlugViewContentScaleSupport`, LV2 `ui:scaleFactor`); false when the format or the
+    /// editor doesn't take one. An Audio Unit's view reads its window's backing scale
+    /// itself.
     pub fn set_editor_scale(&mut self, scale: f64) -> bool {
         match &mut self.instance {
             FormatInstance::Clap(plugin) => plugin.set_gui_scale(scale),
             FormatInstance::Lv2(plugin) => plugin.set_editor_scale(scale),
             #[cfg(feature = "vst3")]
-            FormatInstance::Vst3(_) => false,
+            FormatInstance::Vst3(plugin) => plugin.set_gui_scale(scale),
             #[cfg(target_os = "macos")]
             FormatInstance::Au(_) => false,
         }

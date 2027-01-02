@@ -99,6 +99,9 @@ pub(crate) struct Ui {
     pub(crate) binary: PathBuf,
     /// The features it can't work without.
     pub(crate) required_features: Vec<String>,
+    /// It says it has one size (`ui:noUserResize` or `ui:fixedSize`, as a required or an
+    /// optional feature).
+    pub(crate) fixed_size: bool,
 }
 
 /// A parameter a plugin takes and reports as patch messages on its atom ports
@@ -325,16 +328,26 @@ fn describe(store: &Store, subject: &Node, bundle: &Path) -> Option<Plugin> {
                 .or_else(|| store.object(node, lv2::BINARY))
                 .and_then(Node::uri)
                 .and_then(|uri| binary_inside(bundle, uri))?;
-            let required_features = store
+            let required_features: Vec<String> = store
                 .objects(node, lv2::REQUIRED_FEATURE)
                 .filter_map(Node::uri)
                 .map(str::to_owned)
                 .collect();
+            let fixed_size = required_features
+                .iter()
+                .map(String::as_str)
+                .chain(
+                    store
+                        .objects(node, lv2::OPTIONAL_FEATURE)
+                        .filter_map(Node::uri),
+                )
+                .any(|feature| feature == ui::NO_USER_RESIZE || feature == ui::FIXED_SIZE);
             Some(Ui {
                 uri: node.uri()?.to_owned(),
                 kind,
                 binary,
                 required_features,
+                fixed_size,
             })
         })
         .collect();

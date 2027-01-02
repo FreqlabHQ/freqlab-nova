@@ -468,6 +468,10 @@ fn the_plugins_own_ui_opens_in_the_hosts_window_and_sets_its_parameters() {
             }
         ]
     );
+    // It takes sizes (ui:resize) and doesn't say it has one: the host resizes it freely.
+    let hints = plugin.editor_resize_hints().unwrap();
+    assert!(hints.horizontal && hints.vertical);
+    assert_eq!(plugin.adjust_editor_size(640, 400), (640, 400));
     plugin.set_editor_size(640, 400).unwrap();
     unsafe { seen(&mut given, &mut gain, &mut resized) };
     assert_eq!(resized, 640 << 16 | 400);
@@ -790,4 +794,25 @@ fn typed_text_becomes_a_value_through_the_ports_description() {
         .find(|param| param.id == GAIN)
         .unwrap();
     assert!(gain.is_automatable());
+}
+
+#[test]
+fn a_ui_that_says_it_has_one_size_keeps_it() {
+    use nova_plugin_host::InProcessPlugin;
+    let dir = common::scratch("lv2-ui-fixed");
+    let (bundle, _) = common::lv2_gain(
+        &dir,
+        "<urn:nova:test:lv2-gain#ui> lv2:optionalFeature \
+         <http://lv2plug.in/ns/extensions/ui#fixedSize> .",
+    );
+    let description = scan_file(&bundle, false).unwrap().remove(0);
+    let mut plugin = InProcessPlugin::load(&description, &Default::default()).unwrap();
+    assert_eq!(plugin.open_editor(parent()).unwrap(), (320, 200));
+    assert_eq!(plugin.editor_resize_hints(), None);
+    assert_eq!(
+        plugin.adjust_editor_size(640, 400),
+        (320, 200),
+        "its own size"
+    );
+    plugin.close_editor();
 }

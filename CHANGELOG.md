@@ -305,6 +305,15 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   (MIDI). An Audio Unit takes MIDI 2.0 packets (`MusicDeviceMIDIEventList`, macOS 12+) and
   lists its MIDI outputs. A plugin list saved before this rescans its VST3, AU and LV2
   plugins.
+- Hosted editors size the same way in every format: a VST3 editor takes the display scale
+  (`IPlugViewContentScaleSupport`, guarded against re-entry) and is sized within the
+  constraints `checkSizeConstraint` sets (`adjust_editor_size`); an Audio Unit's view
+  resizes along the ways its autoresizing mask allows, and a size it takes by itself
+  comes back as `HostRequest::GuiResize`; an LV2 UI that takes sizes (`ui:resize`) resizes
+  freely unless it says it has one size (`ui:noUserResize`, `ui:fixedSize`).
+- An Audio Unit that announces a `ClassInfo` change (its own editor changed its state)
+  marks its state changed, as VST3's `setDirty` and CLAP's `mark_dirty` do.
+- A VST3 plugin's `projectTimeSamples` is the song position, not the frames rendered.
 
 [Unreleased]: https://github.com/FreqlabHQ/freqlab-nova/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/FreqlabHQ/freqlab-nova/releases/tag/v0.1.0
