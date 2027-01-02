@@ -5,12 +5,12 @@ use std::process::Command;
 
 use super::tools::ensure_no_system_au_conflict;
 use super::{ExternalValidatorConfig, validate_no_webview_without_editor};
-use crate::Result;
-use crate::console::print_detail;
+use crate::console::{print_detail, print_warning};
 use crate::context::BuildContext;
 use crate::paths::ensure_exists;
-use crate::process::Run;
+use crate::process::{CommandError, Run};
 use crate::profile::BuildProfile;
+use crate::{OpsError, Result};
 
 pub(super) fn validate_au(
     ctx: &BuildContext,
@@ -39,7 +39,7 @@ pub(super) fn validate_au(
             "au",
             serde_json::json!({ "component": code }),
             || {
-                let output = Run::new(
+                let lines = Run::new(
                     Command::new("/usr/bin/auval")
                         .args([
                             "-v",
@@ -49,10 +49,12 @@ pub(super) fn validate_au(
                         ])
                         .current_dir(&ctx.root),
                 )
-                .output()?;
-                let stdout = String::from_utf8_lossy(&output.stdout);
-                print!("{stdout}");
-                eprint!("{}", String::from_utf8_lossy(&output.stderr));
+                .lines()
+                .map_err(with_auval_hint)?;
+                if let Some(hint) = auval_hint(&lines) {
+                    print_warning(hint);
+                }
+                let stdout = lines.join("\n");
                 validate_au_factory_presets(plugin.factory_presets, &stdout)?;
                 // A MIDI processor (aumi) has no audio buses, so auval reports no
                 // channel capabilities for it.
@@ -96,6 +98,34 @@ pub(super) fn validate_au(
         }
     }
     Ok(())
+}
+
+/// What to change in plugin.toml for a failure auval names in `lines`, when it is one
+/// with a known cause.
+fn auval_hint(lines: &[String]) -> Option<&'static str> {
+    // "Parameter values are different since last set - probable cause: a Meta Param Flag
+    // is NOT set on a parameter that will change values of other parameters."
+    lines
+        .iter()
+        .any(|line| line.contains("Meta Param Flag"))
+        .then_some(
+            "auval set a parameter and found another one changed: a parameter that moves \
+             others (a preset selector, a macro) must be marked. Add `meta = true` to its \
+             [[param]] in plugin.toml. Until then Logic, GarageBand and MainStage fail the \
+             plugin and don't load it",
+        )
+}
+
+/// auval's failure, with what to change in plugin.toml when the cause is known.
+fn with_auval_hint(error: CommandError) -> OpsError {
+    let hint = match &error {
+        CommandError::Failed { lines, .. } => auval_hint(lines),
+        _ => None,
+    };
+    match hint {
+        Some(hint) => format!("{error}\n{hint}").into(),
+        None => error.into(),
+    }
 }
 
 /// Factory presets reach AU hosts as `kAudioUnitProperty_FactoryPresets`;
@@ -168,6 +198,43 @@ pub(crate) fn parse_auval_factory_presets(output: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auvals_meta_flag_failure_says_what_to_mark_in_plugin_toml() {
+        let lines = |text: &str| text.lines().map(str::to_owned).collect::<Vec<_>>();
+        let failed = lines(
+            "Testing that parameters retain value across reset and initialization\n\
+             ERROR: Parameter values are different since last set - probable cause: a Meta Param Flag is NOT set on a parameter that will change values of other parameters.\n",
+        );
+        let hint = auval_hint(&failed).unwrap();
+        assert!(hint.contains("`meta = true`"), "{hint}");
+        assert!(auval_hint(&lines("AU VALIDATION SUCCEEDED.\n")).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_auval_run_carries_the_hint() {
+        use std::os::unix::process::ExitStatusExt;
+        let lines = |text: &str| text.lines().map(str::to_owned).collect::<Vec<_>>();
+        let failed = lines("ERROR: probable cause: a Meta Param Flag is NOT set\n");
+        let hint = auval_hint(&failed).unwrap();
+        let status = std::process::ExitStatus::from_raw(1 << 8);
+        let error = with_auval_hint(CommandError::Failed {
+            command: "auval -v aufx TstP ExCo".into(),
+            status,
+            lines: failed,
+        })
+        .to_string();
+        assert!(error.starts_with("command failed"), "{error}");
+        assert!(error.ends_with(hint), "{error}");
+        let other = with_auval_hint(CommandError::Failed {
+            command: "auval".into(),
+            status,
+            lines: lines("FATAL ERROR: OpenAComponent: result: -50\n"),
+        })
+        .to_string();
+        assert!(!other.contains("meta"), "{other}");
+    }
 
     #[test]
     fn counts_auval_factory_presets() {
