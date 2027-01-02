@@ -2,11 +2,6 @@
 //! one), the user's presets from the plugin's own folder, and Save Preset As, which saves
 //! into that folder so the plugin's editor and every host list it too.
 
-#![cfg_attr(
-    target_os = "linux",
-    allow(dead_code, reason = "Linux runs without a window, so without menus")
-)]
-
 use std::path::{Path, PathBuf};
 
 use nova_plugin_api::PresetDescriptor;

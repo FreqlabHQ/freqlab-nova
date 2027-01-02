@@ -122,10 +122,6 @@ pub(crate) fn probe(
     layouts
 }
 
-#[cfg_attr(
-    target_os = "linux",
-    allow(dead_code, reason = "Linux runs without a window, so without menus")
-)]
 impl App {
     /// The plugin's named port configurations; empty when it has none to pick from.
     pub(crate) fn bus_configs(&self) -> Vec<AudioPortsConfig> {

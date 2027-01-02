@@ -28,7 +28,7 @@ const ID: &str = "nova.test.standalone-app";
 
 /// What the plugin was asked, and what it is now.
 #[derive(Default)]
-struct Plugin {
+pub(crate) struct Plugin {
     /// The main output's width.
     main_width: AtomicU32,
     /// The bus configuration: 1 has the main ports only, 2 adds the aux output.
@@ -423,10 +423,16 @@ impl PluginLatencyExtension for Ext {
 }
 
 /// A test's own settings and preset folders, removed when it ends.
-struct Folders(PathBuf);
+pub(crate) struct Folders(PathBuf);
 
 impl Folders {
-    fn new(name: &str) -> Self {
+    /// Where the app keeps its settings.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn settings_file(&self) -> PathBuf {
+        self.0.join("settings").join("standalone.json")
+    }
+
+    pub(crate) fn new(name: &str) -> Self {
         let dir =
             std::env::temp_dir().join(format!("nova-standalone-app-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -441,7 +447,7 @@ impl Drop for Folders {
     }
 }
 
-fn launch(folders: &Folders) -> (App, Arc<Plugin>) {
+pub(crate) fn launch(folders: &Folders) -> (App, Arc<Plugin>) {
     let plugin = Arc::new(Plugin::default());
     plugin.main_width.store(2, Ordering::Relaxed);
     plugin.config.store(2, Ordering::Relaxed);

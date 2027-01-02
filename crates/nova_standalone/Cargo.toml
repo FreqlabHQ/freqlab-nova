@@ -39,7 +39,7 @@ serde_json = { workspace = true }
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
 
-# The settings page's WebView, with `webview-settings`.
+# The settings page's WebView, with `webview-settings` (Linux shows the settings as menus).
 [target.'cfg(not(any(target_os = "linux", target_family = "wasm")))'.dependencies]
 nova_webview_editor = { workspace = true, optional = true }
 nova_webview = { workspace = true, optional = true }
@@ -51,6 +51,10 @@ block2 = { workspace = true }
 objc2 = { workspace = true }
 objc2-app-kit = { workspace = true, features = ["std", "NSAlert", "NSApplication", "NSButton", "NSCell", "NSControl", "NSEvent", "NSGraphics", "NSMenu", "NSMenuItem", "NSOpenPanel", "NSPanel", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSView", "NSWindow"] }
 objc2-foundation = { workspace = true, features = ["std", "NSArray", "NSGeometry", "NSNotification", "NSObject", "NSRunLoop", "NSString", "NSThread", "NSTimer", "NSURL"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The window and the menus it draws: libX11 and libXft, opened at run time.
+x11-dl = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 # The window, menus, file dialogs and COM apartment.

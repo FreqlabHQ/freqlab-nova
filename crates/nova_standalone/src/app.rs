@@ -108,27 +108,11 @@ pub struct App {
     /// The plugin's items for context menus.
     pub(crate) context_menu: Option<Arc<dyn PluginContextMenuExtension>>,
     /// Whether the plugin has items for a menu on itself (the Plugin menu), as it started.
-    #[cfg_attr(
-        target_os = "linux",
-        allow(dead_code, reason = "Linux runs without a window, so without menus")
-    )]
     pub(crate) has_global_items: bool,
-    #[cfg_attr(
-        target_os = "linux",
-        allow(dead_code, reason = "Linux runs without a window, so without menus")
-    )]
     pub(crate) preset_load: Option<Arc<dyn PluginPresetLoadExtension>>,
     /// The bundle's factory presets that are this plugin's.
-    #[cfg_attr(
-        target_os = "linux",
-        allow(dead_code, reason = "Linux runs without a window, so without menus")
-    )]
     pub(crate) factory_presets: Vec<PresetDescriptor>,
     /// The preset loaded last, as the Presets menu ticks it.
-    #[cfg_attr(
-        target_os = "linux",
-        allow(dead_code, reason = "Linux runs without a window, so without menus")
-    )]
     pub(crate) preset: Option<CurrentPreset>,
     /// The main layouts the plugin takes, probed while inactive.
     pub(crate) layout_choices: Vec<MainLayout>,
@@ -387,10 +371,6 @@ impl App {
     }
 
     /// Reopens the stream for the ports as they are now routed.
-    #[cfg_attr(
-        target_os = "linux",
-        allow(dead_code, reason = "Linux runs without a window, so without menus")
-    )]
     pub(crate) fn reconfigure_ports(&mut self) {
         self.stop_audio();
         self.reread_ports();
@@ -603,6 +583,18 @@ impl App {
     /// elsewhere the platform's run loop serves the plugin, and this returns false at once.
     pub fn plugin_run_loop(&mut self, timeout: Duration) -> bool {
         #[cfg(target_os = "linux")]
+        return self.plugin_run_loop_waking(timeout, None);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = timeout;
+            false
+        }
+    }
+
+    /// [`App::plugin_run_loop`], also ending the wait when `wake` (the window system's
+    /// connection) has something to read.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn plugin_run_loop_waking(&mut self, timeout: Duration, wake: Option<i32>) -> bool {
         {
             use nova_plugin_api::PosixFdFlags;
             let now = Instant::now();
@@ -627,6 +619,14 @@ impl App {
                     revents: 0,
                 })
                 .collect();
+            let plugin_fds = polled.len();
+            if let Some(fd) = wake {
+                polled.push(libc::pollfd {
+                    fd,
+                    events: libc::POLLIN,
+                    revents: 0,
+                });
+            }
             // SAFETY: an array of `polled.len()` pollfds.
             let ready = unsafe {
                 libc::poll(
@@ -641,7 +641,10 @@ impl App {
             if ready > 0
                 && let Some(handler) = instance.posix_fd_support()
             {
-                for pollfd in polled.iter().filter(|pollfd| pollfd.revents != 0) {
+                for pollfd in polled[..plugin_fds]
+                    .iter()
+                    .filter(|pollfd| pollfd.revents != 0)
+                {
                     let mut flags = PosixFdFlags::empty();
                     if pollfd.revents & libc::POLLIN != 0 {
                         flags = flags.union(PosixFdFlags::READ);
@@ -670,11 +673,6 @@ impl App {
                 }
             }
             true
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = timeout;
-            false
         }
     }
 
@@ -879,7 +877,7 @@ fn apply_transport_options(settings: &mut Settings, options: &LaunchOptions) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 mod transport_option_tests {

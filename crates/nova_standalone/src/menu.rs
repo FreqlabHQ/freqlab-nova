@@ -1,14 +1,9 @@
 //! The app's menus that follow the plugin: its presets, its own items, the audio layout
 //! and routing, and the context menus its editor asks for. One model, which each
-//! platform shows as native menus with the same items in the same order: a menu in the
-//! menu bar is filled from [`App::menu_entries`] each time it opens, a context menu from
+//! platform shows with the same items in the same order (native menus on macOS and
+//! Windows, menus the app draws on Linux): a menu in the menu bar is filled from [`App::menu_entries`] each time it opens, a context menu from
 //! the [`PopupMenu`] a tick hands over, and a chosen item goes to
 //! [`App::perform_menu_action`].
-
-#![cfg_attr(
-    target_os = "linux",
-    allow(dead_code, reason = "Linux runs without a window, so without menus")
-)]
 
 use std::path::PathBuf;
 
