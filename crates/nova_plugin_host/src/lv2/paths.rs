@@ -155,7 +155,13 @@ pub(crate) fn names_elsewhere(value: &[u8]) -> bool {
     let value = value.split(|byte| *byte == 0).next().unwrap_or_default();
     let separator = |byte: &u8| *byte == b'/' || *byte == b'\\';
     let starts = |prefix: &[u8]| value.starts_with(prefix);
-    if value.len() >= 2 && separator(&value[0]) && separator(&value[1]) {
+    // `\\?\C:\...` is a drive here, written so Windows takes it as it is.
+    let verbatim_drive = value.len() >= 6
+        && value[2] == b'?'
+        && separator(&value[3])
+        && value[4].is_ascii_alphabetic()
+        && value[5] == b':';
+    if value.len() >= 2 && separator(&value[0]) && separator(&value[1]) && !verbatim_drive {
         return true;
     }
     if starts(b"\\??\\") || starts(b"/??/") {
@@ -295,16 +301,21 @@ mod tests {
         let dir = PrivateTempDir::new("nova-lv2-paths").unwrap();
         let paths = Paths::new(dir.path().join("state"));
         let handle = paths._map.handle;
-        let sample = c"/samples/kick.wav";
+        let text = if cfg!(windows) {
+            "C:\\samples\\kick.wav"
+        } else {
+            "/samples/kick.wav"
+        };
+        let sample = CString::new(text).unwrap();
         // SAFETY: the features' own handle, with NUL-terminated paths.
         unsafe {
             assert_eq!(
                 taken(abstract_path(handle, sample.as_ptr())).as_deref(),
-                Some("/samples/kick.wav")
+                Some(text)
             );
             assert_eq!(
                 taken(absolute_path(handle, sample.as_ptr())).as_deref(),
-                Some("/samples/kick.wav")
+                Some(text)
             );
             let relative = taken(absolute_path(handle, c"take/one.wav".as_ptr())).unwrap();
             assert_eq!(

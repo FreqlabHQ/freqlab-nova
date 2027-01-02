@@ -162,6 +162,9 @@ fn value_of(node: &Node) -> Option<(&'static str, Vec<u8>)> {
         Node::Uri(uri) if uri.starts_with("file:") => {
             let path = file_uri_to_path(uri)?;
             let path = path.to_str().filter(|path| is_local(path))?;
+            // A file URI's separators are `/`; the platform's are given.
+            #[cfg(windows)]
+            let path = &path.replace('/', "\\");
             Some(("Path", text_of(path)))
         }
         // A URI's number, kept as its text (see `state`).
