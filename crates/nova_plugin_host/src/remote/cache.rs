@@ -10,6 +10,9 @@ use crate::{HostRequest, ParamInfo};
 
 /// The most value texts kept; past it they are dropped and asked again.
 const TEXTS: usize = 1024;
+/// The longest text kept (a value's text is a few characters; a longer one is asked for
+/// each time rather than held).
+const TEXT_BYTES: usize = 256;
 
 #[derive(Debug, Default)]
 pub(super) struct ParamCache {
@@ -32,6 +35,9 @@ impl ParamCache {
     }
 
     pub(super) fn keep_text(&mut self, id: u32, value: f64, text: Option<String>) {
+        if text.as_ref().is_some_and(|text| text.len() > TEXT_BYTES) {
+            return;
+        }
         if self.texts.len() >= TEXTS {
             self.texts.clear();
         }
@@ -67,6 +73,8 @@ mod tests {
         assert_eq!(cache.text(1, 0.5), Some(Some("50 %".into())));
         assert_eq!(cache.text(1, 0.25), Some(None), "no text is an answer too");
         assert_eq!(cache.text(2, 0.5), None);
+        cache.keep_text(3, 0.5, Some("x".repeat(TEXT_BYTES + 1)));
+        assert_eq!(cache.text(3, 0.5), None, "too long to keep");
         cache.keep_params(&[]);
         assert_eq!(cache.params(), Some(Vec::new()));
         cache.heard(&[HostRequest::ParamChanged { id: 1, value: 0.1 }]);
