@@ -14,8 +14,9 @@ use crate::sys::*;
 const MAPPING: usize = size_of::<AUParameterMIDIMapping>();
 
 /// A mapping as AU describes it: the controller's status byte and number, and the channel
-/// flag for every channel.
-pub(crate) fn to_au(mapping: MidiMapping) -> AUParameterMIDIMapping {
+/// flag for every channel. `None` for a MIDI 2.0 registered or assignable controller, which
+/// the struct has no status for: those mappings stay the plugin's, out of AU's list.
+pub(crate) fn to_au(mapping: MidiMapping) -> Option<AUParameterMIDIMapping> {
     let channel = mapping.channel.unwrap_or(0) & 0x0f;
     let (status, data1) = match mapping.controller {
         MidiController::Cc(number) => (0xb0, number),
@@ -23,8 +24,9 @@ pub(crate) fn to_au(mapping: MidiMapping) -> AUParameterMIDIMapping {
         MidiController::PitchBend => (0xe0, 0),
         MidiController::ProgramChange => (0xc0, 0),
         MidiController::PolyPressure => (0xa0, 0),
+        MidiController::Registered { .. } | MidiController::Assignable { .. } => return None,
     };
-    AUParameterMIDIMapping {
+    Some(AUParameterMIDIMapping {
         mScope: kAudioUnitScope_Global,
         mElement: 0,
         mParameterID: mapping.param_id,
@@ -40,7 +42,14 @@ pub(crate) fn to_au(mapping: MidiMapping) -> AUParameterMIDIMapping {
         reserved1: 0,
         reserved2: 0,
         reserved3: 0,
-    }
+    })
+}
+
+/// The plugin's mappings AU can describe ([`to_au`]).
+fn au_mappings(
+    mappings: &dyn nova_plugin_api::PluginMidiMappingExtension,
+) -> Vec<AUParameterMIDIMapping> {
+    mappings.mappings().into_iter().filter_map(to_au).collect()
 }
 
 /// A host's mapping as the core's; `None` for a message that isn't a controller Nova maps
@@ -73,7 +82,7 @@ impl Instance {
         let mappings = self.engine.caps.midi_mapping.as_ref()?;
         match id {
             kAudioUnitProperty_AllParameterMIDIMappings => Some((
-                (mappings.mappings().len() * MAPPING) as u32,
+                (au_mappings(mappings.as_ref()).len() * MAPPING) as u32,
                 self.engine.caps.midi_learn.is_some(),
             )),
             kAudioUnitProperty_AddParameterMIDIMapping
@@ -102,9 +111,7 @@ impl Instance {
                     .midi_mapping
                     .as_ref()
                     .ok_or(kAudioUnitErr_InvalidProperty)?;
-                let list: Vec<AUParameterMIDIMapping> =
-                    mappings.mappings().into_iter().map(to_au).collect();
-                out.put_items(&list)
+                out.put_items(&au_mappings(mappings.as_ref()))
             }
             kAudioUnitProperty_HotMapParameterMIDIMapping => {
                 let param_id = self
@@ -114,14 +121,16 @@ impl Instance {
                     .as_ref()
                     .and_then(|learn| learn.learning())
                     .ok_or(kAudioUnitErr_InvalidPropertyValue)?;
-                let waiting = AUParameterMIDIMapping {
+                let waiting = to_au(MidiMapping {
+                    channel: None,
+                    controller: MidiController::Cc(0),
+                    param_id,
+                })
+                .map(|mapping| AUParameterMIDIMapping {
                     mStatus: 0,
-                    ..to_au(MidiMapping {
-                        channel: None,
-                        controller: MidiController::Cc(0),
-                        param_id,
-                    })
-                };
+                    ..mapping
+                })
+                .ok_or(kAudioUnitErr_InvalidPropertyValue)?;
                 out.put_items(&[waiting])
             }
             _ => Err(kAudioUnitErr_InvalidProperty),
@@ -157,9 +166,12 @@ impl Instance {
             .collect();
         match id {
             kAudioUnitProperty_AllParameterMIDIMappings => {
+                // The list replaces the ones AU can describe; MIDI 2.0 ones aren't in it.
                 if let Some(current) = self.engine.caps.midi_mapping.as_ref() {
                     for mapping in current.mappings() {
-                        learn.unassign(mapping);
+                        if !mapping.controller.is_midi2() {
+                            learn.unassign(mapping);
+                        }
                     }
                 }
                 for mapping in mappings.iter().filter_map(from_au) {
@@ -227,16 +239,24 @@ mod tests {
                 param_id: 10,
             },
         ] {
-            assert_eq!(from_au(&to_au(mapping)), Some(mapping));
+            assert_eq!(to_au(mapping).and_then(|au| from_au(&au)), Some(mapping));
         }
-        let note = AUParameterMIDIMapping {
+        let note = to_au(MidiMapping {
+            channel: Some(0),
+            controller: MidiController::Cc(1),
+            param_id: 1,
+        })
+        .map(|mapping| AUParameterMIDIMapping {
             mStatus: 0x90,
-            ..to_au(MidiMapping {
-                channel: Some(0),
-                controller: MidiController::Cc(1),
-                param_id: 1,
-            })
-        };
+            ..mapping
+        })
+        .unwrap();
         assert_eq!(from_au(&note), None, "note mappings aren't Nova's");
+        let registered = MidiMapping {
+            channel: None,
+            controller: MidiController::Registered { bank: 0, index: 5 },
+            param_id: 11,
+        };
+        assert_eq!(to_au(registered), None, "AU has no MIDI 2.0 controllers");
     }
 }

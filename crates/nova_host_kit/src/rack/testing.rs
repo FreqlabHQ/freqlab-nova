@@ -41,6 +41,7 @@ pub(crate) static SPEC: RackSpec = RackSpec {
     macro_ids: &MACROS,
     bypass_id: BYPASS,
     ui: UiSource::DevServer("http://127.0.0.1:1"),
+    editor_helper: &[],
     product: "Nova Rack Unit Test",
     setup: None,
     network: RackNetwork::OFFLINE,
@@ -63,6 +64,7 @@ pub(crate) struct Host {
     pub(crate) callbacks: AtomicU32,
     pub(crate) restarts: AtomicU32,
     pub(crate) dirty: AtomicU32,
+    pub(crate) flushes: AtomicU32,
 }
 
 impl Host {
@@ -72,7 +74,9 @@ impl Host {
 }
 
 impl HostParams for Host {
-    fn request_flush(&self) {}
+    fn request_flush(&self) {
+        self.flushes.fetch_add(1, Ordering::AcqRel);
+    }
 }
 
 impl HostState for Host {

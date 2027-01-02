@@ -46,6 +46,7 @@ pub mod changes;
 pub mod copies;
 pub mod diagnostics;
 pub mod dialect;
+mod held;
 pub mod helper;
 pub mod hooks;
 pub mod idler;
@@ -53,30 +54,48 @@ mod lock;
 pub mod macros;
 pub mod main_cell;
 pub mod matrix;
+pub mod midi_learn;
 pub mod plugin;
 #[cfg(feature = "rack")]
 pub mod rack;
 pub mod rematch;
 pub mod sizing;
 pub mod slot;
+pub mod slot_graph;
 pub mod snapshot;
 pub mod source;
 #[cfg(feature = "plugin-api")]
 pub mod transport;
 pub mod trust;
+pub mod user_presets;
 pub mod watch;
 
 pub use binding::{Binding, SlotState};
 pub use catalog::{Catalog, CatalogConfig, CatalogEntry};
-pub use hooks::{LoadGate, OutputPolicy};
+pub use hooks::{FixedHosting, HostingPolicy, LoadGate, OutputPolicy};
 pub use idler::Idler;
 pub use macros::MacroBank;
 pub use main_cell::MainCell;
 pub use matrix::ChannelMatrix;
-pub use plugin::{Isolation, LoadOptions, LoadedPlugin};
+pub use plugin::{EditorWindow, Isolation, LoadOptions, LoadedPlugin};
 pub use slot::{LatencyMode, Slot, SlotConfig, SlotError, SlotEvent, StartState};
+pub use slot_graph::{SlotGraph, SlotGraphConfig, SlotGraphEvent, SlotId};
 pub use snapshot::HostSnapshot;
 pub use source::{PluginSource, SourceEvent};
+
+/// Keeps this code loaded while a thread of its own may still run: inside a plugin (the
+/// rack) a host may unload the library first. In an application it is never unloaded.
+#[cfg_attr(
+    not(any(unix, windows)),
+    allow(
+        dead_code,
+        reason = "background loads are out of process, on Unix and Windows"
+    )
+)]
+pub(crate) fn keep_code_loaded() {
+    #[cfg(feature = "rack")]
+    nova_format_runtime::keep_library_loaded();
+}
 
 #[cfg(test)]
 mod testing;

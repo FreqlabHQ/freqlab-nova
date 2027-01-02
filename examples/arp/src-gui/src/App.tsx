@@ -6,12 +6,13 @@ import {
   Knob,
   ParamPanel,
   PianoKeyboard,
+  oneOf,
   useData,
+  useEditorState,
   useParam,
   usePluginInfo,
   useVersionLabel,
 } from "@freqlab/nova-react";
-import { useState } from "react";
 
 import { params } from "./nova.generated";
 
@@ -73,11 +74,14 @@ function PatternEditor() {
   );
 }
 
+const asView = oneOf(["arp", "params"]);
+
 export function App() {
   const { plugin, ready } = usePluginInfo();
   const version = useVersionLabel();
   const mode = useParam("mode");
-  const [view, setView] = useState<"arp" | "params">("arp");
+  // Saved with the session, so the editor reopens on the view it was left on.
+  const [view, setView] = useEditorState("view", "arp", asView);
   return (
     <div className="nova-editor" data-ready={ready ? "true" : "false"}>
       <header className="nova-topbar">

@@ -310,6 +310,22 @@ typedef struct clap_plugin_aax_page_table
   const char *file_name;  // e.g. "MyPluginPages.xml"
 } clap_plugin_aax_page_table_t;
 
+/*
+  clap_plugin_aax_processing
+
+  [Freqlab Nova] How Pro Tools schedules the plugin: keep calling it while its input is
+  silent (AAX_eProperty_Constraint_AlwaysProcess), for a tail dynamic plug-in processing
+  would cut off, and the latency it starts with (AAX_eProperty_LatencyContribution), which
+  the SDK asks for because a latency reported only at run time may go unnoticed.
+*/
+static const CLAP_CONSTEXPR char CLAP_PLUGIN_AAX_PROCESSING[] = "clap.plugin-aax-processing/1";
+
+typedef struct clap_plugin_aax_processing
+{
+  bool always_process;
+  uint32_t latency;  // in samples; 0 for none
+} clap_plugin_aax_processing_t;
+
 #if 0
 enum clap_supported_note_expressions_aax
 {

@@ -6,8 +6,9 @@
 //! sample and panics, or answers an error, where [`Faults`] say. A backend's test drives it
 //! through the backend's entry points and checks that a panic leaves the host's buffers
 //! silent, fails the host's call in the format's terms, and keeps the processor uncalled
-//! until the next activation. It can also change its ports while deactivating, and keeps
-//! what the backend gave its last instance ([`Faults::instance`]).
+//! until the next activation. It can also change its ports while deactivating, map MIDI
+//! controllers itself ([`Faults::midi_map`]), and keeps what the backend gave its last
+//! instance ([`Faults::instance`]).
 //!
 //! [`FakeEditor`] records its lifecycle calls and refuses on demand.
 
@@ -22,11 +23,12 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use nova_plugin_api::{
     ActivateContext, ActivateResult, ActiveProcessor, AudioPortChannels, AudioPortFlags,
     AudioPortInfo, AudioPortType, AudioPortsRescanFlags, Auv2Descriptor, HostAudioPorts,
-    HostLifecycle, InactiveProcessor, LogConfig, MidiSysexEvent, NoteDialects, NotePortInfo,
-    OutputEvent, ParamFlags, ParamFlushContext, ParamInfo, ParamValueEvent,
-    PluginAudioPortsExtension, PluginDescriptor, PluginEntry, PluginError, PluginFactory,
-    PluginFeature, PluginGuiExtension, PluginInstance, PluginInstanceContext,
-    PluginLatencyExtension, PluginNotePortsExtension, PluginParamsQuery, PluginResult,
+    HostLifecycle, HostState, InactiveProcessor, InputEvent, LogConfig, MidiController,
+    MidiMapping, MidiSysexEvent, NoteDialects, NotePortInfo, OutputEvent, ParamFlags,
+    ParamFlushContext, ParamInfo, ParamValueEvent, PluginAudioPortsExtension, PluginDescriptor,
+    PluginEntry, PluginError, PluginFactory, PluginFeature, PluginGuiExtension, PluginInstance,
+    PluginInstanceContext, PluginLatencyExtension, PluginMidiLearnExtension,
+    PluginMidiMappingExtension, PluginNotePortsExtension, PluginParamsQuery, PluginResult,
     PluginStateExtension, PreparedStateSave, ProcessContext, ProcessStatus, ProcessorFault, State,
     Vst3Descriptor,
 };
@@ -44,6 +46,9 @@ pub const MAX_PARAMS: usize = 4;
 
 /// The plugin's ID in every format's terms.
 pub const PLUGIN_ID: &str = "com.freqlab.nova.fault-test";
+
+/// The gain reduction the plugin meters when [`Faults::gain_reduction`] is set.
+pub const GAIN_REDUCTION_DB: f64 = -3.0;
 
 /// Where the plugin panics next, and how often the backend has called it.
 #[derive(Debug, Default)]
@@ -105,22 +110,47 @@ pub struct Faults {
     pub sysex_out: AtomicBool,
     /// Parameter values the host has sent the processor in its blocks.
     pub values_received: AtomicU32,
+    /// The parameter events of the last block that had any, in order: `'b'` a gesture's
+    /// beginning, `'v'` a value, `'e'` a gesture's end.
+    pub param_events: Mutex<Vec<char>>,
+    /// The plugin's instances have one MIDI input port (one channel). Read when an
+    /// instance is created.
+    pub midi_in: AtomicBool,
+    /// The plugin meters its gain reduction, at [`GAIN_REDUCTION_DB`]. Read when an
+    /// instance is created.
+    pub gain_reduction: AtomicBool,
+    /// The plugin maps MIDI controllers to its parameters itself, as [`mappings`] lists
+    /// them (on its first note port), and learns them. Read when an instance is created.
+    ///
+    /// [`mappings`]: Self::mappings
+    pub midi_map: AtomicBool,
+    /// The plugin's MIDI controller mappings, when [`midi_map`](Self::midi_map) is set.
+    pub mappings: Mutex<Vec<MidiMapping>>,
+    /// The parameter waiting for a controller to learn.
+    pub learning: Mutex<Option<u32>>,
     /// `restore_state` calls, counting ones that panicked.
     pub restores: AtomicU32,
     /// The plugin's state: the bytes last restored, which a save answers.
     pub state: Mutex<Vec<u8>>,
+    /// A restored state also sets the parameters: its bytes are their values, an `f32`
+    /// each in native order, from the first parameter.
+    pub state_sets_params: AtomicBool,
     /// What the backend gave the last instance it created.
     pub instance: Mutex<Option<InstanceHost>>,
 }
 
-/// What a backend gives an instance that its editor uses after a panic: the fault record
-/// and the host to ask for a restart.
+/// What a backend gives an instance: the fault record its editor reads after a panic, the
+/// host to ask for a restart, and the host calls a plugin makes on its own.
 #[derive(Clone)]
 pub struct InstanceHost {
     /// The instance's fault record, as `PluginInstanceContext::processor_fault` gave it.
     pub fault: Arc<ProcessorFault>,
     /// The host's lifecycle calls, which an editor's Reload asks for a restart.
     pub lifecycle: Arc<dyn HostLifecycle>,
+    /// The host's audio-port calls (rescans, bus activation requests).
+    pub audio_ports: Arc<dyn HostAudioPorts>,
+    /// The host's state calls (dirty marks, progress).
+    pub state: Arc<dyn HostState>,
 }
 
 impl std::fmt::Debug for InstanceHost {
@@ -194,6 +224,22 @@ impl Faults {
             .expect("an instance was created")
     }
 
+    /// What the backend gave the last instance.
+    ///
+    /// # Panics
+    ///
+    /// When no instance was created.
+    #[expect(
+        clippy::expect_used,
+        reason = "a test without an instance is a broken test"
+    )]
+    pub fn host(&self) -> InstanceHost {
+        self.instance
+            .lock()
+            .clone()
+            .expect("an instance was created")
+    }
+
     /// Asks the last instance's host for a restart, as its editor's Reload button does.
     ///
     /// # Panics
@@ -258,6 +304,7 @@ pub fn descriptor() -> PluginDescriptor {
             replaces: &[],
         }),
         // AAX tests drive a built bundle through its own entry, not this plugin.
+        lv2: None,
         aax: None,
     }
 }
@@ -290,6 +337,8 @@ impl PluginFactory for FaultEntry {
             *self.faults.instance.lock() = Some(InstanceHost {
                 fault: context.processor_fault.clone(),
                 lifecycle: context.host_lifecycle.clone(),
+                audio_ports: context.host_audio_ports.clone(),
+                state: context.host_state.clone(),
             });
             Box::new(Instance {
                 faults: self.faults.clone(),
@@ -316,6 +365,7 @@ struct StereoPorts {
 /// [`Faults::param_count`] parameters.
 struct Params {
     faults: Arc<Faults>,
+    gain_reduction: bool,
 }
 
 impl PluginInstance for Instance {
@@ -367,14 +417,16 @@ impl PluginInstance for Instance {
     }
 
     fn note_ports(&self) -> Option<Arc<dyn PluginNotePortsExtension>> {
-        self.faults
-            .sysex_out
-            .load(Ordering::Relaxed)
-            .then(|| Arc::new(MidiOut) as Arc<dyn PluginNotePortsExtension>)
+        let ports = MidiPorts {
+            input: self.faults.midi_in.load(Ordering::Relaxed),
+            output: self.faults.sysex_out.load(Ordering::Relaxed),
+        };
+        (ports.input || ports.output).then(|| Arc::new(ports) as Arc<dyn PluginNotePortsExtension>)
     }
 
     fn params(&self) -> Arc<dyn PluginParamsQuery> {
         Arc::new(Params {
+            gain_reduction: self.faults.gain_reduction.load(Ordering::Relaxed),
             faults: self.faults.clone(),
         })
     }
@@ -395,14 +447,76 @@ impl PluginInstance for Instance {
             .load(Ordering::Relaxed)
             .then(|| self.faults.editor.clone() as Arc<dyn PluginGuiExtension>)
     }
+
+    fn midi_mapping(&self) -> Option<Arc<dyn PluginMidiMappingExtension>> {
+        self.faults
+            .midi_map
+            .load(Ordering::Relaxed)
+            .then(|| Arc::new(MidiMap(self.faults.clone())) as Arc<dyn PluginMidiMappingExtension>)
+    }
+
+    fn midi_learn(&self) -> Option<Arc<dyn PluginMidiLearnExtension>> {
+        self.faults
+            .midi_map
+            .load(Ordering::Relaxed)
+            .then(|| Arc::new(MidiMap(self.faults.clone())) as Arc<dyn PluginMidiLearnExtension>)
+    }
 }
 
-/// One MIDI output port.
-struct MidiOut;
+/// [`Faults::mappings`]: a channel's own mapping first, then one for every channel.
+struct MidiMap(Arc<Faults>);
 
-impl PluginNotePortsExtension for MidiOut {
+impl PluginMidiMappingExtension for MidiMap {
+    fn controller_param(&self, port: u16, channel: u8, controller: MidiController) -> Option<u32> {
+        let mappings = self.0.mappings.lock();
+        let on = |wanted: Option<u8>| {
+            mappings
+                .iter()
+                .find(|m| m.controller == controller && m.channel == wanted)
+                .map(|m| m.param_id)
+        };
+        (port == 0).then(|| on(Some(channel)).or_else(|| on(None)))?
+    }
+
+    fn mappings(&self) -> Vec<MidiMapping> {
+        self.0.mappings.lock().clone()
+    }
+}
+
+impl PluginMidiLearnExtension for MidiMap {
+    fn on_live_controller(&self, port: u16, channel: u8, controller: MidiController) -> bool {
+        let Some(param_id) = self.0.learning.lock().take().filter(|_| port == 0) else {
+            return false;
+        };
+        let mut mappings = self.0.mappings.lock();
+        mappings.retain(|m| m.param_id != param_id);
+        mappings.push(MidiMapping {
+            channel: Some(channel),
+            controller,
+            param_id,
+        });
+        true
+    }
+
+    fn learn(&self, param_id: Option<u32>) -> bool {
+        *self.0.learning.lock() = param_id;
+        true
+    }
+
+    fn learning(&self) -> Option<u32> {
+        *self.0.learning.lock()
+    }
+}
+
+/// A MIDI input port, a MIDI output port, or both.
+struct MidiPorts {
+    input: bool,
+    output: bool,
+}
+
+impl PluginNotePortsExtension for MidiPorts {
     fn note_port_count(&self, is_input: bool) -> u32 {
-        u32::from(!is_input)
+        u32::from(if is_input { self.input } else { self.output })
     }
 
     fn note_port_info(&self, index: u32, is_input: bool) -> Option<NotePortInfo> {
@@ -410,8 +524,8 @@ impl PluginNotePortsExtension for MidiOut {
             id: 1,
             supported_dialects: NoteDialects::MIDI,
             preferred_dialect: NoteDialects::MIDI,
-            name: "MIDI Out".to_owned(),
-            midi_channels: 16,
+            name: if is_input { "MIDI In" } else { "MIDI Out" }.to_owned(),
+            midi_channels: if is_input { 1 } else { 16 },
         })
     }
 }
@@ -438,6 +552,12 @@ impl PluginStateExtension for EchoState {
     fn restore_state(&self, state: State) -> PluginResult<()> {
         let faults = &self.faults;
         faults.hit(&faults.panic_in_restore, &faults.restores, "restore_state");
+        if faults.state_sets_params.load(Ordering::Relaxed) {
+            let (values, _) = state.bytes.as_chunks::<4>();
+            for (slot, bytes) in faults.param_values.iter().zip(values) {
+                slot.store(f32::from_ne_bytes(*bytes).to_bits(), Ordering::Relaxed);
+            }
+        }
         *self.faults.state.lock() = state.bytes;
         Ok(())
     }
@@ -484,6 +604,20 @@ impl ActiveProcessor for Processor {
         faults
             .values_received
             .fetch_add(received, Ordering::Relaxed);
+        let param_events: Vec<char> = context
+            .events
+            .input
+            .iter()
+            .filter_map(|event| match event {
+                InputEvent::ParamGestureBegin(_) => Some('b'),
+                InputEvent::ParamValue(_) => Some('v'),
+                InputEvent::ParamGestureEnd(_) => Some('e'),
+                _ => None,
+            })
+            .collect();
+        if !param_events.is_empty() {
+            *faults.param_events.lock() = param_events;
+        }
         if faults.sysex_out.load(Ordering::Relaxed) {
             let block = (faults.process_calls() & 0x7f) as u8;
             context
@@ -614,5 +748,9 @@ impl PluginParamsQuery for Params {
 
     fn text_to_value(&self, _param_id: u32, _text: &str) -> PluginResult<f64> {
         Err(PluginError::InvalidParameter)
+    }
+
+    fn gain_adjustment_db(&self) -> Option<f64> {
+        self.gain_reduction.then_some(GAIN_REDUCTION_DB)
     }
 }

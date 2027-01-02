@@ -27,7 +27,6 @@ export type ParamSync = {
   setText: (key: string, text: string) => Promise<void>;
   reset: (key: string) => void;
   rename: (key: string, name: string | null) => Promise<void>;
-  showParamMenu: (key: string, x: number, y: number) => Promise<boolean>;
   reportControls: (controls: readonly ControlBox[]) => void;
   controlClick: (key: string, secondary: boolean) => Promise<boolean>;
   learnMidi: (key: string, on?: boolean) => Promise<MidiMap | null>;
@@ -225,20 +224,6 @@ export function createParamSync(options: {
     },
     async rename(key, name) {
       await runtime.invoke("nova.param.rename", { id: spec(key).id, name });
-    },
-    async showParamMenu(key, x, y) {
-      try {
-        const response = await runtime.invoke<{ shown: boolean }>("nova.param.contextMenu", {
-          id: spec(key).id,
-          x,
-          y,
-          scale: window.devicePixelRatio || 1,
-        });
-        return response.shown;
-      } catch {
-        // No host menu: the editor shows its own.
-        return false;
-      }
     },
     reportControls(controls) {
       const boxes = controls.flatMap((box) => {

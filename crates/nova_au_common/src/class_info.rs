@@ -3,7 +3,9 @@
 //!
 //! The layout is the clap-wrapper builds': `version` 0, `type`, `subtype` and `manufacturer`
 //! as SInt32, the core's state bytes as `data`, and the present preset's name as `name`.
-//! Sessions and presets saved with any Nova AU build load in the others.
+//! Sessions and presets saved with any Nova AU build load in the others. An `.aupreset`
+//! that stands for one of the plugin's own user presets names the preset's file instead
+//! ([`PRESET_FILE_KEY`], with empty `data`); the native builds load that file.
 
 use objc2_core_foundation::{
     CFData, CFDictionary, CFMutableDictionary, CFNumber, CFRetained, CFString, CFType,
@@ -12,12 +14,21 @@ use objc2_core_foundation::{
 use crate::cf::cf_string;
 use crate::sys::AudioComponentDescription;
 
-const VERSION_KEY: &str = "version";
-const TYPE_KEY: &str = "type";
-const SUBTYPE_KEY: &str = "subtype";
-const MANUFACTURER_KEY: &str = "manufacturer";
-const DATA_KEY: &str = "data";
-const NAME_KEY: &str = "name";
+/// The dictionary's version (0), as SInt32.
+pub const VERSION_KEY: &str = "version";
+/// The unit's component type, as SInt32.
+pub const TYPE_KEY: &str = "type";
+/// The unit's component subtype, as SInt32.
+pub const SUBTYPE_KEY: &str = "subtype";
+/// The unit's manufacturer code, as SInt32.
+pub const MANUFACTURER_KEY: &str = "manufacturer";
+/// The core's state bytes.
+pub const DATA_KEY: &str = "data";
+/// The present preset's name.
+pub const NAME_KEY: &str = "name";
+/// The file name of the plugin's own user preset the dictionary stands for, in its user
+/// preset folder.
+pub const PRESET_FILE_KEY: &str = "nova-preset";
 
 /// The present preset's name when no preset is chosen, or a state names none.
 pub const UNTITLED: &str = "Untitled";
@@ -29,6 +40,8 @@ pub struct ClassInfo {
     pub bytes: Vec<u8>,
     /// The present preset's name, when the dictionary has one.
     pub name: Option<CFRetained<CFString>>,
+    /// The plugin's own user preset to load instead of `bytes` ([`PRESET_FILE_KEY`]).
+    pub preset_file: Option<String>,
 }
 
 /// Why a state dictionary was refused.
@@ -95,6 +108,9 @@ pub fn read(
     Ok(ClassInfo {
         bytes: data.to_vec(),
         name: value(NAME_KEY).and_then(|value| value.downcast::<CFString>().ok()),
+        preset_file: value(PRESET_FILE_KEY)
+            .and_then(|value| value.downcast::<CFString>().ok())
+            .map(|file| file.to_string()),
     })
 }
 
@@ -123,6 +139,17 @@ mod tests {
             read(&written, &description(b"NvSy")).err(),
             Some(ReadError::OtherUnit)
         );
+    }
+
+    #[test]
+    fn a_dictionary_can_name_a_user_preset_file() {
+        let gain = description(b"NvGn");
+        let written = write(&gain, b"", &cf_string("Mine"));
+        assert_eq!(read(&written, &gain).unwrap().preset_file, None);
+        written.set(&cf_string(PRESET_FILE_KEY), &cf_string("Mine.novapreset"));
+        let read_back = read(&written, &gain).unwrap();
+        assert_eq!(read_back.preset_file.as_deref(), Some("Mine.novapreset"));
+        assert!(read_back.bytes.is_empty());
     }
 
     #[test]

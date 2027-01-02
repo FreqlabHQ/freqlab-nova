@@ -18,13 +18,14 @@ use nova_aax::sys::AAX_eStemFormat_Stereo;
 use nova_plugin_api::{
     AaxAuxOutput, AaxDescriptor, AaxMeterConfig, AaxStemConfig, ActivateContext, ActivateResult,
     ActiveProcessor, AudioPortChannels, AudioPortFlags, AudioPortInfo, AudioPortType, GuiApi,
-    GuiConfig, GuiResizeHints, GuiSize, HostLifecycle, HostWindow, InactiveProcessor, LogConfig,
-    OutputEvent, ParamFlags, ParamFlushContext, ParamGestureEvent, ParamInfo, ParamValueEvent,
-    PluginAudioPortsExtension, PluginDescriptor, PluginEntry, PluginError, PluginFactory,
-    PluginGuiApiSupportExtension, PluginGuiExtension, PluginGuiMainThreadExtension,
-    PluginGuiQueryExtension, PluginInstance, PluginInstanceContext, PluginLatencyExtension,
-    PluginParamsQuery, PluginResult, PluginStateExtension, PreparedStateSave, ProcessContext,
-    ProcessStatus, ProcessorFault, State,
+    GuiConfig, GuiResizeHints, GuiSize, HostLifecycle, HostParams, HostWindow, InactiveProcessor,
+    InputEvent, LogConfig, OutputEvent, ParamFlags, ParamFlushContext, ParamGestureEvent,
+    ParamInfo, ParamValueEvent, PluginAudioPortsExtension, PluginDescriptor, PluginEntry,
+    PluginError, PluginFactory, PluginGuiApiSupportExtension, PluginGuiExtension,
+    PluginGuiMainThreadExtension, PluginGuiQueryExtension, PluginInstance, PluginInstanceContext,
+    PluginLatencyExtension, PluginParamsQuery, PluginRenderExtension, PluginRenderMode,
+    PluginResult, PluginStateExtension, PreparedStateSave, ProcessContext, ProcessStatus,
+    ProcessorFault, State,
 };
 
 pub(crate) const ID: &str = "com.freqlab.nova-aax-stub";
@@ -70,6 +71,14 @@ pub(crate) struct Control {
     pub(crate) activations: AtomicUsize,
     /// What the backend gave the last instance.
     pub(crate) instance: Mutex<Option<InstanceHandles>>,
+    /// The last instance's parameter host, for rescans.
+    pub(crate) host_params: Mutex<Option<Arc<dyn HostParams>>>,
+    /// Values of Level the processor was handed in blocks.
+    pub(crate) level_values: AtomicUsize,
+    /// The next block writes Level outside a gesture.
+    pub(crate) value_without_gesture: AtomicBool,
+    /// Every render mode the backend set, in order.
+    pub(crate) render_modes: Mutex<Vec<PluginRenderMode>>,
 }
 
 pub(crate) static CONTROL: Control = Control {
@@ -90,6 +99,10 @@ pub(crate) static CONTROL: Control = Control {
     latency: AtomicU32::new(0),
     activations: AtomicUsize::new(0),
     instance: Mutex::new(None),
+    host_params: Mutex::new(None),
+    level_values: AtomicUsize::new(0),
+    value_without_gesture: AtomicBool::new(false),
+    render_modes: Mutex::new(Vec::new()),
 };
 
 impl Control {
@@ -111,6 +124,9 @@ impl Control {
         self.live_instances.store(0, Ordering::Release);
         self.latency.store(0, Ordering::Release);
         self.activations.store(0, Ordering::Release);
+        self.level_values.store(0, Ordering::Release);
+        self.value_without_gesture.store(false, Ordering::Release);
+        self.render_modes.lock().unwrap().clear();
     }
 
     /// The last instance's fault record and host lifecycle.
@@ -208,6 +224,7 @@ impl PluginFactory for StubFactory {
             features: &[],
             auv2: None,
             vst3: None,
+            lv2: None,
             aax: Some(AaxDescriptor {
                 package_name: "Nova AAX Stub",
                 package_version: 0x0100_0000,
@@ -224,6 +241,8 @@ impl PluginFactory for StubFactory {
                 page_table_file: None,
                 midi_input: false,
                 midi_output: false,
+                always_process: true,
+                latency: 64,
             }),
         })
     }
@@ -237,6 +256,7 @@ impl PluginFactory for StubFactory {
             CONTROL.live_instances.fetch_add(1, Ordering::AcqRel);
             *CONTROL.instance.lock().unwrap() =
                 Some((context.processor_fault, context.host_lifecycle));
+            *CONTROL.host_params.lock().unwrap() = Some(context.host_params);
             Box::new(Stub) as Box<dyn PluginInstance>
         })
     }
@@ -285,8 +305,22 @@ impl PluginInstance for Stub {
         Some(Arc::new(Editor))
     }
 
+    fn render(&self) -> Option<Arc<dyn PluginRenderExtension>> {
+        Some(Arc::new(Render))
+    }
+
     fn destroy(&mut self) {
         CONTROL.live_instances.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Records the modes it is set to ([`Control::render_modes`]).
+struct Render;
+
+impl PluginRenderExtension for Render {
+    fn set_render_mode(&self, mode: PluginRenderMode) -> PluginResult<()> {
+        CONTROL.render_modes.lock().unwrap().push(mode);
+        Ok(())
     }
 }
 
@@ -311,6 +345,31 @@ impl ActiveProcessor for Processor {
         CONTROL.process_calls.fetch_add(1, Ordering::AcqRel);
         if CONTROL.fail_process.load(Ordering::Acquire) {
             return Err(PluginError::InvalidState);
+        }
+        let level_values = context
+            .events
+            .input
+            .iter()
+            .filter(|event| {
+                matches!(event, InputEvent::ParamValue(value) if value.param_id == LEVEL_ID)
+            })
+            .count();
+        CONTROL
+            .level_values
+            .fetch_add(level_values, Ordering::AcqRel);
+        if CONTROL.value_without_gesture.swap(false, Ordering::AcqRel) {
+            context
+                .events
+                .output
+                .try_push(OutputEvent::ParamValue(ParamValueEvent {
+                    time: 0,
+                    param_id: LEVEL_ID,
+                    value: 0.25,
+                    note_id: -1,
+                    port_index: -1,
+                    channel: -1,
+                    key: -1,
+                }));
         }
         let gesture = ParamGestureEvent {
             time: 0,

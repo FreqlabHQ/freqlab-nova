@@ -13,6 +13,8 @@
 //! | `NOVA_NOTARY_PROFILE` | `xcrun notarytool` keychain profile; notarizes and staples the .pkg |
 //! | `NOVA_WINDOWS_SIGN_COMMAND` | A command run on each Windows file (the file path is appended). Split like a shell would (quote paths with spaces); never echoed, since it may hold a password |
 //! | `NOVA_PACE_WRAPTOOL`, `NOVA_PACE_ACCOUNT`, `NOVA_PACE_WCGUID` | AAX signing with PACE's wraptool |
+//! | `NOVA_PACE_SIGNID` (and `NOVA_PACE_SIGNTOOL`), or `NOVA_PACE_KEYFILE` and `NOVA_PACE_KEYPASSWORD` | On Windows, the certificate wraptool signs with: a thumbprint in the certificate store (tokens, HSMs, cloud signing), or a `.pfx` |
+//! | `NOVA_PACE_EXTRA_SIGNING_OPTIONS` | Passed through to wraptool's `--extrasigningoptions` |
 //! | `NOVA_WEBVIEW2_BOOTSTRAPPER` | A local copy of Microsoft's WebView2 bootstrapper for the Windows installer, or `skip` |
 //!
 //! Without them bundles are ad-hoc signed (macOS) and installers unsigned: fine for
@@ -329,6 +331,11 @@ pub fn bundle_package(
     ];
     if ctx.platform == Platform::Macos {
         candidates.push((PluginFormat::Au, ctx.au_bundle(BuildProfile::Release)));
+    }
+    if ctx.metadata.publicly_distributes_format(PluginFormat::Lv2) {
+        crate::console::print_warning(
+            "LV2 isn't packaged in installers yet; the bundle leaves it out",
+        );
     }
     let mut staged = Vec::new();
     // The release builds staged, whose symbols are beside them.

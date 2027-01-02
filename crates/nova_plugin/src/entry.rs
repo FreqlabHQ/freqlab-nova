@@ -83,7 +83,7 @@ impl<D: Dsp> NovaEntry<D> {
 
 /// How long `clap_entry.deinit` waits for background threads. Long, because the
 /// alternative (returning while one runs) lets the host unload running code.
-const DEINIT_WORKER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+pub(crate) const DEINIT_WORKER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The host is about to unload the library: wait for background workers still running a
 /// long `prepare_data` or `run_task` (their plugins are gone) and, in debug builds, for
@@ -214,6 +214,7 @@ impl<D: Dsp> NovaInstance<D> {
                 lifecycle: context.host_lifecycle.clone(),
                 gui: Some(context.host_gui.clone()),
                 audio_ports: Some(context.host_audio_ports.clone()),
+                note_ports: Some(context.host_note_ports.clone()),
                 #[cfg(any(feature = "editor", feature = "native-editor"))]
                 fault: context.processor_fault.clone(),
             },
@@ -346,9 +347,14 @@ impl<D: Dsp> PluginInstance for NovaInstance<D> {
         }
         self.shared.host.send_transport_requests();
         self.shared.run_main_thread();
+        // After the main-thread side, which may have asked for it.
+        if self.shared.host_info_stale.load(Ordering::Acquire) {
+            self.shared.refresh_host_info();
+        }
         self.shared.apply_ci_property_set();
         self.shared.save_midi_map_changes();
         self.apply_bus_config_request();
+        self.shared.host.flush_dirty();
     }
 
     fn initialize_processor(&mut self) -> PluginResult<Box<dyn InactiveProcessor>> {
@@ -495,8 +501,9 @@ impl<D: Dsp> PluginInstance for NovaInstance<D> {
     }
 
     fn remote_controls(&self) -> Option<Arc<dyn nova_plugin_api::PluginRemoteControlsExtension>> {
-        (!self.shared.info.remote_pages.is_empty()).then(|| {
-            Arc::new(crate::shared::RemoteControlsExtension(self.shared.info))
+        let follows_state = self.shared.constants.remote_pages.is_some();
+        (follows_state || !self.shared.info.remote_pages.is_empty()).then(|| {
+            Arc::new(crate::shared::RemoteControlsExtension(self.shared.clone()))
                 as Arc<dyn nova_plugin_api::PluginRemoteControlsExtension>
         })
     }
@@ -539,8 +546,9 @@ impl<D: Dsp> PluginInstance for NovaInstance<D> {
     }
 
     fn note_name(&self) -> Option<Arc<dyn nova_plugin_api::PluginNoteNameExtension>> {
-        (!self.shared.info.note_names.is_empty()).then(|| {
-            Arc::new(crate::shared::NoteNameExtension(self.shared.info))
+        let follows_state = self.shared.constants.note_names.is_some();
+        (follows_state || !self.shared.info.note_names.is_empty()).then(|| {
+            Arc::new(crate::shared::NoteNameExtension(self.shared.clone()))
                 as Arc<dyn nova_plugin_api::PluginNoteNameExtension>
         })
     }

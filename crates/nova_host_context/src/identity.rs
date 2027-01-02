@@ -15,7 +15,9 @@ pub(super) fn host_from_wrapper_if_needed(
         LoadedFormat::Auv2 => " (CLAP-as-AUv2)",
         LoadedFormat::Vst3 => " (CLAP-as-VST3)",
         LoadedFormat::Aax => " (CLAP-as-AAX)",
-        LoadedFormat::Clap | LoadedFormat::Auv3 | LoadedFormat::Standalone => "",
+        LoadedFormat::Clap | LoadedFormat::Auv3 | LoadedFormat::Standalone | LoadedFormat::Lv2 => {
+            ""
+        }
     };
     let name = clap_host_name.and_then(|name| {
         if suffix.is_empty() {

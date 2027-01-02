@@ -1,7 +1,7 @@
 //! The hand-written part of `libasound`'s sequencer ABI: the functions used, the event
 //! struct with its layout checked at compile time, and the constants.
 
-use std::ffi::{c_char, c_int, c_short, c_uint};
+use std::ffi::{c_char, c_int, c_short, c_uint, c_void};
 
 use nova_format_runtime::system_library;
 
@@ -43,6 +43,29 @@ const _: () = {
     assert!(std::mem::offset_of!(Event, data) == 16);
 };
 
+/// `snd_seq_ump_event_t` (alsa-lib 1.2.10): the same header as [`Event`], then a packet's
+/// words where a legacy event has its data. A UMP client reads every event in cells of
+/// this size.
+#[repr(C, align(4))]
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct UmpEvent {
+    pub(super) kind: u8,
+    pub(super) flags: u8,
+    pub(super) tag: u8,
+    pub(super) queue: u8,
+    pub(super) time: [u8; 8],
+    pub(super) source: Addr,
+    pub(super) dest: Addr,
+    pub(super) ump: [u32; 4],
+}
+
+const _: () = {
+    assert!(size_of::<UmpEvent>() == 32);
+    assert!(std::mem::offset_of!(UmpEvent, source) == 12);
+    assert!(std::mem::offset_of!(UmpEvent, dest) == 14);
+    assert!(std::mem::offset_of!(UmpEvent, ump) == 16);
+};
+
 system_library! {
     /// `libasound`'s sequencer functions, as `alsa/seq.h` declares them.
     pub(super) struct Asound = "libasound.so.2" {
@@ -78,6 +101,20 @@ system_library! {
     }
 }
 
+system_library! {
+    /// The sequencer's UMP functions, from alsa-lib 1.2.10. Without them the client stays a
+    /// MIDI 1.0 one.
+    pub(super) struct AsoundUmp = "libasound.so.2" {
+        snd_seq_get_client_info: unsafe extern "C" fn(*mut Opaque, *mut Opaque) -> c_int,
+        snd_seq_set_client_info: unsafe extern "C" fn(*mut Opaque, *mut Opaque) -> c_int,
+        snd_seq_client_info_get_midi_version: unsafe extern "C" fn(*const Opaque) -> c_int,
+        snd_seq_client_info_set_midi_version: unsafe extern "C" fn(*mut Opaque, c_int),
+        snd_seq_client_info_set_ump_conversion: unsafe extern "C" fn(*mut Opaque, c_int),
+        snd_seq_get_ump_endpoint_info: unsafe extern "C" fn(*mut Opaque, c_int, *mut c_void) -> c_int,
+        snd_seq_ump_event_output_direct: unsafe extern "C" fn(*mut Opaque, *mut UmpEvent) -> c_int,
+    }
+}
+
 pub(super) const OPEN_DUPLEX: c_int = 3;
 pub(super) const NONBLOCK: c_int = 1;
 pub(super) const CLIENT_SYSTEM: c_int = 0;
@@ -94,6 +131,13 @@ pub(super) const QUEUE_DIRECT: u8 = 253;
 pub(super) const ADDRESS_SUBSCRIBERS: u8 = 254;
 pub(super) const ADDRESS_UNKNOWN: u8 = 253;
 pub(super) const LENGTH_VARIABLE: u8 = 1 << 2;
+/// The event carries a UMP packet (`SND_SEQ_EVENT_UMP`).
+pub(super) const EVENT_UMP: u8 = 1 << 5;
+/// `SND_SEQ_CLIENT_LEGACY_MIDI` and `SND_SEQ_CLIENT_UMP_MIDI_2_0`.
+pub(super) const CLIENT_LEGACY_MIDI: c_int = 0;
+pub(super) const CLIENT_UMP_MIDI_2_0: c_int = 2;
+/// Room for `snd_ump_endpoint_info`, which the UMP probe reads (about 330 bytes).
+pub(super) const UMP_ENDPOINT_INFO_BYTES: usize = 512;
 
 /// Event types (`snd_seq_event_type`).
 pub(super) mod kind {

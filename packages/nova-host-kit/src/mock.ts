@@ -8,7 +8,32 @@
  * @module
  */
 import type { RackClient } from "./client";
-import type { BusShape, CatalogEntry, CatalogQuery, MacroInfo, MappableParam, MatrixInfo, RackStatus } from "./types";
+import { chainSlots, heads, locate, withoutSlot, withSlot } from "./topology";
+import type {
+  BusShape,
+  CatalogEntry,
+  CatalogQuery,
+  MacroInfo,
+  MappableParam,
+  MatrixInfo,
+  MidiBinding,
+  PluginPreset,
+  MenuItem,
+  PopupMenuStatus,
+  RackStatus,
+  SlotFields,
+  SlotId,
+  SlotRole,
+  SlotStatus,
+  Step,
+} from "./types";
+
+/** Every hosted plugin's own presets, in the mock. */
+const demoPresets: PluginPreset[] = [
+  { name: "Init", category: "", creator: "", factory: true, preset: { kind: "program", index: 0 } },
+  { name: "Warm Pad", category: "pad", creator: "Freqlab", factory: true, preset: { kind: "program", index: 1 } },
+  { name: "Sub Bass", category: "bass", creator: "Freqlab", factory: true, preset: { kind: "program", index: 2 } },
+];
 
 const stereo: BusShape = { channels: 2, kind: "stereo", positions: null };
 
@@ -97,7 +122,16 @@ export const demoCatalog: CatalogEntry[] = [
   }),
 ];
 
-const idle = { running: false, done: 0, total: 0, current: null, error: null };
+const idle = {
+  running: false,
+  done: 0,
+  total: 0,
+  current: null,
+  scanning: [],
+  stopped: false,
+  waiting: false,
+  error: null,
+};
 
 function matches(entry: CatalogEntry, query: CatalogQuery): boolean {
   const searched = `${entry.name} ${entry.vendor} ${entry.id} ${entry.format}`.toLowerCase();
@@ -129,7 +163,123 @@ const mappedTo = (index: number, param: MappableParam) => ({
   flag: null,
 });
 
-/** An in-memory rack. */
+/** A context menu as a plugin's parameter would ask for one: the rack's items (map the
+ * parameter to a macro, learn a controller for it) and the plugin's. */
+export function demoMenu(slot: SlotId): PopupMenuStatus {
+  return {
+    slot,
+    target: { Param: 2 },
+    host: [
+      { Title: { title: "Tone", enabled: true } },
+      {
+        Submenu: {
+          label: "Map to macro",
+          enabled: true,
+          items: [0, 1, 2, 3].map((index) => ({
+            Entry: { label: `Macro ${index + 1}`, enabled: true, action: MAP_ACTION + index },
+          })),
+        },
+      },
+      { Entry: { label: "Learn MIDI controller", enabled: true, action: LEARN_ACTION } },
+      { Entry: { label: "Remove mapping", enabled: false, action: UNMAP_ACTION } },
+    ],
+    plugin: [
+      { Entry: { label: "Reset to default", enabled: true, action: 1 } },
+      { Check: { label: "Fine adjust", enabled: true, checked: true, action: 2 } },
+      "Separator",
+      { Entry: { label: "Copy value", enabled: false, action: 3 } },
+    ],
+  };
+}
+
+/** The demo menu's rack actions: map the parameter to macro `n` (`MAP_ACTION + n`), learn
+ * a controller for it, unmap it. */
+const MAP_ACTION = 0;
+const LEARN_ACTION = 1000;
+const UNMAP_ACTION = 1001;
+
+/** The rack's items for any parameter (`rack.macros`' `paramMenu`), for `count` macros. */
+const paramMenu = (count: number): MenuItem[] => [
+  {
+    Submenu: {
+      label: "Map to Macro",
+      enabled: count > 0,
+      items: Array.from({ length: count }, (_, index) => ({
+        Entry: { label: `Macro ${index + 1}`, enabled: true, action: MAP_ACTION + index },
+      })),
+    },
+  },
+  { Entry: { label: "Learn MIDI", enabled: count > 0, action: LEARN_ACTION } },
+  { Entry: { label: "Remove Mapping", enabled: true, action: UNMAP_ACTION } },
+];
+
+/** An empty slot's fields. */
+const emptySlot = (): SlotFields => ({
+  state: "empty",
+  lastGood: null,
+  stateOutcome: { kind: "fresh" },
+  changed: null,
+  standby: null,
+  offer: null,
+  bound: null,
+  autoFollow: false,
+  plugin: null,
+  placeholder: null,
+  crash: null,
+  error: null,
+  watch: false,
+  watching: null,
+  build: null,
+  pinned: false,
+  isolation: "out-of-process",
+  isolationChoice: true,
+  adapted: false,
+  loading: null,
+  preset: null,
+});
+
+/** The selected slot's fields, as the status repeats them. */
+const slotFieldsOf = (status: RackStatus): SlotFields => ({
+  state: status.state,
+  lastGood: status.lastGood,
+  stateOutcome: status.stateOutcome,
+  changed: status.changed,
+  standby: status.standby,
+  offer: status.offer,
+  bound: status.bound,
+  autoFollow: status.autoFollow,
+  plugin: status.plugin,
+  placeholder: status.placeholder,
+  crash: status.crash,
+  error: status.error,
+  watch: status.watch,
+  watching: status.watching,
+  build: status.build,
+  pinned: status.pinned,
+  isolation: status.isolation,
+  isolationChoice: status.isolationChoice,
+  adapted: status.adapted,
+  loading: status.loading,
+  preset: status.preset,
+});
+
+/** One slot of the mock's chain. The selected slot's fields live in the status, and are
+ * kept here while another slot is selected. */
+type MockSlot = { id: SlotId; role: SlotRole; bypass: boolean; solo: boolean; mix: number; fields: SlotFields };
+
+/** The in-memory rack, with what a test or a preview does to it from outside: a plugin
+ * asking for its context menu, and a MIDI controller moving. */
+export type MockRackClient = RackClient & {
+  /** Shows a context menu, as a hosted plugin asks for one (the demo menu when left out). */
+  openMenu(menu?: PopupMenuStatus): void;
+  /** A MIDI controller moves: while a macro is learnt, it is bound to it (channels from 0). */
+  moveController(channel: number, controller: number): void;
+  /** Slot `slot` starts loading `name` in the background, until its load is cancelled
+   * (plugins otherwise load at once here). */
+  startLoading(slot: SlotId, name: string): void;
+};
+
+/** An in-memory rack, with a chain of slots (one, empty, at first). */
 export function createMockRackClient(
   options: {
     kind?: "effect" | "instrument" | "note-effect";
@@ -138,34 +288,27 @@ export function createMockRackClient(
     /** The rack's main input and output layouts (an effect's; an instrument takes the
      * output's): stereo when left out. */
     main?: BusShape;
+    /** The hosted plugins keep presets saved through them (`PresetList.canSaveToPlugin`). */
+    pluginPresets?: boolean;
   } = {},
-): RackClient {
+): MockRackClient {
   let catalog = (options.catalog ?? demoCatalog).map((entry) => ({ ...entry }));
   const params: MappableParam[] = ["Gain", "Mix", "Tone", "Drive"].map((name, id) => ({ id, name, module: "" }));
+  // The user's presets, by plugin identifier, and those saved in the plugins themselves.
+  const userPresets = new Map<string, string[]>();
+  const savedInPlugin = new Map<string, PluginPreset[]>();
+  let nextPluginPreset = -1;
+  const pluginPresets = () => [...demoPresets, ...(savedInPlugin.get(pluginKey()) ?? [])];
+  const pluginKey = () => status.plugin?.identifier ?? "";
   let status: RackStatus = {
-    state: "empty",
-    lastGood: null,
-    stateOutcome: { kind: "fresh" },
-    changed: null,
-    standby: null,
-    offer: null,
-    bound: null,
-    autoFollow: false,
-    plugin: null,
-    placeholder: null,
-    crash: null,
-    error: null,
-    watch: false,
-    watching: null,
-    build: null,
-    pinned: false,
-    isolation: "out-of-process",
+    ...emptySlot(),
+    editorWindow: "attached",
+    editorWindowChoice: true,
     latencyMode: { mode: "exact" },
     bypass: false,
     latency: 0,
     pendingLatency: 0,
     badge: options.badge ?? null,
-    adapted: false,
     notes: false,
     scan: idle,
     editor: { width: 820, height: 560, drawer: false, error: null },
@@ -210,7 +353,100 @@ export function createMockRackClient(
     });
   };
   const ok = () => Promise.resolve();
-  const client: RackClient = {
+  const refuse = (message: string) => Promise.reject(new Error(message));
+
+  // The chain. An instrument rack's instruments are sources, which start it.
+  const roleOf = (entryKind: CatalogEntry["kind"] | null): SlotRole =>
+    kind === "instrument" && (entryKind === null || entryKind === "instrument") ? "source" : "processor";
+  const slots = new Map<SlotId, MockSlot>([
+    [1, { id: 1, role: roleOf(null), bypass: false, solo: false, mix: 1, fields: emptySlot() }],
+  ]);
+  let topology: Step[] = [{ slot: 1 }];
+  let selected: SlotId = 1;
+  let nextSlot = 2;
+  let chainError: string | null = null;
+  let menu: PopupMenuStatus | null = null;
+  let learning: number | null = null;
+  // The rack's items for a parameter, from its menu or its row.
+  const paramAction = (paramId: number, action: number) => {
+    const param = status.plugin ? params.find((each) => each.id === paramId) : undefined;
+    if (!param) return refuse(`the plugin has no parameter ${paramId}`);
+    const mapped = macros.find((macro) => macro.paramId === param.id);
+    if (action === LEARN_ACTION) learning = mapped?.index ?? 0;
+    else if (action === UNMAP_ACTION) {
+      if (mapped) withMacro(mapped.index, unmapped(mapped.index));
+    } else if (macros[action - MAP_ACTION]) withMacro(action - MAP_ACTION, mappedTo(action - MAP_ACTION, param));
+    else return refuse(`the rack has no action ${action}`);
+    return ok();
+  };
+  let midi: MidiBinding[] = [];
+
+  /** Keeps the selected slot's fields with it, from the status. */
+  const stash = () => {
+    const current = slots.get(selected);
+    if (current) current.fields = slotFieldsOf(status);
+  };
+  const select = (id: SlotId) => {
+    const slot = slots.get(id);
+    if (!slot) return;
+    stash();
+    selected = id;
+    status = { ...status, ...slot.fields };
+  };
+  /** Whether a chain keeps every source at its start: the first step, or the start of
+   * one of its lanes. */
+  const sourcesLead = (steps: Step[]) => {
+    const first = steps[0];
+    const heads = !first ? [] : "slot" in first ? [first.slot] : first.split.map((lane) => lane[0]);
+    return [...slots.values()].every((slot) => slot.role !== "source" || heads.includes(slot.id));
+  };
+  const placeIn = (steps: Step[] | null): Promise<void> => {
+    if (!steps) return refuse("there is no such place in the chain");
+    if (!sourcesLead(steps)) return refuse("an instrument starts the chain: put it first, or beside another");
+    topology = steps;
+    return ok();
+  };
+  const withSlotDo = (id: SlotId, change: (slot: MockSlot) => void) => {
+    const slot = slots.get(id);
+    if (!slot) return refuse(`no slot ${id}`);
+    change(slot);
+    return ok();
+  };
+  /** Each slot as the status lists it: bypassed by its own bypass, the rack's or another
+   * slot's solo; muted in a lane beside a soloed one, or past the first while the rack is
+   * bypassed. */
+  const slotStatus = (): SlotStatus[] => {
+    const soloed = [...slots.values()].some((slot) => slot.solo);
+    const muted = new Set<SlotId>();
+    for (const step of topology) {
+      if ("slot" in step) continue;
+      const soloLane = step.split.findIndex((lane) => lane.some((id) => slots.get(id)?.solo));
+      step.split.forEach((lane, index) => {
+        const out = status.bypass ? index > 0 : soloLane >= 0 && index !== soloLane;
+        if (out) lane.forEach((id) => muted.add(id));
+      });
+    }
+    return chainSlots(topology).flatMap((id) => {
+      const slot = slots.get(id);
+      if (!slot) return [];
+      const fields = id === selected ? slotFieldsOf(status) : slot.fields;
+      return [
+        {
+          ...fields,
+          id,
+          role: slot.role,
+          placed: true,
+          bypass: slot.bypass,
+          solo: slot.solo,
+          mix: slot.mix,
+          bypassed: slot.bypass || status.bypass || (soloed && !slot.solo && slot.role !== "source"),
+          muted: muted.has(id),
+        },
+      ];
+    });
+  };
+
+  const client: MockRackClient = {
     hello: () =>
       Promise.resolve({
         name: {
@@ -225,7 +461,19 @@ export function createMockRackClient(
         inputs: matrix.rackInputs,
         outputs: matrix.rackOutputs,
       }),
-    status: () => Promise.resolve(structuredClone(status)),
+    status: () =>
+      Promise.resolve(
+        structuredClone({
+          ...status,
+          topology,
+          selected,
+          slots: slotStatus(),
+          chainError,
+          menu,
+          learning,
+          midi,
+        }),
+      ),
     catalog: (query) => {
       const entries = catalog
         .filter((entry) => matches(entry, query))
@@ -241,7 +489,8 @@ export function createMockRackClient(
         failures: [
           {
             path: "/Library/Audio/Plug-Ins/CLAP/Crashy.clap",
-            error: "the scanner process died (signal 11)",
+            summary: "Crashed while being scanned",
+            error: "the plugin crashed the scanner (signal 11)",
             blocked: true,
           },
         ],
@@ -253,6 +502,9 @@ export function createMockRackClient(
       status = { ...status, scan: { ...idle, done: catalog.length, total: catalog.length } };
       return ok();
     },
+    // The mock's scans end as they start: there is never one to stop or skip in.
+    stopScan: ok,
+    skipScan: ok,
     setFavourite: (identifier, favourite) => {
       catalog = catalog.map((entry) => (entry.identifier === identifier ? { ...entry, favourite } : entry));
       return ok();
@@ -272,6 +524,7 @@ export function createMockRackClient(
       status = {
         ...status,
         state: "live",
+        preset: null,
         standby: null,
         offer: null,
         bound: { source: found.source, identity: identifier },
@@ -293,6 +546,77 @@ export function createMockRackClient(
       };
       remap();
       return ok();
+    },
+    presets: () => {
+      if (!status.plugin) return Promise.reject(new Error("no plugin is hosted"));
+      return Promise.resolve({
+        plugin: structuredClone(pluginPresets()),
+        user: [...(userPresets.get(pluginKey()) ?? [])],
+        current: status.preset,
+        canSave: true,
+        canSaveToPlugin: options.pluginPresets ?? false,
+      });
+    },
+    loadPreset: (preset) => {
+      const found = pluginPresets().find((each) => JSON.stringify(each.preset) === JSON.stringify(preset));
+      if (!found) return Promise.reject(new Error("that preset isn't one of this plugin's"));
+      status = { ...status, preset: found.name };
+      return ok();
+    },
+    loadUserPreset: (name) => {
+      if (!userPresets.get(pluginKey())?.includes(name)) return Promise.reject(new Error(`${name}: not found`));
+      status = { ...status, preset: name };
+      return ok();
+    },
+    saveUserPreset: (name) => {
+      if (!status.plugin) return Promise.reject(new Error("no plugin is hosted"));
+      if (!name.trim() || /[/\\:]/.test(name)) return Promise.reject(new Error("a preset needs a plain name"));
+      const names = userPresets.get(pluginKey()) ?? [];
+      if (!names.includes(name)) names.push(name);
+      userPresets.set(
+        pluginKey(),
+        names.sort((a, b) => a.localeCompare(b)),
+      );
+      status = { ...status, preset: name };
+      return ok();
+    },
+    savePluginPreset: (name) => {
+      if (!status.plugin) return Promise.reject(new Error("no plugin is hosted"));
+      if (!options.pluginPresets) return Promise.reject(new Error(`${status.plugin.name} keeps no presets of its own`));
+      const chosen = name.trim();
+      if (!chosen) return Promise.reject(new Error("a preset needs a name"));
+      const kept = (savedInPlugin.get(pluginKey()) ?? []).filter((each) => each.name !== chosen);
+      const number = nextPluginPreset--;
+      kept.push({ name: chosen, category: "", creator: "", factory: false, preset: { kind: "au-user", number } });
+      savedInPlugin.set(pluginKey(), kept);
+      status = { ...status, preset: chosen };
+      return ok();
+    },
+    deletePluginPreset: (preset) => {
+      const kept = savedInPlugin.get(pluginKey()) ?? [];
+      const found = kept.find((each) => JSON.stringify(each.preset) === JSON.stringify(preset));
+      if (!found) return Promise.reject(new Error("that preset isn't one the user saved in this plugin"));
+      savedInPlugin.set(
+        pluginKey(),
+        kept.filter((each) => each !== found),
+      );
+      if (status.preset === found.name) status = { ...status, preset: null };
+      return ok();
+    },
+    deleteUserPreset: (name) => {
+      userPresets.set(
+        pluginKey(),
+        (userPresets.get(pluginKey()) ?? []).filter((each) => each !== name),
+      );
+      if (status.preset === name) status = { ...status, preset: null };
+      return ok();
+    },
+    cancelLoad: (slot) => {
+      if (slot === undefined || slot === selected) {
+        status = { ...status, loading: null };
+        return ok();
+      }
+      return withSlotDo(slot, (each) => (each.fields = { ...each.fields, loading: null }));
     },
     reload: () => {
       const build = (status.build ?? 1) + (status.watch ? 1 : 0);
@@ -383,11 +707,20 @@ export function createMockRackClient(
       };
       return ok();
     },
+    setEditorWindow: (mode) => {
+      status = { ...status, editorWindow: mode };
+      return ok();
+    },
     setLatency: (mode) => {
       status = { ...status, latencyMode: mode };
       return ok();
     },
-    macros: () => Promise.resolve({ macros: structuredClone(macros), params: status.plugin ? params : [] }),
+    macros: () =>
+      Promise.resolve({
+        macros: structuredClone(macros),
+        params: status.plugin ? params : [],
+        paramMenu: paramMenu(macros.length),
+      }),
     mapMacro: (index, paramId) => {
       const param = params.find((candidate) => candidate.id === paramId);
       withMacro(index, param ? mappedTo(index, param) : unmapped(index));
@@ -442,6 +775,95 @@ export function createMockRackClient(
     kill: () => {
       status = { ...status, crash: "the plugin's process died (signal 9)" };
       return ok();
+    },
+    // A plugin loads at once here, so a slot joins the chain as it is added.
+    addSlot: async (at, identifier) => {
+      const found = catalog.find((entry) => entry.identifier === identifier);
+      if (!found) throw new Error(`${identifier} isn't available`);
+      const id = nextSlot;
+      const role = roleOf(found.kind);
+      slots.set(id, { id, role, bypass: false, solo: false, mix: 1, fields: emptySlot() });
+      // As the rack does: an instrument added after the instruments is layered beside them.
+      const first = heads(topology)[0];
+      const placed = withSlot(topology, id, at);
+      const layered =
+        role === "source" && first !== undefined && placed && !heads(placed).includes(id)
+          ? withSlot(topology, id, { parallelTo: first })
+          : placed;
+      try {
+        await placeIn(layered);
+      } catch (error) {
+        slots.delete(id);
+        throw error;
+      }
+      nextSlot += 1;
+      chainError = null;
+      select(id);
+      await client.load(identifier);
+      return id;
+    },
+    removeSlot: (id) => {
+      if (!slots.has(id)) return refuse(`no slot ${id}`);
+      if (slots.size === 1) return client.unload();
+      // The slot before it is selected, else the one after.
+      const order = chainSlots(topology);
+      const at = order.indexOf(id);
+      const beside = order[at - 1] ?? order[at + 1];
+      topology = withoutSlot(topology, id);
+      slots.delete(id);
+      if (id === selected && beside !== undefined) select(beside);
+      return ok();
+    },
+    moveSlot: (id, to) => {
+      if (!locate(topology, id)) return refuse(`no slot ${id}`);
+      return placeIn(withSlot(withoutSlot(topology, id), id, to));
+    },
+    selectSlot: (id) => {
+      if (!slots.has(id)) return refuse(`no slot ${id}`);
+      select(id);
+      return ok();
+    },
+    setSlotBypass: (id, on) => withSlotDo(id, (slot) => (slot.bypass = on)),
+    setSlotSolo: (id, on) => withSlotDo(id, (slot) => (slot.solo = on)),
+    setSlotMix: (id, mix) => withSlotDo(id, (slot) => (slot.mix = Math.min(1, Math.max(0, mix)))),
+    // The rack's items act on the menu's parameter; the plugin's do nothing here.
+    chooseMenuItem: (choice) => {
+      if (!menu) return refuse("no menu is open");
+      const { target } = menu;
+      menu = null;
+      if (choice === "Dismissed" || !("Host" in choice) || target === "Global") return ok();
+      return paramAction(target.Param, choice.Host);
+    },
+    paramAction: (paramId, action) => paramAction(paramId, action),
+    learnMidi: (index) => {
+      if (!macros[index]) return refuse(`no macro ${index + 1}`);
+      learning = index;
+      return ok();
+    },
+    cancelLearn: () => {
+      learning = null;
+      return ok();
+    },
+    forgetMidi: (index) => {
+      midi = midi.filter((binding) => binding.index !== index);
+      return ok();
+    },
+    openMenu: (shown) => {
+      menu = shown ?? demoMenu(selected);
+    },
+    startLoading: (slot, name) => {
+      const loading = { name, seconds: 0, background: true };
+      if (slot === selected) status = { ...status, loading };
+      else void withSlotDo(slot, (each) => (each.fields = { ...each.fields, loading }));
+    },
+    moveController: (channel, controller) => {
+      if (learning === null) return;
+      const index = learning;
+      midi = [
+        ...midi.filter((binding) => binding.channel !== channel || binding.controller !== controller),
+        { channel, controller, index },
+      ];
+      learning = null;
     },
   };
   return client;

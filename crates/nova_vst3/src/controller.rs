@@ -1,21 +1,16 @@
 //! The controller class: IEditController and the interfaces around it.
 //!
 //! It shares its processor's instance once the host connects the two; until then (or with a
-//! host that never connects them) it creates one of its own on first use. Three of its
-//! interfaces exist only for plugins they answer for, because hosts treat their presence as
-//! a promise: `IMidiMapping` (a note input that takes MIDI), `IParameterFunctionName` (a
-//! parameter with a role) and `IRemapParamID` (old VST3 IDs). COM interface lists are
-//! static here, so each combination is its own class over one implementation.
+//! host that never connects them) it creates one of its own on first use. Some of its
+//! interfaces exist only for plugins they answer for (`class`).
 
-use std::marker::PhantomData;
-use std::ops::Deref;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 use nova_plugin_api::{HostAutomationState, PARAM_ID_MASK, ParamRole, TrackInfo, TrackLocation};
 use parking_lot::{Mutex, RwLock};
 use vst3::Steinberg::Vst::ChannelContext::{
-    IInfoListener, IInfoListenerTrait, kChannelColorKey, kChannelIndexKey, kChannelNameKey,
+    IInfoListenerTrait, kChannelColorKey, kChannelIndexKey, kChannelNameKey,
     kChannelPluginLocationKey, kChannelUIDKey,
 };
 use vst3::Steinberg::Vst::FunctionNameType::{
@@ -23,28 +18,32 @@ use vst3::Steinberg::Vst::FunctionNameType::{
 };
 use vst3::Steinberg::Vst::IAutomationState_::AutomationStates_::kReadWriteState;
 use vst3::Steinberg::Vst::{
-    IAttributeList, IAttributeListTrait, IAutomationState, IAutomationStateTrait,
-    IComponentHandler, IConnectionPoint, IConnectionPointTrait, IEditController, IEditController2,
-    IEditController2Trait, IEditControllerTrait, IHostApplication, IKeyswitchController, IMessage,
-    IMidiLearn, IMidiMapping, INoteExpressionController, INoteExpressionPhysicalUIMapping,
-    IParameterFunctionName, IParameterFunctionNameTrait, IRemapParamID, IRemapParamIDTrait,
-    IUnitInfo, KnobMode, ParamID, ParamValue, ParameterInfo, String128, TChar, UnitID,
+    IAttributeList, IAttributeListTrait, IAutomationStateTrait, IComponentHandler,
+    IConnectionPoint, IConnectionPointTrait, IEditController2Trait,
+    IEditControllerHostEditingTrait, IEditControllerTrait, IHostApplication, IMessage,
+    IParameterFunctionNameTrait, IRemapParamIDTrait, KnobMode, ParamID, ParamValue, ParameterInfo,
+    String128, TChar, UnitID,
 };
 use vst3::Steinberg::{
     FIDString, FUnknown, IBStream, IPlugView, IPluginBaseTrait, TBool, TUID, int32, int64,
     kInvalidArgument, kResultFalse, kResultOk, kResultTrue, tresult,
 };
-use vst3::{Class, ComPtr, ComRef};
+use vst3::{ComPtr, ComRef};
 
 use crate::entry::Vst3Entry;
 use crate::guard;
-use crate::instance::{ControllerShape, Instance};
+use crate::instance::Instance;
 use crate::message::{self, Message};
+use crate::sdk::IGainReductionInfoTrait;
 use crate::text::{copy_utf16, read_c, read_utf16};
 
-mod midi;
+mod class;
+pub(crate) mod midi;
 mod notes;
+mod remote;
 mod units;
+
+pub(crate) use class::{ControllerObject, ControllerShape, create};
 
 pub(crate) struct Controller {
     entry: &'static Vst3Entry,
@@ -57,116 +56,6 @@ pub(crate) struct Controller {
     handler: Mutex<Option<ComPtr<IComponentHandler>>>,
     peer: Mutex<Option<ComPtr<IConnectionPoint>>>,
     selected_unit: AtomicI32,
-}
-
-/// One class per [`ControllerShape`]: the markers say which optional interfaces it has.
-pub(crate) struct ControllerObject<S>(Controller, PhantomData<S>);
-
-impl<S> Deref for ControllerObject<S> {
-    type Target = Controller;
-
-    fn deref(&self) -> &Controller {
-        &self.0
-    }
-}
-
-macro_rules! shapes {
-    ($($shape:ident: ($($optional:ident),*);)*) => {
-        $(
-            pub(crate) struct $shape;
-
-            impl Class for ControllerObject<$shape> {
-                type Interfaces = (
-                    IEditController,
-                    IEditController2,
-                    IMidiLearn,
-                    INoteExpressionController,
-                    INoteExpressionPhysicalUIMapping,
-                    IKeyswitchController,
-                    IUnitInfo,
-                    IInfoListener,
-                    IAutomationState,
-                    IConnectionPoint,
-                    $($optional,)*
-                );
-            }
-        )*
-
-        /// A new controller object of the class for `shape`, as `FUnknown`.
-        pub(crate) fn create(
-            entry: &'static Vst3Entry,
-            plugin_index: usize,
-            shape: ControllerShape,
-            instance: Option<Arc<Instance>>,
-        ) -> Option<ComPtr<FUnknown>> {
-            let controller = Controller::new(entry, plugin_index, instance);
-            $(
-                if shape == shapes!(@shape $($optional),*) {
-                    return vst3::ComWrapper::new(ControllerObject::<$shape>(controller, PhantomData))
-                        .to_com_ptr::<FUnknown>();
-                }
-            )*
-            None
-        }
-    };
-    (@shape $($optional:ident),*) => {
-        ControllerShape {
-            midi_mapping: false $(|| <$optional as OptionalInterface>::SHAPE.midi_mapping)*,
-            function_names: false $(|| <$optional as OptionalInterface>::SHAPE.function_names)*,
-            remap: false $(|| <$optional as OptionalInterface>::SHAPE.remap)*,
-        }
-    };
-}
-
-/// The [`ControllerShape`] flag an optional interface stands for.
-trait OptionalInterface {
-    const SHAPE: ControllerShape;
-}
-
-const NO_OPTIONAL_INTERFACE: ControllerShape = ControllerShape {
-    midi_mapping: false,
-    function_names: false,
-    remap: false,
-};
-
-impl OptionalInterface for IMidiMapping {
-    const SHAPE: ControllerShape = ControllerShape {
-        midi_mapping: true,
-        ..NO_OPTIONAL_INTERFACE
-    };
-}
-
-impl OptionalInterface for IParameterFunctionName {
-    const SHAPE: ControllerShape = ControllerShape {
-        function_names: true,
-        ..NO_OPTIONAL_INTERFACE
-    };
-}
-
-impl OptionalInterface for IRemapParamID {
-    const SHAPE: ControllerShape = ControllerShape {
-        remap: true,
-        ..NO_OPTIONAL_INTERFACE
-    };
-}
-
-shapes! {
-    Plain: ();
-    Mapping: (IMidiMapping);
-    Names: (IParameterFunctionName);
-    Remap: (IRemapParamID);
-    MappingNames: (IMidiMapping, IParameterFunctionName);
-    MappingRemap: (IMidiMapping, IRemapParamID);
-    NamesRemap: (IParameterFunctionName, IRemapParamID);
-    All: (IMidiMapping, IParameterFunctionName, IRemapParamID);
-}
-
-#[cfg(test)]
-impl ControllerObject<Plain> {
-    /// A controller with no optional interfaces, as a test drives it.
-    pub(crate) fn for_test(entry: &'static Vst3Entry, plugin_index: usize) -> Self {
-        Self(Controller::new(entry, plugin_index, None), PhantomData)
-    }
 }
 
 impl Controller {
@@ -254,7 +143,7 @@ impl Controller {
     }
 }
 
-impl<S> IPluginBaseTrait for ControllerObject<S> {
+impl<const O: u8> IPluginBaseTrait for ControllerObject<O> {
     unsafe fn initialize(&self, context: *mut FUnknown) -> tresult {
         guard("vst3 IPluginBase::initialize", kResultFalse, || {
             // SAFETY: the host's context for the call, or null.
@@ -297,7 +186,7 @@ impl<S> IPluginBaseTrait for ControllerObject<S> {
     }
 }
 
-impl<S> IEditControllerTrait for ControllerObject<S> {
+impl<const O: u8> IEditControllerTrait for ControllerObject<O> {
     unsafe fn setComponentState(&self, state: *mut IBStream) -> tresult {
         guard(
             "vst3 IEditController::setComponentState",
@@ -560,7 +449,7 @@ impl<S> IEditControllerTrait for ControllerObject<S> {
     }
 }
 
-impl<S> IEditController2Trait for ControllerObject<S> {
+impl<const O: u8> IEditController2Trait for ControllerObject<O> {
     unsafe fn setKnobMode(&self, _mode: KnobMode) -> tresult {
         guard("vst3 IEditController2::setKnobMode", kResultFalse, || {
             kResultFalse
@@ -580,7 +469,7 @@ impl<S> IEditController2Trait for ControllerObject<S> {
     }
 }
 
-impl<S> IInfoListenerTrait for ControllerObject<S> {
+impl<const O: u8> IInfoListenerTrait for ControllerObject<O> {
     unsafe fn setChannelContextInfos(&self, list: *mut IAttributeList) -> tresult {
         guard(
             "vst3 IInfoListener::setChannelContextInfos",
@@ -625,7 +514,11 @@ impl<S> IInfoListenerTrait for ControllerObject<S> {
                         _ => None,
                     }
                 });
-                instance.ui.lock().track_info = Some(info);
+                {
+                    let mut ui = instance.ui.lock();
+                    ui.track_info =
+                        Some(crate::quirks::merge_track_info(ui.track_info.take(), info));
+                }
                 if let Some(track_info) = instance.caps.track_info.as_ref() {
                     track_info.changed();
                 }
@@ -635,7 +528,7 @@ impl<S> IInfoListenerTrait for ControllerObject<S> {
     }
 }
 
-impl<S> IAutomationStateTrait for ControllerObject<S> {
+impl<const O: u8> IAutomationStateTrait for ControllerObject<O> {
     unsafe fn setAutomationState(&self, state: int32) -> tresult {
         guard(
             "vst3 IAutomationState::setAutomationState",
@@ -662,7 +555,7 @@ impl<S> IAutomationStateTrait for ControllerObject<S> {
     }
 }
 
-impl<S> IConnectionPointTrait for ControllerObject<S> {
+impl<const O: u8> IConnectionPointTrait for ControllerObject<O> {
     unsafe fn connect(&self, other: *mut IConnectionPoint) -> tresult {
         guard("vst3 IConnectionPoint::connect", kResultFalse, || {
             // SAFETY: the host's connection point.
@@ -698,7 +591,7 @@ impl<S> IConnectionPointTrait for ControllerObject<S> {
     }
 }
 
-impl<S> IParameterFunctionNameTrait for ControllerObject<S> {
+impl<const O: u8> IParameterFunctionNameTrait for ControllerObject<O> {
     unsafe fn getParameterIDFromFunctionName(
         &self,
         unit: UnitID,
@@ -751,7 +644,7 @@ impl<S> IParameterFunctionNameTrait for ControllerObject<S> {
     }
 }
 
-impl<S> IRemapParamIDTrait for ControllerObject<S> {
+impl<const O: u8> IRemapParamIDTrait for ControllerObject<O> {
     unsafe fn getCompatibleParamID(
         &self,
         plugin_to_replace: *const TUID,
@@ -780,5 +673,61 @@ impl<S> IRemapParamIDTrait for ControllerObject<S> {
                 kResultTrue
             },
         )
+    }
+}
+
+impl<const O: u8> IGainReductionInfoTrait for ControllerObject<O> {
+    unsafe fn getGainReductionValueInDb(&self) -> f64 {
+        guard(
+            "vst3 IGainReductionInfo::getGainReductionValueInDb",
+            0.0,
+            || {
+                self.instance()
+                    .and_then(|instance| instance.caps.params.gain_adjustment_db())
+                    .map_or(0.0, gain_reduction_db)
+            },
+        )
+    }
+}
+
+/// The gain the plugin applies as PreSonus's interface reports it: 0 or below.
+fn gain_reduction_db(gain: f64) -> f64 {
+    if gain.is_finite() { gain.min(0.0) } else { 0.0 }
+}
+
+impl<const O: u8> IEditControllerHostEditingTrait for ControllerObject<O> {
+    unsafe fn beginEditFromHost(&self, id: ParamID) -> tresult {
+        guard(
+            "vst3 IEditControllerHostEditing::beginEditFromHost",
+            kResultFalse,
+            || match self.instance() {
+                Some(instance) if instance.host_gesture(id, true) => kResultOk,
+                _ => kResultFalse,
+            },
+        )
+    }
+
+    unsafe fn endEditFromHost(&self, id: ParamID) -> tresult {
+        guard(
+            "vst3 IEditControllerHostEditing::endEditFromHost",
+            kResultFalse,
+            || match self.instance() {
+                Some(instance) if instance.host_gesture(id, false) => kResultOk,
+                _ => kResultFalse,
+            },
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gain_reduction_is_never_reported_as_a_boost() {
+        assert_eq!(gain_reduction_db(-6.5), -6.5);
+        assert_eq!(gain_reduction_db(3.0), 0.0);
+        assert_eq!(gain_reduction_db(f64::NEG_INFINITY), 0.0);
+        assert_eq!(gain_reduction_db(f64::NAN), 0.0);
     }
 }

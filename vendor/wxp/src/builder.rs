@@ -256,6 +256,32 @@ impl<'a> WxpWebViewBuilder<'a> {
 
     /// [Freqlab Nova] Refuses every request to open a new window (`window.open`,
     /// `target="_blank"`). Plugin editors have no window of their own to open.
+    /// [Freqlab Nova] macOS: sees each drag from another app that is allowed in (see
+    /// [`Self::with_external_drops`]) before the page does; returning false leaves it to the
+    /// page. Not on Windows, where it would replace WebView2's own drop target and the
+    /// page's drag and drop with it.
+    #[cfg(target_os = "macos")]
+    pub fn with_drag_drop_handler(
+        mut self,
+        handler: impl Fn(wry::DragDropEvent) -> bool + 'static,
+    ) -> Self {
+        self.builder = self.builder.with_drag_drop_handler(handler);
+        self
+    }
+
+    /// [Freqlab Nova] Windows: called with the source URL and the paths of the files a message
+    /// from the page carries (`chrome.webview.postMessageWithAdditionalObjects`, a drop's
+    /// `File`s); such messages don't reach the command handler.
+    #[cfg(windows)]
+    pub fn with_message_files_handler(
+        mut self,
+        handler: impl Fn(String, Vec<std::path::PathBuf>) + 'static,
+    ) -> Self {
+        use wry::WebViewBuilderExtWindows;
+        self.builder = self.builder.with_message_files_handler(handler);
+        self
+    }
+
     pub fn with_new_windows_blocked(mut self) -> Self {
         self.builder = self.builder.with_new_window_req_handler(|url, _| {
             log::warn!("blocked a new-window request for {url}");

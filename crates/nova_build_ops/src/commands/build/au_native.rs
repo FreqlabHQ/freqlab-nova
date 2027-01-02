@@ -44,7 +44,7 @@ pub(crate) fn build_native_au(ctx: &BuildContext, profile: BuildProfile) -> Resu
     let binary = MacBundle {
         path: &bundle,
         executable: &ctx.metadata.bundle_name,
-        info: info_plist(&ctx.metadata, ctx.needs_network_client()),
+        info: info_plist(&ctx.metadata, ctx.needs_network_client(), ctx.opens_sockets),
         pkg_info: "BNDL????",
     }
     .write(ctx, &library)?;
@@ -89,6 +89,15 @@ pub(super) fn tag(feature: &str) -> String {
     }
 }
 
+/// Whether a sandboxed host may load `plugin` into its own process (`sandboxSafe`, "can be
+/// loaded directly into a sandboxed process" in Apple's `AudioComponent.h`): only when it
+/// reaches no network of its own, through sockets or origins its editor declares. A host
+/// whose sandbox denies the network (Final Cut Pro) then loads the rest out of process. A
+/// web editor that loads only its own bundle stays sandbox-safe.
+pub(crate) fn sandbox_safe(plugin: &PluginProductMetadata, opens_sockets: bool) -> bool {
+    !opens_sockets && !plugin.editor_network
+}
+
 /// One `AudioComponents` entry: the AU codes, name, description, version and tags a host
 /// lists the plugin by, made by `factory`. `resource_usage` is what the plugin needs from
 /// a host that sandboxes Audio Units; `None` for an app extension, whose entitlements say it.
@@ -96,6 +105,7 @@ pub(super) fn audio_component(
     metadata: &PluginMetadata,
     plugin: &PluginProductMetadata,
     factory: &str,
+    sandbox_safe: bool,
     resource_usage: Option<Dict>,
 ) -> Dict {
     let mut component = Dict::new()
@@ -109,7 +119,9 @@ pub(super) fn audio_component(
         .string("subtype", &plugin.auv2_subtype)
         .string("type", &plugin.auv2_type)
         .integer("version", u64::from(component_version(&metadata.version)))
-        .bool("sandboxSafe", true);
+        .when(sandbox_safe, |component| {
+            component.bool("sandboxSafe", true)
+        });
     if let Some(resource_usage) = resource_usage {
         component = component.dict("resourceUsage", resource_usage);
     }
@@ -134,8 +146,13 @@ fn resource_usage(network_client: bool) -> Dict {
 }
 
 /// The bundle's `Info.plist`: one `AudioComponents` entry per plugin, all naming the
-/// bundle's one factory function.
-pub(crate) fn info_plist(metadata: &PluginMetadata, network_client: bool) -> Dict {
+/// bundle's one factory function. `network_client`: a sandbox must allow outgoing
+/// connections; `opens_sockets`: the plugin opens its own.
+pub(crate) fn info_plist(
+    metadata: &PluginMetadata,
+    network_client: bool,
+    opens_sockets: bool,
+) -> Dict {
     let factory = nova_manifest::au_factory_symbol(&metadata.bundle_identifier);
     Dict::new()
         .string("CFBundleDevelopmentRegion", "English")
@@ -162,6 +179,7 @@ pub(crate) fn info_plist(metadata: &PluginMetadata, network_client: bool) -> Dic
                     metadata,
                     plugin,
                     &factory,
+                    sandbox_safe(plugin, opens_sockets),
                     Some(resource_usage(network_client)),
                 )
             }),
@@ -183,7 +201,7 @@ mod tests {
     #[test]
     fn the_info_plist_lists_every_plugin_with_the_bundles_factory() {
         let metadata = crate::metadata::tests::metadata();
-        let plist = info_plist(&metadata, true).to_document();
+        let plist = info_plist(&metadata, true, false).to_document();
         for expected in [
             "<string>aufx</string>",
             "<string>TstP</string>",
@@ -196,5 +214,24 @@ mod tests {
             assert!(plist.contains(expected), "{expected} missing from\n{plist}");
         }
         assert_eq!(plist.matches("<key>factoryFunction</key>").count(), 1);
+    }
+
+    #[test]
+    fn only_a_plugin_that_reaches_the_network_is_not_sandbox_safe() {
+        let mut metadata = crate::metadata::tests::metadata();
+        let safe = |metadata: &PluginMetadata, sockets| {
+            info_plist(metadata, true, sockets)
+                .to_document()
+                .contains("<key>sandboxSafe</key>")
+        };
+        // A web editor that loads only its own bundle.
+        assert!(metadata.plugins[0].web_editor);
+        assert!(safe(&metadata, false));
+        assert!(!safe(&metadata, true));
+        metadata.plugins[0].editor_network = true;
+        assert!(!safe(&metadata, false));
+        // The sandbox's exceptions are still described for hosts that check them.
+        let plist = info_plist(&metadata, true, false).to_document();
+        assert!(plist.contains("<key>network.client</key>"), "{plist}");
     }
 }

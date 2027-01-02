@@ -28,7 +28,7 @@ pub use error::{Error, Result};
 use presets::generate_typescript_presets;
 pub use presets::{PresetFile, read_presets};
 pub use registry::Registry;
-pub use rust::generate_rust;
+pub use rust::{channel_layout_expr, generate_rust};
 pub use typescript::generate_typescript;
 
 /// The registry of permanent parameter IDs, beside plugin.toml.
@@ -182,7 +182,7 @@ fn sync_module(paths: &PluginPaths, mode: Mode, module: &str) -> Result<Report> 
         .collect();
     let presets = read_presets(&paths.presets, &manifest, &params)?;
     let mut report = Report {
-        rust: generate_rust(&manifest, &params, &presets, module)?,
+        rust: generate_rust(&manifest, &params, &presets, module, &updated.order_ids())?,
         changed: Vec::new(),
         retired,
     };

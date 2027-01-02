@@ -67,6 +67,25 @@ impl Channel {
         })
     }
 
+    /// Ends the stream in both directions: the peer's next read finds it closed.
+    ///
+    /// # Errors
+    ///
+    /// The OS error from `shutdown(2)`.
+    pub fn shutdown(&self) -> io::Result<()> {
+        self.stream.shutdown(std::net::Shutdown::Both)
+    }
+
+    /// How long a send waits for the peer to take its bytes: one that takes none for that
+    /// long is stuck, and the send fails.
+    ///
+    /// # Errors
+    ///
+    /// The OS error when the socket option can't be set.
+    pub fn set_write_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()> {
+        self.stream.set_write_timeout(timeout)
+    }
+
     /// The underlying socket, for polling it or shutting it down; reading or writing it
     /// directly would put the channel out of step.
     pub fn stream(&self) -> &UnixStream {

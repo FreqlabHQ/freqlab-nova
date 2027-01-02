@@ -8,15 +8,16 @@ use std::collections::HashMap;
 #[cfg(target_os = "linux")]
 use std::sync::atomic::AtomicU32;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 #[cfg(target_os = "linux")]
 use std::time::{Duration, Instant};
 
 #[cfg(target_os = "linux")]
 use nova_plugin_api::PosixFdFlags;
 use nova_plugin_api::{
-    AudioPortsRescanFlags, GuiSize, HostAudioPorts, HostGui, HostLifecycle, HostNotePorts,
-    HostParams, HostRunLoop, HostState, NotePortsRescanFlags, ParamClearFlags, ParamRescanFlags,
-    PluginResult, TransportRequest,
+    AudioPortsRescanFlags, ContextMenuTarget, GuiSize, HostAudioPorts, HostGui, HostLifecycle,
+    HostNotePorts, HostParams, HostRunLoop, HostState, NoteDialects, NotePortsRescanFlags,
+    ParamClearFlags, ParamRescanFlags, PluginContextMenuExtension, PluginResult, TransportRequest,
 };
 use parking_lot::Mutex;
 
@@ -37,6 +38,14 @@ pub(crate) enum Restart {
     Ports,
 }
 
+/// A parameter's menu the editor asked for, at a point in the editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ParamMenuRequest {
+    pub(crate) param_id: u32,
+    pub(crate) x: i32,
+    pub(crate) y: i32,
+}
+
 #[derive(Default)]
 pub(crate) struct HostProxy {
     callback: AtomicBool,
@@ -45,6 +54,13 @@ pub(crate) struct HostProxy {
     dirty: AtomicBool,
     resize: Mutex<Option<GuiSize>>,
     transport: Mutex<Vec<TransportRequest>>,
+    /// The plugin's context-menu items, where the app has a window to show them in.
+    menu_items: Mutex<Option<Weak<dyn PluginContextMenuExtension>>>,
+    param_menu: Mutex<Option<ParamMenuRequest>>,
+    /// The factory preset the plugin said it loaded, by load key.
+    preset_loaded: Mutex<Option<String>>,
+    /// Whether the MIDI API sends MIDI 2.0 as it is.
+    sends_midi2: AtomicBool,
     #[cfg(target_os = "linux")]
     next_timer: AtomicU32,
     #[cfg(target_os = "linux")]
@@ -83,6 +99,32 @@ impl HostProxy {
 
     pub(crate) fn take_transport_requests(&self) -> Vec<TransportRequest> {
         std::mem::take(&mut *self.transport.lock())
+    }
+
+    /// The items `popup_param_menu` shows: the plugin's, on a platform with a window.
+    /// Held weakly: the plugin holds this proxy.
+    pub(crate) fn set_menu_items(&self, items: Option<&Arc<dyn PluginContextMenuExtension>>) {
+        *self.menu_items.lock() = items.map(Arc::downgrade);
+    }
+
+    /// The parameter menu the editor asked for last, once.
+    pub(crate) fn take_param_menu(&self) -> Option<ParamMenuRequest> {
+        self.param_menu.lock().take()
+    }
+
+    /// The factory preset the plugin said it loaded since this was last asked.
+    pub(crate) fn take_preset_loaded(&self) -> Option<String> {
+        self.preset_loaded.lock().take()
+    }
+
+    /// Whether the MIDI API sends MIDI 2.0 as it is.
+    pub(crate) fn sends_midi2(&self) -> bool {
+        self.sends_midi2.load(Ordering::Acquire)
+    }
+
+    /// Whether the plugin's MIDI 2.0 goes out as MIDI 2.0, read as it activates.
+    pub(crate) fn set_sends_midi2(&self, sends: bool) {
+        self.sends_midi2.store(sends, Ordering::Release);
     }
 
     /// Timers that are due, rescheduled for their next period.
@@ -138,6 +180,13 @@ impl HostState for HostProxy {
     fn mark_dirty(&self) {
         self.dirty.store(true, Ordering::Release);
     }
+
+    fn preset_loaded(&self, load_key: &str) {
+        *self.preset_loaded.lock() = Some(load_key.to_string());
+    }
+
+    // The Presets menu lists the presets each time it opens.
+    fn presets_changed(&self) {}
 }
 
 impl HostAudioPorts for HostProxy {
@@ -151,6 +200,18 @@ impl HostAudioPorts for HostProxy {
 }
 
 impl HostNotePorts for HostProxy {
+    /// MIDI 1.0 (MPE included) everywhere; MIDI 2.0 where the MIDI API sends it as such,
+    /// so a plugin's packets aren't brought down to MIDI 1.0 on the way.
+    fn supported_dialects(&self) -> NoteDialects {
+        let midi1 = NoteDialects::MIDI | NoteDialects::MIDI_MPE;
+        if self.sends_midi2() {
+            midi1 | NoteDialects::MIDI2
+        } else {
+            midi1
+        }
+    }
+
+    // The app keeps no note port information to read again.
     fn rescan(&self, _flags: NotePortsRescanFlags) {}
 }
 
@@ -172,19 +233,20 @@ impl HostGui for HostProxy {
         Ok(())
     }
 
-    /// Play, stop and pause; the transport has no loop, record or seek.
-    fn request_transport(&self, request: TransportRequest) -> bool {
-        let supported = matches!(
-            request,
-            TransportRequest::Start
-                | TransportRequest::Stop
-                | TransportRequest::Continue
-                | TransportRequest::Pause
-                | TransportRequest::TogglePlay
-        );
-        if !supported {
+    /// Shown at the next tick, over the editor, with the plugin's items for the parameter
+    /// (MIDI learn's among them).
+    fn popup_param_menu(&self, param_id: u32, x: i32, y: i32) -> bool {
+        let items = self.menu_items.lock().as_ref().and_then(Weak::upgrade);
+        // Shown only with items: without, the editor shows its own.
+        if items.is_none_or(|items| items.items(ContextMenuTarget::Param(param_id)).is_empty()) {
             return false;
         }
+        *self.param_menu.lock() = Some(ParamMenuRequest { param_id, x, y });
+        true
+    }
+
+    /// Every request: the transport plays, stops, moves, loops and records.
+    fn request_transport(&self, request: TransportRequest) -> bool {
         self.transport.lock().push(request);
         true
     }
@@ -256,7 +318,7 @@ mod tests {
         })
         .unwrap();
         assert!(host.request_transport(TransportRequest::TogglePlay));
-        assert!(!host.request_transport(TransportRequest::LoopRegion(0.0, 4.0)));
+        assert!(host.request_transport(TransportRequest::LoopRegion(0.0, 4.0)));
         assert!(host.take_callback() && !host.take_callback());
         assert_eq!(host.take_restart(), Some(Restart::Activation));
         assert_eq!(host.take_restart(), None);
@@ -269,7 +331,68 @@ mod tests {
             })
         );
         assert_eq!(host.take_resize(), None);
-        assert_eq!(host.take_transport_requests().len(), 1);
+        assert_eq!(host.take_transport_requests().len(), 2);
+    }
+
+    use nova_plugin_api::ContextMenuItem;
+
+    /// Items for parameter 3 only.
+    struct ThirdOnly;
+
+    impl PluginContextMenuExtension for ThirdOnly {
+        fn items(&self, target: ContextMenuTarget) -> Vec<ContextMenuItem> {
+            if target != ContextMenuTarget::Param(3) {
+                return Vec::new();
+            }
+            vec![ContextMenuItem::Entry {
+                label: "MIDI Learn".into(),
+                action_id: 1,
+                enabled: true,
+                checked: false,
+            }]
+        }
+
+        fn perform(&self, _target: ContextMenuTarget, _action_id: u32) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_parameter_menu_is_taken_only_when_the_plugin_has_items_for_it() {
+        let host = HostProxy::default();
+        assert!(!host.popup_param_menu(3, 10, 20));
+        assert_eq!(host.take_param_menu(), None);
+        let items: Arc<dyn PluginContextMenuExtension> = Arc::new(ThirdOnly);
+        host.set_menu_items(Some(&items));
+        assert!(!host.popup_param_menu(4, 10, 20), "no items for it");
+        assert_eq!(host.take_param_menu(), None);
+        assert!(host.popup_param_menu(3, 10, 20));
+        assert_eq!(
+            host.take_param_menu(),
+            Some(ParamMenuRequest {
+                param_id: 3,
+                x: 10,
+                y: 20
+            })
+        );
+        assert_eq!(host.take_param_menu(), None);
+    }
+
+    #[test]
+    fn midi2_is_offered_only_where_the_midi_api_sends_it() {
+        let host = HostProxy::default();
+        assert!(!host.supported_dialects().contains(NoteDialects::MIDI2));
+        assert!(host.supported_dialects().contains(NoteDialects::MIDI_MPE));
+        host.set_sends_midi2(true);
+        assert!(host.supported_dialects().contains(NoteDialects::MIDI2));
+    }
+
+    #[test]
+    fn the_preset_the_plugin_loaded_is_kept_until_read() {
+        let host = HostProxy::default();
+        host.preset_loaded("init");
+        assert_eq!(host.take_preset_loaded().as_deref(), Some("init"));
+        assert_eq!(host.take_preset_loaded(), None);
     }
 
     #[test]

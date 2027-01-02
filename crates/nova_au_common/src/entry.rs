@@ -67,6 +67,15 @@ impl AuEntry {
         self.runtime.entry().editor_size(plugin_id)
     }
 
+    /// The folder of `plugin_id`'s own user presets, when it has one.
+    pub fn user_preset_folder(&self, plugin_id: &str) -> Option<std::path::PathBuf> {
+        self.runtime
+            .entry()
+            .user_presets()
+            .filter(|location| location.plugin_id == plugin_id)
+            .map(|location| location.path.into())
+    }
+
     /// The factory presets the entry ships.
     pub fn presets(&self) -> &'static [PresetDescriptor] {
         self.runtime.entry().presets()

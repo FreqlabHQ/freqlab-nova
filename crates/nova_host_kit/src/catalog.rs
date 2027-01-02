@@ -4,20 +4,21 @@
 //!
 //! Scanning itself is `nova_plugin_host`'s: each file in a helper process with a time
 //! limit, results cached and only changed files rescanned, crashing or hanging files
-//! blocked until the user retries them.
+//! blocked until the user retries them. Instances sharing a data folder share the cached
+//! list and take turns scanning into it.
+
+mod scan;
 
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
 
-use nova_plugin_host::{
-    Category, KnownPluginList, OutOfProcessScanner, PluginDescription, PluginFormat,
-};
+use nova_plugin_host::{Category, KnownPluginList, PluginDescription, PluginFormat};
 use serde::{Deserialize, Serialize};
 
 use crate::helper::HelperError;
 use crate::lock::{UpdateLock, lock};
+use scan::{ScanJob, ScanLock, ScanRun};
 
 /// How many plugins "recent" remembers.
 pub const RECENT_LIMIT: usize = 20;
@@ -121,7 +122,9 @@ pub struct CatalogEntry {
 pub struct CatalogFailure {
     /// The file or bundle that failed.
     pub path: PathBuf,
-    /// Why the scan failed, for the user.
+    /// A few words on why the scan failed, for the user.
+    pub summary: String,
+    /// Why the scan failed, in full.
     pub error: String,
     /// Left out of automatic rescans until the user retries it.
     pub blocked: bool,
@@ -223,11 +226,7 @@ pub(crate) fn entry(
 ) -> CatalogEntry {
     let identifier = description.identifier();
     let ports = description.ports.as_ref();
-    let kind = match description.category() {
-        // AU types say what a unit is when the features don't.
-        Category::Other if description.format == PluginFormat::Au => au_kind(&description.id),
-        category => category.into(),
-    };
+    let kind = kind_of(description);
     CatalogEntry {
         id: description.id.clone(),
         name: description.name.clone(),
@@ -247,6 +246,14 @@ pub(crate) fn entry(
             .iter()
             .position(|recent| *recent == identifier),
         identifier,
+    }
+}
+
+/// What a plugin does, from its features (an AU's from its type when they don't say).
+pub(crate) fn kind_of(description: &PluginDescription) -> Kind {
+    match description.category() {
+        Category::Other if description.format == PluginFormat::Au => au_kind(&description.id),
+        category => category.into(),
     }
 }
 
@@ -322,10 +329,27 @@ pub struct ScanProgress {
     pub done: usize,
     /// Files to scan.
     pub total: usize,
-    /// The file being scanned now.
+    /// The file scanned last.
     pub current: Option<PathBuf>,
+    /// The files being scanned now, longest first.
+    pub scanning: Vec<ScanningFile>,
+    /// The scan was stopped: it is ending, or it ended before scanning every file.
+    pub stopped: bool,
+    /// Another instance sharing the plugin list is scanning: this one waits for it, shows
+    /// what it found, and then scans whatever is still new.
+    pub waiting: bool,
     /// Why the last scan couldn't run at all (no helper, unwritable cache).
     pub error: Option<String>,
+}
+
+/// A file being scanned, while a scan runs.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanningFile {
+    /// The plugin file or bundle.
+    pub path: PathBuf,
+    /// How long it has taken so far, in seconds.
+    pub seconds: f64,
 }
 
 /// Where the catalog keeps its files and finds plugins.
@@ -358,8 +382,11 @@ impl CatalogConfig {
     }
 }
 
-struct ScanJob {
-    thread: JoinHandle<KnownPluginList>,
+/// A scan asked for while another instance was scanning.
+#[derive(Debug)]
+struct Pending {
+    full: bool,
+    retry: Vec<PathBuf>,
 }
 
 /// The plugin list, the user's library, and a background rescan.
@@ -372,6 +399,20 @@ pub struct Catalog {
     entries: Vec<CatalogEntry>,
     progress: Arc<Mutex<ScanProgress>>,
     job: Option<ScanJob>,
+    waiting: Option<Pending>,
+    /// Plugins from outside the scanned folders ([`add`](Self::add)), kept when the list is
+    /// read again.
+    added: Vec<PluginDescription>,
+}
+
+impl Drop for Catalog {
+    /// Stops a running scan, which saves the files it finished before it ends.
+    fn drop(&mut self) {
+        if let Some(job) = self.job.take() {
+            job.control.stop();
+            let _ = job.join();
+        }
+    }
 }
 
 impl std::fmt::Debug for Catalog {
@@ -382,6 +423,7 @@ impl std::fmt::Debug for Catalog {
             .field("library", &self.library)
             .field("progress", &*lock(&self.progress))
             .field("scanning", &self.job.is_some())
+            .field("waiting", &self.waiting)
             .finish_non_exhaustive()
     }
 }
@@ -405,6 +447,8 @@ impl Catalog {
             entries: Vec::new(),
             progress: Arc::new(Mutex::new(ScanProgress::default())),
             job: None,
+            waiting: None,
+            added: Vec::new(),
         };
         // Not in the cached list: the registry is the system's to keep.
         catalog.add_registered_audio_units();
@@ -445,6 +489,7 @@ impl Catalog {
             .iter()
             .map(|(path, failure)| CatalogFailure {
                 path: path.clone(),
+                summary: failure.error.summary().to_owned(),
                 error: failure.error.to_string(),
                 blocked: self.list.is_blocked(path),
             })
@@ -453,7 +498,42 @@ impl Catalog {
 
     /// The current or last scan's progress.
     pub fn progress(&self) -> ScanProgress {
-        lock(&self.progress).clone()
+        let mut progress = lock(&self.progress).clone();
+        if let Some(job) = &self.job {
+            progress.scanning = job
+                .control
+                .scanning()
+                .into_iter()
+                .map(|(path, taken)| ScanningFile {
+                    path,
+                    seconds: taken.as_secs_f64(),
+                })
+                .collect();
+            progress.stopped = job.control.is_stopped();
+        }
+        progress
+    }
+
+    /// Stops the running scan, keeping what it found, or gives up waiting for another
+    /// instance's. The files not finished are scanned next time.
+    pub fn stop_scan(&mut self) {
+        if let Some(job) = &self.job {
+            job.control.stop();
+        }
+        if self.waiting.take().is_some() {
+            *lock(&self.progress) = ScanProgress {
+                stopped: true,
+                ..ScanProgress::default()
+            };
+        }
+    }
+
+    /// Skips `path` in the running scan: its scanner process is killed, and the file is
+    /// blocked until the user retries it.
+    pub fn skip(&self, path: &Path) {
+        if let Some(job) = &self.job {
+            job.control.skip(path);
+        }
     }
 
     /// Adds `identifier` to the favourites, or removes it, and saves the library (merged with
@@ -508,9 +588,16 @@ impl Catalog {
 
     /// Starts a scan in the background: changed files only, or (`full`) every file again,
     /// keeping the blocked ones blocked. Files in `retry` are unblocked first. A scan
-    /// already running is left to finish.
+    /// already running is left to finish. While another instance sharing the list scans,
+    /// this one waits for it ([`ScanProgress::waiting`]) and then scans from the list it
+    /// saved, so the files that one scanned aren't scanned again.
     pub fn rescan(&mut self, full: bool, retry: &[PathBuf]) {
         if self.job.is_some() {
+            return;
+        }
+        if let Some(waiting) = &mut self.waiting {
+            waiting.full |= full;
+            waiting.retry.extend_from_slice(retry);
             return;
         }
         let helper = match self.config.helper.clone() {
@@ -520,14 +607,29 @@ impl Catalog {
                 return;
             }
         };
+        let Some(scan_lock) = ScanLock::try_take(&self.config.cache) else {
+            self.waiting = Some(Pending {
+                full,
+                retry: retry.to_vec(),
+            });
+            *lock(&self.progress) = ScanProgress {
+                running: true,
+                waiting: true,
+                ..ScanProgress::default()
+            };
+            return;
+        };
+        // Another instance may have scanned since this one read the list.
+        let saved = self.reload();
+        let base = saved.unwrap_or_else(|| self.list.clone());
         let mut list = if full {
             let mut fresh = KnownPluginList::new();
-            for path in self.list.blocked() {
+            for path in base.blocked() {
                 fresh.block(path);
             }
             fresh
         } else {
-            self.list.clone()
+            base
         };
         for path in retry {
             list.unblock(path);
@@ -536,24 +638,16 @@ impl Catalog {
             running: true,
             ..ScanProgress::default()
         };
-        let progress = self.progress.clone();
-        let paths = self.config.search_paths.clone();
-        let jobs = self.config.jobs.max(1);
-        let thread = std::thread::Builder::new()
-            .name("nova-plugin-scan".into())
-            .spawn(move || {
-                let scanner = OutOfProcessScanner::new(helper);
-                list.scan_parallel(&scanner, &paths, jobs, |file, done, total| {
-                    let mut progress = lock(&progress);
-                    progress.done = done;
-                    progress.total = total;
-                    progress.current = Some(file.to_path_buf());
-                });
-                list.remove_missing();
-                list
-            });
-        match thread {
-            Ok(thread) => self.job = Some(ScanJob { thread }),
+        let run = ScanRun {
+            helper,
+            list,
+            paths: self.config.search_paths.clone(),
+            jobs: self.config.jobs.max(1),
+            cache: self.config.cache.clone(),
+            lock: scan_lock,
+        };
+        match ScanJob::start(run, self.progress.clone()) {
+            Ok(job) => self.job = Some(job),
             Err(error) => {
                 *lock(&self.progress) = ScanProgress {
                     error: Some(format!("couldn't start the scan: {error}")),
@@ -563,34 +657,59 @@ impl Catalog {
         }
     }
 
-    /// Picks up a finished scan (call from the main thread now and then). True when the
-    /// list changed.
-    pub fn poll(&mut self) -> bool {
-        if !self
-            .job
-            .as_ref()
-            .is_some_and(|job| job.thread.is_finished())
-        {
-            return false;
+    /// The list as the last scan saved it (this instance's or another's), now shown, with
+    /// the Audio Units from the registry and the plugins [`add`](Self::add)ed. `None`, with
+    /// the list shown kept, when there is no file to read (no data folder) or it can't be
+    /// read.
+    fn reload(&mut self) -> Option<KnownPluginList> {
+        if self.config.cache.as_os_str().is_empty() {
+            return None;
         }
-        let Some(job) = self.job.take() else {
+        match KnownPluginList::load(&self.config.cache) {
+            Ok(saved) => {
+                self.show(saved.clone());
+                Some(saved)
+            }
+            Err(error) => {
+                log::warn!("{}: {error}", self.config.cache.display());
+                None
+            }
+        }
+    }
+
+    /// Shows `list`, with the Audio Units from the registry and the plugins added.
+    fn show(&mut self, list: KnownPluginList) {
+        self.list = list;
+        for description in &self.added {
+            self.list.add(description.clone());
+        }
+        self.add_registered_audio_units();
+        self.refresh();
+    }
+
+    /// Picks up a finished scan, or starts the one that waited for another instance's
+    /// (call from the main thread now and then). True when the list changed.
+    pub fn poll(&mut self) -> bool {
+        if let Some(Pending { full, retry }) = self.waiting.take() {
+            self.rescan(full, &retry);
+            // Started: the list shown is the one the other instance saved.
+            return self.waiting.is_none();
+        }
+        let Some(job) = self.job.take_if(|job| job.is_finished()) else {
             return false;
         };
         let mut progress = lock(&self.progress).clone();
         progress.running = false;
         progress.current = None;
-        match job.thread.join() {
-            Ok(list) => {
-                self.list = list;
-                if let Err(error) = self.list.save(&self.config.cache) {
-                    progress.error = Some(format!("couldn't save the plugin list: {error}"));
-                }
-                self.add_registered_audio_units();
+        progress.stopped = job.control.is_stopped();
+        match job.join() {
+            Some(scanned) => {
+                progress.error = scanned.save_error;
+                self.show(scanned.list);
             }
-            Err(_) => progress.error = Some("the scan stopped unexpectedly".into()),
+            None => progress.error = Some("the scan stopped unexpectedly".into()),
         }
         *lock(&self.progress) = progress;
-        self.refresh();
         true
     }
 
@@ -619,320 +738,16 @@ impl Catalog {
     #[cfg(not(target_os = "macos"))]
     fn add_registered_audio_units(&mut self) {}
 
-    /// Adds a plugin found outside the scanned folders (a build under development).
+    /// Adds a plugin found outside the scanned folders (a build under development). It
+    /// stays listed when a scan or another instance changes the list.
     pub fn add(&mut self, description: PluginDescription) {
+        self.added
+            .retain(|added| !(added.path == description.path && added.id == description.id));
+        self.added.push(description.clone());
         self.list.add(description);
         self.refresh();
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use nova_plugin_host::PortSummary;
-
-    fn plugin(
-        format: PluginFormat,
-        id: &str,
-        name: &str,
-        vendor: &str,
-        features: &[&str],
-        outputs: Option<Vec<u32>>,
-    ) -> PluginDescription {
-        PluginDescription {
-            format,
-            id: id.into(),
-            name: name.into(),
-            vendor: vendor.into(),
-            version: "1.0".into(),
-            description: String::new(),
-            url: String::new(),
-            manual_url: String::new(),
-            support_url: String::new(),
-            features: features.iter().map(|f| (*f).to_owned()).collect(),
-            path: PathBuf::from(format!("/plugins/{name}")),
-            index: 0,
-            clap_version: String::new(),
-            modified: None,
-            ports: outputs.map(|outputs| PortSummary {
-                audio_inputs: vec![2],
-                audio_outputs: outputs,
-                note_inputs: 1,
-                ..PortSummary::default()
-            }),
-        }
-    }
-
-    fn entries(library: &UserLibrary) -> Vec<CatalogEntry> {
-        let v3 = HashSet::from(["aumu:Syn3:Demo".to_owned()]);
-        [
-            plugin(
-                PluginFormat::Clap,
-                "com.a.verb",
-                "Hall Verb",
-                "Acme",
-                &["audio-effect"],
-                Some(vec![2]),
-            ),
-            plugin(
-                PluginFormat::Vst3,
-                "com.a.verb",
-                "Hall Verb",
-                "Acme",
-                &["audio-effect"],
-                Some(vec![2]),
-            ),
-            plugin(
-                PluginFormat::Clap,
-                "com.b.synth",
-                "Big Synth",
-                "Beta",
-                &["instrument"],
-                Some(vec![2, 2]),
-            ),
-            plugin(
-                PluginFormat::Clap,
-                "com.b.up",
-                "Upmix",
-                "Beta",
-                &["audio-effect"],
-                Some(vec![6]),
-            ),
-            plugin(
-                PluginFormat::Au,
-                "aumu:Syn3:Demo",
-                "Tiny",
-                "Demo",
-                &[],
-                None,
-            ),
-        ]
-        .iter()
-        .map(|d| entry(d, library, &v3))
-        .collect()
-    }
-
-    fn names(found: Vec<&CatalogEntry>) -> Vec<String> {
-        found
-            .iter()
-            .map(|e| format!("{} {}", e.name, e.format))
-            .collect()
-    }
-
-    #[test]
-    fn entries_describe_kind_layout_and_format() {
-        let all = entries(&UserLibrary::default());
-        assert_eq!(all[2].kind, Kind::Instrument);
-        assert_eq!(all[3].layout, LayoutClass::Surround);
-        assert_eq!(all[4].format, "AUv3");
-        assert_eq!(all[4].kind, Kind::Instrument, "from the AU type");
-        assert_eq!(all[4].layout, LayoutClass::Unknown);
-        assert_eq!(all[0].identifier, "clap:com.a.verb");
-    }
-
-    #[test]
-    fn search_and_filters_combine() {
-        let all = entries(&UserLibrary::default());
-        let q = |query: CatalogQuery| names(query_fn(&all, &query));
-        fn query_fn<'a>(all: &'a [CatalogEntry], q: &CatalogQuery) -> Vec<&'a CatalogEntry> {
-            query(all, q)
-        }
-        assert_eq!(
-            q(CatalogQuery {
-                text: "verb".into(),
-                ..Default::default()
-            }),
-            ["Hall Verb CLAP", "Hall Verb VST3"]
-        );
-        assert_eq!(
-            q(CatalogQuery {
-                text: "hall vst3".into(),
-                ..Default::default()
-            }),
-            ["Hall Verb VST3"]
-        );
-        assert_eq!(
-            q(CatalogQuery {
-                kinds: vec![Kind::Instrument],
-                ..Default::default()
-            }),
-            ["Big Synth CLAP", "Tiny AUv3"]
-        );
-        assert_eq!(
-            q(CatalogQuery {
-                vendor: Some("beta".into()),
-                layouts: vec![LayoutClass::Surround],
-                ..Default::default()
-            }),
-            ["Upmix CLAP"]
-        );
-        assert_eq!(
-            q(CatalogQuery {
-                formats: vec!["auv3".into()],
-                ..Default::default()
-            }),
-            ["Tiny AUv3"]
-        );
-        assert_eq!(vendors(&all), ["Acme", "Beta", "Demo"]);
-    }
-
-    #[test]
-    fn favourites_sort_first_and_recent_keeps_pick_order() {
-        let mut library = UserLibrary::default();
-        library.set_favourite("clap:com.b.up", true);
-        library.picked("clap:com.a.verb");
-        library.picked("clap:com.b.synth");
-        library.picked("clap:com.a.verb");
-        let all = entries(&library);
-        assert_eq!(
-            names(query(&all, &CatalogQuery::default()))[0],
-            "Upmix CLAP"
-        );
-        assert_eq!(
-            names(query(
-                &all,
-                &CatalogQuery {
-                    recent_only: true,
-                    ..Default::default()
-                }
-            )),
-            ["Hall Verb CLAP", "Big Synth CLAP"]
-        );
-        assert_eq!(
-            names(query(
-                &all,
-                &CatalogQuery {
-                    favourites_only: true,
-                    ..Default::default()
-                }
-            )),
-            ["Upmix CLAP"]
-        );
-        for n in 0..30 {
-            library.picked(&format!("clap:{n}"));
-        }
-        assert_eq!(library.recent.len(), RECENT_LIMIT);
-    }
-
-    #[test]
-    fn the_library_survives_a_bad_file_and_round_trips() {
-        let dir =
-            std::env::temp_dir().join(format!("nova-host-kit-library-{}", std::process::id()));
-        let path = dir.join("library.json");
-        let _ = std::fs::create_dir_all(&dir);
-        std::fs::write(&path, b"{ not json").unwrap();
-        assert_eq!(UserLibrary::load(&path), UserLibrary::default());
-        let mut library = UserLibrary::default();
-        library.set_favourite("clap:x", true);
-        library.picked("clap:y");
-        library.save(&path).unwrap();
-        assert_eq!(UserLibrary::load(&path), library);
-        assert_eq!(
-            UserLibrary::load(&dir.join("missing.json")),
-            UserLibrary::default()
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn two_catalogs_on_one_folder_keep_each_others_favourites() {
-        let dir = crate::testing::scratch("shared-library");
-        let config = || CatalogConfig {
-            helper: Err(HelperError::Missing),
-            ..CatalogConfig::in_folder(&dir)
-        };
-        let (mut one, mut two) = (Catalog::open(config()), Catalog::open(config()));
-        one.set_favourite("clap:a", true);
-        two.set_favourite("clap:b", true);
-        one.picked("clap:c");
-        let saved = UserLibrary::load(&dir.join("library.json"));
-        assert!(saved.favourites.contains("clap:a") && saved.favourites.contains("clap:b"));
-        assert_eq!(saved.recent, vec!["clap:c"]);
-        // Each write went through a file of its own, and none is left.
-        let left: Vec<_> = std::fs::read_dir(&dir)
-            .unwrap()
-            .flatten()
-            .map(|entry| entry.file_name())
-            .filter(|name| name.to_string_lossy().ends_with(".tmp"))
-            .collect();
-        assert!(left.is_empty(), "{left:?}");
-        // The registry's Audio Units are listed straight after opening, without a scan.
-        #[cfg(target_os = "macos")]
-        assert!(
-            Catalog::open(config())
-                .plugins()
-                .iter()
-                .any(|plugin| plugin.format == PluginFormat::Au)
-        );
-    }
-
-    #[test]
-    fn the_first_change_in_a_new_data_folder_is_locked_and_saved() {
-        let dir = crate::testing::scratch("new-library").join("not/made/yet");
-        let mut catalog = Catalog::open(CatalogConfig {
-            helper: Err(HelperError::Missing),
-            ..CatalogConfig::in_folder(&dir)
-        });
-        catalog.set_favourite("clap:a", true);
-        assert!(
-            dir.join("library.json.lock").is_file(),
-            "the lock was taken"
-        );
-        let saved = UserLibrary::load(&dir.join("library.json"));
-        assert!(saved.favourites.contains("clap:a"));
-    }
-
-    #[test]
-    fn a_library_file_that_cant_be_read_is_never_written_over() {
-        let dir = crate::testing::scratch("unreadable-library");
-        let path = dir.join("library.json");
-        let unreadable = br#"{ "favourites": "from a newer version" }"#;
-        std::fs::write(&path, unreadable).unwrap();
-        let mut catalog = Catalog::open(CatalogConfig {
-            helper: Err(HelperError::Missing),
-            ..CatalogConfig::in_folder(&dir)
-        });
-        catalog.set_favourite("clap:a", true);
-        catalog.picked("clap:b");
-        assert_eq!(std::fs::read(&path).unwrap(), unreadable);
-        // The changes still hold in this instance.
-        assert!(catalog.library().favourites.contains("clap:a"));
-        assert_eq!(catalog.library().recent, vec!["clap:b"]);
-    }
-
-    #[test]
-    fn a_favourite_is_saved_where_the_lock_cant_be_taken() {
-        let dir = crate::testing::scratch("unlocked-library");
-        std::fs::create_dir(dir.join("library.json.lock")).unwrap();
-        let mut catalog = Catalog::open(CatalogConfig {
-            helper: Err(HelperError::Missing),
-            ..CatalogConfig::in_folder(&dir)
-        });
-        catalog.set_favourite("clap:a", true);
-        let saved = UserLibrary::load(&dir.join("library.json"));
-        assert!(saved.favourites.contains("clap:a"));
-    }
-
-    #[test]
-    fn a_rescan_without_a_helper_says_so() {
-        let dir =
-            std::env::temp_dir().join(format!("nova-host-kit-nohelper-{}", std::process::id()));
-        let mut config = CatalogConfig::in_folder(&dir);
-        config.helper = Err(HelperError::Untrusted(vec![
-            crate::helper::UntrustedHelper {
-                path: "/shared/nova-plugin-scanner".into(),
-                reason: "owned by user 502, not by this user or root".into(),
-            },
-        ]));
-        let mut catalog = Catalog::open(config);
-        catalog.rescan(false, &[]);
-        assert_eq!(
-            catalog.progress().error.as_deref(),
-            Some(
-                "no scanner helper: /shared/nova-plugin-scanner isn't used: owned by user \
-                 502, not by this user or root"
-            )
-        );
-        assert!(!catalog.poll());
-    }
-}
+mod tests;

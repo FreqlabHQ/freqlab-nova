@@ -13,7 +13,7 @@ use crate::{OpsError, Result};
 
 /// The keys read from `.env`. Every other setting comes from the
 /// environment only.
-pub const DOTENV_KEYS: [&str; 8] = [
+pub const DOTENV_KEYS: [&str; 9] = [
     "NOVA_AAX_SDK",
     "AAX_SDK_ROOT",
     "AAX_VALIDATOR_DSH_ARCHIVE",
@@ -22,6 +22,7 @@ pub const DOTENV_KEYS: [&str; 8] = [
     "NOVA_VST3_DIR",
     "NOVA_AU_DIR",
     "NOVA_AAX_DIR",
+    "NOVA_LV2_DIR",
 ];
 
 /// What `.env` at the project root sets, for [`DOTENV_KEYS`].

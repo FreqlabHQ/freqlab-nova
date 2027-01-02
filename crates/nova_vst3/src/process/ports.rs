@@ -1,6 +1,7 @@
 //! One bus direction's ports: the channel pointers the plugin reads and writes through,
 //! bound each block to the host's buffers or to scratch memory.
 
+use std::ops::Range;
 use std::ptr;
 
 use nova_plugin_api::{AudioPortBuffer, SampleFormat};
@@ -11,8 +12,8 @@ pub(super) struct Ports {
     is_input: bool,
     format: SampleFormat,
     channels: Vec<u32>,
-    /// Zeroed (inputs) or discarded (outputs) memory for a bus the host switched off,
-    /// didn't hand over, or handed with another channel count. Only the format's has any.
+    /// Zeroed (inputs) or discarded (outputs) memory for a bus the host switched off or
+    /// didn't hand over, and for channels the host's bus lacks. Only the format's has any.
     scratch32: Vec<Vec<f32>>,
     scratch64: Vec<Vec<f64>>,
     pointers32: Vec<Vec<*mut f32>>,
@@ -20,6 +21,8 @@ pub(super) struct Ports {
     /// Each port's channel array is its pointer vector of the format, set once: the
     /// vectors are never resized, so their storage stays where it is when the block moves.
     pub(super) buffers: Vec<AudioPortBuffer>,
+    /// A host bus with another channel count was logged.
+    mismatch_logged: bool,
 }
 
 impl Ports {
@@ -73,11 +76,13 @@ impl Ports {
             pointers32,
             pointers64,
             buffers,
+            mismatch_logged: false,
         }
     }
 
-    /// The host's bus for `port`, when the plugin's port can use it: active, handed over,
-    /// with the port's channel count.
+    /// The host's bus for `port`, when the plugin's port can use it: active and handed
+    /// over. Its channel count may differ from the port's
+    /// (`quirks::channels_in_common`).
     ///
     /// # Safety
     ///
@@ -89,11 +94,12 @@ impl Ports {
         active: &[bool],
         port: usize,
     ) -> Option<&'a AudioBusBuffers> {
-        let count = *self.channels.get(port)? as usize;
-        (!host.is_null() && port < host_count && active.get(port).copied().unwrap_or(true))
-            // SAFETY: `port < host_count` entries of the host's array.
-            .then(|| unsafe { &*host.add(port) })
-            .filter(|bus| bus.numChannels as usize == count)
+        (port < self.channels.len()
+            && !host.is_null()
+            && port < host_count
+            && active.get(port).copied().unwrap_or(true))
+        // SAFETY: `port < host_count` entries of the host's array.
+        .then(|| unsafe { &*host.add(port) })
     }
 
     /// Points every port at the host's bus from `offset` when it matches, else at
@@ -120,27 +126,42 @@ impl Ports {
             let count = self.channels[port] as usize;
             // SAFETY: guaranteed by the caller.
             let host_bus = unsafe { self.host_bus(host, host_count, active, port) };
+            let host_channels = host_bus.map_or(0, |bus| bus.numChannels.max(0) as usize);
+            if host_bus.is_some() && host_channels != count && !self.mismatch_logged {
+                self.mismatch_logged = true;
+                nova_log::rtwarn!(
+                    "vst3: the host's {} bus {port} has {host_channels} channels, the port \
+                     {count}; the ones in common are used",
+                    if self.is_input { "input" } else { "output" }
+                );
+            }
+            let mapped = crate::quirks::channels_in_common(host_channels, count);
             let all_channels = super::all_channels(count);
             // SAFETY: the union holds the channel array of the sample size the ports were
-            // made for (the caller's contract), with the bus's `count` pointers, each to
-            // `offset + frames` samples; the scratch range is this port's channels.
+            // made for (the caller's contract), with the bus's `host_channels` pointers
+            // (at least `mapped`), each to `offset + frames` samples; the scratch range is
+            // this port's channels.
             let scratch_channels = unsafe {
                 match self.format {
                     SampleFormat::F32 => bind_channels(
                         &mut self.pointers32[port],
                         &mut self.scratch32[scratch_at..scratch_at + count],
-                        host_bus.map_or(ptr::null_mut(), |bus| bus.__field0.channelBuffers32),
-                        offset,
-                        frames,
+                        host_channel_array(
+                            host_bus.map(|bus| bus.__field0.channelBuffers32),
+                            mapped,
+                        ),
+                        offset..offset + frames,
                         self.is_input,
                         &mut moved,
                     ),
                     SampleFormat::F64 => bind_channels(
                         &mut self.pointers64[port],
                         &mut self.scratch64[scratch_at..scratch_at + count],
-                        host_bus.map_or(ptr::null_mut(), |bus| bus.__field0.channelBuffers64),
-                        offset,
-                        frames,
+                        host_channel_array(
+                            host_bus.map(|bus| bus.__field0.channelBuffers64),
+                            mapped,
+                        ),
+                        offset..offset + frames,
                         self.is_input,
                         &mut moved,
                     ),
@@ -172,13 +193,13 @@ impl Ports {
         // SAFETY: the caller's contract.
         unsafe {
             match self.format {
-                SampleFormat::F32 => copy_aliased(
+                SampleFormat::F32 => nova_format_runtime::copy_aliased_inputs(
                     &mut self.pointers32,
                     &mut self.scratch32,
                     &outputs.pointers32,
                     frames,
                 ),
-                SampleFormat::F64 => copy_aliased(
+                SampleFormat::F64 => nova_format_runtime::copy_aliased_inputs(
                     &mut self.pointers64,
                     &mut self.scratch64,
                     &outputs.pointers64,
@@ -214,29 +235,53 @@ impl Ports {
         }
     }
 
-    /// Sets each host output bus's silence flags to the channels the plugin left all
-    /// zero over `frames` frames: on the first chunk of a block, or kept only where every
-    /// chunk is silent. `[realtime-safe]`
+    /// Finishes each host output bus for `frames` frames from `offset`: clears the
+    /// channels the plugin's port lacks (`quirks::channels_in_common`), and sets the
+    /// silence flags to the channels left all zero, on the first chunk of a block, or kept
+    /// only where every chunk is silent. `[realtime-safe]`
     ///
     /// # Safety
     ///
     /// As [`bind`](Self::bind), after a bind of these ports.
-    pub(super) unsafe fn write_silence_flags(
+    pub(super) unsafe fn finish_host_outputs(
         &self,
         host: *mut AudioBusBuffers,
         host_count: usize,
         active: &[bool],
+        offset: usize,
         frames: usize,
         first: bool,
     ) {
         for port in 0..self.channels.len() {
             // SAFETY: guaranteed by the caller.
-            if unsafe { self.host_bus(host, host_count, active, port) }.is_none() {
+            let Some(bus) = (unsafe { self.host_bus(host, host_count, active, port) }) else {
                 continue;
-            }
+            };
             let buffer = &self.buffers[port];
-            let mut silent = 0u64;
-            for channel in 0..(buffer.channel_count as usize).min(64) {
+            let host_channels = bus.numChannels.max(0) as usize;
+            let mapped =
+                crate::quirks::channels_in_common(host_channels, self.channels[port] as usize);
+            // SAFETY: the host's channels hold `offset + frames` samples of the ports'
+            // format (the caller's contract); these are the ones the plugin has no
+            // channel for, so nothing else writes them in this call.
+            unsafe {
+                match self.format {
+                    SampleFormat::F32 => clear_channels(
+                        bus.__field0.channelBuffers32,
+                        mapped..host_channels,
+                        offset,
+                        frames,
+                    ),
+                    SampleFormat::F64 => clear_channels(
+                        bus.__field0.channelBuffers64,
+                        mapped..host_channels,
+                        offset,
+                        frames,
+                    ),
+                }
+            }
+            let mut silent = all_channels_from(mapped, host_channels);
+            for channel in 0..mapped.min(64) {
                 // SAFETY: the bound pointers hold `frames` samples of the host's channel.
                 let quiet = unsafe {
                     if !buffer.data32.is_null() {
@@ -264,77 +309,75 @@ impl Ports {
     }
 }
 
-/// [`Ports::copy_aliased_inputs`] for one sample type: `inputs` and `scratch` are the input
-/// ports' pointers and scratch (one scratch channel per input channel, in port order),
-/// `outputs` the output ports' pointers.
+/// Zeros `frames` samples from `offset` of each of the host's `channels` in `range`.
 ///
 /// # Safety
 ///
-/// Every pointer is bound to `frames` readable samples, which no other thread writes.
-unsafe fn copy_aliased<T: Copy>(
-    inputs: &mut [Vec<*mut T>],
-    scratch: &mut [Vec<T>],
-    outputs: &[Vec<*mut T>],
+/// `channels` must be null or the host's array holding every channel in `range`, each
+/// null or valid for `offset + frames` samples.
+unsafe fn clear_channels<T>(
+    channels: *mut *mut T,
+    range: Range<usize>,
+    offset: usize,
     frames: usize,
-) -> bool {
-    let bytes = frames * size_of::<T>();
-    let overlaps = |a: *mut T, b: *mut T| {
-        let (a, b) = (a as usize, b as usize);
-        a < b + bytes && b < a + bytes
-    };
-    let mut moved = false;
-    let mut scratch_at = 0;
-    for (port, channels) in inputs.iter_mut().enumerate() {
-        for (channel, pointer) in channels.iter_mut().enumerate() {
-            let own = &mut scratch[scratch_at + channel];
-            if frames == 0 || *pointer == own.as_mut_ptr() {
-                continue;
-            }
-            let aliased = outputs.iter().enumerate().any(|(out_port, out_channels)| {
-                out_channels.iter().enumerate().any(|(out_channel, &out)| {
-                    let partner = out_port == port && out_channel == channel && out == *pointer;
-                    !partner && overlaps(*pointer, out)
-                })
-            });
-            if aliased {
-                // SAFETY: the pointer holds `frames` samples (the caller's contract) and the
-                // scratch channel at least as many (`Ports::new` sizes it for the largest
-                // block); they don't overlap, the scratch being this port's own memory.
-                unsafe { ptr::copy_nonoverlapping(*pointer, own.as_mut_ptr(), frames) };
-                *pointer = own.as_mut_ptr();
-                moved = true;
+) {
+    if channels.is_null() {
+        return;
+    }
+    for channel in range {
+        // SAFETY: the caller's contract.
+        unsafe {
+            let data = *channels.add(channel);
+            if !data.is_null() {
+                ptr::write_bytes(data.add(offset), 0, frames);
             }
         }
-        scratch_at += channels.len();
     }
-    moved
 }
 
-/// Points one port's channels at the host's from `offset`, or at the port's scratch where
-/// the host gives none (zeroed first for an input), raising `moved` when a channel points
-/// elsewhere than it did. Answers the channels that are on scratch, as a mask.
+/// A silence mask with a bit for each channel from `from` to `to` (VST3 masks hold 64).
+fn all_channels_from(from: usize, to: usize) -> u64 {
+    super::all_channels(to) & !super::all_channels(from)
+}
+
+/// The first `count` of a host bus's channel pointers; none for a bus the host didn't hand
+/// over or whose array is null.
 ///
 /// # Safety
 ///
-/// `host_channels` must be null or the host's array of `pointers.len()` channel pointers,
-/// each null or valid for `offset + frames` samples.
+/// `array` must be `None`, null, or the host's array of at least `count` pointers, live
+/// for the call.
+unsafe fn host_channel_array<'a, T>(array: Option<*mut *mut T>, count: usize) -> &'a [*mut T] {
+    match array {
+        // SAFETY: the caller's contract.
+        Some(array) if !array.is_null() => unsafe { std::slice::from_raw_parts(array, count) },
+        _ => &[],
+    }
+}
+
+/// Points one port's channels at the host's `samples` range, where the host has the
+/// channel, or at the port's scratch (zeroed first for an input), raising `moved` when a
+/// channel points elsewhere than it did. Answers the channels that are on scratch, as a
+/// mask.
+///
+/// # Safety
+///
+/// Each of `host_channels` must be null or valid for `samples.end` samples.
 unsafe fn bind_channels<T: Copy + Default>(
     pointers: &mut [*mut T],
     scratch: &mut [Vec<T>],
-    host_channels: *mut *mut T,
-    offset: usize,
-    frames: usize,
+    host_channels: &[*mut T],
+    samples: Range<usize>,
     is_input: bool,
     moved: &mut bool,
 ) -> u64 {
+    let (offset, frames) = (samples.start, samples.len());
     let mut on_scratch = 0u64;
     for (channel, (pointer, scratch)) in pointers.iter_mut().zip(scratch).enumerate() {
-        let from_host = if host_channels.is_null() {
-            ptr::null_mut()
-        } else {
-            // SAFETY: the host's array holds a pointer per channel (the caller's contract).
-            unsafe { *host_channels.add(channel) }
-        };
+        let from_host = host_channels
+            .get(channel)
+            .copied()
+            .unwrap_or(ptr::null_mut());
         let data = if from_host.is_null() {
             on_scratch |= 1 << channel.min(63);
             if is_input {
@@ -349,35 +392,4 @@ unsafe fn bind_channels<T: Copy + Default>(
         *pointer = data;
     }
     on_scratch
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_input_on_another_busses_output_memory_is_copied_and_an_in_place_partner_is_not() {
-        const FRAMES: usize = 8;
-        let mut host = [[1.0_f32; FRAMES], [2.0; FRAMES]];
-        let [main, shifted] = host.each_mut().map(|channel| channel.as_mut_ptr());
-        // A host rendering in one buffer, the second input bus landing on the main output's
-        // second channel.
-        let mut inputs = vec![vec![main], vec![shifted]];
-        let mut scratch = vec![vec![0.0_f32; FRAMES]; 2];
-        let outputs = vec![vec![main, shifted]];
-
-        // SAFETY: every pointer holds `FRAMES` samples of `host`.
-        assert!(unsafe { copy_aliased(&mut inputs, &mut scratch, &outputs, FRAMES) });
-        assert_eq!(inputs[0][0], main, "the main input stays in place");
-        assert_eq!(
-            inputs[1][0],
-            scratch[1].as_mut_ptr(),
-            "the shifted one moves"
-        );
-        assert_eq!(scratch[1], [2.0; FRAMES], "with the host's samples");
-
-        // SAFETY: as above.
-        let again = unsafe { copy_aliased(&mut inputs, &mut scratch, &outputs, FRAMES) };
-        assert!(!again, "a channel already on scratch stays");
-    }
 }

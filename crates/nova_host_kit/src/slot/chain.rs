@@ -1,10 +1,15 @@
-//! Building a plugin's chain: its node between the matrices, the latency pad, the output
-//! policy and the sink.
+//! Building a plugin's chain: its node between the matrices, behind its note gate, the
+//! latency pad, the output policy and the sink.
+
+use std::sync::Arc;
 
 use nova_graph::nodes::Delay;
 use nova_graph::{Connection, Graph, NodeId};
 
-use super::{Active, Chain, Current, FailedChain, LatencyMode, Slot, StartError, bus_list};
+use super::notes::{NoteGate, NoteGateHandle};
+use super::{
+    Active, Chain, Current, FailedChain, LatencyMode, QuietMeter, Slot, StartError, bus_list,
+};
 use crate::diagnostics::MeteredNode;
 use crate::dialect::{DialectAdapter, needs_adapter};
 use crate::matrix::{ChannelMatrix, MatrixHandle, MatrixNode};
@@ -20,11 +25,21 @@ impl Slot {
     ) -> Result<Chain, FailedChain> {
         let mut nodes = Vec::new();
         match self.wire_chain(active, current, node, &mut nodes) {
-            Ok((input, output, policy)) => Ok(Chain {
+            Ok(Wired {
+                input,
+                output,
+                mix,
+                policy,
+                quiet,
+                notes,
+            }) => Ok(Chain {
                 nodes,
                 policy,
                 input,
                 output: Some(output),
+                mix,
+                quiet,
+                notes,
             }),
             Err(error) => {
                 // The plugin's node is the chain's first.
@@ -41,7 +56,7 @@ impl Slot {
         current: &mut Current,
         node: Box<dyn nova_graph::Node>,
         nodes: &mut Vec<NodeId>,
-    ) -> Result<(Option<MatrixHandle>, MatrixHandle, Option<NodeId>), StartError> {
+    ) -> Result<Wired, StartError> {
         let layout = node.layout();
         current.inputs = bus_list(&current.inputs, layout.audio_inputs);
         current.outputs = bus_list(&current.outputs, layout.audio_outputs);
@@ -54,7 +69,10 @@ impl Slot {
             }
             Ok::<(), StartError>(())
         };
-        let plugin = graph.add_boxed(Box::new(MeteredNode::new(node, self.meter.clone())));
+        let quiet = Arc::new(QuietMeter::default());
+        let plugin = graph.add_boxed(Box::new(
+            MeteredNode::new(node, self.meter.clone()).with_quiet(quiet.clone()),
+        ));
         nodes.push(plugin);
         let mut input = None;
         if layout.audio_inputs > 0 && self.config.input_channels() > 0 {
@@ -73,15 +91,21 @@ impl Slot {
             wire(graph, id, plugin, layout.audio_inputs)?;
             input = Some(handle);
         }
+        let mut notes = None;
         if layout.event_input {
-            // Notes reach the plugin in a dialect it takes.
+            // Notes reach the plugin through its gate, in a dialect it takes.
+            let (gate, handle) = NoteGate::new();
+            let gate = graph.add_node(gate);
+            nodes.push(gate);
+            graph.connect(Connection::events(NodeId::INPUT, gate))?;
+            notes = Some((gate, handle));
             let from = if needs_adapter(current.dialects_in) {
                 let adapter = graph.add_node(DialectAdapter::new(current.dialects_in));
                 nodes.push(adapter);
-                graph.connect(Connection::events(NodeId::INPUT, adapter))?;
+                graph.connect(Connection::events(gate, adapter))?;
                 adapter
             } else {
-                NodeId::INPUT
+                gate
             };
             graph.connect(Connection::events(from, plugin))?;
         }
@@ -99,6 +123,26 @@ impl Slot {
         wire(graph, plugin, out, layout.audio_outputs)?;
         let mut last = out;
         let channels = self.config.output_channels();
+        // The dry/wet mix: the main input comes in beside the plugin's output, delayed by
+        // the graph to line up with it.
+        let mut mix = None;
+        if let Some(matrix) = self.mix_matrix() {
+            let (mix_node, handle) = MatrixNode::new(&matrix);
+            let id = graph.add_node(mix_node);
+            nodes.push(id);
+            wire(graph, last, id, channels)?;
+            let dry = matrix.inputs() as u32 - channels;
+            for channel in 0..dry {
+                graph.connect(Connection::audio(
+                    NodeId::INPUT,
+                    channel,
+                    id,
+                    channels + channel,
+                ))?;
+            }
+            last = id;
+            mix = Some(handle);
+        }
         if let LatencyMode::Fixed { samples } = self.config.latency
             && samples > latency
         {
@@ -113,7 +157,8 @@ impl Slot {
             .policy
             .as_ref()
             .and_then(|policy| policy.node(channels, current.plugin.description()));
-        for &node in nodes.iter() {
+        let gate = notes.as_ref().map(|(gate, _)| *gate);
+        for &node in nodes.iter().filter(|&&node| Some(node) != gate) {
             graph.set_bypassed(node, self.chain_bypassed());
         }
         let policy_takes_events = policy
@@ -142,6 +187,23 @@ impl Slot {
                 }
             }
         }
-        Ok((input, output, policy))
+        Ok(Wired {
+            input,
+            output,
+            mix,
+            policy,
+            quiet,
+            notes,
+        })
     }
+}
+
+/// What wiring a chain made beside its nodes.
+struct Wired {
+    input: Option<MatrixHandle>,
+    output: MatrixHandle,
+    mix: Option<MatrixHandle>,
+    policy: Option<NodeId>,
+    quiet: Arc<QuietMeter>,
+    notes: Option<(NodeId, NoteGateHandle)>,
 }

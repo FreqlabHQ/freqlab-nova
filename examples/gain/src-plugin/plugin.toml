@@ -9,7 +9,7 @@ kind = "effect"
 description = "Freqlab Nova example: gain with a spectrum scene"
 url = "https://github.com/FreqlabHQ/freqlab-nova"
 copyright = "Copyright 2026 Freqlab"
-formats = ["clap", "vst3", "au"]
+formats = ["clap", "vst3", "au", "lv2"]
 clap_features = ["utility"]
 vst3_subcategories = "Fx|Tools"
 # The development standalone app plays silence instead of opening the microphone.
@@ -19,6 +19,7 @@ standalone_audio_input = false
 au_manufacturer = "Frql"
 au_subtype = "NvGn"
 vst3_component = "3c43a9db-00d3-4e31-843f-9cfb1a96ea89"
+lv2_uri = "https://freqlab.com/plugins/nova-gain"
 
 [state]
 version = 1

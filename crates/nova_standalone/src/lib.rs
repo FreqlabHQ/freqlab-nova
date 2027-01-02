@@ -12,23 +12,37 @@
 //! - [`app::App`] owns the plugin on the main thread: it opens and reopens the stream as
 //!   devices come and go, activates the plugin at the stream's rate and period, keeps the
 //!   MIDI ports, the settings and the editor.
+//! - The menus that follow the plugin (presets, its own items, port layouts and routing,
+//!   its editor's context menus) are one model each platform shows natively.
 //! - The platform layer makes the window and menus and runs the event loop: AppKit on
-//!   macOS, Win32 on Windows; Linux runs without a window.
+//!   macOS, Win32 on Windows, X11 on Linux (menus the app draws itself, and no window
+//!   where there is no display).
 
 pub mod app;
+pub mod audio_layout;
 mod console;
+// Linux's menus, drawn by the app; compiled elsewhere for their tests.
+#[cfg(any(target_os = "linux", test))]
+mod drawn_menu;
 pub mod engine;
+#[cfg(any(target_os = "linux", all(test, unix)))]
+mod file_chooser;
 mod host;
+mod menu;
+#[cfg(any(target_os = "linux", test))]
+mod menu_bar;
 pub mod midi;
 pub mod options;
 mod platform;
+mod presets;
+pub mod routing;
 pub mod settings;
-// Linux runs without a window, so it has no settings UI.
-#[cfg(all(not(target_os = "linux"), not(feature = "webview-settings")))]
+// The settings as native menus: without the settings page, and always on Linux, where
+// the page's WebView isn't in the app.
+#[cfg(any(target_os = "linux", test, not(feature = "webview-settings")))]
 mod settings_menu;
 #[cfg(all(not(target_os = "linux"), feature = "webview-settings"))]
 mod settings_page;
-#[cfg(not(target_os = "linux"))]
 mod settings_view;
 pub mod transport;
 
@@ -37,6 +51,7 @@ use std::process::ExitCode;
 use nova_plugin_api::PluginEntry;
 
 pub use app::{App, StandaloneConfig};
+pub use menu::PopupMenu;
 
 /// Runs the standalone app for `entry` until the user quits.
 pub fn run(entry: &'static dyn PluginEntry, config: StandaloneConfig) -> ExitCode {

@@ -1,7 +1,7 @@
 //! Channel layouts a plugin.toml can name, with their CLAP surround positions.
 //!
-//! Positions are `CLAP_SURROUND_*` values in ascending order, which is also VST3's
-//! speaker-bit order and the WAVE/AU order for the same layouts, so channel `n` of the
+//! Positions are `CLAP_SURROUND_*` values (and Nova's wide pair, 20 and 21) in ascending
+//! order, which is also VST3's speaker-bit order and the WAVE/AU order for the same layouts, so channel `n` of the
 //! buffer is position `positions[n]` in every format.
 
 /// One named layout.
@@ -47,6 +47,9 @@ pub(crate) const TBL: u8 = 15;
 pub(crate) const TBR: u8 = 17;
 pub(crate) const TSL: u8 = 18;
 pub(crate) const TSR: u8 = 19;
+// Nova's own: CLAP numbers no wide pair.
+pub(crate) const WL: u8 = 20;
+pub(crate) const WR: u8 = 21;
 
 const fn surround(name: &'static str, positions: &'static [u8]) -> LayoutSpec {
     LayoutSpec {
@@ -103,6 +106,13 @@ pub const LAYOUTS: &[LayoutSpec] = &[
         "7.1.6",
         &[
             FL, FR, FC, LFE, BL, BR, SL, SR, TFL, TFR, TBL, TBR, TSL, TSR,
+        ],
+    ),
+    // Dolby's 9.1.6: 7.1.6 plus a wide pair (VST3 `k91_6_W`, AU `Atmos_9_1_6`).
+    surround(
+        "9.1.6",
+        &[
+            FL, FR, FC, LFE, BL, BR, SL, SR, TFL, TFR, TBL, TBR, TSL, TSR, WL, WR,
         ],
     ),
     ambisonic("ambisonic-1", 1),
@@ -187,6 +197,7 @@ mod tests {
         assert_eq!(layout("ambisonic-3").unwrap().channels, 16);
         assert_eq!(layout("7.1.4").unwrap().channels, 12);
         assert_eq!(layout("7.1.6").unwrap().channels, 14);
+        assert_eq!(layout("9.1.6").unwrap().channels, 16);
         assert_eq!(layout("ambisonic-7").unwrap().channels, 64);
         assert_eq!(layout("lcrs").unwrap().channels, 4);
         assert_eq!(layout("6.1").unwrap().channels, 7);

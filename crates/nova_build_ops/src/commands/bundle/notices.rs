@@ -96,7 +96,7 @@ fn bundled_sdks(wrapped: &[PluginFormat]) -> Vec<&'static Sdk> {
             PluginFormat::Vst3 => &[&CLAP_WRAPPER, &CLAP, &VST3_SDK],
             PluginFormat::Au => &[&CLAP_WRAPPER, &CLAP, &AU_SDK],
             PluginFormat::Aax => &[&CLAP_WRAPPER, &CLAP],
-            PluginFormat::Clap => &[],
+            PluginFormat::Clap | PluginFormat::Lv2 => &[],
         };
         for sdk in used {
             if !sdks.iter().any(|seen| seen.name == sdk.name) {
@@ -117,7 +117,7 @@ fn wrapped_formats(ctx: &BuildContext, formats: &[PluginFormat]) -> Vec<PluginFo
             PluginFormat::Vst3 => ctx.vst3_backend == wrapper,
             PluginFormat::Au => ctx.au_backend == wrapper,
             PluginFormat::Aax => ctx.aax_backend == wrapper,
-            PluginFormat::Clap => false,
+            PluginFormat::Clap | PluginFormat::Lv2 => false,
         })
         .collect()
 }
@@ -400,8 +400,22 @@ mod tests {
     }
 
     #[test]
+    fn by_default_only_the_aax_is_wrapped() {
+        let ctx = BuildContext::for_tests(Path::new("project"), Platform::Macos);
+        let formats = [
+            PluginFormat::Clap,
+            PluginFormat::Vst3,
+            PluginFormat::Au,
+            PluginFormat::Aax,
+        ];
+        assert_eq!(wrapped_formats(&ctx, &formats), [PluginFormat::Aax]);
+    }
+
+    #[test]
     fn the_crates_listed_include_the_native_app_and_aax_builds_features() {
         let mut ctx = BuildContext::for_tests(Path::new("project"), Platform::Macos);
+        ctx.standalone_backend = nova_manifest::Backend::Wrapper;
+        ctx.aax_backend = nova_manifest::Backend::Wrapper;
         let formats = [PluginFormat::Clap, PluginFormat::Aax];
         assert!(
             build_features(&ctx, true, &formats).is_empty(),

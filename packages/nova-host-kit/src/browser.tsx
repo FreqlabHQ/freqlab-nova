@@ -1,10 +1,19 @@
 // The plugin browser, as parts a product arranges itself (a storefront keeps the list and
 // the load button and puts its own details beside them) or as one `<PluginBrowser>`.
+import { reportFailure } from "@freqlab/nova-core";
 import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useCatalog, useRack, useRackStatus } from "./context";
 import { useRowWindow } from "./rows";
-import type { CatalogEntry, CatalogQuery, Kind, LayoutClass } from "./types";
+import type {
+  CatalogEntry,
+  CatalogFailure,
+  CatalogQuery,
+  ChainPosition,
+  Kind,
+  LayoutClass,
+  ScanProgress,
+} from "./types";
 
 const FORMATS = ["CLAP", "VST3", "AU", "AUv3"];
 const KINDS: [Kind, string][] = [
@@ -278,23 +287,26 @@ export function PluginDetails({ entry, children }: { entry: CatalogEntry | null;
   );
 }
 
-/** Resolves true when `entry` loaded. */
-function useLoad(): (entry: CatalogEntry) => Promise<boolean> {
-  const { run } = useRack();
-  return (entry) => run((client) => client.load(entry.identifier, entry.source));
+/** Resolves true when `entry` loaded, or (with `at`) started loading into a new slot there. */
+function useLoad(at?: ChainPosition): (entry: CatalogEntry) => Promise<boolean> {
+  const { pick } = useRack();
+  return (entry) => pick(entry, at);
 }
 
-/** Loads the plugin into the rack (swapping out the current one). */
+/** Loads the plugin into the rack (swapping out the current one), or with `at` adds it to
+ * the chain there. */
 export function LoadButton({
   entry,
   label = "Load",
+  at,
   onLoaded,
 }: {
   entry: CatalogEntry | null;
   label?: string;
+  at?: ChainPosition;
   onLoaded?: () => void;
 }) {
-  const load = useLoad();
+  const load = useLoad(at);
   return (
     <button
       type="button"
@@ -309,50 +321,151 @@ export function LoadButton({
 
 const EVERYTHING: CatalogQuery = {};
 
-/** Scan progress, failures (blocked files with a retry) and a rescan button. */
+/** A plugin file's name without its folders. */
+function fileName(path: string): string {
+  return path.split(/[\\/]/).pop() ?? path;
+}
+
+/** The format a plugin file's extension names. */
+function formatOf(path: string): string {
+  const extension = path.split(".").pop()?.toLowerCase();
+  return extension === "clap" ? "CLAP" : extension === "vst3" ? "VST3" : extension === "appex" ? "AUv3" : "AU";
+}
+
+/** The files a scan couldn't list, each on a row: its name, format, what went wrong, and
+ * Retry. Opening a row shows the file's path and the whole error. */
+function ScanFailures({ failures }: { failures: CatalogFailure[] }) {
+  const { run } = useRack();
+  const count = failures.length;
+  return (
+    <details className="nhk-failures">
+      <summary>{count === 1 ? "1 plugin couldn't be scanned" : `${count} plugins couldn't be scanned`}</summary>
+      <ul>
+        {failures.map((failure) => {
+          const name = fileName(failure.path).replace(/\.[^.]+$/, "");
+          return (
+            <li key={failure.path} className="nhk-failure">
+              <details>
+                <summary>
+                  <span className="nhk-failure-name">{name}</span>
+                  <span className="nhk-format">{formatOf(failure.path)}</span>
+                  <span className="nhk-muted">
+                    {failure.summary}
+                    {failure.blocked ? " · left out until retried" : ""}
+                  </span>
+                </summary>
+                <div className="nhk-failure-details">
+                  <span className="nhk-path">{failure.path}</span>
+                  <pre>{failure.error}</pre>
+                </div>
+              </details>
+              <button
+                type="button"
+                className="nhk-button"
+                aria-label={`Retry ${name}`}
+                title="Scan it again"
+                onClick={() => void run((client) => client.rescan(false, [failure.path]))}
+              >
+                Retry
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </details>
+  );
+}
+
+/** A file being scanned for at least this long is listed, with how long it has taken and
+ * Skip. Quicker ones would come and go too fast to read, moving the browser as they did. */
+const SLOW_SCAN_SECONDS = 3;
+
+/** A running scan: a progress bar, Stop, and the files slow to scan, each with Skip. */
+function RunningScan({ scan }: { scan: ScanProgress }) {
+  const { run } = useRack();
+  const counted = scan.total > 0;
+  const slow = scan.scanning.filter((file) => file.seconds >= SLOW_SCAN_SECONDS);
+  return (
+    <div className="nhk-scan-running">
+      <div className="nhk-scan-line">
+        <progress
+          className="nhk-progress"
+          aria-label="Scan progress"
+          max={counted ? scan.total : undefined}
+          value={counted ? scan.done : undefined}
+        />
+        <span role="status">
+          {scan.stopped
+            ? "Stopping…"
+            : scan.waiting
+              ? "Waiting for another instance's scan…"
+              : counted
+                ? `Scanning ${scan.done} of ${scan.total}`
+                : "Looking for plugins…"}
+        </span>
+        <button
+          type="button"
+          className="nhk-button"
+          disabled={scan.stopped}
+          title="Keep what was found; the rest is scanned next time"
+          onClick={() => void run((client) => client.stopScan())}
+        >
+          Stop
+        </button>
+      </div>
+      {slow.length && !scan.stopped ? (
+        <ul className="nhk-scanning" aria-label="Slow to scan">
+          {slow.map((file) => (
+            <li key={file.path}>
+              <span className="nhk-path" title={file.path}>
+                {fileName(file.path)}
+              </span>
+              <span className="nhk-muted">{Math.floor(file.seconds)} s</span>
+              <button
+                type="button"
+                className="nhk-button"
+                aria-label={`Skip ${fileName(file.path)}`}
+                title="Leave it out until you retry it"
+                onClick={() => void run((client) => client.skipScan(file.path))}
+              >
+                Skip
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+/** Scan progress (Stop, and Skip for each file slow to scan), failures (blocked files
+ * with a retry) and rescan buttons. */
 export function ScanStatus() {
   const { run } = useRack();
   const scan = useRackStatus((status) => status?.scan);
   // The whole catalog, for its size and its failures. A browser showing the same query
   // beside this shares the request.
   const catalog = useCatalog(EVERYTHING);
+  const count = catalog?.entries.length ?? 0;
   return (
     <div className="nhk-scan">
       {scan?.running ? (
-        <span role="status">
-          Scanning {scan.done}/{scan.total}…
-        </span>
+        <RunningScan scan={scan} />
       ) : (
-        <span className="nhk-muted">{catalog?.entries.length ?? 0} plugins</span>
+        <>
+          <span className="nhk-muted">
+            {scan?.stopped ? `Scan stopped: ${count} plugins. Rescan to finish.` : `${count} plugins`}
+          </span>
+          <button type="button" className="nhk-button" onClick={() => void run((client) => client.rescan(false))}>
+            Rescan
+          </button>
+          <button type="button" className="nhk-button" onClick={() => void run((client) => client.rescan(true))}>
+            Full rescan
+          </button>
+        </>
       )}
       {scan?.error ? <span className="nhk-error">{scan.error}</span> : null}
-      <button type="button" className="nhk-button" onClick={() => void run((client) => client.rescan(false))}>
-        Rescan
-      </button>
-      <button type="button" className="nhk-button" onClick={() => void run((client) => client.rescan(true))}>
-        Full rescan
-      </button>
-      {catalog?.failures.length ? (
-        <details className="nhk-failures">
-          <summary>{catalog.failures.length} failed</summary>
-          <ul>
-            {catalog.failures.map((failure) => (
-              <li key={failure.path}>
-                <span className="nhk-path">{failure.path}</span>: {failure.error}
-                {failure.blocked ? (
-                  <button
-                    type="button"
-                    className="nhk-button"
-                    onClick={() => void run((client) => client.rescan(false, [failure.path]))}
-                  >
-                    Retry
-                  </button>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        </details>
-      ) : null}
+      {catalog?.failures.length ? <ScanFailures failures={catalog.failures} /> : null}
     </div>
   );
 }
@@ -370,15 +483,35 @@ function useSettled<T>(value: T, ms: number): T {
   return settled;
 }
 
-/** The whole browser: search, filters, list, details and the load button. */
-export function PluginBrowser({ onLoaded, initialQuery = {} }: { onLoaded?: () => void; initialQuery?: CatalogQuery }) {
+/** The whole browser: search, filters, list, details and the load button. Opening it scans
+ * for plugins installed or updated since the last scan, or for every plugin on a machine
+ * never scanned, where it would list only the Audio Units the system knows. With `at`, the
+ * plugin picked goes into a new slot there instead of the selected one. */
+export function PluginBrowser({
+  onLoaded,
+  initialQuery = {},
+  at,
+}: {
+  onLoaded?: () => void;
+  initialQuery?: CatalogQuery;
+  at?: ChainPosition;
+}) {
+  const { client, refresh } = useRack();
+  useEffect(() => {
+    // Not `run`, which reloads every panel's data after an action: the list reloads when
+    // the scan ends. Refreshing the status shows the scan running at once.
+    client
+      .rescan(false)
+      .then(refresh)
+      .catch((error: unknown) => reportFailure("rack.catalog.rescan", error));
+  }, [client, refresh]);
   const [query, setQuery] = useState<CatalogQuery>(initialQuery);
   const [selected, setSelected] = useState<CatalogEntry | null>(null);
   // Typing asks the plugin once the text settles, not on every key. No text and the text
   // "" are the same search.
   const text = useSettled(query.text, SEARCH_DELAY_MS) || undefined;
   const catalog = useCatalog({ ...query, text });
-  const load = useLoad();
+  const load = useLoad(at);
   return (
     <div className="nhk-browser">
       <div className="nhk-browser-top">
@@ -394,7 +527,7 @@ export function PluginBrowser({ onLoaded, initialQuery = {} }: { onLoaded?: () =
           onLoad={(entry) => void load(entry).then((loaded) => loaded && onLoaded?.())}
         />
         <PluginDetails entry={selected}>
-          <LoadButton entry={selected} onLoaded={onLoaded} />
+          <LoadButton entry={selected} label={at ? "Add" : "Load"} at={at} onLoaded={onLoaded} />
         </PluginDetails>
       </div>
     </div>

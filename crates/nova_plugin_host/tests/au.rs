@@ -535,7 +535,7 @@ fn only_the_native_au_takes_64_bit_formats_and_renders_them_unrounded() {
     // wrapper's AU takes Float32 only, so the host converts at its end. At the default
     // full width, equal channels come out as they went in.
     let Some(path) = widener_bundle() else { return };
-    let native = std::env::var_os("NOVA_AU_BACKEND").is_some_and(|backend| backend == "native");
+    let native = common::native_backend("NOVA_AU_BACKEND");
     let mut widener = AuInstance::from_bundle(&path, None).unwrap();
     assert_eq!(widener.supports_double_precision(), native);
     if native {
@@ -567,4 +567,47 @@ fn only_the_native_au_takes_64_bit_formats_and_renders_them_unrounded() {
         "expected {expected}: {:?}",
         &output[0][..4]
     );
+}
+
+#[test]
+fn apples_synth_takes_midi_2_packets_and_says_which_dialects_it_takes() {
+    use nova_plugin_host::au::MidiProtocol;
+    let dls = AuDescription::new("aumu", "dls ", "appl").unwrap();
+    let mut synth = AuInstance::new(dls).unwrap();
+    let (dialects_in, dialects_out) = synth.note_dialects();
+    // CLAP_NOTE_DIALECT_MIDI; MIDI 2.0 only when it is the unit's own protocol.
+    assert_ne!(dialects_in & (1 << 1), 0, "{dialects_in:#x}");
+    assert_eq!(
+        dialects_in & (1 << 3) != 0,
+        synth.midi_protocol() == Some(MidiProtocol::Midi2)
+    );
+    assert_eq!((synth.midi_outputs(), dialects_out), (0, 0));
+    let ports = nova_plugin_host::HostedPlugin::note_ports(&synth);
+    assert_eq!((ports.inputs, ports.outputs), (1, 0));
+    assert_eq!((ports.dialects_in, ports.dialects_out), (dialects_in, 0));
+    let outputs: usize = synth.bus_channels(false).iter().map(|&c| c as usize).sum();
+    let mut processor = synth.activate(48_000.0, BLOCK as u32).unwrap();
+    let mut output = vec![vec![0.0_f32; BLOCK]; outputs];
+    let mut events_in = EventBuffer::default();
+    let mut events_out = EventBuffer::default();
+    let mut peak = 0.0_f32;
+    for block in 0..8 {
+        events_in.clear();
+        if block == 0 {
+            // A MIDI 2.0 note on: middle C at three quarters velocity.
+            events_in.push(Event {
+                time: 0,
+                kind: EventKind::Midi2 {
+                    port: 0,
+                    data: [0x4090_3C00, 0xC000_0000, 0, 0],
+                },
+            });
+        }
+        events_out.clear();
+        assert_no_alloc(|| {
+            processor.process_block(BLOCK, &[], &mut output, (&events_in, &mut events_out), None)
+        });
+        peak = output.iter().flatten().fold(peak, |p, x| p.max(x.abs()));
+    }
+    assert!(peak > 0.001, "the note sounds: {peak}");
 }

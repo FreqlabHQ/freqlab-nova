@@ -164,6 +164,11 @@ impl LiveThreads {
         live.count == 0
     }
 
+    /// Whether the library is about to be unloaded: a counted thread should return now.
+    pub(crate) fn is_unloading(&self) -> bool {
+        self.state.lock().unloading
+    }
+
     /// Sleeps for `duration`, or until the library is about to be unloaded. Returns true
     /// in that case: the calling thread should return now.
     #[cfg(debug_assertions)]
@@ -220,6 +225,11 @@ impl Worker {
     pub(crate) fn request(&self, data: DataMap, sample_rate: f64) {
         self.queue.lock().data = Some((data, sample_rate));
         self.wake.notify_one();
+    }
+
+    /// Whether data waits to be prepared (a request the thread hasn't taken yet).
+    pub(crate) fn has_request(&self) -> bool {
+        self.queue.lock().data.is_some()
     }
 
     /// `[audio-thread]` The DSP queued a task: poll for tasks from now on. Returns true

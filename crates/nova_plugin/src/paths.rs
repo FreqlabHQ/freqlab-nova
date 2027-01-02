@@ -189,9 +189,154 @@ fn module_path(_address: usize) -> Option<PathBuf> {
     None
 }
 
+/// Shows `path` in the system's file manager (Finder, Explorer, the desktop's): selected in
+/// its folder on macOS, a folder opened or a file selected elsewhere. For a plugin's "show
+/// presets folder" or "show the exported file". Nothing is opened or run: an app bundle is
+/// selected, not launched. `[main-thread]`, or any thread but the audio thread.
+///
+/// # Errors
+///
+/// When `path` isn't absolute, isn't on a local disk (Windows), doesn't exist, or the file
+/// manager couldn't be started.
+pub fn reveal(path: &Path) -> Result<(), String> {
+    if !is_local_absolute(path) {
+        return Err(format!(
+            "{}: only an absolute path on a local disk can be shown",
+            path.display()
+        ));
+    }
+    let metadata =
+        std::fs::metadata(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    show_in_file_manager(path, metadata.is_dir())
+}
+
+#[cfg(target_os = "macos")]
+fn show_in_file_manager(path: &Path, _is_dir: bool) -> Result<(), String> {
+    // `-R` for folders too: `open` on a folder that is a bundle (an app) would launch it.
+    let mut command = std::process::Command::new("/usr/bin/open");
+    command.arg("-R").arg(path);
+    run_and_reap(command)
+}
+
+#[cfg(windows)]
+fn show_in_file_manager(path: &Path, is_dir: bool) -> Result<(), String> {
+    use std::os::windows::process::CommandExt as _;
+    // By full path, so a program of that name beside the host can't run instead.
+    let system = std::env::var_os("SystemRoot").ok_or("no SystemRoot to find Explorer in")?;
+    let mut command = std::process::Command::new(Path::new(&system).join("explorer.exe"));
+    // Explorer reads its own command line: the path quoted, so a comma in it isn't taken
+    // for the next switch (Windows paths can't hold a quote), and without the `\\?\`
+    // prefix a canonical path has, which Explorer doesn't take.
+    let shown = path.to_string_lossy();
+    let shown = shown.strip_prefix(r"\\?\").unwrap_or(&shown);
+    if is_dir {
+        command.raw_arg(format!("\"{shown}\""));
+    } else {
+        command.raw_arg(format!("/select,\"{shown}\""));
+    }
+    run_and_reap(command)
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn show_in_file_manager(path: &Path, is_dir: bool) -> Result<(), String> {
+    let folder = if is_dir {
+        path
+    } else {
+        path.parent().unwrap_or(path)
+    };
+    // Not waited for: xdg-open may stay as long as the file manager it started.
+    run_detached("xdg-open", folder.as_os_str())
+}
+
+/// Whether `path` is absolute and, on Windows, on a local disk: one that can be looked at
+/// without reaching out to a network share. Check it before touching the file system for a
+/// path the editor gave.
+pub(crate) fn is_local_absolute(path: &Path) -> bool {
+    #[cfg(windows)]
+    if let Some(std::path::Component::Prefix(prefix)) = path.components().next()
+        && !matches!(
+            prefix.kind(),
+            std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)
+        )
+    {
+        return false;
+    }
+    path.is_absolute()
+}
+
+/// Starts `program` with `argument` in the background of a shell that exits at once, and
+/// waits for the shell only. `xdg-open` can stay for as long as the program it started
+/// runs (its generic fallback runs it in the foreground), so nothing of this library waits
+/// for it: once the shell is gone it belongs to init, which reaps it.
+/// Used outside Linux only by the editor's own tests.
+#[cfg(all(unix, any(not(target_os = "macos"), all(test, feature = "editor"))))]
+pub(crate) fn run_detached(program: &str, argument: &std::ffi::OsStr) -> Result<(), String> {
+    // The program and its argument are the script's parameters, never part of its text.
+    const SCRIPT: &str = r#"command -v "$1" >/dev/null || exit 127; "$1" "$2" >/dev/null 2>&1 &"#;
+    let status = std::process::Command::new("/bin/sh")
+        .args(["-c", SCRIPT, "sh", program])
+        .arg(argument)
+        .status()
+        .map_err(|error| error.to_string())?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{program} isn't installed"))
+    }
+}
+
+/// Starts `command` and waits for it on a counted thread ([`crate::threads::spawn`]): a
+/// child nobody waits for stays in the host's process table until the host quits. For
+/// programs that return at once (`open`, `explorer`).
+#[cfg(any(target_os = "macos", windows))]
+fn run_and_reap(mut command: std::process::Command) -> Result<(), String> {
+    let mut child = command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|error| format!("couldn't start the file manager: {error}"))?;
+    if let Err(error) = crate::threads::spawn("nova-reveal", move || child.wait()) {
+        log::warn!("couldn't wait for the file manager's process: {error}");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn revealing_a_path_that_isnt_there_or_isnt_absolute_fails_before_starting_anything() {
+        let missing = std::env::temp_dir().join("nova-no-such-folder");
+        let error = reveal(&missing).unwrap_err();
+        assert!(error.contains("nova-no-such-folder"), "{error}");
+        let error = reveal(Path::new("presets")).unwrap_err();
+        assert!(error.contains("absolute"), "{error}");
+    }
+
+    #[test]
+    fn only_absolute_paths_on_a_local_disk_count_as_local() {
+        assert!(!is_local_absolute(Path::new("presets")));
+        #[cfg(not(windows))]
+        assert!(is_local_absolute(Path::new("/Users/a/presets")));
+        #[cfg(windows)]
+        {
+            for local in [r"C:\Users\a\presets", r"\\?\C:\Users\a\presets"] {
+                assert!(is_local_absolute(Path::new(local)), "{local}");
+            }
+            // Shares and devices: looking at them reaches out of the machine or the disk.
+            for other in [
+                r"\\server\share\presets",
+                r"\\?\UNC\server\share\presets",
+                r"\\.\pipe\presets",
+                r"C:presets",
+                r"\presets",
+            ] {
+                assert!(!is_local_absolute(Path::new(other)), "{other}");
+            }
+        }
+    }
 
     #[test]
     fn user_folders_exist_and_the_plugin_folder_is_named_safely() {

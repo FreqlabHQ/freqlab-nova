@@ -179,6 +179,10 @@ impl<U: UnitHost> HostState for HostProxy<U> {
     fn preset_loaded(&self, load_key: &str) {
         self.with((), |unit| unit.preset_loaded(load_key));
     }
+
+    fn presets_changed(&self) {
+        self.raise(&self.requests.presets_changed);
+    }
 }
 
 impl<U: UnitHost> HostAudioPorts for HostProxy<U> {
@@ -193,10 +197,17 @@ impl<U: UnitHost> HostAudioPorts for HostProxy<U> {
 
 impl<U: UnitHost> HostNotePorts for HostProxy<U> {
     fn supported_dialects(&self) -> NoteDialects {
-        // The plugin's MIDI 2.0 output is converted to MIDI 1.0 for every AU host (and
-        // AudioToolbox converts that to the protocol an AUv3 host asked for), so the
-        // plugin isn't told it may send it.
-        NoteDialects::NOTE | NoteDialects::MIDI
+        // MIDI 2.0 only for a host that asked for it (`HostMIDIProtocol`): for the rest
+        // the plugin's MIDI goes out as MIDI 1.0, which AudioToolbox converts to whatever
+        // protocol a host takes.
+        let midi1 = NoteDialects::NOTE | NoteDialects::MIDI;
+        self.with(midi1, |unit| {
+            if unit.engine().sends_midi2() {
+                midi1 | NoteDialects::MIDI2
+            } else {
+                midi1
+            }
+        })
     }
 
     fn rescan(&self, _flags: NotePortsRescanFlags) {

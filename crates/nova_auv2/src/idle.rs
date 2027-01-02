@@ -121,6 +121,14 @@ impl Instance {
         if rescan != 0 {
             self.announce_param_rescan(ParamRescanFlags::from_bits_truncate(rescan));
         }
+        if self
+            .engine
+            .requests
+            .presets_changed
+            .swap(false, Ordering::AcqRel)
+        {
+            self.list_user_presets();
+        }
         let ports = self.requests.port_rescan.swap(0, Ordering::AcqRel);
         if ports != 0 {
             self.plugin_rescanned_ports(AudioPortsRescanFlags::from_bits_truncate(ports));

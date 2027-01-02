@@ -6,9 +6,11 @@
 // parameter, only when its value or text changes. Signal hooks never re-render: read
 // `.data` in a frame callback (`useSignalFrame`, `useAnimationFrame`, R3F `useFrame`).
 import {
+  type BusConfigState,
   type ClientMode,
   controlPosition,
   type CpuLoad,
+  type FileDrop,
   type FrameCallback,
   type NovaClient,
   type HelloResponse,
@@ -329,6 +331,16 @@ const newMeterLevel = (): MeterLevel => ({ current: 0, peak: 0, held: 0 });
  */
 export type SavedValueParser<T> = (saved: unknown) => T | undefined;
 
+/**
+ * A `SavedValueParser` that takes only one of `values`, such as the editor's views: make
+ * `const asView = oneOf(["main", "params"])` once, outside the component, and pass it to
+ * `useEditorState("view", "main", asView)`.
+ */
+export function oneOf<const T extends string | number | boolean>(values: readonly T[]): SavedValueParser<T> {
+  const allowed: readonly unknown[] = values;
+  return (saved) => (allowed.includes(saved) ? (saved as T) : undefined);
+}
+
 /** `saved` as the hook's value: checked by `parse` when there is one, else trusted. */
 function useSavedValue<T>(saved: unknown, fallback: T, parse: SavedValueParser<T> | undefined): T {
   const value = useMemo(() => (parse && saved !== undefined ? parse(saved) : (saved as T | undefined)), [saved, parse]);
@@ -336,8 +348,10 @@ function useSavedValue<T>(saved: unknown, fallback: T, parse: SavedValueParser<T
 }
 
 /**
- * One key of the editor's own state, saved with the session. A session saved by another
- * version of the plugin holds whatever that version wrote: give `parse` to check it.
+ * One key of the editor's own state, saved with the session, such as the open view. It
+ * doesn't mark the session changed: keep what the user would mind losing in plugin data
+ * (`useData`). A session saved by another version of the plugin holds whatever that
+ * version wrote: give `parse` to check it.
  */
 export function useEditorState<T>(key: string, fallback: T, parse?: SavedValueParser<T>): [T, (value: T) => void] {
   const client = useNova();
@@ -399,6 +413,33 @@ export function useBytes(name: string, handler: (bytes: Uint8Array) => void): vo
   const client = useNova();
   const latest = useLatest(handler);
   useEffect(() => client.onBytes(name, (bytes) => latest.current(bytes)), [client, name, latest]);
+}
+
+/**
+ * Calls `handler` with each `name` event the plugin's main-thread side emits
+ * (`MainContext::emit` in Rust): a result a `useNova().callMain(name, args)` call couldn't
+ * give at once, such as a licence check. The latest `handler` is used.
+ */
+export function useEvent<T = unknown>(name: string, handler: (value: T) => void): void {
+  const client = useNova();
+  const latest = useLatest(handler);
+  useEffect(() => client.onEvent<T>(name, (value) => latest.current(value)), [client, name, latest]);
+}
+
+/**
+ * Calls `handler` with each drop of files from another app while the component is mounted
+ * (`useNova().onFileDrop`): their paths, where they landed and the element under them. Only
+ * files with the `extensions` given (any file without). The latest `handler` is used.
+ */
+export function useFileDrop(handler: (drop: FileDrop) => void, extensions?: readonly string[]): void {
+  const client = useNova();
+  const latest = useLatest(handler);
+  // By value: callers write the list inline.
+  const key = extensions?.join("\n");
+  useEffect(
+    () => client.onFileDrop((drop) => latest.current(drop), { extensions: key?.split("\n").filter(Boolean) }),
+    [client, latest, key],
+  );
 }
 
 const NO_LOAD: CpuLoad = { load: 0, overruns: 0, active: false };
@@ -471,6 +512,20 @@ export function useFault(): { fault: ProcessorFault | null; reload: () => Promis
   const client = useNova();
   const fault = useStore(client.store, (s: NovaState) => s.fault);
   return useMemo(() => ({ fault, reload: () => client.reload() }), [fault, client]);
+}
+
+/**
+ * plugin.toml's `[audio] bus_configs`: the set in use, every set's name, and `request` to ask
+ * for another (the plugin changes its own buses, as `MainContext::request_bus_config` does;
+ * the host may restart it first). `index` follows once the host has taken it.
+ */
+export function useBusConfig(): BusConfigState & { request: (index: number) => Promise<boolean> } {
+  const client = useNova();
+  const busConfig = useStore(client.store, (s: NovaState) => s.busConfig);
+  return useMemo(
+    () => ({ ...busConfig, request: (index: number) => client.requestBusConfig(index) }),
+    [busConfig, client],
+  );
 }
 
 /** The host's track (name, colour), or null when the host doesn't say. */

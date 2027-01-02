@@ -13,7 +13,7 @@
     clippy::mod_module_files,
     reason = "a module test binaries share has to be a `mod.rs`; clippy exempts tests/ only outside a workspace"
 )]
-#![cfg(unix)]
+#![cfg(any(unix, windows))]
 
 mod common;
 
@@ -23,8 +23,9 @@ use std::time::{Duration, Instant};
 use nova_alloc_check::{CheckingAllocator, assert_no_alloc};
 use nova_graph::{Event, EventBuffer, EventKind, Node, NoteTarget, ProcessContext, Transport};
 use nova_plugin_host::{
-    ClapInstance, HostError, HostInfo, HostRequest, HostedPlugin, OnCrash, PluginDescription,
-    RemoteOptions, RemotePlugin, scan_file,
+    ClapInstance, ContextMenuTarget, HostError, HostInfo, HostRequest, HostedPlugin, MenuChoice,
+    MenuItem, OnCrash, PluginDescription, PresetLocation, PresetRef, RemoteOptions, RemotePlugin,
+    scan_file,
 };
 
 #[global_allocator]
@@ -39,6 +40,37 @@ fn options() -> RemoteOptions {
     options.envs = vec![("NOVA_REMOTE_EDITOR_OFFSCREEN".into(), "1".into())];
     options.hang_timeout = Duration::from_millis(500);
     options
+}
+
+/// The helper was killed: by `SIGKILL` on Unix; on Windows by `TerminateProcess`, which
+/// a kill is there (an exit code, no signal).
+fn killed(crash: &nova_plugin_host::CrashInfo) -> bool {
+    #[cfg(unix)]
+    return crash.signal == Some(libc::SIGKILL);
+    #[cfg(windows)]
+    return crash.signal.is_none() && crash.code.is_some();
+}
+
+/// The helper aborted: `SIGABRT` on Unix; on Windows the C runtime's exit code 3, or the
+/// fast fail Rust's `abort` raises (`STATUS_STACK_BUFFER_OVERRUN`).
+fn aborted(crash: &nova_plugin_host::CrashInfo) -> bool {
+    #[cfg(unix)]
+    return crash.signal == Some(libc::SIGABRT);
+    #[cfg(windows)]
+    return matches!(crash.code, Some(3) | Some(STACK_BUFFER_OVERRUN));
+}
+
+/// What Windows reports for a process a fast fail ended.
+#[cfg(windows)]
+const STACK_BUFFER_OVERRUN: i32 = 0xC000_0409_u32 as i32;
+
+/// The helper ended abnormally: by a signal on Unix, by an exception (an `NTSTATUS`
+/// error code) on Windows.
+fn abnormal(crash: &nova_plugin_host::CrashInfo) -> bool {
+    #[cfg(unix)]
+    return crash.signal.is_some();
+    #[cfg(windows)]
+    return crash.code.is_some_and(|code| code as u32 >= 0xC000_0000);
 }
 
 fn description(path: &Path, id: &str) -> PluginDescription {
@@ -271,9 +303,9 @@ fn a_killed_helper_is_restarted_with_its_last_state_under_the_same_graph_node() 
     let before = render(node.as_mut(), &input, &EventBuffer::default(), None).0;
     let first = remote.process_id();
     remote.kill();
-    let requests = remote.poll();
+    let requests = next_requests(&mut remote);
     assert!(
-        matches!(requests[..], [HostRequest::Crashed(ref crash), HostRequest::Restarted, ..] if crash.signal == Some(libc::SIGKILL)),
+        matches!(requests[..], [HostRequest::Crashed(ref crash), HostRequest::Restarted, ..] if killed(crash)),
         "{requests:?}"
     );
     assert_ne!(remote.process_id(), first);
@@ -301,7 +333,7 @@ fn a_remote_plugin_is_configured_to_5_1_and_7_1_4_and_a_restart_keeps_its_layout
     let configured = remote.port_shapes();
     let node = remote.activate(48_000.0, BLOCK as u32).unwrap();
     remote.kill();
-    let requests = remote.poll();
+    let requests = next_requests(&mut remote);
     assert!(
         matches!(
             requests[..],
@@ -335,7 +367,7 @@ fn a_restart_that_changes_the_latency_is_reported() {
     // in the graph was made with.
     remote.set_param(0, 2.0).unwrap();
     remote.kill();
-    let requests = remote.poll();
+    let requests = next_requests(&mut remote);
     assert!(
         matches!(
             requests[..],
@@ -355,7 +387,7 @@ fn a_restart_that_changes_the_latency_is_reported() {
 
     // A restart that changes nothing reports none.
     remote.kill();
-    let requests = remote.poll();
+    let requests = next_requests(&mut remote);
     assert!(
         matches!(
             requests[..],
@@ -380,9 +412,9 @@ fn a_restart_that_fails_leaves_the_crash_it_followed_reported_once() {
     // The restart restores this state, and the plugin crashes loading it.
     remote.save_state().unwrap();
     remote.kill();
-    let requests = remote.poll();
+    let requests = next_requests(&mut remote);
     assert!(
-        matches!(requests[..], [HostRequest::Crashed(ref crash)] if crash.signal == Some(libc::SIGKILL)),
+        matches!(requests[..], [HostRequest::Crashed(ref crash)] if killed(crash)),
         "{requests:?}"
     );
     assert!(
@@ -391,11 +423,13 @@ fn a_restart_that_fails_leaves_the_crash_it_followed_reported_once() {
     );
     let result = remote.save_state();
     assert!(
-        matches!(result, Err(HostError::Crashed(ref crash)) if crash.signal == Some(libc::SIGKILL)),
+        matches!(result, Err(HostError::Crashed(ref crash)) if killed(crash)),
         "the crash is still the one reported: {result:?}"
     );
 }
 
+/// Stops or watches the helper by its process ID with Unix signals.
+#[cfg(unix)]
 #[test]
 fn a_helper_that_takes_nothing_cannot_hold_the_host_in_a_send() {
     let dir = common::scratch("remote-unread");
@@ -422,6 +456,19 @@ fn a_helper_that_takes_nothing_cannot_hold_the_host_in_a_send() {
     assert!(remote.process_id().is_none(), "the hung helper was stopped");
 }
 
+/// The first poll that reports anything, within five seconds: what a plugin (or its
+/// helper's end) asks of the host arrives a poll or two after it happens.
+fn next_requests(remote: &mut RemotePlugin) -> Vec<HostRequest> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let requests = remote.poll();
+        if !requests.is_empty() || Instant::now() > deadline {
+            return requests;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// The fixture's plugins, each misbehaving in a way that ends its process.
 fn misbehaving(name: &str) -> (std::path::PathBuf, RemoteOptions) {
     let dir = common::scratch(&format!("remote-{name}"));
@@ -444,7 +491,7 @@ fn crashes_in_every_kind_of_call_are_contained_and_reported() {
     };
     let crashed = |result: Result<_, HostError>, what: &str| match result {
         Err(HostError::Crashed(info)) => {
-            assert!(info.signal.is_some(), "{what}: {info}");
+            assert!(abnormal(&info), "{what}: {info}");
             info
         }
         Err(other) => panic!("{what}: {other}"),
@@ -530,12 +577,12 @@ fn hangs_in_process_and_on_the_main_thread_are_stopped_with_a_typed_error() {
         std::thread::sleep(Duration::from_millis(20));
     };
     assert!(
-        matches!(requests[..], [HostRequest::Crashed(ref info)] if info.signal == Some(libc::SIGKILL)),
+        matches!(requests[..], [HostRequest::Crashed(ref info)] if killed(info)),
         "{requests:?}"
     );
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[test]
 fn a_remote_plugins_editor_opens_in_the_helpers_own_window() {
     let dir = common::scratch("remote-editor");
@@ -664,7 +711,7 @@ fn a_save_that_outlasts_the_call_timeout_is_a_hung_helper() {
         asked.elapsed()
     );
     assert!(
-        matches!(requests[..], [HostRequest::Crashed(ref info)] if info.signal == Some(libc::SIGKILL)),
+        matches!(requests[..], [HostRequest::Crashed(ref info)] if killed(info)),
         "{requests:?}"
     );
     assert!(plugin.process_id().is_none());
@@ -689,7 +736,7 @@ fn a_crash_found_while_a_state_is_due_costs_one_restart() {
     // The next call waits for that answer first and finds the helper gone.
     let result = plugin.set_param(0, 0.5);
     assert!(
-        matches!(result, Err(HostError::Crashed(ref info)) if info.signal == Some(libc::SIGABRT)),
+        matches!(result, Err(HostError::Crashed(ref info)) if aborted(info)),
         "{result:?}"
     );
     let second = plugin.process_id();
@@ -707,6 +754,8 @@ fn a_crash_found_while_a_state_is_due_costs_one_restart() {
 
 /// A host that dies can't stop its helper, and a helper whose main thread is stuck in the
 /// plugin never reads the end of the host's stream: it has to notice by itself.
+/// Stops or watches the helper by its process ID with Unix signals.
+#[cfg(unix)]
 #[test]
 fn a_helper_stuck_in_its_plugin_exits_once_its_host_has_died() {
     let dir = common::scratch("remote-orphan");
@@ -742,6 +791,7 @@ fn a_helper_stuck_in_its_plugin_exits_once_its_host_has_died() {
     assert!(!outlived, "the helper outlived its host by ten seconds");
 }
 
+#[cfg(unix)]
 #[test]
 #[ignore = "run by a_helper_stuck_in_its_plugin_exits_once_its_host_has_died"]
 fn dying_host_child() {
@@ -771,4 +821,187 @@ fn dying_host_child() {
         std::process::abort();
     });
     let _ = plugin.load_state(&1.0_f64.to_le_bytes());
+}
+
+#[test]
+fn a_remote_plugins_presets_are_listed_and_loaded_by_its_helper() {
+    let dir = common::scratch("remote-presets");
+    let path = common::synth(&dir);
+    let mut remote =
+        RemotePlugin::load(&description(&path, SYNTH), &HostInfo::default(), options()).unwrap();
+    let presets = remote.presets();
+    let names: Vec<&str> = presets.iter().map(|preset| preset.name.as_str()).collect();
+    assert_eq!(names, ["Warm Pad", "Pluck", "Sub Bass"], "{presets:?}");
+    assert!(presets.iter().all(|preset| preset.factory));
+    let bass = presets[2].preset.clone();
+    assert_eq!(
+        bass,
+        PresetRef::Clap {
+            location: PresetLocation::Plugin,
+            load_key: "03-sub-bass".into()
+        }
+    );
+    remote.load_preset(&bass).unwrap();
+    let state = String::from_utf8(remote.save_state().unwrap()).unwrap();
+    assert!(state.contains("\"cutoff\":600.0"), "{state}");
+    // Another format's preset, and a file that isn't there, are refused.
+    assert!(
+        remote
+            .load_preset(&PresetRef::Program { index: 0 })
+            .is_err()
+    );
+    let missing = PresetRef::Clap {
+        location: PresetLocation::Plugin,
+        load_key: "no-such-preset".into(),
+    };
+    assert!(remote.load_preset(&missing).is_err());
+}
+
+#[test]
+fn a_remote_plugins_menus_have_the_hosts_items_even_after_a_restart() {
+    let dir = common::scratch("remote-menu");
+    let (bundle, _) = common::menu_plugin(&dir);
+    let mut options = options();
+    options.on_crash = OnCrash::Restart { max_restarts: 1 };
+    let mut remote = RemotePlugin::load(
+        &description(&bundle, "com.nova.test.menu"),
+        &HostInfo::default(),
+        options,
+    )
+    .unwrap();
+    let items = vec![MenuItem::Entry {
+        label: "Learn MIDI".into(),
+        enabled: true,
+        action: 101,
+    }];
+    remote.set_context_menu_items(&items);
+    let target = ContextMenuTarget::Param(7);
+    let menu = remote.popup_menu(target).unwrap();
+    assert_eq!(menu.host, items);
+    assert!(!menu.plugin.is_empty());
+    remote
+        .choose_context_menu_item(target, MenuChoice::Plugin(2))
+        .unwrap();
+    assert!(
+        remote
+            .choose_context_menu_item(target, MenuChoice::Plugin(99))
+            .is_err(),
+        "the plugin refuses an action it doesn't have"
+    );
+    remote.poll();
+    remote
+        .choose_context_menu_item(target, MenuChoice::Host(101))
+        .unwrap();
+    assert!(
+        next_requests(&mut remote).contains(&HostRequest::ContextMenuAction {
+            target,
+            action: 101
+        })
+    );
+    // A new helper is told the items again.
+    remote.kill();
+    let requests = next_requests(&mut remote);
+    assert!(requests.contains(&HostRequest::Restarted), "{requests:?}");
+    assert_eq!(remote.popup_menu(target).unwrap().host, items);
+}
+
+/// How long the host's main thread spends in each poll of a helper whose plugin keeps its
+/// own main thread busy (40 ms at a time, as a heavily drawing editor does), over a second
+/// of polls at a host's pace: the host must not wait on the helper's work.
+#[test]
+fn polling_a_helper_busy_on_its_main_thread_costs_the_host_nothing() {
+    let (bundle, options) = misbehaving("slow-main");
+    let mut plugin = RemotePlugin::load(
+        &description(&bundle, &common::misbehave_id("slow-main")),
+        &HostInfo::default(),
+        options,
+    )
+    .unwrap();
+    let mut times = Vec::new();
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(1) {
+        let poll = Instant::now();
+        plugin.poll();
+        times.push(poll.elapsed());
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    times.sort();
+    let worst = times.last().copied().unwrap_or_default();
+    let median = times[times.len() / 2];
+    println!(
+        "{} polls: median {:.2} ms, worst {:.2} ms",
+        times.len(),
+        median.as_secs_f64() * 1e3,
+        worst.as_secs_f64() * 1e3
+    );
+    // Waiting on the helper would cost a poll a good part of its 40 ms of work. A poll the
+    // scheduler preempts can take one of its ticks (about 15.6 ms on Windows) without the
+    // host having waited, so the worst poll is held under half the helper's work, and
+    // nearly every poll to a few milliseconds.
+    let p95 = times[times.len() * 95 / 100];
+    assert!(
+        p95 < Duration::from_millis(5),
+        "polls waited on the helper: 95% took up to {p95:?}"
+    );
+    assert!(
+        worst < Duration::from_millis(20),
+        "a poll waited {worst:?} on the helper"
+    );
+    // The parameter list and a value's text cross once; asked again, they don't wait.
+    let params = plugin.params();
+    let first = params.first().expect("the fixture has a parameter");
+    let text = plugin.param_to_text(first.id, first.default);
+    let again = Instant::now();
+    assert_eq!(plugin.params().len(), params.len());
+    assert_eq!(plugin.param_to_text(first.id, first.default), text);
+    assert!(
+        again.elapsed() < Duration::from_millis(2),
+        "asked again, the list and the text waited {:?}",
+        again.elapsed()
+    );
+}
+
+/// Two helpers that never answer a block, in series in one graph's block: with a shared
+/// budget the audio thread waits on both for no more than it, where each alone would wait
+/// for its own (much longer) deadline.
+#[test]
+fn out_of_process_plugins_in_one_block_share_its_time() {
+    let (bundle, mut options) = misbehaving("shared-budget");
+    // Each would wait twenty blocks' time on its own.
+    options.deadline = 20.0;
+    let budget = std::sync::Arc::new(nova_plugin_host::BlockBudget::new());
+    options.budget = Some(budget.clone());
+    let load = || {
+        RemotePlugin::load(
+            &description(&bundle, &common::misbehave_id("hang-process")),
+            &HostInfo::default(),
+            options.clone(),
+        )
+        .unwrap()
+    };
+    let (mut first, mut second) = (load(), load());
+    let mut nodes = [
+        first.activate(48_000.0, BLOCK as u32).unwrap(),
+        second.activate(48_000.0, BLOCK as u32).unwrap(),
+    ];
+    let silence = vec![vec![0.0_f32; BLOCK]; 2];
+    let mut outputs = vec![vec![0.0_f32; BLOCK]; 2];
+    let (events_in, mut events_out) = (EventBuffer::default(), EventBuffer::default());
+    budget.start(Duration::from_millis(5));
+    let started = Instant::now();
+    for node in &mut nodes {
+        let mut context = ProcessContext::new(
+            BLOCK,
+            &silence,
+            &mut outputs,
+            &events_in,
+            &mut events_out,
+            None,
+        );
+        node.process(&mut context);
+    }
+    let waited = started.elapsed();
+    println!("two hung helpers, one 5 ms budget: waited {waited:?}");
+    // Twenty blocks of 256 frames at 48 kHz is over 100 ms each.
+    assert!(waited < Duration::from_millis(30), "waited {waited:?}");
 }

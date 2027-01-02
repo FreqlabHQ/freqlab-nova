@@ -134,8 +134,33 @@ fn every_export_matches_its_golden_files() {
         );
     }
     // 2 presets: a .vstpreset, an .aupreset, two FX chains, a Rack and a device preset
-    // each, and the NKS bundle's two states and nks.json.
-    assert_eq!(files.len(), 2 * 6 + 3);
+    // each, the NKS bundle's two states and nks.json, and the LV2 bundle's two files.
+    assert_eq!(files.len(), 2 * 6 + 3 + 2);
+    let _ = std::fs::remove_dir_all(&out);
+}
+
+#[test]
+fn lv2_presets_carry_the_port_values_by_symbol_and_the_state_chunk() {
+    let plugin = plugin();
+    let out = scratch("lv2");
+    let files = nova_export::export(&plugin, ExportKind::Lv2, &out).unwrap();
+    let bundle = out.join("lv2/export-test-presets.lv2");
+    assert_eq!(
+        files,
+        [bundle.join("manifest.ttl"), bundle.join("presets.ttl")]
+    );
+    let text = std::fs::read_to_string(&files[1]).unwrap();
+    let acid = &plugin.presets[0];
+    let encoded = base64::engine::general_purpose::STANDARD.encode(&acid.state);
+    assert!(text.contains(&format!(
+        "<https://nova-tests.com/plugins/export#state> \"{encoded}\""
+    )));
+    assert!(text.contains("lv2:symbol \"cutoff\" ;\n        pset:value 2000.0"));
+    assert!(
+        !text.contains("\"bypass\""),
+        "the bypass is the host's enabled port"
+    );
+    assert!(!text.contains("\"meter\""), "outputs aren't saved");
     let _ = std::fs::remove_dir_all(&out);
 }
 

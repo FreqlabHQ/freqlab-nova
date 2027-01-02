@@ -354,6 +354,13 @@ impl BuildContext {
         .join(self.metadata.vst3_bundle_name())
     }
 
+    /// The LV2 bundle (every plugin of a bundle manifest is in it). There is no wrapper
+    /// build to sit beside, so it is in the plug-ins folder itself.
+    pub fn lv2_bundle(&self, profile: BuildProfile) -> PathBuf {
+        self.plugins_dir(profile)
+            .join(self.metadata.lv2_bundle_name())
+    }
+
     /// The AAX bundle of the selected backend. The native one has a folder of its own, as
     /// the native VST3 does; both register the same plug-in IDs, so only one may be
     /// installed.
@@ -406,6 +413,7 @@ impl BuildContext {
     /// A context rooted at `root` with the test metadata, reading nothing from disk.
     pub(crate) fn for_tests(root: &Path, platform: Platform) -> Self {
         let metadata = crate::metadata::tests::metadata();
+        let backends = metadata.backends;
         Self {
             root: root.to_path_buf(),
             package_name: metadata.package_name.clone(),
@@ -420,10 +428,10 @@ impl BuildContext {
             cargo_features: Vec::new(),
             symbols: false,
             windows_arch: WindowsArch::X64,
-            vst3_backend: nova_manifest::Backend::Wrapper,
-            au_backend: nova_manifest::Backend::Wrapper,
-            standalone_backend: nova_manifest::Backend::Wrapper,
-            aax_backend: nova_manifest::Backend::Wrapper,
+            vst3_backend: backends.vst3,
+            au_backend: backends.au,
+            standalone_backend: backends.standalone,
+            aax_backend: backends.aax,
             hosts_plugins: false,
             editor_helper_manifest: None,
             opens_sockets: false,

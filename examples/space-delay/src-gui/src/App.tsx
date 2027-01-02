@@ -1,5 +1,14 @@
 // The Nova default layout: a light frame, the echo space in a dark scope, knobs below.
-import { Glyph, Knob, ParamPanel, usePluginInfo, useSignal, useVersionLabel } from "@freqlab/nova-react";
+import {
+  Glyph,
+  Knob,
+  ParamPanel,
+  oneOf,
+  useEditorState,
+  usePluginInfo,
+  useSignal,
+  useVersionLabel,
+} from "@freqlab/nova-react";
 import { Suspense, lazy, useEffect, useState } from "react";
 
 import type { ParamKey } from "./nova.generated";
@@ -35,10 +44,13 @@ function FrameRate() {
   );
 }
 
+const asView = oneOf(["space", "params"]);
+
 export function App() {
   const { plugin, ready } = usePluginInfo();
   const version = useVersionLabel();
-  const [view, setView] = useState<"space" | "params">("space");
+  // Saved with the session, so the editor reopens on the view it was left on.
+  const [view, setView] = useEditorState("view", "space", asView);
   return (
     <div className="nova-editor" data-ready={ready ? "true" : "false"}>
       <header className="nova-topbar">

@@ -24,6 +24,9 @@ const UI: UiSource = UiSource::Bundle(include_bytes!(concat!(env!("OUT_DIR"), "/
 #[cfg(debug_assertions)]
 const UI: UiSource = UiSource::DevServer("http://127.0.0.1:5173/");
 
+/// Linux: the editor's WebView helper `nova build` embedded (an empty file otherwise).
+const EDITOR_HELPER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/nova-webview-helper"));
+
 /// Plugin lists, favourites and shadow copies live in this folder of the user's
 /// application data (shared by every rack).
 const PRODUCT: &str = "Nova Dev Rack";
@@ -39,6 +42,7 @@ static SPECS: [RackSpec; 3] = [
         macro_ids: &nova_generated::fx::param::MACRO,
         bypass_id: nova_generated::fx::param::BYPASS,
         ui: UI,
+        editor_helper: EDITOR_HELPER,
         product: PRODUCT,
         setup: None,
         network: RackNetwork::OFFLINE,
@@ -56,6 +60,7 @@ static SPECS: [RackSpec; 3] = [
         macro_ids: &nova_generated::instrument::param::MACRO,
         bypass_id: nova_generated::instrument::param::BYPASS,
         ui: UI,
+        editor_helper: EDITOR_HELPER,
         product: PRODUCT,
         setup: None,
         network: RackNetwork::OFFLINE,
@@ -71,6 +76,7 @@ static SPECS: [RackSpec; 3] = [
         macro_ids: &nova_generated::midi_fx::param::MACRO,
         bypass_id: nova_generated::midi_fx::param::BYPASS,
         ui: UI,
+        editor_helper: EDITOR_HELPER,
         product: PRODUCT,
         setup: None,
         network: RackNetwork::OFFLINE,

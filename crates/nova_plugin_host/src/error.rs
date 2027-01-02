@@ -55,6 +55,11 @@ pub enum ScanError {
         /// The time limit it overran, in milliseconds.
         millis: u64,
     },
+    /// The user skipped the file while it was being scanned, and its scanner process was
+    /// killed. The file is blocked until the user retries it.
+    Skipped,
+    /// The scan was stopped before the file finished. It is scanned again next time.
+    Stopped,
     /// The scanner process couldn't be started, or answered something unreadable.
     Scanner {
         /// What went wrong with the scanner process.
@@ -68,10 +73,32 @@ pub enum ScanError {
 }
 
 impl ScanError {
-    /// Whether the file took the scanner down or hung it: such files are blocked from
-    /// automatic rescans.
+    /// Whether the file took the scanner down, hung it, or was skipped: such files are
+    /// blocked from automatic rescans.
     pub fn is_fatal(&self) -> bool {
-        matches!(self, Self::Crashed { .. } | Self::TimedOut { .. })
+        matches!(
+            self,
+            Self::Crashed { .. } | Self::TimedOut { .. } | Self::Skipped
+        )
+    }
+
+    /// A few words on what went wrong, for a list of failures; [`Display`](fmt::Display)
+    /// gives the whole error.
+    pub fn summary(&self) -> &'static str {
+        match self {
+            Self::NotAPlugin { .. } => "Not a plugin this host loads",
+            Self::MissingBinary { .. } => "Its binary is missing",
+            Self::Load { .. } => "Couldn't be loaded",
+            Self::NoEntry | Self::NoFactory | Self::BadDescriptor { .. } => "Not a valid plugin",
+            Self::IncompatibleVersion { .. } => "Built for a newer CLAP",
+            Self::InitFailed => "Failed to start",
+            Self::Crashed(_) => "Crashed while being scanned",
+            Self::TimedOut { .. } => "Took too long to scan",
+            Self::Skipped => "Skipped",
+            Self::Stopped => "The scan was stopped",
+            Self::Scanner { .. } => "The scanner failed",
+            Self::Io { .. } => "Couldn't be read",
+        }
     }
 }
 
@@ -112,6 +139,8 @@ impl fmt::Display for ScanError {
             Self::TimedOut { millis } => {
                 write!(f, "scanning took longer than {millis} ms and was stopped")
             }
+            Self::Skipped => f.write_str("skipped while it was being scanned"),
+            Self::Stopped => f.write_str("the scan was stopped before it finished"),
             Self::Scanner { message } => write!(f, "scanner process: {message}"),
             Self::Io { message } => f.write_str(message),
         }
@@ -418,6 +447,20 @@ pub fn os_status_text(status: i32) -> String {
 #[cfg(test)]
 mod tests {
     use super::{CrashInfo, HostError, ScanError, os_status_text};
+
+    #[test]
+    fn a_failure_sums_itself_up_in_a_few_words_and_displays_in_full() {
+        let load = ScanError::Load {
+            message: "couldn't load /Library/Audio/Plug-Ins/Components/Old.component".into(),
+        };
+        assert_eq!(load.summary(), "Couldn't be loaded");
+        assert!(load.to_string().ends_with("Old.component"));
+        assert_eq!(
+            ScanError::TimedOut { millis: 30_000 }.summary(),
+            "Took too long to scan"
+        );
+        assert_eq!(ScanError::Skipped.summary(), "Skipped");
+    }
 
     #[test]
     fn a_scan_crash_reads_and_saves_as_its_fields_beside_the_kind() {

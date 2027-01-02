@@ -9,15 +9,20 @@ use std::time::{Duration, Instant};
 use nova_format_runtime::{attach_editor, create_editor, host_scale_is_refused};
 use nova_midi_device::MidiDeviceEvent;
 use nova_plugin_api::{
-    DetectedHost, EntryContext, GuiSize, HostContext, HostFamily, HostWindow, InactiveProcessor,
-    LoadedFormat, PluginDescriptor, PluginEntry, PluginGuiExtension, PluginInstance,
-    PluginInstanceContext, State, SystemContext, TransportRequest,
+    ContextMenuTarget, DetectedHost, EntryContext, GuiSize, HostContext, HostFamily, HostWindow,
+    InactiveProcessor, LoadedFormat, PluginContextMenuExtension, PluginDescriptor, PluginEntry,
+    PluginGuiExtension, PluginInstance, PluginInstanceContext, PluginPresetLoadExtension,
+    PresetDescriptor, State, SystemContext, TransportRequest,
 };
 
+use crate::audio_layout::MainLayout;
 use crate::engine::{EngineFaults, EngineShared, PortLayout};
 use crate::host::{HostProxy, Restart};
+use crate::menu::PopupMenu;
 use crate::midi::MidiRouter;
 use crate::options::LaunchOptions;
+use crate::presets::CurrentPreset;
+use crate::routing::Routing;
 use crate::settings::{Endpoint, Settings, SettingsError, SettingsStore};
 use crate::transport::TransportControl;
 
@@ -57,10 +62,12 @@ impl std::fmt::Display for StartError {
 impl std::error::Error for StartError {}
 
 /// What a tick asks of the platform layer.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct TickOutcome {
     /// Resize the editor's window to this content size.
     pub resize: Option<GuiSize>,
+    /// Show this context menu over the editor, for the editor.
+    pub popup: Option<PopupMenu>,
 }
 
 /// `--report-param`: what to print once, about a second into a `--no-audio` run.
@@ -82,7 +89,7 @@ pub struct App {
     pub settings: Settings,
     instance: Option<Box<dyn PluginInstance>>,
     inactive: Option<Box<dyn InactiveProcessor>>,
-    host: Arc<HostProxy>,
+    pub(crate) host: Arc<HostProxy>,
     layout: PortLayout,
     /// What the main thread shares with the audio engine: the processor's slot, fault
     /// latch and counters.
@@ -98,6 +105,19 @@ pub struct App {
     midi_polled: Instant,
     gui: Option<Arc<dyn PluginGuiExtension>>,
     gui_open: bool,
+    /// The plugin's items for context menus.
+    pub(crate) context_menu: Option<Arc<dyn PluginContextMenuExtension>>,
+    /// Whether the plugin has items for a menu on itself (the Plugin menu), as it started.
+    pub(crate) has_global_items: bool,
+    pub(crate) preset_load: Option<Arc<dyn PluginPresetLoadExtension>>,
+    /// The bundle's factory presets that are this plugin's.
+    pub(crate) factory_presets: Vec<PresetDescriptor>,
+    /// The preset loaded last, as the Presets menu ticks it.
+    pub(crate) preset: Option<CurrentPreset>,
+    /// The main layouts the plugin takes, probed while inactive.
+    pub(crate) layout_choices: Vec<MainLayout>,
+    /// The plugin's latency in frames, as read at its last activation.
+    pub(crate) plugin_latency: u32,
     report: Option<Report>,
     /// The plugin's state as created, for File > Reset.
     default_state: Option<Vec<u8>>,
@@ -152,6 +172,16 @@ impl App {
         config: StandaloneConfig,
         options: LaunchOptions,
     ) -> Result<Self, StartError> {
+        Self::with_settings_dir(entry, config, options, None)
+    }
+
+    /// [`App::new`] with the settings in `settings_dir` rather than the user's folder.
+    pub(crate) fn with_settings_dir(
+        entry: &'static dyn PluginEntry,
+        config: StandaloneConfig,
+        options: LaunchOptions,
+        settings_dir: Option<std::path::PathBuf>,
+    ) -> Result<Self, StartError> {
         let log = entry.log_config().map(nova_log::configure_standalone);
         entry
             .init(EntryContext { plugin_path: None })
@@ -164,7 +194,10 @@ impl App {
             .find(|descriptor| config.plugin_id.is_none_or(|id| id == descriptor.id))
             .ok_or_else(|| StartError::NoPlugin(config.plugin_id.unwrap_or("?").to_string()))?;
 
-        let store = SettingsStore::for_plugin(descriptor.id);
+        let store = match settings_dir {
+            Some(dir) => Some(SettingsStore::at(dir)),
+            None => SettingsStore::for_plugin(descriptor.id),
+        };
         let settings = match store.as_ref().map(SettingsStore::load) {
             Some(Ok(Some(settings))) => settings,
             Some(Ok(None)) | None => Settings::default(),
@@ -234,9 +267,22 @@ impl App {
             log::warn!("the last session's plugin state didn't load: {error}");
         }
 
-        let layout = port_layout(instance.as_ref());
         let mut settings = settings;
         apply_transport_options(&mut settings, &options);
+        let context_menu = instance.context_menu();
+        let has_global_items = context_menu
+            .as_ref()
+            .is_some_and(|menu| !menu.items(ContextMenuTarget::Global).is_empty());
+        // Linux has no window to show a menu in.
+        if cfg!(any(target_os = "macos", windows)) {
+            host.set_menu_items(context_menu.as_ref());
+        }
+        let factory_presets = entry
+            .presets()
+            .iter()
+            .filter(|preset| preset.plugin_id.to_str() == Ok(descriptor.id))
+            .copied()
+            .collect();
         let transport = Arc::new(TransportControl::new(
             settings.tempo,
             settings.time_signature,
@@ -261,6 +307,11 @@ impl App {
                     None
                 })
         });
+        host.set_sends_midi2(
+            midi_backend
+                .as_ref()
+                .is_some_and(|backend| backend.sends_ump()),
+        );
         let (midi, engine_midi) = MidiRouter::new(midi_backend);
 
         let report = (options.no_audio && !options.report_params.is_empty()).then(|| Report {
@@ -268,8 +319,15 @@ impl App {
             after_blocks: 0,
             done: false,
         });
-        Ok(Self {
+        let mut app = Self {
             gui: instance.gui(),
+            preset_load: instance.preset_load(),
+            context_menu,
+            has_global_items,
+            factory_presets,
+            preset: None,
+            layout_choices: Vec::new(),
+            plugin_latency: 0,
             descriptor,
             options,
             config,
@@ -278,7 +336,7 @@ impl App {
             instance: Some(instance),
             inactive: Some(inactive),
             host,
-            layout,
+            layout: PortLayout::default(),
             shared,
             transport,
             audio: Audio::new(engine_midi),
@@ -292,7 +350,31 @@ impl App {
             dirty_since: None,
             logged_faults: (EngineFaults::default(), Instant::now()),
             _log: log,
-        })
+        };
+        app.restore_port_choices();
+        app.reread_ports();
+        Ok(app)
+    }
+
+    /// The plugin instance, until shutdown.
+    pub(crate) fn instance(&self) -> Option<&dyn PluginInstance> {
+        self.instance.as_deref()
+    }
+
+    /// Reads the plugin's ports again, with the saved routing, for the next stream.
+    pub(crate) fn reread_ports(&mut self) {
+        self.layout = self
+            .instance
+            .as_deref()
+            .map(|instance| port_layout(instance, &self.settings.routing))
+            .unwrap_or_default();
+    }
+
+    /// Reopens the stream for the ports as they are now routed.
+    pub(crate) fn reconfigure_ports(&mut self) {
+        self.stop_audio();
+        self.reread_ports();
+        self.start_audio();
     }
 
     /// The plugin's audio ports, by channel count.
@@ -341,14 +423,13 @@ impl App {
             instance.on_main_thread();
         }
         if let Some(restart) = self.host.take_restart() {
+            self.stop_audio();
             if restart == Restart::Ports {
-                self.layout = self
-                    .instance
-                    .as_deref()
-                    .map(port_layout)
-                    .unwrap_or_default();
+                // A bus configuration the plugin picked itself changes the layouts too.
+                self.probe_layouts();
+                self.reread_ports();
             }
-            self.restart_audio();
+            self.start_audio();
         }
         for request in self.host.take_transport_requests() {
             self.transport_request(request);
@@ -381,10 +462,23 @@ impl App {
         self.report_if_due();
         TickOutcome {
             resize: self.host.take_resize(),
+            popup: self.take_popup(),
         }
     }
 
-    fn transport_request(&mut self, request: TransportRequest) {
+    /// The parameter menu the editor asked for, if it has items.
+    fn take_popup(&mut self) -> Option<PopupMenu> {
+        let request = self.host.take_param_menu()?;
+        let entries = self.plugin_menu_entries(ContextMenuTarget::Param(request.param_id));
+        (!entries.is_empty()).then_some(PopupMenu {
+            entries,
+            x: request.x,
+            y: request.y,
+        })
+    }
+
+    /// A transport request from the plugin, as a DAW's transport would take it.
+    pub(crate) fn transport_request(&mut self, request: TransportRequest) {
         let transport = &self.transport;
         match request {
             TransportRequest::Start => {
@@ -398,8 +492,14 @@ impl App {
             TransportRequest::Continue => transport.set_playing(true),
             TransportRequest::Pause => transport.set_playing(false),
             TransportRequest::TogglePlay => transport.set_playing(!transport.is_playing()),
-            // Refused by `HostProxy::request_transport`.
-            _ => {}
+            TransportRequest::Jump(beats) => transport.jump(beats),
+            TransportRequest::LoopRegion(start, length) => {
+                transport.set_loop_region(start, length);
+            }
+            TransportRequest::ToggleLoop => transport.set_looping(!transport.is_looping()),
+            TransportRequest::EnableLoop(looping) => transport.set_looping(looping),
+            TransportRequest::Record(recording) => transport.set_recording(recording),
+            TransportRequest::ToggleRecord => transport.set_recording(!transport.is_recording()),
         }
     }
 
@@ -483,6 +583,18 @@ impl App {
     /// elsewhere the platform's run loop serves the plugin, and this returns false at once.
     pub fn plugin_run_loop(&mut self, timeout: Duration) -> bool {
         #[cfg(target_os = "linux")]
+        return self.plugin_run_loop_waking(timeout, None);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = timeout;
+            false
+        }
+    }
+
+    /// [`App::plugin_run_loop`], also ending the wait when `wake` (the window system's
+    /// connection) has something to read.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn plugin_run_loop_waking(&mut self, timeout: Duration, wake: Option<i32>) -> bool {
         {
             use nova_plugin_api::PosixFdFlags;
             let now = Instant::now();
@@ -507,6 +619,14 @@ impl App {
                     revents: 0,
                 })
                 .collect();
+            let plugin_fds = polled.len();
+            if let Some(fd) = wake {
+                polled.push(libc::pollfd {
+                    fd,
+                    events: libc::POLLIN,
+                    revents: 0,
+                });
+            }
             // SAFETY: an array of `polled.len()` pollfds.
             let ready = unsafe {
                 libc::poll(
@@ -521,7 +641,10 @@ impl App {
             if ready > 0
                 && let Some(handler) = instance.posix_fd_support()
             {
-                for pollfd in polled.iter().filter(|pollfd| pollfd.revents != 0) {
+                for pollfd in polled[..plugin_fds]
+                    .iter()
+                    .filter(|pollfd| pollfd.revents != 0)
+                {
                     let mut flags = PosixFdFlags::empty();
                     if pollfd.revents & libc::POLLIN != 0 {
                         flags = flags.union(PosixFdFlags::READ);
@@ -551,11 +674,6 @@ impl App {
             }
             true
         }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = timeout;
-            false
-        }
     }
 
     /// Creates the editor in `parent` and returns its size; `None` when the plugin has no
@@ -580,6 +698,26 @@ impl App {
         }
         self.gui_open = true;
         Some(size)
+    }
+
+    /// The window moved to a screen of another scale (Windows' DPI): the editor is told,
+    /// as a plugin host tells it, with `--dpi-scale` on top. True when the editor took it;
+    /// on macOS the system scales the editor itself and it isn't told.
+    pub fn editor_scale_changed(&mut self, scale: f64) -> bool {
+        let Some(gui) = self.gui.as_ref().filter(|_| self.gui_open) else {
+            return false;
+        };
+        if host_scale_is_refused() || !(scale.is_finite() && scale > 0.0) {
+            return false;
+        }
+        let scale = scale * self.options.dpi_scale.unwrap_or(1.0);
+        match gui.main_thread().set_scale(scale) {
+            Ok(()) => true,
+            Err(error) => {
+                log::debug!("the editor follows the system's scale, not the window's: {error}");
+                false
+            }
+        }
     }
 
     /// Whether the editor is open and lets the user resize its window.
@@ -714,7 +852,7 @@ impl App {
     }
 }
 
-fn port_layout(instance: &dyn PluginInstance) -> PortLayout {
+fn port_layout(instance: &dyn PluginInstance, routing: &Routing) -> PortLayout {
     let Some(ports) = instance.audio_ports() else {
         return PortLayout::default();
     };
@@ -724,10 +862,7 @@ fn port_layout(instance: &dyn PluginInstance) -> PortLayout {
             .map(|info| info.channel_count)
             .collect()
     };
-    PortLayout {
-        inputs: channels(true),
-        outputs: channels(false),
-    }
+    PortLayout::new(channels(true), channels(false), routing)
 }
 
 /// `--tempo` and `--timesig` override the saved transport, and are saved as the settings
@@ -742,7 +877,10 @@ fn apply_transport_options(settings: &mut Settings, options: &LaunchOptions) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests;
+
+#[cfg(test)]
+mod transport_option_tests {
     use super::*;
 
     #[test]

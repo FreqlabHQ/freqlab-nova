@@ -40,6 +40,8 @@ pub(crate) struct PortSources {
     pub(crate) config: Option<Arc<dyn PluginAudioPortsConfigExtension>>,
     pub(crate) notes: Option<Arc<dyn PluginNotePortsExtension>>,
     pub(crate) surround: Option<Arc<dyn PluginSurroundExtension>>,
+    /// The plugin is an instrument (`quirks::output_starts_active`).
+    pub(crate) instrument: bool,
 }
 
 #[derive(Clone, Default)]
@@ -54,6 +56,7 @@ pub(crate) struct Buses {
     pub(crate) output_bus_by_port: Vec<Option<usize>>,
     set_chosen: bool,
     set_expanded: bool,
+    instrument: bool,
     /// The port IDs of the plugin's own default set, when the largest set was selected.
     default_ids: [Vec<u32>; 2],
 }
@@ -66,8 +69,14 @@ fn has_event_bus(dialects: NoteDialects) -> bool {
 /// VST3 event buses state their channels; CLAP note ports don't. One, as the wrapper builds
 /// reported (Nova's `clap_plugin_as_vst3::getNumMIDIChannels`), unless the port asks for
 /// more (plugin.toml `[midi] channels`): sixteen for every plugin would add hundreds of
-/// hidden controller proxies and stall the Windows validator.
+/// hidden controller proxies and stall the Windows validator. An MPE port (`[midi] mpe`)
+/// has all sixteen: VST3 can't declare MPE, so a host in MPE mode (Live) sends each note's
+/// bend, slide and pressure on its member channel, through that channel's controller
+/// proxies.
 pub(crate) fn event_bus_channels(info: &NotePortInfo) -> i32 {
+    if info.supported_dialects.contains(NoteDialects::MIDI_MPE) {
+        return 16;
+    }
     i32::from(info.midi_channels.clamp(1, 16))
 }
 
@@ -89,6 +98,7 @@ impl Buses {
             self.outputs.clear();
             return;
         };
+        self.instrument = sources.instrument;
         if !self.set_chosen {
             self.expose_largest_set(sources);
         }
@@ -179,7 +189,12 @@ impl Buses {
         if !self.set_expanded || info.flags.is_main {
             return true;
         }
-        self.default_ids[usize::from(!is_input)].contains(&info.id)
+        let in_default_set = self.default_ids[usize::from(!is_input)].contains(&info.id);
+        if is_input {
+            in_default_set
+        } else {
+            crate::quirks::output_starts_active(self.instrument, in_default_set)
+        }
     }
 
     /// Selects the plugin's largest bus set, so every bus it can have is a VST3 bus, with
@@ -249,5 +264,29 @@ impl Buses {
             self.default_ids[slot] = previous;
         }
         log::info!("vst3: bus set {best} exposes every bus ({best_ports} ports)");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn port(dialects: NoteDialects, midi_channels: u8) -> NotePortInfo {
+        NotePortInfo {
+            id: 0,
+            supported_dialects: dialects,
+            preferred_dialect: NoteDialects::MIDI,
+            name: "In".into(),
+            midi_channels,
+        }
+    }
+
+    #[test]
+    fn an_mpe_port_has_every_channel_and_others_the_ones_they_ask_for() {
+        assert_eq!(event_bus_channels(&port(NoteDialects::MIDI, 0)), 1);
+        assert_eq!(event_bus_channels(&port(NoteDialects::MIDI, 4)), 4);
+        assert_eq!(event_bus_channels(&port(NoteDialects::MIDI, 40)), 16);
+        let mpe = NoteDialects::MIDI | NoteDialects::MIDI_MPE;
+        assert_eq!(event_bus_channels(&port(mpe, 1)), 16);
     }
 }

@@ -71,6 +71,39 @@ pub trait MainThread: Send + 'static {
         let _ = (message, context);
     }
 
+    /// `[main-thread]` A call from the editor (`client.callMain(name, args)` in a web
+    /// editor, `EditorContext::call_main` in a native
+    /// one), answered with any JSON, or an error the call fails with. For what mustn't run
+    /// on the audio thread: activating a licence key, reading a file. Work that takes a
+    /// while belongs on a thread of the plugin's own: answer at once, and send the result
+    /// later with [`MainContext::emit`].
+    ///
+    /// # Errors
+    ///
+    /// The plugin's own, passed to the editor; the default answers no call.
+    fn call(
+        &mut self,
+        name: &str,
+        args: &serde_json::Value,
+        context: &mut MainContext<'_>,
+    ) -> Result<serde_json::Value, String> {
+        let _ = (args, context);
+        Err(format!(
+            "the plugin's main-thread side answers no call {name:?}"
+        ))
+    }
+
+    /// `[main-thread]` The state is being saved (a session, a user preset, the editor's
+    /// export): add what the plugin holds to `data`, the plugin data that goes into it, such
+    /// as audio it captured or edits it keeps in memory. What's added goes into this save
+    /// only; the plugin data itself stays as it was (set it with [`MainContext::set_data`]
+    /// to change it). A state load hands it back as the plugin data, to
+    /// [`Dsp::prepare_data`](crate::Dsp::prepare_data) and the editor. Binary data goes in
+    /// as [`data::bytes_value`](crate::data::bytes_value).
+    fn save(&mut self, data: &mut crate::DataMap, context: &mut MainContext<'_>) {
+        let _ = (data, context);
+    }
+
     /// `[main-thread]` Items the plugin adds to a host's context menu (VST3 hosts' menus
     /// for a parameter or the editor, CLAP's context menu). With `[midi] learn` on, Nova's
     /// own MIDI learn items for a parameter come first. Action IDs are the plugin's own,
@@ -105,9 +138,16 @@ pub struct MainContext<'a> {
     pub(crate) bus_config_request: &'a std::sync::atomic::AtomicU32,
     pub(crate) bus_config: u32,
     pub(crate) bus_config_count: usize,
+    /// Asks the host to switch an extra bus on or off ([`MainContext::request_aux_bus_active`]).
+    pub(crate) request_aux_active: &'a dyn Fn(bool, usize, bool) -> bool,
+    pub(crate) host_state: &'a dyn nova_plugin_api::HostState,
     pub(crate) track: Option<crate::TrackInfo>,
     pub(crate) midi_map: &'a crate::midi_map::MidiMap,
     pub(crate) midi_learn: bool,
+    pub(crate) host_info_stale: &'a std::sync::atomic::AtomicBool,
+    pub(crate) events: &'a parking_lot::Mutex<VecDeque<(String, serde_json::Value)>>,
+    pub(crate) data: &'a parking_lot::Mutex<crate::DataMap>,
+    pub(crate) pending_data: &'a parking_lot::Mutex<Option<crate::DataMap>>,
 }
 
 impl std::fmt::Debug for MainContext<'_> {
@@ -120,8 +160,10 @@ impl std::fmt::Debug for MainContext<'_> {
     }
 }
 
-/// The host's automation mode for this instance. VST3 hosts say it (`IAutomationState`);
-/// CLAP and AU have no such mode, so there both flags stay false.
+/// The host's automation mode for this instance. VST3 hosts say it (`IAutomationState`).
+/// CLAP hosts say it per parameter (param-indication): `read` while any parameter's
+/// automation plays or the user overrides it, `write` while any records. AU has no such
+/// mode, so there both flags stay false.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HostAutomation {
     /// The host plays automation back.
@@ -153,6 +195,14 @@ impl MainContext<'_> {
         sent
     }
 
+    /// Asks the plugin for its parameter names ([`Dsp::param_name`](crate::Dsp::param_name)),
+    /// note names and controller pages again after this callback, telling the host about
+    /// any that changed: for ones that follow a parameter the host automates.
+    pub fn refresh_host_info(&mut self) {
+        self.host_info_stale
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
     /// Sends a message to the editor, as [`Block::send_to_editor`](crate::Block::send_to_editor)
     /// does (`useMessage` there), with its next update. Returns false when the editor
     /// hasn't taken the last [`MAIN_TO_EDITOR_CAPACITY`].
@@ -162,6 +212,37 @@ impl MainContext<'_> {
             return false;
         }
         queue.push_back(message);
+        true
+    }
+
+    /// The plugin data (`DataMap`) as it is now: the editor's, a state load's, or what
+    /// [`set_data`](Self::set_data) set in this callback.
+    pub fn data(&self) -> crate::DataMap {
+        match &*self.pending_data.lock() {
+            Some(pending) => pending.clone(),
+            None => self.data.lock().clone(),
+        }
+    }
+
+    /// Replaces the plugin data, when this callback returns: it's saved with the session,
+    /// prepared for the DSP ([`Dsp::prepare_data`](crate::Dsp::prepare_data)), sent to an
+    /// open editor, and the host hears the project changed. A DSP's results reach here
+    /// with [`Block::send_to_main`](crate::Block::send_to_main).
+    pub fn set_data(&mut self, data: crate::DataMap) {
+        *self.pending_data.lock() = Some(data);
+    }
+
+    /// Sends `value` to the editor as a `name` event (`client.onEvent(name, ...)` in a web
+    /// editor, `EditorContext::drain_events` in a
+    /// native one) with its next update: a result [`MainThread::call`] couldn't answer at
+    /// once. Events wait for an editor to open. Returns false when the editor hasn't taken
+    /// the last [`MAIN_TO_EDITOR_CAPACITY`].
+    pub fn emit(&mut self, name: &str, value: serde_json::Value) -> bool {
+        let mut queue = self.events.lock();
+        if queue.len() >= MAIN_TO_EDITOR_CAPACITY {
+            return false;
+        }
+        queue.push_back((name.to_owned(), value));
         true
     }
 
@@ -227,7 +308,8 @@ impl MainContext<'_> {
         self.plugin_format
     }
 
-    /// The host's automation mode, as of this call (VST3 only; see [`HostAutomation`]).
+    /// The host's automation mode, as of this call (VST3 and CLAP; see
+    /// [`HostAutomation`]).
     pub fn host_automation(&self) -> HostAutomation {
         self.host_automation
     }
@@ -251,4 +333,35 @@ impl MainContext<'_> {
             .store(index as u32 + 1, Ordering::Release);
         true
     }
+
+    /// Asks the host to switch extra bus `bus` of the inputs or outputs
+    /// (`nova_generated::bus` order) on or off, as the user would on the track: a
+    /// side-chain the plugin needs now. True when the host took the request (VST3
+    /// `requestBusActivation`); the switch itself arrives as the host's always does
+    /// ([`Block::is_aux_input_active`](crate::Block::is_aux_input_active)). False for a
+    /// bus the selected bus set gives no port, and in CLAP, AU, AAX and the standalone,
+    /// which have no such request (the standalone's buses follow its routing).
+    pub fn request_aux_bus_active(&mut self, is_input: bool, bus: usize, active: bool) -> bool {
+        (self.request_aux_active)(is_input, bus, active)
+    }
+
+    /// Shows how far work the user started is, 0 to 1 (clamped), where the host shows
+    /// progress (VST3 `IProgress`); `None` when it's over. For a
+    /// [`Job`](crate::threads::Job): report its
+    /// [`progress`](crate::threads::Job::progress) from [`MainThread::idle`], and `None`
+    /// once it finished. Hosts without progress show nothing.
+    pub fn report_progress(&mut self, fraction: Option<f32>) {
+        let fraction = fraction.map(|fraction| {
+            if fraction.is_nan() {
+                0.0
+            } else {
+                f64::from(fraction.clamp(0.0, 1.0))
+            }
+        });
+        self.host_state
+            .progress(nova_plugin_api::ProgressKind::Task, fraction);
+    }
 }
+
+#[cfg(all(test, any(feature = "editor", feature = "native-editor")))]
+mod tests;

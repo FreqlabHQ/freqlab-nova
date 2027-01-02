@@ -30,23 +30,27 @@ use clap_sys::ext::preset_load::CLAP_EXT_PRESET_LOAD;
 use clap_sys::ext::remote_controls::{CLAP_EXT_REMOTE_CONTROLS, CLAP_EXT_REMOTE_CONTROLS_COMPAT};
 use clap_sys::ext::render::CLAP_EXT_RENDER;
 use clap_sys::ext::state::CLAP_EXT_STATE;
+use clap_sys::ext::state_context::CLAP_EXT_STATE_CONTEXT;
 use clap_sys::ext::surround::{CLAP_EXT_SURROUND, CLAP_EXT_SURROUND_COMPAT};
 use clap_sys::ext::tail::CLAP_EXT_TAIL;
 use clap_sys::ext::timer_support::CLAP_EXT_TIMER_SUPPORT;
 use clap_sys::ext::track_info::{CLAP_EXT_TRACK_INFO, CLAP_EXT_TRACK_INFO_COMPAT};
 use clap_sys::ext::voice_info::CLAP_EXT_VOICE_INFO;
 
+use crate::clap_draft::{CLAP_EXT_GAIN_ADJUSTMENT_METERING, CLAP_EXT_MINI_CURVE_DISPLAY};
 #[cfg(target_os = "macos")]
 use crate::clap_wrapper_h::AU_HOST_IDENTIFIER_EXTENSION;
 use crate::clap_wrapper_h::CLAP_PLUGIN_AS_VST3;
 
 use super::{
     PluginRuntime, audio_ports, audio_ports_activation_extension, audio_ports_config_extension,
-    automation_state_extension, configurable_audio_ports, context_menu_extension, gui_extension,
-    latency_extension, note_name_extension, note_ports, nova_param_extensions as nova_params,
+    automation_state_extension, configurable_audio_ports, context_menu_extension,
+    curve_display_extension, gain_adjustment_extension, gui_extension, latency_extension,
+    note_name_extension, note_ports, nova_au_extensions as nova_au,
+    nova_midi_extensions as nova_midi, nova_param_extensions as nova_params,
     param_indication_extension, params_extension, preset_discovery, remote_controls_extension,
     render_extension, run_loop_extensions, state_extension, surround_extension, tail_extension,
-    track_info_extension, voice_info_extension, vst3_extension,
+    track_info_extension, transport_context_extension, voice_info_extension, vst3_extension,
 };
 use crate::nova_h;
 
@@ -113,6 +117,11 @@ const EXTENSIONS: &[PluginExtension] = &[
         vtable: vtable(&state_extension::STATE),
     },
     PluginExtension {
+        ids: &[CLAP_EXT_STATE_CONTEXT],
+        availability: Availability::Provided(|r| r.state.is_some()),
+        vtable: vtable(&state_extension::STATE_CONTEXT),
+    },
+    PluginExtension {
         ids: &[CLAP_EXT_GUI],
         availability: Availability::Provided(|r| r.gui.is_some()),
         vtable: vtable(&gui_extension::GUI),
@@ -140,7 +149,7 @@ const EXTENSIONS: &[PluginExtension] = &[
     },
     PluginExtension {
         ids: &[CLAP_EXT_NOTE_NAME],
-        availability: Availability::Provided(|r| r.note_name.is_some()),
+        availability: Availability::Provided(note_name_extension::provided),
         vtable: vtable(&note_name_extension::NOTE_NAME),
     },
     PluginExtension {
@@ -194,6 +203,18 @@ const EXTENSIONS: &[PluginExtension] = &[
         ids: &[CLAP_EXT_PRESET_LOAD],
         availability: Availability::Provided(|r| r.preset_load.is_some()),
         vtable: vtable(&preset_discovery::PRESET_LOAD),
+    },
+    // A draft extension: Bitwig shows the gain reduction in its mixer.
+    PluginExtension {
+        ids: &[CLAP_EXT_GAIN_ADJUSTMENT_METERING],
+        availability: Availability::Provided(gain_adjustment_extension::provided),
+        vtable: vtable(&gain_adjustment_extension::GAIN_ADJUSTMENT_METERING),
+    },
+    // A draft extension: Bitwig draws the curves in its mixer.
+    PluginExtension {
+        ids: &[CLAP_EXT_MINI_CURVE_DISPLAY],
+        availability: Availability::Provided(curve_display_extension::provided),
+        vtable: vtable(&curve_display_extension::MINI_CURVE_DISPLAY),
     },
     PluginExtension {
         ids: &[CLAP_EXT_RENDER],
@@ -251,7 +272,7 @@ const EXTENSIONS: &[PluginExtension] = &[
         availability: Availability::Initialized,
         vtable: vtable(&nova_params::PARAM_INFO_EXTENSION),
     },
-    // Response curves for AAX displays (`GetCurveData`).
+    // Response curves for the AAX wrapper's displays (`GetCurveData`).
     PluginExtension {
         ids: &[nova_h::PLUGIN_RESPONSE_CURVE],
         availability: Availability::Initialized,
@@ -262,6 +283,59 @@ const EXTENSIONS: &[PluginExtension] = &[
         ids: &[nova_h::PLUGIN_PARAM_AT_POINT],
         availability: Availability::Provided(|r| r.gui.is_some()),
         vtable: vtable(&nova_params::PARAM_AT_POINT_EXTENSION),
+    },
+    // The AU wrapper's parameter order (Logic stores automation by position).
+    PluginExtension {
+        ids: &[nova_h::PLUGIN_PARAM_RELEASE_ORDER],
+        availability: Availability::Provided(nova_au::has_release_order),
+        vtable: vtable(&nova_au::RELEASE_ORDER),
+    },
+    // The AU wrapper's units and display curves.
+    PluginExtension {
+        ids: &[nova_h::PLUGIN_AU_PARAM_UNIT],
+        availability: Availability::Initialized,
+        vtable: vtable(&nova_au::AU_PARAM_UNIT),
+    },
+    // The AU wrapper's `MIDIXMLNames`.
+    PluginExtension {
+        ids: &[nova_h::PLUGIN_MIDNAM],
+        availability: Availability::Provided(nova_au::has_note_names),
+        vtable: vtable(&nova_au::MIDNAM),
+    },
+    // The AU wrapper's `.aupreset` files that name a user preset.
+    PluginExtension {
+        ids: &[nova_h::PLUGIN_USER_PRESET_FILE],
+        availability: Availability::Provided(|r| r.preset_load.is_some()),
+        vtable: vtable(&nova_au::USER_PRESET_FILE),
+    },
+    // The AU wrapper's render context observer.
+    PluginExtension {
+        ids: &[nova_h::PLUGIN_AUDIO_WORKGROUP],
+        availability: Availability::Provided(|r| r.audio_workgroup.is_some()),
+        vtable: vtable(&nova_au::AUDIO_WORKGROUP),
+    },
+    // The VST3 and AU wrappers' MIDI controller maps.
+    PluginExtension {
+        ids: &[nova_h::PLUGIN_MIDI_MAPPING],
+        availability: Availability::Provided(|r| r.midi_mapping.is_some()),
+        vtable: vtable(&nova_midi::MIDI_MAPPING),
+    },
+    PluginExtension {
+        ids: &[nova_h::PLUGIN_MIDI_LEARN],
+        availability: Availability::Provided(|r| r.midi_learn.is_some()),
+        vtable: vtable(&nova_midi::MIDI_LEARN),
+    },
+    // The VST3 wrapper's IKeyswitchController.
+    PluginExtension {
+        ids: &[nova_h::PLUGIN_KEYSWITCHES],
+        availability: Availability::Provided(nova_midi::has_keyswitches),
+        vtable: vtable(&nova_midi::KEYSWITCHES),
+    },
+    // The VST3 wrapper's chord, scale, timecode, system time and clock.
+    PluginExtension {
+        ids: &[nova_h::PLUGIN_TRANSPORT_CONTEXT],
+        availability: Availability::Initialized,
+        vtable: vtable(&transport_context_extension::TRANSPORT_CONTEXT),
     },
 ];
 

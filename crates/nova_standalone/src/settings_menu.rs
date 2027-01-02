@@ -1,10 +1,18 @@
-//! The Audio/MIDI settings as native menus, for a plugin without a web editor. The settings
-//! page is a WebView page, and a headless or native-editor plugin's app would otherwise load
-//! WebKit or WebView2 for it alone.
+//! The Audio/MIDI settings as menus, for a plugin without a web editor, and on Linux, where
+//! the app has no WebView of its own. The settings page is a WebView page, and a headless
+//! or native-editor plugin's app would otherwise load WebKit or WebView2 for it alone.
 //!
 //! Each platform puts a fixed set of submenus ([`SettingsMenu`]) in its Audio menu and
 //! fills one from [`entries`] each time it opens, so devices and ports are current; choosing
 //! an item calls [`App::apply_settings_action`].
+
+#![cfg_attr(
+    all(test, feature = "webview-settings", not(target_os = "linux")),
+    allow(
+        dead_code,
+        reason = "the settings page stands in for these menus; compiled for the Linux bar's tests"
+    )
+)]
 
 use nova_audio_device::AudioApi;
 

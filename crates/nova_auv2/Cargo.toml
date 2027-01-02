@@ -31,6 +31,8 @@ objc2-core-midi = { workspace = true, features = ["std", "MIDIServices"] }
 objc2-app-kit = { workspace = true, features = ["std", "NSResponder", "NSView"] }
 objc2-foundation = { workspace = true, features = ["std", "NSBundle", "NSGeometry", "NSString", "NSThread", "NSURL"] }
 parking_lot = { workspace = true }
+# The `.aupreset` files that list the plugin's own user presets in hosts.
+plist = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 # The plugin that panics on request and a host's buffers, for the fault tests.

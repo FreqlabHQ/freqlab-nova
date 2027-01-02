@@ -77,7 +77,7 @@
 
 use clap_sys::id::CLAP_INVALID_ID;
 use nova_host_context::LoadedFormat;
-use nova_plugin_api::{NotePortInfo, PARAM_ID_MASK, TransportEvent};
+use nova_plugin_api::{NoteDialects, NotePortInfo, PARAM_ID_MASK, TransportEvent};
 
 /// **clap-validator asks for output note ports as inputs** (clap-validator 0.3.2): it
 /// calls `note_ports.get(index, is_input = true)` for the plugin's output ports and fails
@@ -122,8 +122,8 @@ pub(crate) fn param_id_is_exposable(param_id: u32, plugin_format: LoadedFormat) 
 /// reports**, and falls back to sixteen channels when the plugin reports none: about 130
 /// hidden parameters per channel, which stalled the VST3 validator on Windows. CLAP note
 /// ports carry no channel count, so the backend answers the wrapper with the port's own
-/// `midi_channels` (plugin.toml `[midi] channels`, 1 unless the plugin asks for more), the
-/// number Nova's native VST3 build gives its event bus.
+/// `midi_channels` (plugin.toml `[midi] channels`, 1 unless the plugin asks for more; all
+/// sixteen for an MPE port), the number Nova's native VST3 build gives its event bus.
 ///
 /// What a plugin that keeps the default of 1 loses: `IMidiMapping` covers channel 1 only,
 /// so controllers on channels 2 to 16 are not mapped to parameters. Notes and note
@@ -134,7 +134,16 @@ pub(crate) fn param_id_is_exposable(param_id: u32, plugin_format: LoadedFormat) 
 /// (`src/wrapasvst3.cpp`). Stays while the wrapper build exists. Test:
 /// `abi::tests::the_vst3_wrapper_is_told_each_note_ports_own_midi_channels`.
 pub(crate) fn vst3_midi_channels(port: Option<&NotePortInfo>) -> u32 {
-    port.map_or(1, |port| u32::from(port.midi_channels.clamp(1, 16)))
+    port.map_or(1, |port| {
+        // An MPE port has all sixteen, as the native VST3 build gives it: VST3 can't declare
+        // MPE, so a host in MPE mode sends each note's bend, slide and pressure on its member
+        // channel, through that channel's controller proxies.
+        if port.supported_dialects.contains(NoteDialects::MIDI_MPE) {
+            16
+        } else {
+            u32::from(port.midi_channels.clamp(1, 16))
+        }
+    })
 }
 
 /// **The VST3 and AU wrappers give a loop in beats only, under a seconds timeline flag.**
@@ -169,7 +178,7 @@ pub(crate) fn fill_seconds_loop_given_only_in_beats(event: &mut TransportEvent) 
 
 #[cfg(test)]
 mod tests {
-    use nova_plugin_api::{NoteDialects, TransportFlags};
+    use nova_plugin_api::TransportFlags;
 
     use super::*;
 
@@ -263,6 +272,12 @@ mod tests {
         assert_eq!(vst3_midi_channels(None), 1);
         assert_eq!(vst3_midi_channels(Some(&port(1))), 1);
         assert_eq!(vst3_midi_channels(Some(&port(16))), 16);
+        // An MPE port has every channel, as in the native VST3 build.
+        let mpe = NotePortInfo {
+            supported_dialects: NoteDialects::MIDI | NoteDialects::MIDI_MPE,
+            ..port(1)
+        };
+        assert_eq!(vst3_midi_channels(Some(&mpe)), 16);
         // Out-of-range declarations are held to what a VST3 event bus can state.
         assert_eq!(vst3_midi_channels(Some(&port(0))), 1);
         assert_eq!(vst3_midi_channels(Some(&port(40))), 16);

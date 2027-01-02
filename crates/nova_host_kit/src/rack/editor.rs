@@ -4,11 +4,17 @@
 //! The window is the strip plus the hosted editor's size (see [`crate::sizing`]): a
 //! resizable editor follows the window, a fixed one is centred in it, a bigger one
 //! scrolls, and the editor's own resize requests resize the window. Out of process on
-//! macOS the hosted editor can't be embedded (no public API shows another process's view)
-//! and floats in the helper's window, kept over the rack's editor area; the area then
-//! shows the WebView's placeholder.
+//! macOS the hosted editor isn't embedded (macOS has no public API that shows another
+//! process's view), nor on Windows while the helper refuses to, and floats in the helper's
+//! window: kept over the rack's editor area ([`EditorWindow::Attached`](crate::EditorWindow),
+//! moved by [`follow`](super::follow) as the rack's window moves). The user may also have
+//! any editor, in process too, in a window of its own, opened beside the rack's and left
+//! where they put it ([`EditorWindow::Separate`](crate::EditorWindow)). The area then shows
+//! the WebView's placeholder.
 //!
-//! macOS only.
+//! The native views are each platform's ([`views`]): `NSView`s on macOS, child windows
+//! on Windows, X11 child windows on Linux. On Linux a plugin out of process is embedded
+//! too: X11 lets the helper's editor be a child of the rack's window.
 
 use std::sync::Arc;
 
@@ -16,14 +22,26 @@ use nova_plugin_api::PluginGuiExtension;
 
 use super::shared::Shared;
 
-#[cfg(target_os = "macos")]
-pub(crate) use mac::Editor;
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+pub(crate) use gui::Editor;
 
-/// The rack's GUI extension (macOS).
+#[cfg(any(target_os = "macos", windows, target_os = "linux", test))]
+mod scale;
+#[cfg(target_os = "macos")]
+#[path = "editor/views_mac.rs"]
+mod views;
+#[cfg(windows)]
+#[path = "editor/views_win.rs"]
+mod views;
+#[cfg(target_os = "linux")]
+#[path = "editor/views_x11.rs"]
+mod views;
+
+/// The rack's GUI extension (macOS, Windows, Linux).
 pub(crate) fn extension(shared: &Arc<Shared>) -> Option<Arc<dyn PluginGuiExtension>> {
-    #[cfg(target_os = "macos")]
-    return Some(Arc::new(mac::RackGui(shared.clone())));
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+    return Some(Arc::new(gui::RackGui(shared.clone())));
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     {
         let _ = shared;
         None
@@ -31,17 +49,28 @@ pub(crate) fn extension(shared: &Arc<Shared>) -> Option<Arc<dyn PluginGuiExtensi
 }
 
 /// Elsewhere there is no editor; the main side still asks these of it.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 pub(crate) struct Editor;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 #[allow(
     dead_code,
-    reason = "the commands that call the rest are the macOS editor's; not `expect`, as no build here checks which"
+    reason = "the commands that call the rest are the editor's; not `expect`, as no build here checks which"
 )]
 impl Editor {
     pub(crate) fn plugin_changed(&mut self, _: &mut crate::slot::Slot, _: &Shared) {}
-    pub(crate) fn close(&mut self, _: &mut crate::slot::Slot) {}
+    pub(crate) fn plugin_leaving(&mut self, _: &mut crate::slot::Slot) {}
+    pub(crate) fn set_window_mode(
+        &mut self,
+        _: &mut crate::slot::Slot,
+        _: &Shared,
+        _: crate::EditorWindow,
+    ) {
+    }
+    pub(crate) fn follow(&mut self, _: &mut crate::slot::Slot) {}
+    pub(crate) fn close(&mut self, _: Option<&mut crate::slot::Slot>) -> Option<(f64, f64)> {
+        None
+    }
     pub(crate) fn tick(&mut self, _: &mut super::shared::Main, _: &Shared) {}
     pub(crate) fn child_resized(&mut self, _: &mut crate::slot::Slot, _: &Shared, _: u32, _: u32) {}
     pub(crate) fn focus_floating(&mut self, _: &mut crate::slot::Slot) {}
@@ -51,9 +80,8 @@ impl Editor {
     }
 }
 
-#[cfg(target_os = "macos")]
-mod mac {
-    use std::ptr::NonNull;
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+mod gui {
     use std::rc::Rc;
     use std::sync::atomic::Ordering;
     use std::sync::{Arc, Weak};
@@ -70,17 +98,15 @@ mod mac {
     use nova_webview_editor::{
         FrontendSource, ParentWindowHandle, WebViewSession, WebViewSessionConfig,
     };
-    use objc2::MainThreadMarker;
-    use objc2::rc::Retained;
-    use objc2_app_kit::{NSScreen, NSScrollView, NSView};
-    use objc2_foundation::{NSPoint, NSRect, NSSize};
-    use raw_window_handle::{AppKitWindowHandle, RawWindowHandle};
     use serde_json::{Value, json};
 
     use super::super::UiSource;
     use super::super::commands::{self, COMMANDS};
+    use super::super::follow;
     use super::super::shared::{Main, Shared};
-    use crate::plugin::{EditorState, Isolation};
+    use super::scale::EditorScale;
+    use super::views::Views;
+    use crate::plugin::{EditorState, EditorWindow};
     use crate::sizing::{self, Chrome, ResizeHints, Size};
     use crate::slot::Slot;
 
@@ -89,7 +115,14 @@ mod mac {
     /// The smallest window the strip and the drawers still work in.
     const MIN: Size = Size::new(360, 240);
     const MAX: Size = Size::new(8192, 8192);
-    const CHROME: Chrome = Chrome::DEFAULT;
+    pub(super) const CHROME: Chrome = Chrome::DEFAULT;
+    /// The window system this platform's hosts embed in.
+    #[cfg(target_os = "macos")]
+    const API: GuiApi = GuiApi::Cocoa;
+    #[cfg(windows)]
+    const API: GuiApi = GuiApi::Win32;
+    #[cfg(target_os = "linux")]
+    const API: GuiApi = GuiApi::X11;
     /// The strip's colour before its page draws: the host kit UI's `--nhk-bg`.
     const STRIP_BACKGROUND: (u8, u8, u8) = (0x17, 0x19, 0x1d);
 
@@ -99,112 +132,6 @@ mod mac {
 
     fn unpack(packed: u64) -> Size {
         Size::new((packed >> 32) as u32, packed as u32)
-    }
-
-    fn rect(x: f64, y: f64, width: f64, height: f64) -> NSRect {
-        NSRect::new(NSPoint::new(x, y), NSSize::new(width, height))
-    }
-
-    /// The screen area a window may take, without menu bar and Dock: the screen the
-    /// editor's window is on, or the main screen before it is in one.
-    fn screen(views: Option<&Views>) -> Option<Size> {
-        let mtm = MainThreadMarker::new()?;
-        let screen = views
-            .and_then(|views| views.parent.window())
-            .and_then(|window| window.screen())
-            .or_else(|| NSScreen::mainScreen(mtm))?;
-        let frame = screen.visibleFrame();
-        Some(Size::new(frame.size.width as u32, frame.size.height as u32))
-    }
-
-    /// The native views, in the host's view: the area holding the hosted editor (a scroll
-    /// view whose document holds the editor's own view) and, above it, the strip.
-    struct Views {
-        /// The host's view, kept alive while the rack's views are in it.
-        parent: Retained<NSView>,
-        chrome: Retained<NSView>,
-        area: Retained<NSScrollView>,
-        document: Retained<NSView>,
-        holder: Retained<NSView>,
-    }
-
-    impl Views {
-        fn new(ns_view: usize) -> Option<Self> {
-            let mtm = MainThreadMarker::new()?;
-            // SAFETY: the host's NSView, alive while the editor is (CLAP's gui contract).
-            let parent = unsafe { Retained::retain(ns_view as *mut NSView) }?;
-            let zero = rect(0.0, 0.0, 10.0, 10.0);
-            let area = NSScrollView::initWithFrame(mtm.alloc(), zero);
-            area.setHasVerticalScroller(true);
-            area.setHasHorizontalScroller(true);
-            area.setAutohidesScrollers(true);
-            area.setDrawsBackground(false);
-            let document = NSView::initWithFrame(mtm.alloc(), zero);
-            area.setDocumentView(Some(&document));
-            let holder = NSView::initWithFrame(mtm.alloc(), zero);
-            document.addSubview(&holder);
-            let chrome = NSView::initWithFrame(mtm.alloc(), zero);
-            parent.addSubview(&area);
-            // Added last: above the hosted editor, so an open drawer covers it.
-            parent.addSubview(&chrome);
-            Some(Self {
-                parent,
-                chrome,
-                area,
-                document,
-                holder,
-            })
-        }
-
-        fn holder_handle(&self) -> RawWindowHandle {
-            RawWindowHandle::AppKit(AppKitWindowHandle::new(NonNull::from(&*self.holder).cast()))
-        }
-
-        /// Lays the views out for a window of `window`'s size: the strip on top (the whole
-        /// window while `full`), the hosted editor placed in the area below.
-        fn layout(&self, window: Size, full: bool, child: Option<Size>) -> sizing::Placement {
-            let (w, h) = (f64::from(window.width), f64::from(window.height));
-            let strip = f64::from(CHROME.height).min(h);
-            if full {
-                self.chrome.setFrame(rect(0.0, 0.0, w, h));
-            } else {
-                self.chrome.setFrame(rect(0.0, h - strip, w, strip));
-            }
-            self.area.setHidden(full || child.is_none());
-            let area = sizing::area_in(window, CHROME);
-            self.area
-                .setFrame(rect(0.0, 0.0, w, f64::from(area.height)));
-            let child = child.unwrap_or_default();
-            let placement = sizing::place(area, child);
-            let doc = Size::new(area.width.max(child.width), area.height.max(child.height));
-            self.document
-                .setFrameSize(NSSize::new(f64::from(doc.width), f64::from(doc.height)));
-            // The document isn't flipped: y counts up from its bottom.
-            let y = doc.height - placement.y - child.height;
-            self.holder.setFrame(rect(
-                f64::from(placement.x),
-                f64::from(y),
-                f64::from(child.width),
-                f64::from(child.height),
-            ));
-            placement
-        }
-
-        /// The area's top-left corner in screen points (AppKit's: y up).
-        fn area_top_left(&self) -> Option<(f64, f64)> {
-            let window = self.area.window()?;
-            let in_window = self.area.convertRect_toView(self.area.bounds(), None);
-            let on_screen = window.convertRectToScreen(in_window);
-            Some((
-                on_screen.origin.x,
-                on_screen.origin.y + on_screen.size.height,
-            ))
-        }
-
-        fn remove(&self) {
-            self.chrome.removeFromSuperview();
-            self.area.removeFromSuperview();
-        }
     }
 
     /// The open editor (main thread).
@@ -218,14 +145,27 @@ mod mac {
         child: Option<(Size, ResizeHints)>,
         /// Where the floating editor was last put.
         floating_at: Option<(f64, f64)>,
+        /// Where a floating editor shows.
+        mode: EditorWindow,
+        /// Where the user last left a separate editor window; beside the rack's until then.
+        separate_at: Option<(f64, f64)>,
+        /// The rack, for the follow timer, and whether it follows this editor now.
+        rack: Weak<Shared>,
+        following: bool,
+        /// Why the hosted editor didn't open, shown in the editor area.
         error: Option<String>,
+        /// An editor in a window the plugin made itself was closed with the rack's
+        /// window: it opens again when the rack's does.
+        reopen_own_window: bool,
+        /// The display scale the hosted editor was told.
+        scale: EditorScale,
         /// The GUI thread's run loop, held while the WebView lives (dropped after it:
         /// fields drop in order).
         run_loop: Option<novonotes_run_loop::RunLoopGuard>,
     }
 
     impl Editor {
-        fn new(size: Size) -> Self {
+        fn new(size: Size, rack: Weak<Shared>, main: &Main) -> Self {
             Self {
                 size,
                 views: None,
@@ -234,7 +174,13 @@ mod mac {
                 drawer: false,
                 child: None,
                 floating_at: None,
+                mode: main.settings.editor_window,
+                separate_at: main.separate_at,
+                rack,
+                following: false,
                 error: None,
+                reopen_own_window: false,
+                scale: EditorScale::default(),
                 run_loop: None,
             }
         }
@@ -283,66 +229,88 @@ mod mac {
             &mut self,
             shared: &Arc<Shared>,
             main: &mut Main,
-            ns_view: usize,
+            window: HostWindow,
         ) -> PluginResult<()> {
             if self.run_loop.is_none() {
                 self.run_loop = Some(novonotes_run_loop::RunLoop::init().map_err(|error| {
                     PluginError::Message(format!("no run loop for the editor: {error:?}").into())
                 })?);
             }
-            let views = Views::new(ns_view).ok_or(PluginError::InvalidState)?;
-            let chrome = NonNull::new(Retained::as_ptr(&views.chrome) as *mut std::ffi::c_void)
-                .ok_or(PluginError::InvalidState)?;
-            let parent = ParentWindowHandle::try_from(
-                HostWindow::cocoa(chrome.as_ptr()).ok_or(PluginError::InvalidState)?,
-            )?;
+            let views = Views::new(window).ok_or(PluginError::InvalidState)?;
+            let parent =
+                ParentWindowHandle::try_from(views.strip().ok_or(PluginError::InvalidState)?)?;
             self.views = Some(views);
             let handler = Rc::new(CommandHandler::new());
             register(&handler, Arc::downgrade(shared));
             let devtools = cfg!(debug_assertions)
                 || std::env::var_os("NOVA_DEVTOOLS").is_some_and(|value| value == "1");
-            let webview = WebViewSession::create(
-                WebViewSessionConfig {
-                    plugin_id: shared.spec.plugin_id,
-                    initial_size: GuiSize {
-                        width: self.size.width,
-                        height: self.size.height,
-                    },
-                    host_size_unit: shared.host_gui.size_unit(),
-                    window: nova_webview_editor::GuiWindow::Embedded(parent),
-                    frontend: frontend(shared.spec.ui),
-                    devtools,
-                    product_name: shared.spec.name,
-                    context_menu: devtools,
-                    allowed_origins: shared
-                        .spec
-                        .network
-                        .connect
-                        .iter()
-                        .map(|o| o.to_string())
-                        .collect(),
-                    image_origins: shared
-                        .spec
-                        .network
-                        .images
-                        .iter()
-                        .map(|o| o.to_string())
-                        .collect(),
-                    schemes: Vec::new(),
-                    keyboard_routing: KeyboardRouting::new(
-                        KeyEventDestination::WebView,
-                        AcceleratorDestination::WebView(
-                            WebViewAcceleratorDelivery::PlatformDefault,
-                        ),
-                    ),
-                    background: Some(STRIP_BACKGROUND),
-                    initial_data: None,
+            let config = WebViewSessionConfig {
+                plugin_id: shared.spec.plugin_id,
+                initial_size: GuiSize {
+                    width: self.size.width,
+                    height: self.size.height,
                 },
+                host_size_unit: shared.host_gui.size_unit(),
+                window: nova_webview_editor::GuiWindow::Embedded(parent),
+                frontend: frontend(shared.spec.ui),
+                devtools,
+                product_name: shared.spec.name,
+                context_menu: devtools,
+                allowed_origins: shared
+                    .spec
+                    .network
+                    .connect
+                    .iter()
+                    .map(|o| o.to_string())
+                    .collect(),
+                image_origins: shared
+                    .spec
+                    .network
+                    .images
+                    .iter()
+                    .map(|o| o.to_string())
+                    .collect(),
+                schemes: Vec::new(),
+                keyboard_routing: KeyboardRouting::new(
+                    KeyEventDestination::WebView,
+                    AcceleratorDestination::WebView(WebViewAcceleratorDelivery::PlatformDefault),
+                ),
+                background: Some(STRIP_BACKGROUND),
+                initial_data: None,
+            };
+            #[cfg(not(target_os = "linux"))]
+            let webview = WebViewSession::create(config, handler)?;
+            #[cfg(target_os = "linux")]
+            let webview = WebViewSession::create_with_backend(
+                config,
                 handler,
+                Rc::new(
+                    nova_webview_editor::nova_webview::remote::HelperBackend::new(helper_program(
+                        shared.spec.editor_helper,
+                    )),
+                ),
             )?;
             self.webview = Some(webview);
-            self.plugin_changed(&mut main.slot, shared);
+            if let Some(slot) = main.slot_mut() {
+                self.plugin_changed(slot, shared);
+            }
             Ok(())
+        }
+
+        /// Closes the hosted plugin's editor before another plugin loads in its place: a
+        /// load takes seconds for some plugins, and the old editor would show until it
+        /// ended. [`plugin_changed`](Self::plugin_changed) opens the editor again, the new
+        /// plugin's or, when the load fails, the old one's.
+        pub(crate) fn plugin_leaving(&mut self, slot: &mut Slot) {
+            self.remember_separate(slot);
+            if let Some(plugin) = slot.plugin_mut() {
+                plugin.close_editor();
+            }
+            self.child = None;
+            self.floating_at = None;
+            // The page takes the whole window, to show the new plugin loading.
+            self.relayout();
+            self.sync_following(slot);
         }
 
         /// (Re)opens the hosted plugin's editor after a load, swap or unload, and resizes
@@ -351,6 +319,7 @@ mod mac {
             self.child = None;
             self.floating_at = None;
             self.error = None;
+            self.scale.editor_opened();
             let Some(plugin) = slot.plugin_mut() else {
                 self.relayout();
                 return;
@@ -359,29 +328,157 @@ mod mac {
                 self.relayout();
                 return;
             }
-            if plugin.can_embed_editor() {
+            let mut floats = self.floats(plugin);
+            if !floats {
                 let Some(views) = &self.views else {
                     return;
                 };
                 match plugin.embed_editor(views.holder_handle()) {
+                    // Nothing to hold: it goes with the rack's window, though.
+                    Ok(_) if plugin.editor_state() == EditorState::OwnWindow => {
+                        if !self.visible {
+                            plugin.close_editor();
+                            self.reopen_own_window = true;
+                        }
+                    }
                     Ok(size) => {
                         self.child = Some((size, plugin.resize_hints()));
                         self.fit_window(shared);
                     }
-                    Err(error) => {
-                        self.error = Some(format!("the plugin's editor didn't open: {error}"))
+                    // A helper that can't embed it (yet) has it float instead.
+                    Err(error) if !plugin.can_embed_editor() => {
+                        log::debug!("rack: the helper doesn't embed the editor: {error}");
+                        floats = true;
                     }
+                    Err(error) => self.error = Some(error.to_string()),
                 }
-            } else if self.visible {
+            }
+            if floats && self.visible {
                 let title = format!("{} — {}", plugin.name(), shared.spec.name);
                 match plugin.open_floating_editor(&title) {
-                    Ok(_) => self.follow_floating(slot, true),
-                    Err(error) => {
-                        self.error = Some(format!("the plugin's editor didn't open: {error}"))
+                    Ok(_) if plugin.editor_state() == EditorState::OwnWindow => {}
+                    Ok(size) => match self.mode {
+                        EditorWindow::Attached => self.follow_floating(slot, true),
+                        EditorWindow::Separate => self.place_separate(slot, size),
+                    },
+                    Err(error) => self.error = Some(error.to_string()),
+                }
+            }
+            self.tell_scale(slot, shared);
+            self.relayout();
+        }
+
+        /// Tells the open hosted editor the display scale when it changed (see
+        /// [`scale`](super::scale)).
+        pub(crate) fn tell_scale(&mut self, slot: &mut Slot, shared: &Shared) {
+            let Some(plugin) = slot.plugin_mut() else {
+                return;
+            };
+            if !matches!(
+                plugin.editor_state(),
+                EditorState::Embedded | EditorState::Floating
+            ) {
+                return;
+            }
+            let window = self.views.as_ref().and_then(Views::scale);
+            if let Some(scale) = self.scale.changed(shared.host_scale(), window)
+                && !plugin.set_editor_scale(scale)
+            {
+                log::debug!("rack: the hosted editor keeps its own scale ({scale} given)");
+            }
+        }
+
+        /// Whether the hosted editor floats in a window of its own: the user's choice where it
+        /// can, or because it can't be embedded.
+        fn floats(&self, plugin: &crate::LoadedPlugin) -> bool {
+            !plugin.can_embed_editor()
+                || (self.mode == EditorWindow::Separate && plugin.can_float_editor())
+        }
+
+        /// Opens a separate editor window where the user left the last one, or beside the
+        /// rack's window.
+        fn place_separate(&mut self, slot: &mut Slot, size: Size) {
+            let at = self
+                .separate_at
+                .or_else(|| self.views.as_ref().and_then(|views| views.beside(size)));
+            if let (Some((x, y)), Some(plugin)) = (at, slot.plugin_mut())
+                && let Err(error) = plugin.place_floating_editor(x, y, true)
+            {
+                log::debug!("rack: couldn't place the editor's window: {error}");
+            }
+        }
+
+        /// Notes where the user left a separate editor window, before it closes.
+        fn remember_separate(&mut self, slot: &mut Slot) {
+            if self.mode == EditorWindow::Separate
+                && let Some(at) = slot
+                    .plugin_mut()
+                    .and_then(|plugin| plugin.floating_editor_position())
+            {
+                self.separate_at = Some(at);
+            }
+        }
+
+        /// Shows the hosted editor in the rack's window or in a window of its own from now on,
+        /// moving one that floats, and opening again one that embeds and now floats (or the
+        /// other way round).
+        pub(crate) fn set_window_mode(
+            &mut self,
+            slot: &mut Slot,
+            shared: &Shared,
+            mode: EditorWindow,
+        ) {
+            if mode == self.mode {
+                return;
+            }
+            self.remember_separate(slot);
+            let floated = slot.plugin().map(|plugin| self.floats(plugin));
+            self.mode = mode;
+            if floated != slot.plugin().map(|plugin| self.floats(plugin)) {
+                if let Some(plugin) = slot.plugin_mut() {
+                    plugin.close_editor();
+                }
+                self.plugin_changed(slot, shared);
+                self.sync_following(slot);
+                return;
+            }
+            let open = slot.plugin().and_then(|plugin| plugin.editor_size());
+            if slot
+                .plugin()
+                .is_some_and(|plugin| plugin.editor_state() == EditorState::Floating)
+            {
+                match mode {
+                    EditorWindow::Attached => self.follow_floating(slot, true),
+                    EditorWindow::Separate => {
+                        self.place_separate(slot, open.unwrap_or(Size::new(0, 0)))
                     }
                 }
             }
-            self.relayout();
+            self.sync_following(slot);
+        }
+
+        /// The follow timer's tick: an attached floating editor goes where the area now is.
+        pub(crate) fn follow(&mut self, slot: &mut Slot) {
+            if self.visible && self.mode == EditorWindow::Attached {
+                self.follow_floating(slot, false);
+            }
+        }
+
+        /// Runs the follow timer while an attached floating editor is open and shown.
+        fn sync_following(&mut self, slot: &Slot) {
+            let wanted = self.visible
+                && self.mode == EditorWindow::Attached
+                && slot
+                    .plugin()
+                    .is_some_and(|plugin| plugin.editor_state() == EditorState::Floating);
+            if wanted != self.following {
+                self.following = wanted;
+                if wanted {
+                    follow::start(&self.rack);
+                } else {
+                    follow::stop(&self.rack);
+                }
+            }
         }
 
         /// Asks the host for the window an embedded editor needs; a refusal leaves the
@@ -390,7 +487,7 @@ mod mac {
             let Some((child, _)) = self.child else {
                 return;
             };
-            let wanted = sizing::window_for(child, CHROME, screen(self.views.as_ref()));
+            let wanted = sizing::window_for(child, CHROME, Views::screen(self.views.as_ref()));
             if wanted != self.size {
                 shared.gui_size.store(pack(wanted), Ordering::Release);
                 match shared.host_gui.request_resize(GuiSize {
@@ -432,10 +529,12 @@ mod mac {
             self.fit_window(shared);
         }
 
-        /// The host resized the rack's window.
-        fn host_resized(&mut self, slot: &mut Slot, size: Size) {
+        /// The host resized the rack's window (and the hosted editor in it, when a slot
+        /// has one).
+        fn host_resized(&mut self, slot: Option<&mut Slot>, size: Size) {
             self.size = size;
-            if let (Some((current, hints)), Some(plugin)) = (self.child, slot.plugin_mut())
+            if let (Some((current, hints)), Some(plugin)) =
+                (self.child, slot.and_then(Slot::plugin_mut))
                 && let Some(target) = sizing::on_window_resized(size, CHROME, current, hints)
             {
                 let adjusted = plugin.adjust_editor_size(target);
@@ -465,8 +564,20 @@ mod mac {
             }
         }
 
+        /// Brings a floating editor to the front: over the area when attached, where it is
+        /// when separate.
         pub(crate) fn focus_floating(&mut self, slot: &mut Slot) {
-            self.follow_floating(slot, true);
+            match self.mode {
+                EditorWindow::Attached => self.follow_floating(slot, true),
+                EditorWindow::Separate => {
+                    if let Some(plugin) = slot.plugin_mut()
+                        && let Some((x, y)) = plugin.floating_editor_position()
+                        && let Err(error) = plugin.place_floating_editor(x, y, true)
+                    {
+                        log::debug!("rack: couldn't raise the editor's window: {error}");
+                    }
+                }
+            }
         }
 
         /// Main-thread housekeeping: the WebView's supervision, an AU view that resized
@@ -480,41 +591,50 @@ mod mac {
                 packed => unpack(packed),
             };
             if host != self.size {
-                self.host_resized(&mut main.slot, host);
+                self.host_resized(main.slot_mut(), host);
             }
             if let Some((size, hints)) = self.child
-                && let Some(now) = main.slot.plugin().and_then(|p| p.editor_size())
+                && let Some(now) = main
+                    .slot()
+                    .and_then(Slot::plugin)
+                    .and_then(|p| p.editor_size())
                 && now != size
             {
                 self.child = Some((now, hints));
                 self.fit_window(shared);
             }
-            if self.visible {
-                self.follow_floating(&mut main.slot, false);
+            // The follow timer moves it in time with a drag; this catches a host that
+            // moves the window while the timer starts.
+            if let Some(slot) = main.slot_mut() {
+                self.follow(slot);
+                self.sync_following(slot);
+                // The window may have moved to another display.
+                self.tell_scale(slot, shared);
             }
         }
 
-        fn show(&mut self, slot: &mut Slot, shared: &Shared) {
+        /// Shows the rack's editor, and a floating editor of the slot's plugin with it.
+        fn show(&mut self, slot: Option<&mut Slot>, shared: &Shared) {
             self.visible = true;
             if let Some(webview) = self.webview.as_mut()
                 && let Err(error) = webview.show()
             {
                 log::debug!("rack: {error}");
             }
-            if let Some(views) = &self.views {
-                views.chrome.setHidden(false);
-            }
-            let floating = slot.plugin().is_some_and(|p| {
-                p.isolation() == Isolation::OutOfProcess
-                    && p.editor_state() != EditorState::Floating
-            });
-            if floating {
-                self.plugin_changed(slot, shared);
+            if let Some(slot) = slot {
+                let floating = slot
+                    .plugin()
+                    .is_some_and(|p| self.floats(p) && p.editor_state() != EditorState::Floating);
+                if floating || std::mem::take(&mut self.reopen_own_window) {
+                    self.plugin_changed(slot, shared);
+                }
             }
             self.relayout();
         }
 
-        fn hide(&mut self, slot: &mut Slot) {
+        /// Hides the rack's editor, and closes a floating editor of the slot's plugin (or
+        /// one in a window of its own).
+        fn hide(&mut self, slot: Option<&mut Slot>) {
             self.visible = false;
             if let Some(webview) = self.webview.as_mut()
                 && let Err(error) = webview.hide()
@@ -522,22 +642,71 @@ mod mac {
                 log::debug!("rack: {error}");
             }
             // A floating editor goes with the rack's.
-            if let Some(plugin) = slot.plugin_mut()
-                && plugin.editor_state() == EditorState::Floating
-            {
-                plugin.close_editor();
+            let Some(slot) = slot else {
+                return;
+            };
+            self.remember_separate(slot);
+            if let Some(plugin) = slot.plugin_mut() {
+                match plugin.editor_state() {
+                    EditorState::Floating => plugin.close_editor(),
+                    EditorState::OwnWindow => {
+                        plugin.close_editor();
+                        self.reopen_own_window = true;
+                    }
+                    _ => {}
+                }
             }
+            self.sync_following(slot);
         }
 
-        pub(crate) fn close(&mut self, slot: &mut Slot) {
-            if let Some(plugin) = slot.plugin_mut() {
-                plugin.close_editor();
+        /// Closes the editor and the slot's plugin's. Returns where the user left a separate
+        /// editor window, for the next editor to open it there.
+        pub(crate) fn close(&mut self, slot: Option<&mut Slot>) -> Option<(f64, f64)> {
+            if let Some(slot) = slot {
+                self.remember_separate(slot);
+                if let Some(plugin) = slot.plugin_mut() {
+                    plugin.close_editor();
+                }
+                self.sync_following(slot);
             }
             self.webview = None;
             if let Some(views) = self.views.take() {
                 views.remove();
             }
             self.run_loop = None;
+            self.separate_at
+        }
+    }
+
+    impl Drop for Editor {
+        fn drop(&mut self) {
+            if self.following {
+                follow::stop(&self.rack);
+            }
+        }
+    }
+
+    /// The program the WebView runs in on Linux: `NOVA_WEBVIEW_HELPER` when set
+    /// (development), else the one `nova build` embedded, else `nova-webview-helper`
+    /// beside the plugin's binary (cargo's target folder).
+    #[cfg(target_os = "linux")]
+    fn helper_program(embedded: &'static [u8]) -> nova_gui_host::helper::HelperProgram {
+        use nova_gui_host::helper::HelperProgram;
+        const NAME: &str = "nova-webview-helper";
+        if let Some(path) = std::env::var_os("NOVA_WEBVIEW_HELPER").filter(|path| !path.is_empty())
+        {
+            return HelperProgram::Path(path.into());
+        }
+        let beside = crate::helper::own_binary()
+            .and_then(|binary| binary.parent().map(|folder| folder.join(NAME)));
+        match beside {
+            Some(beside) if embedded.is_empty() => HelperProgram::Path(beside),
+            // With nothing embedded and no folder to look in, the empty program reports as
+            // absent; a bare name would be looked up on `PATH`.
+            _ => HelperProgram::Embedded {
+                name: NAME,
+                bytes: embedded,
+            },
         }
     }
 
@@ -603,14 +772,14 @@ mod mac {
 
     impl PluginGuiApiSupportExtension for RackGui {
         fn is_api_supported(&self, api: GuiApi, is_floating: bool) -> bool {
-            api == GuiApi::Cocoa && !is_floating
+            api == API && !is_floating
         }
     }
 
     impl PluginGuiQueryExtension for RackGui {
         fn preferred_api(&self) -> Option<GuiConfig> {
             Some(GuiConfig {
-                api: GuiApi::Cocoa,
+                api: API,
                 is_floating: false,
             })
         }
@@ -651,8 +820,8 @@ mod mac {
 
     impl PluginGuiMainThreadExtension for RackGui {
         fn create(&self, configuration: GuiConfig) -> PluginResult<()> {
-            if configuration.api != GuiApi::Cocoa || configuration.is_floating {
-                return Err(PluginError::Message("embedded Cocoa editors only".into()));
+            if configuration.api != API || configuration.is_floating {
+                return Err(PluginError::Message("embedded editors only".into()));
             }
             self.on_main(|main, shared| {
                 main.close_editor();
@@ -660,7 +829,7 @@ mod mac {
                     0 => DEFAULT,
                     packed => unpack(packed),
                 };
-                main.editor = Some(Editor::new(size));
+                main.editor = Some(Editor::new(size, Arc::downgrade(&self.0), main));
                 Ok(())
             })
         }
@@ -669,8 +838,17 @@ mod mac {
             self.0.close_editor();
         }
 
-        fn set_scale(&self, _scale: f64) -> PluginResult<()> {
-            // macOS editors work in points; the backing scale comes from the window.
+        fn set_scale(&self, scale: f64) -> PluginResult<()> {
+            self.0.set_host_scale(scale);
+            // Inside a call of the rack's the editor is told at the next tick.
+            self.0.with_main(|main, shared| {
+                if let Some(mut editor) = main.editor.take() {
+                    if let Some(slot) = main.slot_mut() {
+                        editor.tell_scale(slot, shared);
+                    }
+                    main.editor = Some(editor);
+                }
+            });
             Ok(())
         }
 
@@ -682,7 +860,7 @@ mod mac {
             // next tick.
             self.0.with_main(|main, _| {
                 if let Some(mut editor) = main.editor.take() {
-                    editor.host_resized(&mut main.slot, size);
+                    editor.host_resized(main.slot_mut(), size);
                     main.editor = Some(editor);
                 }
             });
@@ -690,13 +868,10 @@ mod mac {
         }
 
         fn set_parent(&self, window: HostWindow) -> PluginResult<()> {
-            let HostWindow::Cocoa { ns_view } = window else {
-                return Err(PluginError::Message("a Cocoa parent only".into()));
-            };
             let shared = self.0.clone();
             self.on_main(|main, _| {
                 let mut editor = main.editor.take().ok_or(PluginError::InvalidState)?;
-                let attached = editor.attach(&shared, main, ns_view.get());
+                let attached = editor.attach(&shared, main, window);
                 main.editor = Some(editor);
                 attached
             })
@@ -705,7 +880,7 @@ mod mac {
         fn show(&self) -> PluginResult<()> {
             self.on_main(|main, shared| {
                 if let Some(mut editor) = main.editor.take() {
-                    editor.show(&mut main.slot, shared);
+                    editor.show(main.slot_mut(), shared);
                     main.editor = Some(editor);
                 }
                 Ok(())
@@ -714,8 +889,9 @@ mod mac {
 
         fn hide(&self) -> PluginResult<()> {
             self.on_main(|main, _| {
-                if let Some(editor) = main.editor.as_mut() {
-                    editor.hide(&mut main.slot);
+                if let Some(mut editor) = main.editor.take() {
+                    editor.hide(main.slot_mut());
+                    main.editor = Some(editor);
                 }
                 Ok(())
             })

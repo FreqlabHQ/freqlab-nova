@@ -191,12 +191,13 @@ impl EditorContext {
         EditorHandle::new(&self.inner.shared, &self.inner.gui_requests)
     }
 
-    /// `[main-thread]` Makes the calls this editor's handles asked for: the runtime's idle
-    /// tick runs it while the editor is visible.
+    /// `[main-thread]` Makes the calls this editor's handles asked for, and tells the host
+    /// of a held dirty mark: the runtime's idle tick runs it while the editor is visible.
     pub(crate) fn run_gui_requests(&self) {
         if let Some(menu) = self.inner.gui_requests.take_param_menu() {
             self.show_param_menu(menu.index, menu.x, menu.y);
         }
+        self.shared().host.flush_dirty();
     }
 
     /// `[main-thread]` The editor was shown or hidden: drops what the handles asked for
@@ -333,6 +334,30 @@ impl EditorContext {
         self.calls().drain_messages(message);
     }
 
+    /// Calls the plugin's main-thread side ([`MainThread::call`](crate::MainThread::call))
+    /// and returns its answer. `[main-thread]`, as every `EditorContext` call.
+    ///
+    /// # Errors
+    ///
+    /// The plugin's own, or when the plugin has no main-thread side.
+    pub fn call_main(
+        &self,
+        name: &str,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        self.shared().call_main(name, args)
+    }
+
+    /// The main-thread side's events ([`MainContext::emit`](crate::MainContext::emit)), in
+    /// order, as names and values. A native editor drains them in its
+    /// [`idle`](EditorWindow::idle).
+    pub fn drain_events(&self, mut event: impl FnMut(&str, serde_json::Value)) {
+        let events: Vec<_> = self.shared().editor.main_events.lock().drain(..).collect();
+        for (name, value) in events {
+            event(&name, value);
+        }
+    }
+
     /// The plugin data (`DataMap`), saved with the session and handed to
     /// [`Dsp::prepare_data`](crate::Dsp::prepare_data).
     pub fn data(&self) -> DataMap {
@@ -342,7 +367,7 @@ impl EditorContext {
     /// Replaces the plugin data; the DSP gets what `Dsp::prepare_data` makes of it.
     pub fn set_data(&self, data: DataMap) {
         self.shared().set_data(data, false);
-        self.shared().host.state.mark_dirty();
+        self.shared().host.mark_dirty();
     }
 
     /// Whether the plugin data changed other than through this editor (a state load, a
@@ -366,7 +391,8 @@ impl EditorContext {
     }
 
     /// Replaces the editor's own state (a JSON object; anything else is ignored). Nova's
-    /// own settings in it are kept.
+    /// own settings in it are kept. It is saved with the session without marking it
+    /// changed: keep what the user would mind losing in the plugin data (`set_data`).
     pub fn set_editor_state(&self, state: serde_json::Value) {
         if !state.is_object() {
             log::warn!("native editor: editor state must be a JSON object; ignored");
@@ -384,7 +410,8 @@ impl EditorContext {
     }
 
     /// Opens the host's menu for a parameter (automation, MIDI learn) at `(x, y)` in the
-    /// editor (logical pixels from its top left). False when the host has none.
+    /// editor (logical pixels from its top left). False when the host has none: show
+    /// [`param_menu`](Self::param_menu) then.
     ///
     /// # Panics
     ///
@@ -402,6 +429,54 @@ impl EditorContext {
                 (y * scale).round() as i32,
             )
         })
+    }
+
+    /// Nova's own menu for a parameter, for when the host has none
+    /// ([`show_param_menu`](Self::show_param_menu) returned false): the same items, in the
+    /// same order, as the web editor's ([`param_menu`](crate::param_menu)). Draw it in
+    /// the editor's toolkit; for [`ParamMenuAction::EnterValue`](crate::param_menu::ParamMenuAction)
+    /// ask for text ([`parse_param`](Self::parse_param)), for `Reset` call
+    /// [`reset_param`](Self::reset_param), and pass a `Perform` item's ID to
+    /// [`perform_param_menu`](Self::perform_param_menu). Empty for an index out of range.
+    pub fn param_menu(&self, index: usize) -> Vec<crate::param_menu::ParamMenuItem> {
+        if index >= self.param_count() {
+            return Vec::new();
+        }
+        crate::param_menu::items(&self.inner.shared, index)
+    }
+
+    /// Performs a `Perform` item of [`param_menu`](Self::param_menu) (MIDI learn, the
+    /// plugin's own items). False for an index out of range or an action the menu doesn't
+    /// have.
+    pub fn perform_param_menu(&self, index: usize, action: u32) -> bool {
+        index < self.param_count() && crate::param_menu::perform(&self.inner.shared, index, action)
+    }
+
+    /// plugin.toml's `[audio] bus_configs` entry in use (0 without any).
+    pub fn bus_config(&self) -> usize {
+        self.shared().ports.bus_config.load(Ordering::Acquire) as usize
+    }
+
+    /// The names of plugin.toml's `[audio] bus_configs` entries, in order; empty without
+    /// any.
+    pub fn bus_config_names(&self) -> Vec<&'static str> {
+        self.shared()
+            .info
+            .bus_configs
+            .iter()
+            .map(|set| set.name)
+            .collect()
+    }
+
+    /// Asks for `[audio] bus_configs` entry `index`, as the web editor's
+    /// `client.requestBusConfig` and [`MainContext::request_bus_config`] do: the plugin
+    /// changes its own buses (while inactive; the host restarts it first).
+    /// [`bus_config`](Self::bus_config) follows once it's applied. False for an index out
+    /// of range.
+    ///
+    /// [`MainContext::request_bus_config`]: crate::MainContext::request_bus_config
+    pub fn request_bus_config(&self, index: usize) -> bool {
+        self.shared().request_bus_config(index)
     }
 
     /// The format the host loaded the plugin as.
@@ -491,14 +566,46 @@ mod tests {
     }
 
     pub(super) fn context() -> (Arc<Shared>, EditorContext) {
-        let shared = Shared::bare(
-            &crate::offline::tests::INFO,
-            Arc::new(NoHost),
-            Arc::new(NoHost),
-            Arc::new(NoHost),
-        );
+        context_for(&crate::offline::tests::INFO)
+    }
+
+    pub(super) fn context_for(info: &'static crate::PluginInfo) -> (Arc<Shared>, EditorContext) {
+        let shared = Shared::bare(info, Arc::new(NoHost), Arc::new(NoHost), Arc::new(NoHost));
         let context = EditorContext::new(shared.clone(), Rc::new(NoWindow));
         (shared, context)
+    }
+
+    pub(super) static BUS_SETS: crate::PluginInfo = crate::PluginInfo {
+        bus_configs: &[
+            crate::BusConfig {
+                name: "Stereo",
+                inputs: 0,
+                outputs: 0,
+            },
+            crate::BusConfig {
+                name: "With side-chain",
+                inputs: 1,
+                outputs: 0,
+            },
+        ],
+        ..crate::offline::tests::INFO
+    };
+
+    #[test]
+    fn the_editor_reads_and_asks_for_bus_sets() {
+        let (shared, editor) = context_for(&BUS_SETS);
+        assert_eq!(editor.bus_config(), 0);
+        assert_eq!(editor.bus_config_names(), ["Stereo", "With side-chain"]);
+        assert!(!editor.request_bus_config(2), "out of range");
+        assert!(editor.request_bus_config(1));
+        assert_eq!(
+            shared.ports.bus_config_request.load(Ordering::Acquire),
+            2,
+            "as MainContext::request_bus_config leaves it"
+        );
+        let (_, plain) = context();
+        assert!(plain.bus_config_names().is_empty());
+        assert!(plain.request_bus_config(0), "the one default set");
     }
 
     #[test]
@@ -666,6 +773,7 @@ mod tests {
             lifecycle: Arc::new(NoHost),
             gui: Some(menu.clone()),
             audio_ports: None,
+            note_ports: None,
             fault: Arc::default(),
         };
         let shared = Shared::new(

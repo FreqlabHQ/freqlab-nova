@@ -15,10 +15,12 @@ use parking_lot::Mutex;
 
 mod creation;
 mod resize;
+mod system_scale;
 
 use self::creation::{Creation, Placement};
 pub use self::resize::GuiResizeHandle;
 use self::resize::HostGuiLayout;
+use self::system_scale::SystemScale;
 
 /// The editor's smallest and largest sizes, in logical pixels.
 #[derive(Debug, Clone, Copy)]
@@ -63,6 +65,8 @@ pub struct GuiController {
     host_context: HostContext,
     /// Told when an editor the host asked for couldn't be made (CLAP `gui.closed`).
     host_gui: Arc<dyn HostGui>,
+    /// The system's scale for hosts that send none ([`quirks::editor_scale`]).
+    system_scale: SystemScale,
 }
 
 struct GuiRuntimeState {
@@ -81,6 +85,9 @@ struct GuiRuntimeState {
     /// The editor of a closed session, kept running hidden for the next one
     /// ([`GuiRuntime::park`](crate::GuiRuntime::park)). Destroyed with the controller.
     parked: Option<GuiRuntimeHandle>,
+    /// The last scale the host sent (`set_scale`), for any session; `None` while it has
+    /// sent none, when the system's is taken ([`quirks::editor_scale`]).
+    host_scale: Option<f64>,
 }
 
 impl GuiRuntimeState {
@@ -180,18 +187,50 @@ impl GuiController {
         host_context: HostContext,
         host_gui: Arc<dyn HostGui>,
     ) -> Self {
+        Self::with_system_scale(
+            factory,
+            resize_handle,
+            host_context,
+            host_gui,
+            Arc::new(quirks::window_scale::of),
+            quirks::window_scale::FOLLOWS_MONITOR_MOVES,
+        )
+    }
+
+    /// As [`new_with_resize_handle`](Self::new_with_resize_handle), reading the system's
+    /// scale with `reader` and following it while the window is open if `follows_moves`.
+    fn with_system_scale(
+        factory: impl GuiFactory,
+        resize_handle: GuiResizeHandle,
+        host_context: HostContext,
+        host_gui: Arc<dyn HostGui>,
+        reader: Arc<quirks::window_scale::Reader>,
+        follows_moves: bool,
+    ) -> Self {
         resize_handle.set_host_size_unit(host_gui.size_unit());
+        let runtime = Arc::new(Mutex::new(GuiRuntimeState {
+            session: None,
+            generation: 0,
+            last_runtime_destroyed_at: None,
+            creation: Creation::Idle,
+            pending_creation: None,
+            parked: None,
+            host_scale: None,
+        }));
+        let layout = resize_handle.layout;
         Self {
             factory: Arc::new(factory),
-            layout: resize_handle.layout,
-            runtime: Arc::new(Mutex::new(GuiRuntimeState {
-                session: None,
-                generation: 0,
-                last_runtime_destroyed_at: None,
-                creation: Creation::Idle,
-                pending_creation: None,
-                parked: None,
-            })),
+            system_scale: SystemScale {
+                runtime: runtime.clone(),
+                layout: layout.clone(),
+                host_gui: host_gui.clone(),
+                host_context: host_context.clone(),
+                reader,
+                follows_moves,
+                applying: Arc::default(),
+            },
+            layout,
+            runtime,
             host_context,
             host_gui,
         }
@@ -220,23 +259,6 @@ impl GuiController {
         if drop_session(Some(session)) {
             self.runtime.lock().note_runtime_destroyed();
         }
-    }
-
-    /// The host's scale, or the parent window's where the host is known to report a wrong
-    /// one ([`quirks::scale_from_parent_window`]).
-    fn correct_host_scale(&self, scale: f64, parent: Option<StoredParentWindow>) -> f64 {
-        if !quirks::scale_from_parent_window(&self.host_context) {
-            return scale;
-        }
-        let corrected = parent
-            .and_then(quirks::parent_window_scale::of)
-            .unwrap_or(scale);
-        if (corrected - scale).abs() > f64::EPSILON {
-            log::info!(
-                "gui controller: took the scale {corrected} from the parent window, not the host's {scale}"
-            );
-        }
-        corrected
     }
 
     fn schedule_runtime_creation(&self, generation: u64) -> PluginResult<()> {
@@ -301,7 +323,14 @@ impl PluginGuiMainThreadExtension for GuiController {
             return Err(PluginError::Message("unsupported GUI configuration".into()));
         }
         self.destroy_gui_session();
-        let scale = self.layout.scale();
+        // Where the system's scale doesn't depend on the parent (Linux), the host's first
+        // `get_size` already has it.
+        let host_scale = self.runtime.lock().host_scale;
+        let scale = self
+            .system_scale
+            .editor_scale(host_scale, None)
+            .unwrap_or_else(|| self.layout.scale());
+        self.layout.set_scale(scale);
         let generation = {
             let mut state = self.runtime.lock();
             state.generation = state.generation.wrapping_add(1);
@@ -335,16 +364,20 @@ impl PluginGuiMainThreadExtension for GuiController {
             log::warn!("gui controller: set_scale rejected unusable scale {scale}");
             return Err(PluginError::InvalidState);
         }
-        let (handle, scale) = {
+        let (handle, parent) = {
             let mut state = self.runtime.lock();
-            if let Some(session) = &mut state.session {
-                let corrected_scale = self.correct_host_scale(scale, session.parent);
-                session.scale = corrected_scale;
-                (session.handle.clone(), corrected_scale)
-            } else {
-                (None, scale)
-            }
+            state.host_scale = Some(scale);
+            state.session.as_ref().map_or((None, None), |session| {
+                (session.handle.clone(), session.parent)
+            })
         };
+        let scale = self
+            .system_scale
+            .editor_scale(Some(scale), parent)
+            .unwrap_or(scale);
+        if let Some(session) = &mut self.runtime.lock().session {
+            session.scale = scale;
+        }
         let previous_size = self.layout.accepted_size();
         self.layout.set_scale(scale);
         if let Some(handle) = handle {
@@ -432,18 +465,33 @@ impl PluginGuiMainThreadExtension for GuiController {
             return Err(PluginError::InvalidState);
         }
         session.parent = Some(parent);
-        // A scale that arrived before the parent could not be corrected from the parent's
-        // window yet (`quirks::scale_from_parent_window`).
-        session.scale = self.correct_host_scale(session.scale, Some(parent));
-        self.layout.set_scale(session.scale);
         if let Some(parent_lease) = parent_lease {
             session.parent_lease = Some(parent_lease);
         }
+        let host_scale = state.host_scale;
         drop(state);
+        // The parent's window says what the system's scale is (Windows), which a scale
+        // that arrived before it couldn't go by.
+        let size_before = self.layout.accepted_size();
+        if let Some(scale) = self.system_scale.editor_scale(host_scale, Some(parent)) {
+            if let Some(session) = &mut self.runtime.lock().session
+                && session.generation == generation
+            {
+                session.scale = scale;
+            }
+            self.layout.set_scale(scale);
+        }
+        let tell_host = self.layout.accepted_size() != size_before;
         // The editor is made after this call returns, so a host that destroys or
         // re-creates from inside it can't re-enter the creation. If scheduling fails the
         // session stays without a runtime, and a later show or set_parent tries again.
-        self.schedule_runtime_creation(generation)
+        self.schedule_runtime_creation(generation)?;
+        // Also after the call returns: the host hears of a size the parent's scale
+        // changed, and the window's scale is followed while the host sends none.
+        if let Err(error) = self.system_scale.start(generation, tell_host) {
+            log::warn!("gui controller: {error:?}");
+        }
+        Ok(())
     }
 
     fn show(&self) -> PluginResult<()> {

@@ -85,6 +85,22 @@ fn converts_midi2_channel_voice_messages() {
             ..
         })
     ));
+    // Registered per-note controller 77 (vibrato depth), as AU and standalone output send it.
+    let Some(Event {
+        kind:
+            EventKind::Expression {
+                key,
+                expression,
+                value,
+                ..
+            },
+        ..
+    }) = ump(0x4000_404d, 0x8000_0000)
+    else {
+        panic!("per-note vibrato");
+    };
+    assert_eq!((key, expression), (Some(64), NoteExpression::Vibrato));
+    assert!((value - 0.5).abs() < 1e-6, "{value}");
     // MIDI 1.0 in UMP: note on, channel 0, key 60, velocity 100.
     assert!(matches!(
         ump(0x2090_3c64, 0),

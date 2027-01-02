@@ -3,11 +3,14 @@
 //!
 //! One table answers every format. CLAP and AU hosts send the MIDI, and the processor turns
 //! a mapped controller into the parameter's value (and tells the host, as an edit would);
-//! VST3 hosts are told the mapping (`IMidiMapping`) and send the parameter themselves. A
-//! learn waits for the next controller from either: the host's live controller (VST3
-//! `IMidiLearn`) or one arriving in the audio.
+//! VST3 hosts are told the mapping (`IMidiMapping`, `IMidiMapping2`) and send the parameter
+//! themselves. A learn waits for the next controller from either: the host's live
+//! controller (VST3 `IMidiLearn`, `IMidiLearn2`) or one arriving in the audio.
+//!
+//! MIDI 1.0 controllers have a slot each. MIDI 2.0 registered and assignable controllers
+//! (16384 of each per channel) share a short list of [`MIDI2_MAPPINGS`] instead.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use nova_plugin_api::MidiController;
 
@@ -18,10 +21,14 @@ pub struct MidiMapEntry {
     pub param: usize,
     /// 0..=15; `None` for every channel.
     pub channel: Option<u8>,
-    /// A control change, pitch bend or channel pressure (program changes and poly pressure
-    /// don't map to parameters).
+    /// A control change, pitch bend, channel pressure, or a MIDI 2.0 registered or
+    /// assignable controller (program changes and poly pressure don't map to parameters).
     pub controller: MidiController,
 }
+
+/// Most MIDI 2.0 registered and assignable controllers one plugin maps at once.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) const MIDI2_MAPPINGS: usize = 128;
 
 /// Controllers per channel: CC 0..=127, channel pressure, pitch bend.
 const CONTROLLERS: usize = 130;
@@ -37,10 +44,24 @@ fn controller_of(column: usize) -> MidiController {
     }
 }
 
+/// The row and controller of a MIDI 2.0 list key (`hosted::midi2_key`).
+fn midi2_of(key: u32) -> (usize, MidiController) {
+    let (bank, index) = (((key >> 7) & 0x7f) as u8, (key & 0x7f) as u8);
+    let controller = if key & 1 << 14 == 0 {
+        MidiController::Registered { bank, index }
+    } else {
+        MidiController::Assignable { bank, index }
+    };
+    (((key >> 15) & 0x1f) as usize, controller)
+}
+
 /// The mapping table. Lock-free: the audio thread reads it and completes a learn; the main
 /// thread changes it.
 pub(crate) struct MidiMap {
     slots: Box<[AtomicU32]>,
+    /// MIDI 2.0 controllers: a key (`hosted::midi2_key`) above the parameter + 1, 0 where
+    /// free.
+    midi2: Box<[AtomicU64]>,
     /// The parameter waiting for a controller, + 1.
     learning: AtomicU32,
     /// The table changed outside the main thread (a learn in the audio): saved and
@@ -57,7 +78,8 @@ pub struct MidiAssignment {
     pub param: usize,
     /// The MIDI channel (0..=15) it listens on; `None` for every channel.
     pub channel: Option<u8>,
-    /// The controller that moves it: a CC, pitch bend or channel pressure.
+    /// The controller that moves it: a CC, pitch bend, channel pressure, or a MIDI 2.0
+    /// registered or assignable controller.
     pub controller: MidiController,
 }
 
@@ -68,19 +90,28 @@ impl MidiMap {
     }
 
     pub(crate) fn assignments(&self) -> Vec<MidiAssignment> {
-        self.slots
-            .iter()
-            .enumerate()
-            .filter_map(|(index, slot)| {
-                let param = slot.load(Ordering::Acquire);
-                (param != NONE).then(|| MidiAssignment {
-                    param: param as usize - 1,
-                    channel: (index / CONTROLLERS != ANY_CHANNEL)
-                        .then_some((index / CONTROLLERS) as u8),
-                    controller: controller_of(index % CONTROLLERS),
-                })
+        let channel = |row: usize| (row != ANY_CHANNEL).then_some(row as u8);
+        let midi1 = self.slots.iter().enumerate().filter_map(|(index, slot)| {
+            let param = slot.load(Ordering::Acquire);
+            (param != NONE).then(|| MidiAssignment {
+                param: param as usize - 1,
+                channel: channel(index / CONTROLLERS),
+                controller: controller_of(index % CONTROLLERS),
             })
-            .collect()
+        });
+        let midi2 = self.midi2.iter().filter_map(|entry| {
+            let entry = entry.load(Ordering::Acquire);
+            let (key, param) = ((entry >> 32) as u32, entry as u32);
+            (param != NONE).then(|| {
+                let (row, controller) = midi2_of(key);
+                MidiAssignment {
+                    param: param as usize - 1,
+                    channel: channel(row),
+                    controller,
+                }
+            })
+        });
+        midi1.chain(midi2).collect()
     }
 
     /// Waits for the next controller to move `param` (`None` stops waiting).
@@ -97,15 +128,27 @@ impl MidiMap {
 
     /// `param` no longer follows any controller. `[thread-safe]`
     pub(crate) fn forget(&self, param: usize) {
-        let value = param as u32 + 1;
+        self.release(param as u32 + 1, None);
+        self.changed.store(true, Ordering::Release);
+    }
+
+    /// Frees every slot and list entry holding `value` (a parameter + 1), except the list
+    /// entry for `keep`.
+    fn release(&self, value: u32, keep: Option<u32>) {
         for slot in self.slots.iter() {
             let _ = slot.compare_exchange(value, NONE, Ordering::AcqRel, Ordering::Acquire);
         }
-        self.changed.store(true, Ordering::Release);
+        for entry in self.midi2.iter() {
+            let current = entry.load(Ordering::Acquire);
+            if current as u32 == value && keep != Some((current >> 32) as u32) {
+                let _ = entry.compare_exchange(current, 0, Ordering::AcqRel, Ordering::Acquire);
+            }
+        }
     }
 }
 
-/// `"cc74"`, `"pitch-bend"` or `"channel-pressure"`, as plugin.toml names them.
+/// `"cc74"`, `"pitch-bend"`, `"channel-pressure"`, or `"registered-0-5"` and
+/// `"assignable-1-20"` (bank, then index), as plugin.toml names them.
 pub fn controller_name(controller: MidiController) -> String {
     match controller {
         MidiController::Cc(number) => format!("cc{number}"),
@@ -113,6 +156,8 @@ pub fn controller_name(controller: MidiController) -> String {
         MidiController::ChannelPressure => "channel-pressure".into(),
         MidiController::ProgramChange => "program-change".into(),
         MidiController::PolyPressure => "poly-pressure".into(),
+        MidiController::Registered { bank, index } => format!("registered-{bank}-{index}"),
+        MidiController::Assignable { bank, index } => format!("assignable-{bank}-{index}"),
     }
 }
 
@@ -129,6 +174,24 @@ mod hosted {
 
     /// Rows: channels 0..=15, then "every channel".
     const ROWS: usize = 17;
+
+    /// A MIDI 2.0 controller on a row (a channel, or [`ANY_CHANNEL`]) as a list key: never 0,
+    /// which marks a free entry.
+    fn midi2_key(row: usize, controller: MidiController) -> Option<u32> {
+        let (kind, bank, index) = match controller {
+            MidiController::Registered { bank, index } => (0, bank, index),
+            MidiController::Assignable { bank, index } => (1, bank, index),
+            _ => return None,
+        };
+        (bank < 128 && index < 128).then(|| {
+            1 << 20 | (row as u32) << 15 | kind << 14 | u32::from(bank) << 7 | u32::from(index)
+        })
+    }
+
+    /// A list entry: the key above the parameter + 1.
+    fn midi2_entry(key: u32, param: u32) -> u64 {
+        u64::from(key) << 32 | u64::from(param)
+    }
 
     fn column(controller: MidiController) -> Option<usize> {
         match controller {
@@ -172,12 +235,15 @@ mod hosted {
         }
     }
 
-    /// The controller in a MIDI 2.0 channel voice packet, its 32-bit value normalised.
+    /// The controller in a MIDI 2.0 channel voice packet, its 32-bit value normalised:
+    /// control changes, registered and assignable controllers (absolute; relative ones
+    /// are steps, not positions), pressure and pitch bend.
     pub(crate) fn controller_packet(words: [u32; 4]) -> Option<(u8, MidiController, f64)> {
         if words[0] >> 28 != 0x4 {
             return None;
         }
         let channel = ((words[0] >> 16) & 0x0f) as u8;
+        let (bank, index) = (((words[0] >> 8) & 0x7f) as u8, (words[0] & 0x7f) as u8);
         let value = f64::from(words[1]) / f64::from(u32::MAX);
         match (words[0] >> 20) & 0x0f {
             0xb => Some((
@@ -185,6 +251,8 @@ mod hosted {
                 MidiController::Cc(((words[0] >> 8) & 0x7f) as u8),
                 value,
             )),
+            0x2 => Some((channel, MidiController::Registered { bank, index }, value)),
+            0x3 => Some((channel, MidiController::Assignable { bank, index }, value)),
             0xd => Some((channel, MidiController::ChannelPressure, value)),
             0xe => Some((channel, MidiController::PitchBend, value)),
             _ => None,
@@ -192,6 +260,19 @@ mod hosted {
     }
 
     fn parse_controller(text: &str) -> Option<MidiController> {
+        let bank_index = |rest: &str| {
+            let (bank, index) = rest.split_once('-')?;
+            let seven_bit = |text: &str| text.parse::<u8>().ok().filter(|n| *n < 128);
+            Some((seven_bit(bank)?, seven_bit(index)?))
+        };
+        if let Some(rest) = text.strip_prefix("registered-") {
+            let (bank, index) = bank_index(rest)?;
+            return Some(MidiController::Registered { bank, index });
+        }
+        if let Some(rest) = text.strip_prefix("assignable-") {
+            let (bank, index) = bank_index(rest)?;
+            return Some(MidiController::Assignable { bank, index });
+        }
         match text {
             "pitch-bend" => Some(MidiController::PitchBend),
             "channel-pressure" => Some(MidiController::ChannelPressure),
@@ -211,6 +292,7 @@ mod hosted {
                 slots: (0..ROWS * CONTROLLERS)
                     .map(|_| AtomicU32::new(NONE))
                     .collect(),
+                midi2: (0..MIDI2_MAPPINGS).map(|_| AtomicU64::new(0)).collect(),
                 learning: AtomicU32::new(NONE),
                 changed: AtomicBool::new(false),
                 enabled: learn || !defaults.is_empty(),
@@ -224,9 +306,60 @@ mod hosted {
             self.enabled
         }
 
+        fn row(channel: Option<u8>) -> usize {
+            channel.map_or(ANY_CHANNEL, |channel| usize::from(channel.min(15)))
+        }
+
         fn slot(&self, channel: Option<u8>, controller: MidiController) -> Option<&AtomicU32> {
-            let row = channel.map_or(ANY_CHANNEL, |channel| usize::from(channel.min(15)));
-            Some(&self.slots[row * CONTROLLERS + column(controller)?])
+            Some(&self.slots[Self::row(channel) * CONTROLLERS + column(controller)?])
+        }
+
+        /// The list entry for a MIDI 2.0 controller's key, if it has one.
+        fn midi2_slot(&self, key: u32) -> Option<&AtomicU64> {
+            self.midi2
+                .iter()
+                .find(|entry| (entry.load(Ordering::Acquire) >> 32) as u32 == key)
+        }
+
+        /// Whether a MIDI 2.0 controller's key has an entry or a free one to take.
+        fn midi2_room(&self, key: u32) -> bool {
+            self.midi2.iter().any(|entry| {
+                let current = entry.load(Ordering::Acquire);
+                current == 0 || (current >> 32) as u32 == key
+            })
+        }
+
+        /// `controller` on `channel` moves `param` (+ 1). False for a controller that can't
+        /// map, or a MIDI 2.0 one when [`MIDI2_MAPPINGS`] are taken.
+        fn put(&self, channel: Option<u8>, controller: MidiController, value: u32) -> bool {
+            if let Some(slot) = self.slot(channel, controller) {
+                slot.store(value, Ordering::Release);
+                return true;
+            }
+            let Some(key) = midi2_key(Self::row(channel), controller) else {
+                return false;
+            };
+            let entry = midi2_entry(key, value);
+            if let Some(current) = self.midi2_slot(key) {
+                current.store(entry, Ordering::Release);
+                return true;
+            }
+            self.midi2.iter().any(|free| {
+                free.compare_exchange(0, entry, Ordering::AcqRel, Ordering::Acquire)
+                    .is_ok()
+            })
+        }
+
+        /// The parameter `controller` on exactly `channel` moves.
+        fn lookup(&self, channel: Option<u8>, controller: MidiController) -> Option<usize> {
+            let param = match self.slot(channel, controller) {
+                Some(slot) => slot.load(Ordering::Acquire),
+                None => {
+                    let key = midi2_key(Self::row(channel), controller)?;
+                    self.midi2_slot(key)?.load(Ordering::Acquire) as u32
+                }
+            };
+            (param != NONE).then(|| param as usize - 1)
         }
 
         /// Back to `defaults` (a session without learned controllers).
@@ -234,60 +367,63 @@ mod hosted {
             for slot in self.slots.iter() {
                 slot.store(NONE, Ordering::Release);
             }
+            for entry in self.midi2.iter() {
+                entry.store(0, Ordering::Release);
+            }
             for entry in defaults {
-                if let Some(slot) = self.slot(entry.channel, entry.controller) {
-                    slot.store(entry.param as u32 + 1, Ordering::Release);
-                }
+                self.put(entry.channel, entry.controller, entry.param as u32 + 1);
             }
         }
 
         /// The parameter `controller` on `channel` moves: a mapping for that channel first,
         /// then one for every channel. `[realtime-safe]`
         pub(crate) fn param_for(&self, channel: u8, controller: MidiController) -> Option<usize> {
-            [Some(channel), None].into_iter().find_map(|channel| {
-                let param = self.slot(channel, controller)?.load(Ordering::Acquire);
-                (param != NONE).then(|| param as usize - 1)
-            })
+            [Some(channel), None]
+                .into_iter()
+                .find_map(|channel| self.lookup(channel, controller))
         }
 
         /// Completes a learn: `controller` on `channel` moves the waiting parameter from now
         /// on, in place of whatever it moved before, and the parameter stops following any
-        /// other controller. False when nothing waited, and for a channel mode message,
-        /// which leaves the learn waiting. `[realtime-safe]`
+        /// other controller. False when nothing waited, and for a channel mode message or
+        /// a MIDI 2.0 controller with every [`MIDI2_MAPPINGS`] taken, which leave the learn
+        /// waiting. `[realtime-safe]`
         pub(crate) fn take_learn(&self, channel: u8, controller: MidiController) -> bool {
-            if is_channel_mode(controller) {
+            if is_channel_mode(controller) || self.learning.load(Ordering::Acquire) == NONE {
                 return false;
             }
-            let Some(slot) = self.slot(Some(channel), controller) else {
-                return false;
+            let midi2 = midi2_key(Self::row(Some(channel)), controller);
+            let mappable = match midi2 {
+                Some(key) => self.midi2_room(key),
+                None => self.slot(Some(channel), controller).is_some(),
             };
+            if !mappable {
+                return false;
+            }
             let param = self.learning.swap(NONE, Ordering::AcqRel);
             if param == NONE {
                 return false;
             }
-            for other in self.slots.iter() {
-                let _ = other.compare_exchange(param, NONE, Ordering::AcqRel, Ordering::Acquire);
-            }
-            slot.store(param, Ordering::Release);
+            self.release(param, midi2);
+            self.put(Some(channel), controller, param);
             self.changed.store(true, Ordering::Release);
             true
         }
 
         /// `controller` on `channel` (`None`: every channel) moves `param` from now on, as a
-        /// host asks (AU's parameter MIDI mappings). False for a controller that can't map.
-        /// `[thread-safe]`
+        /// host asks (AU's parameter MIDI mappings). False for a controller that can't map,
+        /// or a MIDI 2.0 one with every [`MIDI2_MAPPINGS`] taken. `[thread-safe]`
         pub(crate) fn assign(
             &self,
             channel: Option<u8>,
             controller: MidiController,
             param: usize,
         ) -> bool {
-            let Some(slot) = self.slot(channel, controller) else {
-                return false;
-            };
-            slot.store(param as u32 + 1, Ordering::Release);
-            self.changed.store(true, Ordering::Release);
-            true
+            let assigned = self.put(channel, controller, param as u32 + 1);
+            if assigned {
+                self.changed.store(true, Ordering::Release);
+            }
+            assigned
         }
 
         /// Removes the mapping of `controller` on exactly `channel` (`None`: the one for
@@ -300,10 +436,24 @@ mod hosted {
             controller: MidiController,
             param: usize,
         ) -> bool {
-            let removed = self.slot(channel, controller).is_some_and(|slot| {
-                slot.compare_exchange(param as u32 + 1, NONE, Ordering::AcqRel, Ordering::Acquire)
-                    .is_ok()
-            });
+            let value = param as u32 + 1;
+            let removed = match self.slot(channel, controller) {
+                Some(slot) => slot
+                    .compare_exchange(value, NONE, Ordering::AcqRel, Ordering::Acquire)
+                    .is_ok(),
+                None => midi2_key(Self::row(channel), controller).is_some_and(|key| {
+                    self.midi2_slot(key).is_some_and(|entry| {
+                        entry
+                            .compare_exchange(
+                                midi2_entry(key, value),
+                                0,
+                                Ordering::AcqRel,
+                                Ordering::Acquire,
+                            )
+                            .is_ok()
+                    })
+                }),
+            };
             if removed {
                 self.changed.store(true, Ordering::Release);
             }
@@ -359,9 +509,8 @@ mod hosted {
                 };
                 let controller = entry["controller"].as_str().and_then(parse_controller);
                 if let (Some(param), Some(channel), Some(controller)) = (param, channel, controller)
-                    && let Some(slot) = self.slot(channel, controller)
                 {
-                    slot.store(param as u32 + 1, Ordering::Release);
+                    self.put(channel, controller, param as u32 + 1);
                 }
             }
         }
@@ -492,6 +641,104 @@ mod tests {
         assert_eq!(
             controller_packet(packet),
             Some((3, MidiController::Cc(74), 1.0))
+        );
+        // Registered controller 0:5 (portamento time) and assignable 1:20, on channel 2.
+        assert_eq!(
+            controller_packet([0x4022_0005, u32::MAX, 0, 0]),
+            Some((2, REGISTERED, 1.0))
+        );
+        assert_eq!(
+            controller_packet([0x4032_0114, 0, 0, 0]),
+            Some((2, ASSIGNABLE, 0.0))
+        );
+        // Relative controllers are steps, not positions.
+        assert_eq!(controller_packet([0x4042_0005, 1, 0, 0]), None);
+    }
+
+    const REGISTERED: MidiController = MidiController::Registered { bank: 0, index: 5 };
+    const ASSIGNABLE: MidiController = MidiController::Assignable { bank: 1, index: 20 };
+
+    #[test]
+    fn midi_2_controllers_map_learn_and_round_trip_like_midi_1_ones() {
+        let defaults = [MidiMapEntry {
+            param: 0,
+            channel: None,
+            controller: REGISTERED,
+        }];
+        let map = MidiMap::new(&defaults, true);
+        assert_eq!(map.param_for(4, REGISTERED), Some(0));
+        assert_eq!(
+            map.param_for(4, MidiController::Registered { bank: 0, index: 6 }),
+            None
+        );
+        // A learn moves parameter 0 off its default onto channel 2's assignable controller.
+        map.learn(Some(0));
+        assert!(map.take_learn(2, ASSIGNABLE));
+        assert_eq!(map.param_for(4, REGISTERED), None);
+        assert_eq!(map.param_for(2, ASSIGNABLE), Some(0));
+        assert_eq!(map.param_for(3, ASSIGNABLE), None);
+        assert!(map.assign(Some(2), ASSIGNABLE, 1), "replaces channel 2's");
+        assert_eq!(map.param_for(2, ASSIGNABLE), Some(1));
+        assert!(map.assign(None, REGISTERED, 2));
+        assert_eq!(
+            map.assignments(),
+            [
+                MidiAssignment {
+                    param: 1,
+                    channel: Some(2),
+                    controller: ASSIGNABLE,
+                },
+                MidiAssignment {
+                    param: 2,
+                    channel: None,
+                    controller: REGISTERED,
+                },
+            ]
+        );
+
+        let ids = [100, 200, 300];
+        let json = map.to_json(|index| ids.get(index).copied());
+        assert_eq!(json[0]["controller"], "assignable-1-20");
+        assert_eq!(json[1]["controller"], "registered-0-5");
+        let other = MidiMap::new(&[], true);
+        other.load_json(&json, &[], |id| ids.iter().position(|&known| known == id));
+        assert_eq!(other.assignments(), map.assignments());
+
+        assert!(!map.unassign(Some(2), ASSIGNABLE, 2), "another parameter's");
+        assert!(map.unassign(Some(2), ASSIGNABLE, 1));
+        map.forget(2);
+        assert!(map.assignments().is_empty());
+    }
+
+    #[test]
+    fn midi_2_mappings_stop_at_the_lists_length() {
+        let map = MidiMap::new(&[], true);
+        let controller = |n: usize| MidiController::Assignable {
+            bank: (n / 128) as u8,
+            index: (n % 128) as u8,
+        };
+        for n in 0..MIDI2_MAPPINGS {
+            assert!(map.assign(None, controller(n), 0));
+        }
+        assert!(!map.assign(None, controller(MIDI2_MAPPINGS), 1), "full");
+        assert!(
+            map.assign(None, controller(0), 1),
+            "a mapped one still moves"
+        );
+        map.learn(Some(2));
+        assert!(!map.take_learn(0, controller(MIDI2_MAPPINGS)));
+        assert_eq!(map.learning(), Some(2), "the learn still waits");
+        assert!(map.take_learn(0, MidiController::Cc(1)));
+        assert!(
+            !map.assign(
+                None,
+                MidiController::Registered {
+                    bank: 128,
+                    index: 0
+                },
+                0
+            ),
+            "seven-bit banks only"
         );
     }
 }

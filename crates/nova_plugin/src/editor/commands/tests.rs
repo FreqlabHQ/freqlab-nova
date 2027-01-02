@@ -3,6 +3,9 @@ use std::sync::atomic::Ordering;
 
 use super::*;
 
+/// Nova's own parameter menu and bus-set requests.
+mod menu;
+
 struct NoHost;
 impl nova_plugin_api::HostParams for NoHost {
     fn request_flush(&self) {}
@@ -152,12 +155,13 @@ fn custom_text_hooks_serve_hosts_and_the_editor() {
             lifecycle: Arc::new(NoHost),
             gui: None,
             audio_ports: None,
+            note_ports: None,
             fault: Arc::default(),
         },
         crate::shared::PluginConstants {
             // "x2.00" style text, and "half" read back as 0.5; anything else falls back.
-            format: |index, plain| (index == 0).then(|| format!("x{plain:.2}")),
-            parse: |_, text| (text == "half").then_some(0.5),
+            text: |index, plain, _| (index == 0).then(|| format!("x{plain:.2}")),
+            parse: |_, text, _| (text == "half").then_some(0.5),
             ..crate::shared::PluginConstants::inert()
         },
     );
@@ -183,10 +187,11 @@ fn custom_text_hooks_serve_hosts_and_the_editor() {
             lifecycle: Arc::new(NoHost),
             gui: None,
             audio_ports: None,
+            note_ports: None,
             fault: Arc::default(),
         },
         crate::shared::PluginConstants {
-            format: |_, _| Some("hook".into()),
+            text: |_, _, _| Some("hook".into()),
             ..crate::shared::PluginConstants::inert()
         },
     );
@@ -667,6 +672,11 @@ fn the_pages_initial_data_is_the_hello_answer_and_leaves_the_session_as_it_was()
     assert_eq!(data["params"][0]["id"], json!(spec.id));
     assert_eq!(data["params"][0]["value"], json!(value));
     assert_eq!(data["plugin"]["id"], json!(shared.info.id));
+    // The page hides its resize grip when plugin.toml says the editor doesn't resize.
+    assert_eq!(
+        data["plugin"]["ui"]["resizable"],
+        json!(shared.info.ui.resizable)
+    );
     // Read, not answered: the change still waits for the page's own hello, and a hidden
     // page's hold stands.
     assert!(session.params_held.get());

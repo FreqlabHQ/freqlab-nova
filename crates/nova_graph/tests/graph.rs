@@ -934,7 +934,8 @@ fn a_commit_fade_fades_connections_in_and_out_and_a_removed_node_out() {
         assert!((x - expected(i)).abs() < 1e-5, "{i}: {x}");
     }
     // A removed connection running against an added one (a -> b out, b -> a in) can't
-    // fade without a loop: it switches.
+    // fade without a loop: the output dips to silence and the new wiring comes in (here
+    // silent: nothing feeds b).
     let a = graph.add_node(Gain::new(1, 1.0));
     let b = graph.add_node(Gain::new(1, 0.5));
     graph.connect_audio(NodeId::INPUT, a).unwrap();
@@ -948,7 +949,50 @@ fn a_commit_fade_fades_connections_in_and_out_and_a_removed_node_out() {
     graph.connect(Connection::audio(b, 0, a, 0)).unwrap();
     graph.commit();
     let (out, _) = render(&mut processor, &ones, 1, 64, BLOCK, &[]);
+    let expected = faded(0.5, 0.0, 16);
+    for (i, x) in out[0].iter().enumerate() {
+        assert!((x - expected(i)).abs() < 1e-5, "{i}: {x}");
+    }
+    let (out, _) = render(&mut processor, &ones, 1, 64, BLOCK, &[]);
     assert!(out[0].iter().all(|x| *x == 0.0), "{:?}", out[0]);
+}
+
+#[test]
+fn reordering_two_nodes_dips_the_output_instead_of_clicking() {
+    let (mut graph, mut processor) = Graph::new(
+        GraphConfig::new(48_000.0, BLOCK)
+            .with_channels(1, 1)
+            .with_commit_fade(16),
+    );
+    let a = graph.add_node(Gain::new(1, 1.0));
+    let b = graph.add_node(Gain::new(1, 0.5));
+    graph.connect_audio(NodeId::INPUT, a).unwrap();
+    graph.connect(Connection::audio(a, 0, b, 0)).unwrap();
+    graph.connect_audio(b, NodeId::OUTPUT).unwrap();
+    graph.commit();
+    let ones = vec![vec![1.0_f32; 256]];
+    render(&mut processor, &ones, 1, 256, BLOCK, &[]);
+    // b before a: the same level once it has come in again.
+    graph.disconnect(&Connection::audio(NodeId::INPUT, 0, a, 0));
+    graph.disconnect(&Connection::audio(a, 0, b, 0));
+    graph.disconnect(&Connection::audio(b, 0, NodeId::OUTPUT, 0));
+    graph.connect_audio(NodeId::INPUT, b).unwrap();
+    graph.connect(Connection::audio(b, 0, a, 0)).unwrap();
+    graph.connect_audio(a, NodeId::OUTPUT).unwrap();
+    graph.commit();
+    let (out, _) = render(&mut processor, &ones, 1, 256, BLOCK, &[]);
+    let out = &out[0];
+    let most = 0.5 / 16.0 + 1e-5;
+    let mut previous = 0.5;
+    for (i, x) in out.iter().enumerate() {
+        assert!(
+            (x - previous).abs() <= most,
+            "a jump at {i}: {previous} -> {x}"
+        );
+        previous = *x;
+    }
+    assert_eq!(out[15], 0.0, "silent between the two wirings");
+    assert!(out[BLOCK + 16..].iter().all(|x| *x == 0.5), "{out:?}");
 }
 
 #[test]

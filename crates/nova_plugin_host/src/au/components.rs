@@ -485,16 +485,19 @@ pub fn scan_bundle(path: &Path, instantiate: bool) -> Result<Vec<PluginDescripti
                     crate::scan::created_for_ports(path, &info.full_name, created)
                 })
                 .flatten()
-                .map(|instance| PortSummary {
-                    audio_inputs: instance.bus_channels(true),
-                    audio_outputs: instance.bus_channels(false),
-                    note_inputs: u32::from(info.description.takes_midi()),
-                    note_outputs: 0,
-                    note_dialects_in: 0,
-                    note_dialects_out: 0,
-                    params: instance.params().len() as u32,
-                    has_gui: instance.has_gui(),
-                    has_state: true,
+                .map(|instance| {
+                    let notes = instance.note_ports();
+                    PortSummary {
+                        audio_inputs: instance.bus_channels(true),
+                        audio_outputs: instance.bus_channels(false),
+                        note_inputs: notes.inputs,
+                        note_outputs: notes.outputs,
+                        note_dialects_in: notes.dialects_in,
+                        note_dialects_out: notes.dialects_out,
+                        params: instance.params().len() as u32,
+                        has_gui: instance.has_gui(),
+                        has_state: true,
+                    }
                 });
             info.to_description(ports)
         })

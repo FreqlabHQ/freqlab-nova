@@ -32,9 +32,10 @@ pub struct WryWebViewIvars {
   pub(crate) drag_drop_handler: Box<dyn Fn(DragDropEvent) -> bool>,
   #[cfg(target_os = "macos")]
   pub(crate) accept_first_mouse: objc2::runtime::Bool,
-  // [Freqlab Nova] Drags from other apps are refused (see `drag_drop::is_refused`).
+  // [Freqlab Nova] Drags from other apps are refused (see `drag_drop::is_refused`), until
+  // `WebViewExtMacOS::set_external_drops` allows them.
   #[cfg(target_os = "macos")]
-  pub(crate) refuse_external_drops: bool,
+  pub(crate) refuse_external_drops: std::cell::Cell<bool>,
   #[cfg(target_os = "macos")]
   pub(crate) keyboard_event_routing: Mutex<crate::KeyboardEventRouting<u16>>,
   #[cfg(target_os = "ios")]

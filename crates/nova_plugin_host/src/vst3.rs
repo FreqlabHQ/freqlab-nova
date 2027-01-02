@@ -35,6 +35,7 @@ use crate::threads::MainThread;
 use ffi::*;
 
 mod buses;
+mod gui;
 mod menu;
 mod module;
 mod processor;
@@ -146,6 +147,8 @@ pub struct Vst3Instance {
     view_open: bool,
     /// The context menu the plugin popped up: target and position.
     menu_popup: Option<(crate::ContextMenuTarget, i32, i32)>,
+    /// The host's own menu items, as last set (they lead every menu the plugin pops up).
+    host_menu: Vec<crate::MenuItem>,
     _main_thread: std::marker::PhantomData<*const ()>,
 }
 
@@ -189,6 +192,7 @@ impl Vst3Instance {
             precision: Precision::F32,
             view_open: false,
             menu_popup: None,
+            host_menu: Vec::new(),
             offline: false,
             _main_thread: std::marker::PhantomData,
         })
@@ -461,11 +465,16 @@ impl Vst3Instance {
         accepted(ok, "PresetFile::loadPreset")
     }
 
-    /// The root unit's programs (factory presets, as Nova's VST3 builds list them).
+    /// The root unit's programs (factory presets, as Nova's VST3 builds list them); none
+    /// when no program-change parameter selects them (a list that only carries key names,
+    /// [`note_names`](Self::note_names)).
     pub fn programs(&self) -> Vec<String> {
         let mut list = 0;
         // SAFETY: a live plugin.
         let count = unsafe { nova_vst3_program_count(self.raw(), &mut list) };
+        if count <= 0 || self.program_param(list).is_none() {
+            return Vec::new();
+        }
         self.program_names(list, count)
     }
 
@@ -683,6 +692,11 @@ impl Vst3Instance {
         if unsafe { nova_vst3_take_dirty(self.raw()) } {
             requests.push(HostRequest::StateDirty);
         }
+        // SAFETY: as above.
+        if unsafe { nova_vst3_take_program_list_changed(self.raw()) } {
+            // Program names or the keys' names (`IUnitHandler::notifyProgramListChange`).
+            requests.push(HostRequest::NoteNamesChanged);
+        }
         let (mut id, mut value, mut kind) = (0, 0.0, 0);
         // SAFETY: a live plugin on the main thread; `id`, `value` and `kind` are locals the shim
         // writes during the call.
@@ -721,92 +735,6 @@ impl Vst3Instance {
             });
         }
         requests
-    }
-
-    fn platform() -> &'static std::ffi::CStr {
-        if cfg!(target_os = "macos") {
-            c"NSView"
-        } else if cfg!(windows) {
-            c"HWND"
-        } else {
-            c"X11EmbedWindowID"
-        }
-    }
-
-    /// Whether the plugin has an editor for this platform.
-    pub fn has_gui(&self) -> bool {
-        // SAFETY: a live plugin; a static platform string.
-        unsafe { nova_vst3_view_supported(self.raw(), Self::platform().as_ptr()) }
-    }
-
-    /// Opens the editor inside `parent` (an NSView, HWND or X11 window). Returns its size.
-    ///
-    /// # Errors
-    ///
-    /// [`HostError::InvalidArgument`] for a window of another kind;
-    /// [`HostError::Refused`] if an editor is already open, or the plugin has none for
-    /// this platform or it fails to attach.
-    pub fn create_gui(&mut self, parent: RawWindowHandle) -> Result<(u32, u32), HostError> {
-        let pointer: *mut c_void = match parent {
-            RawWindowHandle::AppKit(h) => h.ns_view.as_ptr(),
-            RawWindowHandle::Win32(h) => h.hwnd.get() as *mut c_void,
-            RawWindowHandle::Xlib(h) => h.window as *mut c_void,
-            RawWindowHandle::Xcb(h) => h.window.get() as usize as *mut c_void,
-            _ => {
-                return Err(HostError::InvalidArgument(
-                    "unsupported window handle".into(),
-                ));
-            }
-        };
-        let (mut width, mut height) = (0, 0);
-        // SAFETY: the caller's live window on the main thread.
-        let ok = unsafe {
-            nova_vst3_view_open(
-                self.raw(),
-                pointer,
-                Self::platform().as_ptr(),
-                &mut width,
-                &mut height,
-            )
-        };
-        accepted(ok, "IPlugView::attached")?;
-        self.view_open = true;
-        Ok((width.max(0) as u32, height.max(0) as u32))
-    }
-
-    /// The open editor's size in pixels; `None` without one.
-    pub fn gui_size(&self) -> Option<(u32, u32)> {
-        let (mut width, mut height) = (0, 0);
-        // SAFETY: a live plugin.
-        unsafe { nova_vst3_view_size(self.raw(), &mut width, &mut height) }
-            .then_some((width.max(0) as u32, height.max(0) as u32))
-    }
-
-    /// Whether the open editor can be resized (`IPlugView::canResize`).
-    pub fn can_resize_gui(&self) -> bool {
-        // SAFETY: a live plugin.
-        unsafe { nova_vst3_view_can_resize(self.raw()) }
-    }
-
-    /// Resizes the open editor (after the host resized its parent).
-    ///
-    /// # Errors
-    ///
-    /// [`HostError::Refused`] if no editor is open or it refuses the size.
-    pub fn set_gui_size(&mut self, width: u32, height: u32) -> Result<(), HostError> {
-        // SAFETY: a live plugin.
-        accepted(
-            unsafe { nova_vst3_view_resize(self.raw(), width as i32, height as i32) },
-            "IPlugView::onSize",
-        )
-    }
-
-    /// Closes the editor, if open (also done when the instance is dropped).
-    pub fn destroy_gui(&mut self) {
-        if std::mem::take(&mut self.view_open) {
-            // SAFETY: main thread.
-            unsafe { nova_vst3_view_close(self.raw()) };
-        }
     }
 }
 

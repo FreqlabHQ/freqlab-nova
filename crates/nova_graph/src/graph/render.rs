@@ -330,6 +330,7 @@ impl Graph {
                 max_block: block,
                 generation: self.generation,
                 fading: true,
+                dip: None,
             },
             latency,
             delays,

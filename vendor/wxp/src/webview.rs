@@ -180,6 +180,40 @@ impl WxpWebView {
         use wry::WebViewExtMacOS;
         self.inner.borrow().attach_child(parent).map_err(Into::into)
     }
+
+    /// [Freqlab Nova] macOS and Windows: whether files dragged in from other apps may be
+    /// dropped on the page from now on (see [`crate::WxpWebViewBuilder::with_external_drops`]).
+    #[cfg(any(target_os = "macos", windows))]
+    pub fn set_external_drops(&self, allowed: bool) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        {
+            use wry::WebViewExtMacOS;
+            self.inner.borrow().set_external_drops(allowed);
+            Ok(())
+        }
+        #[cfg(windows)]
+        {
+            use wry::WebViewExtWindows;
+            self.inner
+                .borrow()
+                .set_external_drops(allowed)
+                .map_err(Into::into)
+        }
+    }
+
+    /// [Freqlab Nova] macOS and Windows: starts dragging `paths` out to other apps, from the
+    /// mouse button held now (on Windows, returning once they're dropped).
+    #[cfg(any(target_os = "macos", windows))]
+    pub fn start_file_drag(&self, paths: &[std::path::PathBuf]) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        use wry::WebViewExtMacOS as _;
+        #[cfg(windows)]
+        use wry::WebViewExtWindows as _;
+        self.inner
+            .borrow()
+            .start_file_drag(paths)
+            .map_err(Into::into)
+    }
 }
 
 #[cfg(all(feature = "webview", target_os = "macos"))]

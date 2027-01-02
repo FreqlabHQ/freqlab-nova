@@ -56,6 +56,30 @@ impl PluginPresetLoadExtension for PresetLoadExtension {
             })
             .collect()
     }
+
+    fn user_preset_values(&self, path: &std::path::Path) -> Vec<(u32, f64)> {
+        let Ok((_, state)) = crate::user_presets::read(self.0.info, path) else {
+            return Vec::new();
+        };
+        let saved = &state["params"];
+        self.0
+            .info
+            .params
+            .iter()
+            .filter_map(|spec| Some((spec.id, saved.get(spec.key)?.as_f64()?)))
+            .collect()
+    }
+
+    fn user_preset_folder(&self) -> Option<std::path::PathBuf> {
+        crate::user_presets::dir(self.0.info)
+    }
+
+    fn save_user_preset(&self, name: &str, path: &std::path::Path) -> PluginResult<()> {
+        self.0
+            .save_user_preset(name, "", Some(path.to_path_buf()))
+            .map(|_| ())
+            .map_err(|error| PluginError::Message(error.into()))
+    }
 }
 
 /// CLAP render mode: tells the DSP (`Block::is_offline`) when the host renders offline.
@@ -122,6 +146,11 @@ impl ParamIndicationExtension {
         if *entry == Default::default() {
             indications.remove(&index);
         }
+        let automation = super::host_services::indicated_automation(indications.values());
+        self.0
+            .host
+            .indicated_automation
+            .store(automation, Ordering::Release);
         drop(indications);
         self.0
             .host
@@ -198,20 +227,30 @@ impl nova_plugin_api::PluginTrackInfoExtension for TrackInfoExtension {
 }
 
 /// CLAP remote-controls pages from plugin.toml.
-pub(crate) struct RemoteControlsExtension(pub(crate) &'static PluginInfo);
+pub(crate) struct RemoteControlsExtension(pub(crate) Arc<Shared>);
 
 impl nova_plugin_api::PluginRemoteControlsExtension for RemoteControlsExtension {
     fn pages(&self) -> &'static [nova_plugin_api::RemoteControlsPage] {
-        self.0.remote_pages
+        self.0.info.remote_pages
+    }
+
+    /// The pages the host was last told of (`Shared::refresh_host_info`).
+    fn current_pages(&self) -> Vec<nova_plugin_api::CurrentRemoteControlsPage> {
+        self.0.remote_pages.lock().clone()
     }
 }
 
-/// CLAP note-name from plugin.toml.
-pub(crate) struct NoteNameExtension(pub(crate) &'static PluginInfo);
+/// CLAP note-name: plugin.toml's, or `Dsp::note_names`'.
+pub(crate) struct NoteNameExtension(pub(crate) Arc<Shared>);
 
 impl nova_plugin_api::PluginNoteNameExtension for NoteNameExtension {
     fn names(&self) -> &'static [nova_plugin_api::NoteName] {
-        self.0.note_names
+        self.0.info.note_names
+    }
+
+    /// The names the host was last told of (`Shared::refresh_host_info`).
+    fn current_names(&self) -> Vec<nova_plugin_api::CurrentNoteName> {
+        self.0.note_names.lock().clone()
     }
 }
 
@@ -741,6 +780,8 @@ fn describe(assignment: crate::MidiAssignment) -> String {
         MidiController::ChannelPressure => "Channel Pressure".into(),
         MidiController::ProgramChange => "Program Change".into(),
         MidiController::PolyPressure => "Poly Pressure".into(),
+        MidiController::Registered { bank, index } => format!("Registered {bank}:{index}"),
+        MidiController::Assignable { bank, index } => format!("Assignable {bank}:{index}"),
     };
     match assignment.channel {
         Some(channel) => format!("{controller} on channel {}", channel + 1),

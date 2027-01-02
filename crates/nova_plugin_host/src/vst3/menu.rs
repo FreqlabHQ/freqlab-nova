@@ -142,6 +142,7 @@ impl Vst3Instance {
     /// own or add its items and pop the host's up. Choosing one comes back from
     /// [`poll`](Self::poll) as [`HostRequest::ContextMenuAction`] with the item's action.
     pub fn set_context_menu_items(&mut self, items: &[MenuItem]) {
+        self.host_menu = items.to_vec();
         let mut flat = Vec::new();
         flatten(items, &mut flat);
         let raw: Vec<NovaVst3MenuItem> = flat
@@ -198,6 +199,18 @@ impl Vst3Instance {
             unsafe { nova_vst3_menu_perform(self.raw(), action as i32) },
             "IContextMenuTarget::executeMenuItem",
         )
+    }
+
+    /// The popped-up menu as the host's items and the plugin's (the host's lead it).
+    pub(crate) fn popup_menu(&self) -> Option<crate::PopupMenu> {
+        let mut menu = self.context_menu()?;
+        let split = self.host_menu.len().min(menu.items.len());
+        let plugin = menu.items.split_off(split);
+        Some(crate::PopupMenu {
+            target: menu.target,
+            host: menu.items,
+            plugin,
+        })
     }
 
     /// Closes the popped-up menu without choosing anything.

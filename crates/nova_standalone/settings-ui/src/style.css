@@ -214,6 +214,18 @@ input:focus-visible,
   margin-bottom: 4px;
 }
 
+.settings-routing {
+  min-width: 0;
+  margin: 6px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.settings-routing legend {
+  padding: 0;
+  margin-bottom: 2px;
+}
+
 .settings-transport {
   display: flex;
   flex-wrap: wrap;

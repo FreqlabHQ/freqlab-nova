@@ -15,8 +15,10 @@ use crate::commands::build::vst3_native;
 use crate::commands::build::wrapper::{
     embed_universal_host_helper, universal_cargo_root, verify_universal_binary,
 };
-use crate::commands::build::{aax_native, au_native, standalone_native, standalone_products};
-use crate::commands::codesign::{Signer, sign_bundle};
+use crate::commands::build::{
+    aax_native, au_native, lv2_native, standalone_native, standalone_products,
+};
+use crate::commands::codesign::{Signer, sign_bundle, sign_nested};
 use crate::commands::sdk::aax_sdk_root;
 use crate::context::BuildContext;
 use crate::paths::{ensure_exists, remove_inside};
@@ -25,7 +27,8 @@ use crate::profile::BuildProfile;
 use crate::targets::{MACOS_UNIVERSAL_TARGETS, Platform, Target};
 
 /// Makes the release build of `format`'s native backend universal: [`Target::Vst3`],
-/// [`Target::Au`], [`Target::Aax`] or [`Target::Standalone`] (each plugin's app). Run it
+/// [`Target::Au`], [`Target::Aax`], [`Target::Lv2`] or [`Target::Standalone`] (each
+/// plugin's app). Run it
 /// after the universal CLAP is made, which reads the libraries these builds replace.
 ///
 /// # Errors
@@ -65,6 +68,13 @@ pub fn make_universal_native(ctx: &BuildContext, format: Target) -> Result<()> {
             }
             Ok(())
         }
+        Target::Lv2 => {
+            let bundle = ctx.lv2_bundle(profile);
+            let binary = bundle.join(lv2_native::binary_name(ctx));
+            universal_at(ctx, &bundle, binary, &library, Signing::Nested, |slice| {
+                lv2_native::cargo_command(ctx, profile, Some(slice))
+            })
+        }
         Target::Clap | Target::Auv3 => {
             Err(format!("{} has no native universal build", format.display()).into())
         }
@@ -81,6 +91,29 @@ fn universal(
 ) -> Result<()> {
     ensure_exists(bundle, "release bundle (run the release build first)")?;
     let binary = bundle_executable(bundle)?;
+    universal_at(ctx, bundle, binary, output, Signing::Bundle, command)
+}
+
+/// How a universal build's result is signed: a macOS bundle whole, or (a plain folder,
+/// as an LV2 bundle is) each binary in it.
+enum Signing {
+    Bundle,
+    Nested,
+}
+
+/// [`universal`] for a bundle whose binary is at `binary`.
+fn universal_at(
+    ctx: &BuildContext,
+    bundle: &Path,
+    binary: PathBuf,
+    output: &str,
+    signing: Signing,
+    command: impl Fn((&Path, &str)) -> Command,
+) -> Result<()> {
+    ensure_exists(
+        &binary,
+        "release bundle's binary (run the release build first)",
+    )?;
     let cargo_root = universal_cargo_root(ctx);
     let mut slices = Vec::new();
     for (triple, _) in MACOS_UNIVERSAL_TARGETS {
@@ -106,7 +139,10 @@ fn universal(
         embed_universal_host_helper(ctx, bundle)?;
     }
     // The new binary invalidated the build's ad-hoc signature.
-    sign_bundle(bundle, Signer::AdHoc)
+    match signing {
+        Signing::Bundle => sign_bundle(bundle, Signer::AdHoc),
+        Signing::Nested => sign_nested(bundle, Signer::AdHoc),
+    }
 }
 
 /// Where cargo writes `output` for `triple` under the universal build's target directory.

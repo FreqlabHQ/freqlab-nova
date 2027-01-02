@@ -90,6 +90,22 @@ pub trait HostParams: Send + Sync {
     ///
     /// [`PluginMidiMappingExtension`]: crate::PluginMidiMappingExtension
     fn midi_mappings_changed(&self) {}
+
+    /// The plugin's remote-control pages
+    /// ([`PluginRemoteControlsExtension::current_pages`](crate::PluginRemoteControlsExtension::current_pages))
+    /// changed: the host reads them again (CLAP remote-controls `changed`). Formats without
+    /// remote-control pages ignore it. `[main-thread]`
+    fn remote_controls_changed(&self) {}
+}
+
+/// What a long operation is, for hosts that show its progress ([`HostState::progress`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProgressKind {
+    /// A state or preset load that finishes in the background, while the plugin's data is
+    /// prepared (VST3 `AsyncStateRestoration`).
+    StateLoad,
+    /// Work the user started from the editor (VST3 `UIBackgroundTask`).
+    Task,
 }
 
 /// Requests host-side project state notifications.
@@ -110,6 +126,12 @@ pub trait HostState: Send + Sync {
     ///
     /// [`PluginPresetLoadExtension::user_presets`]: crate::PluginPresetLoadExtension::user_presets
     fn presets_changed(&self) {}
+
+    /// A long operation of `kind` is `fraction` (0..=1) done, or over (`None`): hosts that
+    /// show progress (VST3 `IProgress`) show it. The first value starts it; one of each
+    /// kind runs at a time. Formats without progress ignore it. `[thread-safe]`: the
+    /// backend makes the host's calls on its main thread.
+    fn progress(&self, _kind: ProgressKind, _fraction: Option<f64>) {}
 }
 
 /// Requests host-side audio port metadata invalidation.
@@ -121,6 +143,15 @@ pub trait HostAudioPorts: Send + Sync {
 
     /// The host must re-read what `flags` names. `[main-thread]`
     fn rescan(&self, _flags: AudioPortsRescanFlags) {}
+
+    /// Asks the host to switch audio port `index` of the inputs or outputs on or off, as
+    /// the user would on the track: a side-chain input the plugin needs now (VST3
+    /// `requestBusActivation`). True when the host took the request; what it switched
+    /// arrives as the port's activation, as always. Formats with no such request answer
+    /// false. `[main-thread]`
+    fn request_bus_active(&self, _is_input: bool, _index: u32, _active: bool) -> bool {
+        false
+    }
 }
 
 /// Requests host-side note port metadata invalidation.
@@ -132,6 +163,12 @@ pub trait HostNotePorts: Send + Sync {
 
     /// The host must re-read what `flags` names. `[main-thread]`
     fn rescan(&self, _flags: NotePortsRescanFlags) {}
+
+    /// The plugin's note names
+    /// ([`PluginNoteNameExtension::current_names`](crate::PluginNoteNameExtension::current_names))
+    /// changed: the host reads them again (CLAP note-name `changed`). Formats without note
+    /// names ignore it. `[main-thread]`
+    fn note_names_changed(&self) {}
 }
 
 /// Lifecycle requests. Every one may be made from any thread, the audio thread included

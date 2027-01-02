@@ -14,6 +14,8 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
+# The LV2 plugin URI rule, shared with the LV2 backend.
+nova_lv2_sys = { workspace = true }
 nova_params = { workspace = true }
 serde = { workspace = true }
 toml = { workspace = true }

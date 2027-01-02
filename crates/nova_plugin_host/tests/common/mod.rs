@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 
+pub(crate) mod lv2_ffi;
+
 /// Builds are serialised: tests in one binary run in parallel.
 static BUILD: Mutex<()> = Mutex::new(());
 
@@ -80,6 +82,68 @@ fn built(artifact: PathBuf, package: &str, target: &[&str]) -> PathBuf {
     artifact
 }
 
+/// An example's plugin built for LV2 (`--cfg nova_format_lv2`, as `nova build -t lv2`
+/// builds it), as a bundle in `dir` with the Turtle the build writes: `<slug>.lv2`. The
+/// LV2 library is kept in `<profile>/lv2/` and rebuilt when older than this test binary;
+/// the crate's CLAP library, which the LV2 build replaces in cargo's output, is rebuilt
+/// straight after, so the other tests find it as before.
+pub(crate) fn lv2_example(dir: &Path, project: &str, package: &str, slug: &str) -> PathBuf {
+    let library = {
+        let _guard = BUILD.lock().unwrap_or_else(|poison| poison.into_inner());
+        let kept = profile_dir().join("lv2").join(library_name(package));
+        let test_built = std::env::current_exe().ok().as_deref().and_then(modified);
+        if modified(&kept).is_none_or(|built| test_built.is_some_and(|test| built < test)) {
+            let cargo = || {
+                let mut command = Command::new(std::env::var("CARGO").unwrap_or("cargo".into()));
+                command.current_dir(env!("CARGO_MANIFEST_DIR"));
+                command
+            };
+            let release: &[&str] = if cfg!(debug_assertions) {
+                &[]
+            } else {
+                &["--release"]
+            };
+            let status = cargo()
+                .args(["rustc", "-p", package, "--lib", "--crate-type", "cdylib"])
+                .args(release)
+                .args(["--", "--cfg", "nova_format_lv2"])
+                .status()
+                .expect("cargo");
+            assert!(status.success(), "cargo rustc -p {package} for LV2");
+            std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+            std::fs::copy(profile_dir().join(library_name(package)), &kept).unwrap();
+            let status = cargo()
+                .args(["build", "-p", package, "--lib"])
+                .args(release)
+                .status()
+                .expect("cargo");
+            assert!(status.success(), "cargo build -p {package}");
+        }
+        kept
+    };
+    let bundle = dir.join(format!("{slug}.lv2"));
+    std::fs::create_dir_all(&bundle).unwrap();
+    let extension = library.extension().unwrap().to_string_lossy().into_owned();
+    let binary = format!("{slug}.{extension}");
+    // A bundle made before in `dir` holds a link to the same library: copying over it
+    // would copy the file onto itself and empty it, so it goes first.
+    let _ = std::fs::remove_file(bundle.join(&binary));
+    if std::fs::hard_link(&library, bundle.join(&binary)).is_err() {
+        std::fs::copy(&library, bundle.join(&binary)).unwrap();
+    }
+    let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples")
+        .join(project)
+        .join("src-plugin");
+    let presets = nova_export::pset::crate_bundle_presets(&crate_dir).unwrap();
+    for (name, text) in
+        nova_lv2_gen::crate_bundle_files(&crate_dir, &binary, Some(&presets)).unwrap()
+    {
+        std::fs::write(bundle.join(name), text).unwrap();
+    }
+    bundle
+}
+
 /// A fresh scratch folder for one test, emptied first (so a run never leaves more than
 /// one copy behind; plugin binaries are hard-linked where the file system allows).
 pub(crate) fn scratch(name: &str) -> PathBuf {
@@ -93,6 +157,8 @@ pub(crate) fn scratch(name: &str) -> PathBuf {
 /// (`Name.clap/Contents/MacOS/Name` with an Info.plist), the file itself elsewhere.
 pub(crate) fn bundle(dir: &Path, name: &str, binary: &Path) -> PathBuf {
     let place = |to: &Path| {
+        // A link made before to the same binary would be copied onto itself and emptied.
+        let _ = std::fs::remove_file(to);
         if std::fs::hard_link(binary, to).is_err() {
             std::fs::copy(binary, to).expect("copy the plugin binary");
         }
@@ -219,6 +285,152 @@ pub(crate) fn menu_plugin(dir: &Path) -> (PathBuf, PathBuf) {
     (bundle, binary)
 }
 
+/// `tests/fixtures/pool_plugin.rs` (plugins that split their processing across the host's
+/// thread pool) as a `.clap` in `dir`, and its binary (for its test hook).
+pub(crate) fn pool_plugin(dir: &Path) -> (PathBuf, PathBuf) {
+    let built = dir.join(library_name("pool_fixture"));
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pool_plugin.rs");
+    let status = Command::new(std::env::var("RUSTC").unwrap_or("rustc".into()))
+        .args(["--edition", "2021", "--crate-type", "cdylib", "-o"])
+        .arg(&built)
+        .arg(&source)
+        .status()
+        .expect("rustc");
+    assert!(status.success(), "rustc {}", source.display());
+    let bundle = bundle(dir, "Pool Fixture", &built);
+    let binary = nova_plugin_host::binary_path(&bundle).unwrap();
+    (bundle, binary)
+}
+
+/// `tests/fixtures/lv2_gain.rs` as an LV2 bundle in `dir` (`manifest.ttl` and its
+/// description beside the library, and its user interface, `lv2_gain_ui.rs`), and the
+/// library (for its test hooks; the UI's is beside it). `extra` is Turtle added to the
+/// description (another required feature, say).
+pub(crate) fn lv2_gain(dir: &Path, extra: &str) -> (PathBuf, PathBuf) {
+    let kind = if cfg!(target_os = "macos") {
+        "CocoaUI"
+    } else if cfg!(windows) {
+        "WindowsUI"
+    } else {
+        "X11UI"
+    };
+    lv2_gain_with_ui(dir, extra, &format!("a ui:{kind}"), "ui")
+}
+
+/// [`lv2_gain`] with a user interface of another kind: `kind` is its `a` clause in
+/// Turtle, `fragment` its URI's fragment (`ui` for the native one, `external` for one
+/// with a window of its own).
+pub(crate) fn lv2_gain_with_ui(
+    dir: &Path,
+    extra: &str,
+    kind: &str,
+    fragment: &str,
+) -> (PathBuf, PathBuf) {
+    let bundle = dir.join("gain.lv2");
+    std::fs::create_dir_all(&bundle).unwrap();
+    let build = |stem: &str| {
+        let name = library_name(stem);
+        let source =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/{stem}.rs"));
+        let status = Command::new(std::env::var("RUSTC").unwrap_or("rustc".into()))
+            .args(["--edition", "2021", "--crate-type", "cdylib", "-o"])
+            .arg(bundle.join(&name))
+            .arg(&source)
+            .status()
+            .expect("rustc");
+        assert!(status.success(), "rustc {}", source.display());
+        name
+    };
+    let name = build("lv2_gain");
+    let ui_name = build("lv2_gain_ui");
+    let built = bundle.join(&name);
+    std::fs::write(
+        bundle.join("manifest.ttl"),
+        format!(
+            "@prefix lv2: <http://lv2plug.in/ns/lv2core#> .\n\
+             @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n\
+             <urn:nova:test:lv2-gain> a lv2:Plugin ; lv2:binary <{name}> ; rdfs:seeAlso <gain.ttl> .\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        bundle.join("gain.ttl"),
+        format!(
+            r#"@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
+@prefix doap: <http://usefulinc.com/ns/doap#> .
+@prefix ui: <http://lv2plug.in/ns/extensions/ui#> .
+@prefix atom: <http://lv2plug.in/ns/ext/atom#> .
+@prefix kx: <http://kxstudio.sf.net/ns/lv2ext/external-ui#> .
+@prefix patch: <http://lv2plug.in/ns/ext/patch#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+<urn:nova:test:lv2-gain#trim> a lv2:Parameter ; rdfs:label "Trim" ; rdfs:range atom:Float ;
+    lv2:default 1.0 ; lv2:minimum 0.0 ; lv2:maximum 1.0 .
+<urn:nova:test:lv2-gain> a lv2:Plugin, lv2:AmplifierPlugin ;
+    patch:writable <urn:nova:test:lv2-gain#trim> ;
+    doap:name "LV2 Gain" ;
+    ui:ui <urn:nova:test:lv2-gain#{fragment}> ;
+    lv2:requiredFeature <http://lv2plug.in/ns/ext/urid#map> ;
+    lv2:optionalFeature <http://lv2plug.in/ns/ext/options#options> ;
+    lv2:port [ a lv2:InputPort, lv2:AudioPort ; lv2:index 0 ; lv2:symbol "in" ] ,
+        [ a lv2:OutputPort, lv2:AudioPort ; lv2:index 1 ; lv2:symbol "out" ] ,
+        [ a lv2:InputPort, lv2:ControlPort ; lv2:index 2 ; lv2:symbol "gain" ; lv2:name "Gain" ;
+          lv2:default 1.0 ; lv2:minimum 0.0 ; lv2:maximum 2.0 ] ,
+        [ a lv2:InputPort, lv2:ControlPort ; lv2:index 3 ; lv2:symbol "delay" ; lv2:name "Delay" ;
+          lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 1000 ; lv2:portProperty lv2:integer ] ,
+        [ a lv2:OutputPort, lv2:ControlPort ; lv2:index 4 ; lv2:symbol "latency" ;
+          lv2:designation lv2:latency ] ,
+        [ a lv2:InputPort, atom:AtomPort ; atom:bufferType atom:Sequence ; lv2:index 5 ;
+          lv2:symbol "control" ; atom:supports <http://lv2plug.in/ns/ext/time#Position> ] ,
+        [ a lv2:OutputPort, atom:AtomPort ; atom:bufferType atom:Sequence ; lv2:index 6 ;
+          lv2:symbol "notify" ] .
+<urn:nova:test:lv2-gain#{fragment}> {kind} ; ui:binary <{ui_name}> .
+{extra}
+"#
+        ),
+    )
+    .unwrap();
+    (bundle, built)
+}
+
+/// `tests/fixtures/lv2_cv.rs` (audio through, CV in doubled to CV out) as an LV2 bundle
+/// in `dir`.
+pub(crate) fn lv2_cv(dir: &Path) -> PathBuf {
+    let bundle = dir.join("cv.lv2");
+    std::fs::create_dir_all(&bundle).unwrap();
+    let name = library_name("lv2_cv");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/lv2_cv.rs");
+    let status = Command::new(std::env::var("RUSTC").unwrap_or("rustc".into()))
+        .args(["--edition", "2021", "--crate-type", "cdylib", "-o"])
+        .arg(bundle.join(&name))
+        .arg(&source)
+        .status()
+        .expect("rustc");
+    assert!(status.success(), "rustc {}", source.display());
+    std::fs::write(
+        bundle.join("manifest.ttl"),
+        format!(
+            "@prefix lv2: <http://lv2plug.in/ns/lv2core#> .\n\
+             @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n\
+             <urn:nova:test:lv2-cv> a lv2:Plugin ; lv2:binary <{name}> ; rdfs:seeAlso <cv.ttl> .\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        bundle.join("cv.ttl"),
+        r#"@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
+@prefix doap: <http://usefulinc.com/ns/doap#> .
+<urn:nova:test:lv2-cv> a lv2:Plugin ;
+    doap:name "LV2 CV" ;
+    lv2:port [ a lv2:InputPort, lv2:CVPort ; lv2:index 0 ; lv2:symbol "cv_in" ] ,
+        [ a lv2:InputPort, lv2:AudioPort ; lv2:index 1 ; lv2:symbol "in" ] ,
+        [ a lv2:OutputPort, lv2:CVPort ; lv2:index 2 ; lv2:symbol "cv_out" ] ,
+        [ a lv2:OutputPort, lv2:AudioPort ; lv2:index 3 ; lv2:symbol "out" ] .
+"#,
+    )
+    .unwrap();
+    bundle
+}
+
 /// The plugins of `examples/misbehaving_plugin.rs` (one per way of misbehaving, ID
 /// `com.nova.test.misbehave.<behaviour>`) as a `.clap` in `dir`, and its binary (for its
 /// test hooks).
@@ -265,17 +477,23 @@ pub(crate) fn scanner() -> nova_plugin_host::OutOfProcessScanner {
 /// plugins/release/<name>.<extension>`), or `None` (with a note) when it hasn't been built.
 /// With `NOVA_REQUIRE_WRAPPED_PLUGINS=1` a missing bundle fails the test instead.
 /// `NOVA_PLUGINS_DIR` points at another `target/nova-plugins` (a second checkout or
-/// worktree reusing bundles the main one built). `NOVA_VST3_BACKEND=native` and
-/// `NOVA_AU_BACKEND=native` take the native builds (`nova build --backend
-/// vst3=native,au=native`) instead of the wrapper's.
+/// worktree reusing bundles the main one built). The VST3 and AU are the native builds, as
+/// `nova build` makes them by default; `NOVA_VST3_BACKEND=wrapper` and
+/// `NOVA_AU_BACKEND=wrapper` take clap-wrapper's (`nova build --backend
+/// vst3=wrapper,au=wrapper`) instead.
 pub(crate) fn wrapped_bundle(project: &str, name: &str, extension: &str) -> Option<PathBuf> {
-    let variable = match extension {
-        "vst3" => "NOVA_VST3_BACKEND",
-        "component" => "NOVA_AU_BACKEND",
-        _ => return bundle_of(project, name, extension, false),
+    let native = match extension {
+        "vst3" => native_backend("NOVA_VST3_BACKEND"),
+        "component" => native_backend("NOVA_AU_BACKEND"),
+        _ => false,
     };
-    let native = std::env::var_os(variable).is_some_and(|backend| backend == "native");
     bundle_of(project, name, extension, native)
+}
+
+/// Whether the tests take a format's native build: unless `variable` (`NOVA_VST3_BACKEND`
+/// or `NOVA_AU_BACKEND`) is `wrapper`.
+pub(crate) fn native_backend(variable: &str) -> bool {
+    std::env::var_os(variable).is_none_or(|backend| backend != "wrapper")
 }
 
 /// Where `nova build` put the examples' bundles: `NOVA_PLUGINS_DIR`, else
@@ -305,8 +523,7 @@ pub(crate) fn native_bundle(project: &str, name: &str, extension: &str) -> Optio
             _ => ("VST3", "vst3"),
         };
         eprintln!(
-            "SKIP: no native {format} of {project}: run `nova build -p nova_{} -t {target} \
-             --backend {target}=native`",
+            "SKIP: no native {format} of {project}: run `nova build -p nova_{} -t {target}`",
             project.replace('-', "_")
         );
     }
@@ -326,8 +543,12 @@ pub(crate) fn bundle_of(
     if path.exists() {
         return Some(path);
     }
+    let backend = match (native, extension) {
+        (false, "vst3" | "component") => " --backend vst3=wrapper,au=wrapper",
+        _ => "",
+    };
     let message = format!(
-        "{} not built: run `nova build` in examples/{project} (release VST3/AU bundles)",
+        "{} not built: run `nova build --release{backend}` in examples/{project}",
         path.display()
     );
     if std::env::var_os("NOVA_REQUIRE_WRAPPED_PLUGINS").is_some_and(|v| v == "1") {

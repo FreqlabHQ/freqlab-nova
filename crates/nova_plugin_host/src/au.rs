@@ -34,11 +34,13 @@ use ffi::*;
 
 mod buses;
 mod components;
+mod midi;
 mod params;
 mod processor;
 mod render;
 mod v3;
 
+mod class_info;
 use components::*;
 pub use components::{
     AuComponentInfo, AuDescription, bundle_components, default_search_paths, register_bundle,
@@ -66,6 +68,8 @@ pub struct AuInstance {
     /// The unit's `AUAudioUnit`, when it was created through `AVAudioUnit` (v3 extras:
     /// the full parameter tree, document state, user presets).
     au_audio_unit: Option<v3::ObjcObject>,
+    /// The open editor's view, watched for sizes it takes by itself.
+    editor_watch: std::cell::RefCell<Option<gui::ViewWatch>>,
     _main_thread: std::marker::PhantomData<*const ()>,
 }
 
@@ -238,6 +242,7 @@ impl AuInstance {
             listened: Vec::new(),
             host_midi_protocol: None,
             au_audio_unit,
+            editor_watch: std::cell::RefCell::default(),
             _main_thread: std::marker::PhantomData,
         };
         instance.listen_to_params();
@@ -445,7 +450,30 @@ impl AuInstance {
     /// [`HostError::State`] if the bytes aren't a property list; [`HostError::Status`] if
     /// the unit refuses it.
     pub fn load_state(&mut self, bytes: &[u8]) -> Result<(), HostError> {
+        self.load_class_info(bytes, false)
+    }
+
+    /// Loads an `.aupreset` file's bytes: the class info of this unit, refused when it
+    /// names no unit or another.
+    ///
+    /// # Errors
+    ///
+    /// As [`load_state`](Self::load_state).
+    pub fn load_preset_file(&mut self, bytes: &[u8]) -> Result<(), HostError> {
+        self.load_class_info(bytes, true)
+    }
+
+    /// Sets the class info `bytes` hold, checked first ([`class_info::check_class_info`]).
+    fn load_class_info(&mut self, bytes: &[u8], named: bool) -> Result<(), HostError> {
         let list = v3::plist_from_bytes(bytes)?;
+        // SAFETY: the list was just created; it is released on every path below.
+        let checked =
+            unsafe { class_info::check_class_info(list, &self.info().description, named) };
+        if let Err(refused) = checked {
+            // SAFETY: created above.
+            unsafe { CFRelease(list) };
+            return Err(refused);
+        }
         let code = self.initialized_call(|| {
             set(
                 self.raw(),
@@ -597,6 +625,9 @@ impl AuInstance {
                 !matches!(request, HostRequest::ParamChanged { value, .. } if !value.is_finite())
             })
             .collect();
+        if bits & changed::STATE != 0 {
+            requests.push(HostRequest::StateDirty);
+        }
         if bits & changed::LATENCY != 0 {
             requests.push(HostRequest::LatencyChanged);
         }
@@ -623,6 +654,7 @@ impl AuInstance {
                     .unwrap_or_default(),
             });
         }
+        requests.extend(self.editor_resized());
         self.unit.faults.report(
             &self.info.vendor_and_name().1,
             DEFAULT_STALL_TIMEOUT,

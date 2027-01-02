@@ -122,6 +122,11 @@ impl NovaManifest {
             auv2_manufacturer_code: required(&ids.au_manufacturer, "au_manufacturer")?,
             aax_manufacturer_id: ids.aax_manufacturer.clone(),
             bundle_name: plugin.name.clone(),
+            lv2_bundle_name: self
+                .build
+                .lv2_bundle
+                .clone()
+                .unwrap_or_else(|| crate::lv2::slug(&plugin.name)),
             bundle_identifier: plugin.id.clone(),
             homepage_url: homepage.clone(),
             manual_url: plugin
@@ -172,6 +177,12 @@ impl NovaManifest {
                 }),
                 vst3_component_id: required(&ids.vst3_component, "vst3_component")?,
                 vst3_replaces: ids.vst3_replaces.clone(),
+                lv2_uri: ids
+                    .lv2_uri
+                    .clone()
+                    .unwrap_or_else(|| crate::lv2::derived_uri(&plugin.id)),
+                lv2_uri_derived: ids.lv2_uri.is_none(),
+                lv2_variants: crate::lv2::variants(self)?,
                 standalone_name: format!("{} Standalone", plugin.name),
                 standalone_audio_input: plugin
                     .standalone_audio_input
@@ -205,10 +216,19 @@ impl NovaManifest {
                 aax_aux_outputs,
                 aax_audiosuite: plugin.aax_audiosuite.unwrap_or(true),
                 aax_page_table: plugin.aax_page_table.clone(),
+                aax_always_process: plugin.aax_always_process.unwrap_or_else(|| {
+                    // Dynamic processing would cut a tail off once the input is silent.
+                    let has_tail = |name: &String| matches!(name.as_str(), "reverb" | "delay");
+                    plugin.kind == PluginKind::Effect
+                        && (plugin.clap_features.iter().any(has_tail)
+                            || plugin.aax_categories.iter().flatten().any(has_tail))
+                }),
+                aax_latency: plugin.aax_latency.unwrap_or(0),
                 vst3_snapshot: plugin.vst3_snapshot.clone(),
                 icon: plugin.icon.clone(),
                 midi_output: self.midi_output(),
                 midi_input: self.midi_input(),
+                named_keys: !self.note_names.is_empty() || !self.keyswitches.is_empty(),
                 output_params: self.params.iter().any(|param| param.readonly),
                 main_channels,
                 au_channels,

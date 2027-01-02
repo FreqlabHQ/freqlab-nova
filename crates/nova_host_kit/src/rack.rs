@@ -1,7 +1,9 @@
 //! The rack plugin runtime: a plugin (exported with `nova_plugin::export_entry!`) that hosts
-//! one plugin in a [`Slot`](crate::slot::Slot), with the buses its plugin.toml declares, a
-//! fixed macro bank, and an editor: a WebView strip (controls, browser, routing and
-//! diagnostics drawers) above the hosted plugin's own editor.
+//! plugins in the [`Slot`](crate::slot::Slot)s of a
+//! [`SlotGraph`](crate::slot_graph::SlotGraph), chained with parallel splits, with the
+//! buses its plugin.toml declares, a fixed macro bank, and an editor: a WebView strip
+//! (controls, browser, routing and diagnostics drawers) above the selected slot's plugin's
+//! own editor.
 //!
 //! The Nova Dev Rack (`examples/dev-rack`) is three [`RackSpec`]s and a UI; a product makes
 //! its own rack the same way, adding plugin sources, a load gate, an output policy and a
@@ -12,21 +14,34 @@
 //! `clap_host`.
 
 #[cfg_attr(
-    not(target_os = "macos"),
+    not(any(target_os = "macos", windows, target_os = "linux")),
     allow(
         dead_code,
-        reason = "the commands are reached through the rack's editor, which is macOS only"
+        reason = "the commands are reached through the rack's editor, which needs a window system"
     )
 )]
+mod automation;
 mod commands;
 mod editor;
 mod events;
+#[cfg(any(target_os = "macos", windows))]
+mod follow;
+/// Elsewhere no editor floats: out of process it embeds.
+#[cfg(not(any(target_os = "macos", windows)))]
+mod follow {
+    use std::sync::Weak;
+
+    use super::shared::Shared;
+
+    pub(crate) fn start(_rack: &Weak<Shared>) {}
+    pub(crate) fn stop(_rack: &Weak<Shared>) {}
+}
 mod layout;
 mod params;
 mod ports;
 mod processor;
 #[cfg_attr(
-    not(target_os = "macos"),
+    not(any(target_os = "macos", windows, target_os = "linux")),
     allow(
         dead_code,
         reason = "part of this state is read by the editor's commands only"
@@ -41,13 +56,13 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use nova_plugin_api::{
-    ActivateContext, ActivateResult, InactiveProcessor, LogConfig,
-    PluginAudioPortsActivationExtension, PluginAudioPortsExtension,
+    ActivateContext, ActivateResult, AudioWorkgroup, InactiveProcessor, LogConfig,
+    PluginAudioPortsActivationExtension, PluginAudioPortsExtension, PluginAudioWorkgroupExtension,
     PluginConfigurableAudioPortsExtension, PluginDescriptor, PluginEntry, PluginError,
     PluginFactory, PluginFeature, PluginGuiExtension, PluginInstance, PluginInstanceContext,
     PluginLatencyExtension, PluginNotePortsExtension, PluginParamsQuery, PluginRenderExtension,
     PluginRenderMode, PluginResult, PluginStateExtension, PluginSurroundExtension,
-    PluginTailExtension, PreparedStateSave, ProcessMode, State,
+    PluginTailExtension, PluginTrackInfoExtension, PreparedStateSave, ProcessMode, State,
 };
 
 pub use commands::COMMANDS;
@@ -136,6 +151,10 @@ pub struct RackSpec {
     pub bypass_id: u32,
     /// Where the editor page comes from.
     pub ui: UiSource,
+    /// Linux: the program the editor's WebView runs in, as `nova build` embeds it
+    /// (`include_bytes!(concat!(env!("OUT_DIR"), "/nova-webview-helper"))`). Empty, the
+    /// editor finds it through `NOVA_WEBVIEW_HELPER` or beside the plugin's binary.
+    pub editor_helper: &'static [u8],
     /// The folder name the rack keeps its plugin list, favourites and shadow copies under
     /// (see [`crate::helper::data_dir`]); racks of one product share it.
     pub product: &'static str,
@@ -299,6 +318,7 @@ struct RackInstance {
 impl RackInstance {
     fn new(spec: &'static RackSpec, host: HostInfo, context: &PluginInstanceContext) -> Self {
         let shared = Arc::new(Shared::new(spec, host, context));
+        shared.with_main(shared::Main::track_changed);
         let idler = start_idler(&shared);
         Self { shared, idler }
     }
@@ -311,7 +331,7 @@ impl PluginInstance for RackInstance {
     }
 
     fn initialize_processor(&mut self) -> PluginResult<Box<dyn InactiveProcessor>> {
-        Ok(Box::new(InactiveRack(self.shared.clone())))
+        Ok(Box::new(InactiveRack::new(self.shared.clone())))
     }
 
     fn activate(
@@ -319,14 +339,14 @@ impl PluginInstance for RackInstance {
         mut context: ActivateContext,
         _processor: Box<dyn InactiveProcessor>,
     ) -> PluginResult<ActivateResult> {
-        // A format that gives the render mode at activation (VST3, AU): the slot takes it
+        // A format that gives the render mode at activation (VST3, AU): the slots take it
         // in `activate` below. CLAP gives it through `render` instead.
         if let Some(mode) = context.process_mode {
             self.shared
                 .offline
                 .store(mode == ProcessMode::Offline, Ordering::Release);
         }
-        // The layout the host chose last, for the slot and the processor alike; the host
+        // The layout the host chose last, for the slots and the processor alike; the host
         // changes it only while the rack is inactive.
         let layout = self.shared.layout().clone();
         let (graph, latency) = self
@@ -358,7 +378,7 @@ impl PluginInstance for RackInstance {
         &mut self,
         processor: Box<dyn nova_plugin_api::ActiveProcessor>,
     ) -> PluginResult<Box<dyn InactiveProcessor>> {
-        // The hosted plugin's node goes with the processor, here on the main thread.
+        // The slots' nodes go with the processor, here on the main thread.
         drop(processor);
         self.shared.deactivate();
         self.initialize_processor()
@@ -424,6 +444,35 @@ impl PluginInstance for RackInstance {
     fn render(&self) -> Option<Arc<dyn PluginRenderExtension>> {
         Some(Arc::new(RackRender(self.shared.clone())))
     }
+
+    fn track_info(&self) -> Option<Arc<dyn PluginTrackInfoExtension>> {
+        Some(Arc::new(RackTrack(self.shared.clone())))
+    }
+
+    fn audio_workgroup(&self) -> Option<Arc<dyn PluginAudioWorkgroupExtension>> {
+        Some(Arc::new(PoolWorkgroup))
+    }
+}
+
+/// The host's audio workgroup: the thread pool that hosted plugins in this process split
+/// their processing across joins it.
+struct PoolWorkgroup;
+
+impl PluginAudioWorkgroupExtension for PoolWorkgroup {
+    fn workgroup_changed(&self, workgroup: Option<AudioWorkgroup>) {
+        nova_plugin_host::set_thread_pool_workgroup(workgroup);
+    }
+}
+
+/// The host's track changed: the hosted plugins are told.
+struct RackTrack(Arc<Shared>);
+
+impl PluginTrackInfoExtension for RackTrack {
+    fn changed(&self) {
+        if self.0.with_main(shared::Main::track_changed).is_none() {
+            log::debug!("rack: the track change wasn't passed on (main side busy)");
+        }
+    }
 }
 
 struct RackState(Arc<Shared>);
@@ -458,8 +507,8 @@ impl PluginRenderExtension for RackRender {
     fn set_render_mode(&self, mode: PluginRenderMode) -> PluginResult<()> {
         let offline = mode == PluginRenderMode::Offline;
         self.0.offline.store(offline, Ordering::Release);
-        // Off the main thread, the slot takes it at the next activation.
-        let _ = self.0.try_main(|main, _| main.slot.set_offline(offline));
+        // Off the main thread, the slots take it at the next activation.
+        let _ = self.0.try_main(|main, _| main.graph.set_offline(offline));
         Ok(())
     }
 }
@@ -494,6 +543,7 @@ mod tests {
             features: &[PluginFeature::AudioEffect],
             auv2: None,
             vst3: None,
+            lv2: None,
             aax: None,
         };
         let host = super::host_info(&SPEC, &descriptor);

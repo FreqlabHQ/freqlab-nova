@@ -22,6 +22,7 @@ impl NovaManifest {
         self.validate_presets_section()?;
         self.audio
             .io_config_specs(self.plugin.kind == PluginKind::Effect)?;
+        crate::lv2::variants(self)?;
         self.validate_midi()?;
         self.validate_buses()?;
         self.validate_ui()?;
@@ -162,9 +163,9 @@ impl NovaManifest {
         };
         let four =
             |value: &str, key: &str| crate::check_four_ascii(format_args!("ids.{key}"), value);
-        four(
+        crate::check_au_manufacturer(
+            "ids.au_manufacturer",
             &required(&ids.au_manufacturer, "au_manufacturer")?,
-            "au_manufacturer",
         )?;
         four(&required(&ids.au_subtype, "au_subtype")?, "au_subtype")?;
         let component = required(&ids.vst3_component, "vst3_component")?;
@@ -212,8 +213,9 @@ impl NovaManifest {
     /// The AAX stem an `ids.aax_plugin_ids` key names, as (input, output) layout names
     /// (input `"none"` for instruments). A key is a main-bus layout from `[audio]`, used on
     /// both sides (effects) or as the output (instruments), or `"in->out"` for an
-    /// `[audio] configs` entry whose input and output differ. Note effects have no audio;
-    /// clap-wrapper gives them a mono or stereo pass-through stem.
+    /// `[audio] configs` entry whose input and output differ. Note effects have no audio:
+    /// their stem passes the track's audio through, so they load on tracks of that width.
+    /// clap-wrapper passes mono or stereo through; Nova's own AAX backend any layout.
     pub(super) fn aax_stem(&self, key: &str) -> Result<(String, String)> {
         let unknown = |why: String| invalid("ids.aax_plugin_ids", format_args!("{key:?} {why}"));
         let (input, output) = match key.split_once("->") {
@@ -230,9 +232,15 @@ impl NovaManifest {
         }
         match self.plugin.kind {
             PluginKind::NoteEffect => {
-                if input.is_some() || !matches!(output, "mono" | "stereo") {
+                let native = self.build.backends.aax == crate::Backend::Native;
+                if input.is_some() {
                     return Err(unknown(
-                        "must be mono or stereo: a note effect's AAX stem only passes audio through"
+                        "names an input: a note effect's AAX stem passes one layout through".into(),
+                    ));
+                }
+                if !native && !matches!(output, "mono" | "stereo") {
+                    return Err(unknown(
+                        "must be mono or stereo with the wrapper AAX backend; Nova's own (backends = { aax = \"native\" }) passes any layout through"
                             .into(),
                     ));
                 }
@@ -388,7 +396,7 @@ impl NovaManifest {
         Ok(())
     }
 
-    /// A parameter's `meter`: an AAX meter is a read-only number.
+    /// A parameter's `meter`: a host meter shows a read-only number.
     fn validate_meter(&self, param: &ParamDecl) -> Result<()> {
         let Some(meter) = &param.meter else {
             return Ok(());
@@ -555,7 +563,8 @@ impl NovaManifest {
             }
             let Some(controller) = MidiControllerDecl::parse(&map.controller) else {
                 return Err(in_map(format_args!(
-                    "controller {:?} must be cc0..cc127, pitch-bend or channel-pressure",
+                    "controller {:?} must be cc0..cc127, pitch-bend, channel-pressure, \
+                     registered-B-I or assignable-B-I (B, I 0..=127)",
                     map.controller
                 )));
             };

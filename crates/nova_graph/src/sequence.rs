@@ -134,6 +134,10 @@ pub(crate) struct RenderSequence {
     pub(crate) generation: u64,
     /// Some connection may still be fading (cleared by [`RenderSequence::settle`]).
     pub(crate) fading: bool,
+    /// The commit couldn't fade its connections (it reverses one, so the old and the new
+    /// wiring can't run together): the processor fades its output out on the old sequence,
+    /// swaps, and fades back in on this one, by this much a sample.
+    pub(crate) dip: Option<f32>,
 }
 
 impl RenderSequence {
@@ -255,6 +259,15 @@ impl RenderSequence {
                 adopt_step(step, previous);
             }
         }
+    }
+
+    /// Puts every connection at its level at once: after a dip, whose output fade covers
+    /// the change, a connection fading in as well would rise twice as steeply.
+    pub(crate) fn skip_connection_fades(&mut self) {
+        self.steps
+            .iter_mut()
+            .flat_map(|step| step.audio_sources.iter_mut().flatten())
+            .for_each(|source| source.gain = source.target);
     }
 
     /// Whether every connection fade has just finished: checked after each block until

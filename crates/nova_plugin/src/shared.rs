@@ -16,6 +16,7 @@ use crate::info::PluginInfo;
 mod activation;
 mod constants;
 mod controls;
+mod dirty;
 mod editor_link;
 mod extensions;
 mod gestures;
@@ -27,6 +28,8 @@ mod persistence;
 mod pipeline;
 mod port_selection;
 pub(crate) mod sysex_queue;
+#[cfg(test)]
+mod tests;
 
 use activation::Activation;
 pub(crate) use constants::PluginConstants;
@@ -74,6 +77,16 @@ pub(crate) struct Shared {
     /// Display names set at runtime (`nova.param.rename`), shown to the host instead of
     /// plugin.toml's, by parameter index. For mode-dependent controls.
     pub(crate) name_overrides: Mutex<Vec<Option<String>>>,
+    /// The names `Dsp::param_name` gave at the last refresh, by parameter index: what the
+    /// host was last told (see `refresh_host_info`).
+    pub(crate) param_names: Mutex<Vec<Option<String>>>,
+    /// The note names (`Dsp::note_names`, or plugin.toml's) the host was last told.
+    pub(crate) note_names: Mutex<Vec<nova_plugin_api::CurrentNoteName>>,
+    /// The controller pages (`Dsp::remote_pages`, or plugin.toml's) the host was last told.
+    pub(crate) remote_pages: Mutex<Vec<nova_plugin_api::CurrentRemoteControlsPage>>,
+    /// The editor set a parameter, or the main-thread side asked, since the names and
+    /// pages were last refreshed: refresh them at the next main-thread callback.
+    pub(crate) host_info_stale: std::sync::atomic::AtomicBool,
     pub(crate) sources: Arc<SignalSources>,
     pub(crate) input_tap: Arc<SignalTap>,
     pub(crate) output_tap: Arc<SignalTap>,
@@ -97,11 +110,19 @@ impl Shared {
     pub(crate) fn format_param(&self, index: usize, plain: f64) -> String {
         let spec = &self.info.params[index];
         if spec.custom_text
-            && let Some(text) = (self.constants.format)(index, plain)
+            && let Some(text) =
+                self.with_param_state(|state| (self.constants.text)(index, plain, state))
         {
             return text;
         }
         format_value(spec, plain)
+    }
+
+    /// `[any-thread]` Runs `f` over the current parameter values and plugin data. Holds
+    /// the data's lock meanwhile: not from inside another borrow of the data.
+    pub(crate) fn with_param_state<R>(&self, f: impl FnOnce(&crate::ParamState<'_>) -> R) -> R {
+        let data = self.pipeline.data.lock();
+        f(&crate::ParamState::new(&self.params, &data))
     }
 
     /// `[any-thread]` Sets a parameter from the editor (web or native), inside the
@@ -113,6 +134,10 @@ impl Shared {
         let applied = self.params.set_at(index, plain);
         self.params.clear_dirty(index);
         self.gestures.value(spec.id, spec.to_host(applied));
+        // A name may follow this parameter (`Dsp::param_name`): ask again on the main thread.
+        if !self.host_info_stale.swap(true, Ordering::AcqRel) {
+            self.host.lifecycle.request_callback();
+        }
         applied
     }
 
@@ -134,8 +159,9 @@ impl Shared {
     pub(crate) fn parse_param(&self, index: usize, text: &str) -> Option<f64> {
         let spec = &self.info.params[index];
         if spec.custom_text
-            && let Some(plain) =
-                (self.constants.parse)(index, text).filter(|value| value.is_finite())
+            && let Some(plain) = self
+                .with_param_state(|state| (self.constants.parse)(index, text, state))
+                .filter(|value| value.is_finite())
         {
             return Some(spec.clamp(plain));
         }
@@ -154,7 +180,7 @@ impl Shared {
             ("output".to_string(), output_tap.clone()),
         ]));
         let (host, host_params) = HostServices::new(host, info.params.len());
-        Arc::new_cyclic(|weak_self| Self {
+        let shared = Arc::new_cyclic(|weak_self| Self {
             info,
             constants,
             params: ParamStore::new(info.params),
@@ -164,6 +190,10 @@ impl Shared {
             ),
             state_generation: nova_sync::SeqCounter::new(),
             name_overrides: Mutex::new(vec![None; info.params.len()]),
+            param_names: Mutex::new(Vec::new()),
+            note_names: Mutex::new(Vec::new()),
+            remote_pages: Mutex::new(Vec::new()),
+            host_info_stale: std::sync::atomic::AtomicBool::new(false),
             sources,
             input_tap,
             output_tap,
@@ -177,7 +207,12 @@ impl Shared {
             #[cfg(debug_assertions)]
             recorder_started: AtomicBool::new(false),
             weak_self: weak_self.clone(),
-        })
+        });
+        // The first names and pages, before any host asks for them.
+        *shared.param_names.lock() = shared.computed_param_names();
+        *shared.note_names.lock() = shared.computed_note_names();
+        *shared.remote_pages.lock() = shared.computed_remote_pages();
+        shared
     }
 
     /// A plugin with no hooks, for tests.
@@ -194,6 +229,7 @@ impl Shared {
             lifecycle,
             gui: None,
             audio_ports: None,
+            note_ports: None,
             #[cfg(any(feature = "editor", feature = "native-editor"))]
             fault: Arc::default(),
         };
@@ -216,12 +252,38 @@ impl Shared {
         });
     }
 
+    /// `[main-thread]` A call from the editor to `MainThread::call`.
+    #[cfg(any(feature = "editor", feature = "native-editor"))]
+    pub(crate) fn call_main(
+        &self,
+        name: &str,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let Some(mut guard) = self.main_thread.plugin.try_lock() else {
+            return Err(
+                "the plugin's main-thread side is busy: a call from inside its own callback?"
+                    .into(),
+            );
+        };
+        let Some(main) = guard.as_mut() else {
+            return Err("the plugin has no main-thread side (Dsp::main_thread)".into());
+        };
+        self.with_main_context(|context| main.call(name, args, context))
+    }
+
     /// `[main-thread]` Runs `f` with a [`MainContext`](crate::MainContext) over this plugin.
     pub(crate) fn with_main_context<R>(
         &self,
         f: impl FnOnce(&mut crate::MainContext<'_>) -> R,
     ) -> R {
         let wake = || self.host.lifecycle.request_process();
+        let request_aux_active = |is_input: bool, bus: usize, active: bool| {
+            let (Some(ports), Some(port)) = (&self.host.audio_ports, self.aux_port(is_input, bus))
+            else {
+                return false;
+            };
+            ports.request_bus_active(is_input, port, active)
+        };
         let mut context = crate::MainContext {
             to_dsp: &self.editor.to_dsp,
             to_editor: &self.editor.from_main,
@@ -235,11 +297,62 @@ impl Shared {
             bus_config_request: &self.ports.bus_config_request,
             bus_config: self.ports.bus_config.load(Ordering::Acquire),
             bus_config_count: self.info.bus_config_count(),
+            request_aux_active: &request_aux_active,
+            host_state: &*self.host.state,
             track: self.host.track.lock().clone(),
             midi_map: &self.midi.map,
             midi_learn: self.info.midi_learn,
+            host_info_stale: &self.host_info_stale,
+            events: &self.editor.main_events,
+            data: &self.pipeline.data,
+            pending_data: &self.main_thread.pending_data,
         };
-        f(&mut context)
+        let result = f(&mut context);
+        // Data the callback set, once it no longer holds the context.
+        if let Some(data) = self.main_thread.pending_data.lock().take() {
+            self.set_data(data, true);
+            self.host.mark_dirty();
+        }
+        result
+    }
+
+    /// The audio port of extra bus `bus` of one direction, when the selected bus set gives
+    /// it one: the main port, if any, is port 0.
+    pub(crate) fn aux_port(&self, is_input: bool, bus: usize) -> Option<u32> {
+        let info = self.info;
+        let config = info
+            .bus_config(self.ports.bus_config.load(Ordering::Acquire) as usize)
+            .or_else(|| info.bus_config(0))?;
+        let (main, ports) = if is_input {
+            (info.has_main_input(), config.inputs)
+        } else {
+            (info.has_main_output(), config.outputs)
+        };
+        let bus = u32::try_from(bus).ok().filter(|&bus| bus < ports)?;
+        Some(bus + u32::from(main))
+    }
+
+    /// `{ index, names }`: the selected `[audio] bus_configs` entry and every entry's name
+    /// (none without `[audio] bus_configs`), as editors show them.
+    #[cfg(any(feature = "editor", feature = "native-editor"))]
+    pub(crate) fn bus_config_json(&self) -> serde_json::Value {
+        let names: Vec<&str> = self.info.bus_configs.iter().map(|set| set.name).collect();
+        serde_json::json!({
+            "index": self.ports.bus_config.load(Ordering::Acquire),
+            "names": names,
+        })
+    }
+
+    /// `[main-thread]` An editor asks for bus set `index`, as
+    /// `MainContext::request_bus_config` does: false when it is out of range. Applied in
+    /// the next main-thread callback.
+    #[cfg(any(feature = "editor", feature = "native-editor"))]
+    pub(crate) fn request_bus_config(&self, index: usize) -> bool {
+        let asked = self.with_main_context(|context| context.request_bus_config(index));
+        if asked {
+            self.host.lifecycle.request_callback();
+        }
+        asked
     }
 
     /// `[main-thread]` Starts the background worker if it isn't running: it prepares
@@ -287,6 +400,13 @@ impl Shared {
                     // a quiet plugin to sleep has to be woken for that.
                     shared.host.lifecycle.request_process();
                 }
+                if !shared.pipeline.worker.has_request() {
+                    // A state load's data is ready (`apply_state` started the progress).
+                    shared
+                        .host
+                        .state
+                        .progress(nova_plugin_api::ProgressKind::StateLoad, None);
+                }
             }
             if shared
                 .pipeline
@@ -323,6 +443,7 @@ impl Shared {
             self.pipeline.data_generation.fetch_add(1, Ordering::AcqRel);
         }
         self.publish_data();
+        self.refresh_host_info();
     }
 
     /// `[main-thread]` Prepares the current data for the active processor, if there is one
@@ -368,6 +489,6 @@ impl crate::midi_ci::CiState for Shared {
 
     fn set_data(&self, data: DataMap) {
         Shared::set_data(self, data, true);
-        self.host.state.mark_dirty();
+        self.host.mark_dirty();
     }
 }

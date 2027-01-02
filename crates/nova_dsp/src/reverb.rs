@@ -2,6 +2,13 @@
 //! parallel into four series allpasses per channel, the right channel's delays slightly
 //! longer for stereo width. Cheap and smooth; for a specific room, convolve with its IR
 //! instead ([`crate::Convolver`]).
+//!
+//! [`FdnReverb`] is a denser feedback delay network, set by decay time, for halls, plates and
+//! long tails.
+
+mod fdn;
+
+pub use fdn::FdnReverb;
 
 use crate::limits::snap;
 use crate::smooth::LinearRamp;

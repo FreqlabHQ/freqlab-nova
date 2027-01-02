@@ -85,7 +85,7 @@ flags, which are the same as `cargo xtask`'s:
 | --- | --- | --- |
 | `-p, --package` | all | The plugin package. Defaults to the workspace's only one |
 | `-a, --all` | all but `launch` | Every plugin package in the workspace |
-| `-t, --target` | build, validate, install, uninstall | Formats, comma-separated: `clap`, `vst3`, `au`, `aax`. `build` also takes `standalone` and `auv3`. Only `clap` builds without CMake |
+| `-t, --target` | build, validate, install, uninstall | Formats, comma-separated: `clap`, `vst3`, `au`, `aax`, `lv2`. `build` also takes `standalone` and `auv3`. Only clap-wrapper builds need CMake |
 | `--release` | build, validate, install, launch | An optimized, stripped build with the editor embedded. Debug builds load the editor from `nova dev` |
 | `--symbols` | build | With `--release`, also write debug symbols beside each bundle for crash reports (`.dSYM`, `.debug` or the PDB) |
 | `--backend fmt=native\|wrapper,...` | build, validate, install, launch | Override [`[build] backends`](plugin-toml.md#build) for `vst3`, `au`, `standalone` or `aax` |
@@ -93,7 +93,7 @@ flags, which are the same as `cargo xtask`'s:
 | `--plugin-id` | build, launch | Only this plugin, for crates with several |
 | `--features` | build | Cargo features for the plugin crate, comma-separated |
 | `--clean` | build | Remove previous outputs first |
-| `-s, --scope` | install, uninstall | For `install`: `default` (your user folders, or the system folder for AAX), `user` or `system`. For `uninstall`: `all` (default), `user` or `system` |
+| `-s, --scope` | install, uninstall | For `install`: `default`, `user` or `system` (see [install folders](#install-folders)). For `uninstall`: `all` (default), `user` or `system` |
 | `--dry-run` | build, validate, install, uninstall | Print what would run without running it |
 | `--continue-on-error` | build, validate, install, uninstall | Keep going when one target fails |
 | `--checks` | validate | `build-artifacts`, `external-validators` or both (default) |
@@ -102,9 +102,42 @@ flags, which are the same as `cargo xtask`'s:
 | `--no-pluginval` | validate | Skip pluginval |
 | `--skip-gui-tests` | validate | Skip validator tests that open the editor |
 
-Native backends don't need CMake. Their bundles go to `nova/plugins/<profile>/native/`,
-next to the wrapper builds. `-t auv3` builds the AUv3 app extension inside its container
+VST3, AU and the standalone app build with Nova's native backends unless plugin.toml or
+`--backend` picks `wrapper`; AAX builds with clap-wrapper unless it picks `native`. Native
+builds don't need CMake. Their bundles go to `nova/plugins/<profile>/native/`, next to the
+wrapper builds. `-t auv3` builds the AUv3 app extension inside its container
 app. It's never built by default and needs `"au"` in `formats`.
+
+LV2 has only Nova's own backend. `-t lv2` builds `nova/plugins/<profile>/<slug>.lv2`: the
+plugin's binary and the Turtle files describing it, written from plugin.toml and
+params.lock. Each parameter is a control port in its own units, at an index that never
+moves, so hosts keep automation across releases (see [`[ids] lv2_uri`](plugin-toml.md#ids)
+and [`[build] lv2_bundle`](plugin-toml.md#build)). `validate` runs no LV2 validator yet,
+and `bundle` leaves LV2 out of installers for now.
+
+### Install folders
+
+`install` puts each format in your own plug-in folders by default, and AAX in the system's,
+the only place Pro Tools looks. On Windows the default is the system's folders for every
+format (`%COMMONPROGRAMFILES%\CLAP`, `\VST3`): FL Studio scans CLAP only there, and
+Steinberg calls the per-user VST3 folder one for development. Without administrator rights
+`install` puts them in your own folders instead (`%LOCALAPPDATA%\Programs\Common`) and warns.
+Run it from a terminal opened as administrator to reach every host, or pass
+`--scope=user` to choose your own folders. On macOS, FL Studio also scans CLAP only in
+`/Library/Audio/Plug-Ins/CLAP`: use `--scope=system` for it.
+
+Logic and GarageBand cache an AU's buses and parameters by its version. `install` warns
+when they changed since the last install but the version didn't: bump it, or use Logic's
+Plug-in Manager › Reset & Rescan Selection.
+
+LV2 installs to `~/.lv2` on Linux (`/usr/lib/lv2` system-wide), `~/Library/Audio/Plug-Ins/LV2`
+on macOS (`/Library/Audio/Plug-Ins/LV2`), and `%APPDATA%\LV2` on Windows
+(`%COMMONPROGRAMFILES%\LV2`), the folders LV2 hosts search. Hosts list a new plugin after
+their next scan.
+
+`validate` explains the auval failures it recognises. "a Meta Param Flag is NOT set"
+means a parameter changes others: mark it `meta = true` (see
+[plugin-toml.md](plugin-toml.md#param)).
 
 ### Render
 
@@ -136,7 +169,10 @@ nova export vst3,au,reaper --out presets/
 ```
 
 `export` writes DAW files from the factory presets and `[[remote_page]]` tables. The
-kinds are `vst3`, `au`, `reaper`, `ableton`, `nks` and `all`, repeated or comma-separated.
+kinds are `vst3`, `au`, `reaper`, `ableton`, `nks`, `lv2` and `all`, repeated or
+comma-separated. `lv2` writes a preset bundle (`<name>-presets.lv2`) that LV2 hosts find
+in their LV2 folders beside the plugin; the plugin's own bundle already carries the same
+presets.
 `ableton` needs a template saved from Live, and fails with `template_missing` (and the
 steps to make one) without it; `all` skips it instead. Output goes to
 `<target>/nova-plugins/<project>/nova/export/<kind>/` unless you pass `--out`.
@@ -202,7 +238,7 @@ pass `--out`.
 
 These are read from the environment. The project's `.env` file is only read for
 `NOVA_AAX_SDK`, `AAX_SDK_ROOT`, `AAX_VALIDATOR_DSH_ARCHIVE`,
-`AAX_VALIDATOR_TIMEOUT_SECS` and the four install folders.
+`AAX_VALIDATOR_TIMEOUT_SECS` and the five install folders.
 
 | Variable | Meaning |
 | --- | --- |
@@ -213,7 +249,7 @@ These are read from the environment. The project's `.env` file is only read for
 | `NOVA_AAX_SDK`, `AAX_SDK_ROOT` | The AAX SDK |
 | `AAX_VALIDATOR_DSH_ARCHIVE` | The AAX Validator, for `validate` |
 | `AAX_VALIDATOR_TIMEOUT_SECS` | How long `validate` waits for the AAX Validator |
-| `NOVA_CLAP_DIR`, `NOVA_VST3_DIR`, `NOVA_AU_DIR`, `NOVA_AAX_DIR` | Where `install` puts that format when `--scope` isn't given, in place of the system's plug-in folder; `uninstall` looks there too. A relative path is from the project root |
+| `NOVA_CLAP_DIR`, `NOVA_VST3_DIR`, `NOVA_AU_DIR`, `NOVA_AAX_DIR`, `NOVA_LV2_DIR` | Where `install` puts that format when `--scope` isn't given, in place of the system's plug-in folder; `uninstall` looks there too. A relative path is from the project root |
 | `NOVA_STANDALONE_ASIO` | `1` adds ASIO to the Windows standalone app |
 | `NOVA_HOT_RELOAD` | `0` turns off DSP hot reload |
 | `NOVA_WEBVIEW2_BOOTSTRAPPER` | For `bundle` on Windows with a web editor: the path to a local copy of the WebView2 bootstrapper, or `skip` to leave it out. By default it's downloaded |
@@ -222,7 +258,10 @@ These are read from the environment. The project's `.env` file is only read for
 | `NOVA_NOTARY_PROFILE` | For `bundle` on macOS: an `xcrun notarytool` keychain profile, to notarize the `.pkg`. Needs both identities above |
 | `NOVA_WINDOWS_SIGN_COMMAND` | For `bundle` on Windows: a command run on each binary and on the installer to sign it |
 | `NOVA_PACE_WRAPTOOL`, `NOVA_PACE_ACCOUNT`, `NOVA_PACE_WCGUID` | For `bundle`: AAX signing with PACE's `wraptool` |
-| `NOVA_PACE_KEYFILE`, `NOVA_PACE_KEYPASSWORD` | For `bundle` on Windows: the `.pfx` certificate and password `wraptool` signs AAX with |
+| `NOVA_PACE_SIGNID` | For `bundle` on Windows: the thumbprint of the certificate `wraptool` signs AAX with, from the Windows certificate store. Use this for a certificate on a token, an HSM or a cloud signing service |
+| `NOVA_PACE_SIGNTOOL` | With `NOVA_PACE_SIGNID`: the `signtool.exe` `wraptool` runs, if it doesn't find one |
+| `NOVA_PACE_KEYFILE`, `NOVA_PACE_KEYPASSWORD` | For `bundle` on Windows, instead of `NOVA_PACE_SIGNID`: a `.pfx` certificate and its password |
+| `NOVA_PACE_EXTRA_SIGNING_OPTIONS` | For `bundle`: passed to `wraptool --extrasigningoptions`, for example `digest_sha256` |
 
 `NOVA_WINDOWS_ARCH=arm64` needs `rustup target add aarch64-pc-windows-msvc` and Visual
 Studio's ARM64 build tools. Output goes to an `arm64` folder next to the x64 build. AAX

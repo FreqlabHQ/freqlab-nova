@@ -566,3 +566,32 @@ fn ambisonics_an_audio_unit_cant_express_are_refused() {
         ));
     }
 }
+
+#[test]
+fn a_unit_announcing_its_class_info_changed_marks_its_state_changed() {
+    let delay = AuDescription::new("aufx", "dely", "appl").unwrap();
+    let mut unit = AuInstance::new(delay).unwrap();
+    assert!(!unit.poll().contains(&crate::HostRequest::StateDirty));
+    // What AudioToolbox calls when the unit notifies a change of `ClassInfo` (its own
+    // editor loaded a sample, say), with the refcon the instance registered.
+    let refcon = &*unit.unit.changes as *const std::sync::atomic::AtomicU32 as *mut c_void;
+    // SAFETY: the instance's own refcon, alive as long as the unit.
+    unsafe {
+        unit::property_changed(
+            refcon,
+            unit.raw(),
+            kAudioUnitProperty_ClassInfo,
+            kAudioUnitScope_Global,
+            0,
+        )
+    };
+    assert!(unit.poll().contains(&crate::HostRequest::StateDirty));
+    assert!(
+        !unit.poll().contains(&crate::HostRequest::StateDirty),
+        "once"
+    );
+    // The host restoring state doesn't tell it back.
+    let state = unit.save_state().unwrap();
+    unit.load_state(&state).unwrap();
+    assert!(!unit.poll().contains(&crate::HostRequest::StateDirty));
+}

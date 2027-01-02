@@ -10,6 +10,11 @@ export type LayoutClass = "none" | "mono" | "stereo" | "surround" | "unknown";
  * its crashes and hangs. */
 export type Isolation = "in-process" | "out-of-process";
 
+/** Where an editor that can't be embedded shows (a plugin out of process, on macOS):
+ * over the rack, moving with its window, or in a window of its own, beside the rack's and
+ * left where the user puts it. */
+export type EditorWindow = "attached" | "separate";
+
 /** One plugin a source offers. */
 export type CatalogEntry = {
   /** Unique across formats (`clap:com.vendor.plugin`, `au:aufx:dely:appl`). */
@@ -69,15 +74,80 @@ export type ScanProgress = {
   done: number;
   /** Files to scan. */
   total: number;
+  /** The file scanned last. */
   current: string | null;
+  /** The files being scanned now, longest first. */
+  scanning: ScanningFile[];
+  /** The scan was stopped: it is ending, or it ended before scanning every file. */
+  stopped: boolean;
+  /** Another instance sharing the plugin list is scanning: this one waits for it, shows
+   * what it found, and then scans whatever is still new. */
+  waiting: boolean;
   /** Why the last scan couldn't run at all (no helper, unwritable cache). */
   error: string | null;
+};
+
+/** What loads a preset, in its format's terms (from `RackClient.presets`, passed back as
+ * given). */
+export type PresetRef =
+  | { kind: "clap"; location: "Plugin" | { File: string }; loadKey: string }
+  | { kind: "program"; index: number }
+  | { kind: "factory"; number: number }
+  | { kind: "file"; path: string }
+  | { kind: "lv2"; uri: string }
+  | { kind: "au-user"; number: number };
+
+/** One of the hosted plugin's presets. */
+export type PluginPreset = {
+  name: string;
+  /** A group to show it under (a feature word, a preset subfolder); empty when none. */
+  category: string;
+  /** Who made it; empty when not known. */
+  creator: string;
+  /** It came with the plugin, rather than from the user. */
+  factory: boolean;
+  preset: PresetRef;
+};
+
+/** The hosted plugin's presets and the user's. */
+export type PresetList = {
+  /** The plugin's own presets, then its preset files. */
+  plugin: PluginPreset[];
+  /** The names of the user's presets for this plugin. */
+  user: string[];
+  /** The preset loaded last, until the plugin changes. */
+  current: string | null;
+  /** User presets can be kept (the rack has a data folder). */
+  canSave: boolean;
+  /** The plugin keeps presets saved through it, among its own (an Audio Unit v3's user
+   * presets, an LV2's preset bundles). */
+  canSaveToPlugin: boolean;
+};
+
+/** A plugin loading into the rack. */
+export type LoadingPlugin = {
+  name: string;
+  /** Whole seconds it has taken so far. */
+  seconds: number;
+  /** It loads in its own process, so the DAW goes on meanwhile; in process the DAW waits
+   * while it loads, as plugin formats require. */
+  background: boolean;
+};
+
+/** A file being scanned, while a scan runs. */
+export type ScanningFile = {
+  /** The plugin file or bundle. */
+  path: string;
+  /** How long it has taken so far, in seconds. */
+  seconds: number;
 };
 
 /** A file whose scan failed. */
 export type CatalogFailure = {
   path: string;
-  /** Why the scan failed, for the user. */
+  /** A few words on why the scan failed, for the user. */
+  summary: string;
+  /** Why the scan failed, in full. */
   error: string;
   /** Left out of automatic rescans until the user retries it. */
   blocked: boolean;
@@ -114,9 +184,10 @@ export type HostedPlugin = {
   source: string | null;
   isolation: Isolation;
   hasEditor: boolean;
-  /** Its editor: closed, embedded in the rack's window, or floating in a window of its own
-   * (out of process on macOS). */
-  editor: "closed" | "embedded" | "floating";
+  /** Its editor: closed, embedded in the rack's window, floating in a window of its own
+   * (out of process on macOS and Windows), or in a window the plugin made itself (some LV2
+   * plugins), which the rack neither holds nor moves. */
+  editor: "closed" | "embedded" | "floating" | "own";
 };
 
 /** `exact` and `exact-when-stopped` report the hosted plugin's latency and ask the DAW to
@@ -189,8 +260,143 @@ export type ChangeSummary = {
   state: StateOutcome;
 };
 
+/** A slot's place in the rack, kept in saved state and never reused while the rack lives. */
+export type SlotId = number;
+
+/** One step of the chain: a slot, or lanes side by side (each a chain of slots) that add
+ * up where they meet. */
+export type Step = { slot: SlotId } | { split: SlotId[][] };
+
+/** A place in the chain: a step of its own at that index; into a split's lane (a lane one
+ * past the last is a new lane); or in a lane of its own beside a slot. */
+export type ChainPosition =
+  | { step: number }
+  | { lane: { split: number; lane: number; index: number } }
+  | { parallelTo: SlotId }
+  | { parallelBefore: SlotId };
+
+/** What a slot does in the chain: a source starts the audio (an instrument rack's
+ * instruments), a processor takes the audio before it. */
+export type SlotRole = "source" | "processor";
+
+/** The fields a slot's status and the rack's status (for the selected slot) share. */
+export type SlotFields = {
+  state: SlotState;
+  /** The build a rollback would load. */
+  lastGood: { version: string } | null;
+  /** What the hosted build started from. */
+  stateOutcome: StateOutcome;
+  /** The version the last "what changed" summary is about. */
+  changed: string | null;
+  /** Why the slot is in standby, if it is. */
+  standby: StandbyReason | null;
+  /** The other identity the source offers, while the user hasn't decided. */
+  offer: SourceOffer | null;
+  /** The source and identity the slot follows. */
+  bound: { source: string; identity: string } | null;
+  /** Follows a source to another identity without asking. */
+  autoFollow: boolean;
+  plugin: HostedPlugin | null;
+  /** A plugin the slot should host but can't (missing, refused, crashed while loading),
+   * kept so saving the host's state doesn't lose it; `reason` says why, for the user. */
+  placeholder: {
+    identifier: string;
+    name: string;
+    vendor: string;
+    format: string;
+    path: string;
+    reason: string;
+  } | null;
+  /** How the hosted plugin's helper process ended, while it is down. */
+  crash: string | null;
+  /** The last thing that went wrong, for the slot's status light. */
+  error: string | null;
+  /** Watching is on: the slot follows new builds of the hosted plugin's bundle. */
+  watch: boolean;
+  /** The file or bundle watched. */
+  watching: string | null;
+  /** How many builds the watched bundle has had, counting the first scan as 1. */
+  build: number | null;
+  /** Sources may not switch the plugin. */
+  pinned: boolean;
+  isolation: Isolation;
+  /** The user may change where the hosted plugin runs; false when the product decides. */
+  isolationChoice: boolean;
+  /** The hosted plugin's main input or output has another layout than the slot's (it
+   * refused the slot's), so the routing converts between them. */
+  adapted: boolean;
+  /** The plugin the user picked, while it loads; the current one plays until it is in. */
+  loading: LoadingPlugin | null;
+  /** The preset loaded last, until the plugin changes. */
+  preset: string | null;
+};
+
+/** One slot of the rack's chain. */
+export type SlotStatus = SlotFields & {
+  id: SlotId;
+  role: SlotRole;
+  /** False while a slot added to the chain loads its first plugin: it isn't in the
+   * topology yet, and goes if the load fails. */
+  placed: boolean;
+  /** The user bypassed it. */
+  bypass: boolean;
+  /** The user soloed it. */
+  solo: boolean;
+  /** The plugin's share of the slot's output, 0 to 1. */
+  mix: number;
+  /** It is bypassed: by the user, the rack's bypass, or another slot's solo. */
+  bypassed: boolean;
+  /** Its lane is left out of its split (beside a soloed lane, or past the first while the
+   * rack is bypassed). */
+  muted: boolean;
+};
+
+/** An item of a context menu, as the host sends it. */
+export type MenuItem =
+  | { Entry: { label: string; enabled: boolean; action: number } }
+  | { Check: { label: string; enabled: boolean; checked: boolean; action: number } }
+  | "Separator"
+  | { Submenu: { label: string; enabled: boolean; items: MenuItem[] } }
+  | { Title: { title: string; enabled: boolean } };
+
+/** What a context menu is for: the plugin as a whole, or one of its parameters. */
+export type ContextMenuTarget = "Global" | { Param: number };
+
+/** A context menu a hosted plugin asked the rack to show: the rack's items and the
+ * plugin's own. */
+export type PopupMenuStatus = {
+  slot: SlotId;
+  target: ContextMenuTarget;
+  host: MenuItem[];
+  plugin: MenuItem[];
+  /** Where across the plugin's embedded editor it was asked for, in the editor's units
+   * (points on macOS, pixels elsewhere); `null` when its editor floats. */
+  x?: number | null;
+};
+
+/** What the user did with a context menu: picked a rack item or a plugin item (by the
+ * action the menu gives it), or closed it. */
+export type MenuChoice = { Host: number } | { Plugin: number } | "Dismissed";
+
+/** A MIDI controller bound to a macro. */
+export type MidiBinding = { channel: number; controller: number; index: number };
+
 /** The slot, the hosted plugin and the rack's settings, as the plugin last reported them. */
 export type RackStatus = {
+  /** A context menu a plugin asked for, to show until the user picks from it. */
+  menu?: PopupMenuStatus | null;
+  /** The macro the next MIDI controller that moves will drive. */
+  learning?: number | null;
+  /** The MIDI controllers bound to macros. */
+  midi?: MidiBinding[];
+  /** The chain, step by step. */
+  topology?: Step[];
+  /** The slot the editor shows, whose fields the status repeats at its top level. */
+  selected?: SlotId | null;
+  /** Every slot, in chain order, then any still loading their first plugin. */
+  slots?: SlotStatus[];
+  /** Why the last slot added to the chain didn't load (the slot went with it). */
+  chainError?: string | null;
   state: SlotState;
   /** The build a rollback would load. */
   lastGood: { version: string } | null;
@@ -230,6 +436,11 @@ export type RackStatus = {
   /** Sources may not switch the plugin. */
   pinned: boolean;
   isolation: Isolation;
+  /** The user may change where the hosted plugin runs; false when the product decides. */
+  isolationChoice: boolean;
+  editorWindow: EditorWindow;
+  /** The user may change where plugin windows show; false when the product decides. */
+  editorWindowChoice: boolean;
   latencyMode: LatencyMode;
   bypass: boolean;
   /** The latency the rack reports to its host, in samples, as of its last activation. */
@@ -246,6 +457,10 @@ export type RackStatus = {
   notes: boolean;
   /** The installed plugins' current or last scan. */
   scan: ScanProgress;
+  /** The plugin the user picked, while it loads; the current one plays until it is in. */
+  loading: LoadingPlugin | null;
+  /** The preset loaded last, until the plugin changes. */
+  preset: string | null;
   /** The rack's editor window, while it is open (macOS only): its size, whether a drawer
    * covers the hosted editor, and why the hosted plugin's editor didn't open. */
   editor: { width: number; height: number; drawer: boolean; error: string | null } | null;
@@ -299,6 +514,8 @@ export type MacroInfo = {
   name: string;
   /** Its value, 0 to 1. */
   value: number;
+  /** The slot whose plugin it drives; `null` when unmapped. */
+  slot?: SlotId | null;
   /** The hosted parameter's ID, as last matched; `null` when unmapped. */
   paramId: number | null;
   /** The hosted parameter's name, as last matched; `null` when unmapped. */
@@ -317,6 +534,15 @@ export type MappableParam = {
   name: string;
   /** Its group path, names separated by `/` (`Oscillator/Filter`). */
   module: string;
+};
+
+/** The macros, the hosted parameters they can drive, and the rack's own items for a
+ * parameter (map to a macro, learn MIDI, remove the mapping), as a plugin's context menu
+ * has them; run one with `client.paramAction`. */
+export type MacroList = {
+  macros: MacroInfo[];
+  params: MappableParam[];
+  paramMenu?: MenuItem[];
 };
 
 /** Gains from `inputs` channels to `outputs` channels: output `o` is the sum over `i` of

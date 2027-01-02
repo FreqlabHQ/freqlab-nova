@@ -2,6 +2,8 @@
 //! `builds`: against a plugin that changes everything but its type between builds.
 
 mod builds;
+mod rewire;
+mod tails;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,7 +12,7 @@ use nova_graph::{Event, EventBuffer, EventKind, GraphProcessor, NoteTarget};
 use nova_plugin_host::PluginDescription;
 
 use super::*;
-use crate::hooks::{GateDecision, OutputPolicy, PeriodicSilence};
+use crate::hooks::{GateDecision, GateRequest, OutputPolicy, PeriodicSilence};
 use crate::matrix::MatrixError;
 use crate::plugin::{Isolation, LoadOptions};
 use crate::source::Resolved;
@@ -251,6 +253,130 @@ fn a_reload_carries_the_state_and_a_new_identity_starts_fresh() {
     }
 }
 
+/// The main input's left channel as an impulse at `at` (past the activation's fade-in),
+/// over `blocks` blocks; the left output.
+fn impulse_through(processor: &mut GraphProcessor, blocks: usize, at: usize) -> Vec<f32> {
+    let mut left = Vec::new();
+    let mut outputs = vec![vec![0.0; BLOCK]; 2];
+    for block in 0..blocks {
+        let mut inputs = vec![vec![0.0; BLOCK]; 4];
+        if at / BLOCK == block {
+            inputs[0][at % BLOCK] = 1.0;
+        }
+        let mut out_events = EventBuffer::default();
+        processor.process_block(
+            BLOCK,
+            &inputs,
+            &mut outputs,
+            (&quiet(), &mut out_events),
+            None,
+        );
+        left.extend_from_slice(&outputs[0]);
+    }
+    left
+}
+
+#[test]
+fn a_mix_adds_the_dry_input_in_time_with_the_plugin_and_bypass_stays_dry() {
+    let dir = scratch("mix");
+    let probe = example(&dir, &PROBE);
+    let mut slot = effect_slot(Isolation::InProcess, LatencyMode::Exact);
+    slot.load(&resolved(&probe), "test", StartState::Fresh)
+        .unwrap();
+    slot.plugin_mut()
+        .unwrap()
+        .set_param(PROBE_LATENCY, 64.0)
+        .unwrap();
+    slot.set_mix(0.5);
+    let (mut processor, latency) = slot.activate(48_000.0, BLOCK as u32);
+    assert_eq!(latency, 64, "the probe is late");
+    let at = 4 * BLOCK;
+    let out = impulse_through(&mut processor, 8, at);
+    let heard: Vec<_> = out
+        .iter()
+        .enumerate()
+        .filter(|(_, x)| x.abs() > 1e-4)
+        .map(|(i, x)| (i, (x * 1000.0).round() / 1000.0))
+        .collect();
+    assert_eq!(
+        heard,
+        [(at + latency as usize, 1.0)],
+        "half dry and half wet, as one impulse: the dry half waited for the plugin"
+    );
+    assert_eq!(slot.mix(), 0.5);
+    slot.set_mix(0.0);
+    let out = impulse_through(&mut processor, 8, at);
+    assert_eq!(out[at + latency as usize], 1.0, "dry alone, still in time");
+    slot.set_mix(0.25);
+    slot.set_bypassed(true);
+    // Past the bypass crossfade.
+    impulse_through(&mut processor, 8, usize::MAX);
+    let out = impulse_through(&mut processor, 8, at);
+    assert_eq!(
+        out[at + latency as usize],
+        1.0,
+        "bypassed: the input whatever the mix, on time"
+    );
+}
+
+#[test]
+fn a_bundle_rebuilt_since_another_slot_loaded_it_loads_from_a_copy() {
+    let dir = scratch("second-slot");
+    let gain = example(&dir, &GAIN);
+    let mut first = effect_slot(Isolation::InProcess, LatencyMode::Exact);
+    first.options_mut().shadow_dir = Some(dir.join("first"));
+    first
+        .load(&resolved(&gain), "test", StartState::Fresh)
+        .unwrap();
+    let load = |name: &str| {
+        let mut slot = effect_slot(Isolation::InProcess, LatencyMode::Exact);
+        slot.options_mut().shadow_dir = Some(dir.join(name));
+        slot.load(&resolved(&gain), "test", StartState::Fresh)
+            .unwrap();
+        slot
+    };
+    let copies = |name: &str| std::fs::read_dir(dir.join(name)).map_or(0, Iterator::count);
+    let _second = load("second");
+    assert_eq!(copies("first"), 0, "the first load uses the bundle itself");
+    assert_eq!(
+        copies("second"),
+        0,
+        "unchanged: the library loaded already is the same"
+    );
+    // A rebuild: the bundle's files are newer. Windows doesn't let a loaded library be
+    // written, so there a rebuild can't replace it while it is loaded.
+    #[cfg(not(windows))]
+    {
+        let newest = std::time::SystemTime::now() + Duration::from_secs(60);
+        for file in bundle_files(&gain.path) {
+            std::fs::File::options()
+                .write(true)
+                .open(&file)
+                .unwrap()
+                .set_modified(newest)
+                .unwrap();
+        }
+        let _third = load("third");
+        assert_eq!(
+            copies("third"),
+            1,
+            "the library at its path is the old build: the new one loads from a copy"
+        );
+    }
+}
+
+/// Every file in a bundle (a file, or a folder of them).
+#[cfg(not(windows))]
+fn bundle_files(path: &std::path::Path) -> Vec<std::path::PathBuf> {
+    if !path.is_dir() {
+        return vec![path.to_path_buf()];
+    }
+    std::fs::read_dir(path)
+        .unwrap()
+        .flat_map(|entry| bundle_files(&entry.unwrap().path()))
+        .collect()
+}
+
 #[test]
 fn a_missing_plugin_is_kept_as_a_placeholder_with_its_state() {
     let dir = scratch("missing");
@@ -474,6 +600,45 @@ fn notes_reach_a_hosted_instrument() {
         played.iter().chain(&rest).any(|s| s.abs() > 1e-3),
         "the synth played"
     );
+}
+
+#[test]
+fn an_empty_slot_set_silent_passes_neither_audio_nor_notes() {
+    let mut notes = EventBuffer::default();
+    notes.push(Event {
+        time: 0,
+        kind: EventKind::NoteOn {
+            note: NoteTarget::key(60),
+            velocity: 0.8,
+        },
+    });
+    let inputs = vec![vec![0.5; BLOCK]; 4];
+    for through in [true, false] {
+        let mut slot = effect_slot(Isolation::InProcess, LatencyMode::Exact);
+        slot.set_through_when_empty(through);
+        assert_eq!(slot.sends_events(), through, "before activation");
+        let (mut processor, _) = slot.activate(48_000.0, BLOCK as u32);
+        assert_eq!(slot.sends_events(), through);
+        let mut outputs = vec![vec![0.0; BLOCK]; 2];
+        let mut out_events = EventBuffer::default();
+        processor.process_block(
+            BLOCK,
+            &inputs,
+            &mut outputs,
+            (&notes, &mut out_events),
+            None,
+        );
+        assert_eq!(out_events.iter().count(), usize::from(through));
+        // Past the fade the graph's first commit starts with.
+        let left = run(&mut processor, 4, 0.5, 0.5, &quiet());
+        let heard = if through { 0.5 } else { 0.0 };
+        assert!((left[left.len() - 1] - heard).abs() < 1e-6);
+        if !through {
+            assert!(outputs[0].iter().chain(&left).all(|s| *s == 0.0));
+        }
+        slot.unload();
+        assert_eq!(slot.sends_events(), through, "as it was once unloaded");
+    }
 }
 
 #[test]

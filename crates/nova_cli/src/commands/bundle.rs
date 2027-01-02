@@ -125,6 +125,8 @@ fn build_universal(ctx: &BuildContext) -> CliResult<()> {
             PluginFormat::Aax => Some((Target::Aax, WrapperTarget::Aax, ctx.aax_backend())),
             // Made universal below.
             PluginFormat::Clap => None,
+            // Not packaged in installers yet (`bundle_package`).
+            PluginFormat::Lv2 => None,
         })
         .collect();
     if ctx.ships_standalone() {

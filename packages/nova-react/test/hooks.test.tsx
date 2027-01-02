@@ -24,10 +24,14 @@ import {
   BUTTON_KEYS,
   Knob,
   NovaProvider,
+  oneOf,
   ParamPanel,
   useABCompare,
   useAnimationFrame,
+  useBusConfig,
   useBytes,
+  useEvent,
+  useFileDrop,
   useCpuLoad,
   useData,
   useEditorState,
@@ -420,6 +424,29 @@ async function connectWithPushes(bindings: GeneratedBindings) {
   return { client, push: (message: PushMessage) => channel?.onmessage?.(message) };
 }
 
+describe("useBusConfig", () => {
+  it("shows the bus set the plugin pushes and asks for another", async () => {
+    const { client, push } = await connectWithPushes(bindings);
+    const sent: unknown[] = [];
+    const invoke = client.runtime.invoke.bind(client.runtime);
+    (client.runtime as { invoke: typeof invoke }).invoke = (command: string, args?: Record<string, unknown>) => {
+      if (command === "nova.busConfig.request") sent.push(args);
+      return invoke(command, args as never);
+    };
+    const { result } = renderHook(() => useBusConfig(), {
+      wrapper: ({ children }: { children: ReactNode }) => <NovaProvider client={client}>{children}</NovaProvider>,
+    });
+    expect(result.current.index).toBe(0);
+    expect(result.current.names).toEqual([]);
+    act(() => push({ type: "busConfig", busConfig: { index: 1, names: ["Stereo", "With side-chain"] } }));
+    expect(result.current.index).toBe(1);
+    expect(result.current.names).toEqual(["Stereo", "With side-chain"]);
+    expect(await result.current.request(0)).toBe(true);
+    expect(sent).toEqual([{ index: 0 }]);
+    client.dispose();
+  });
+});
+
 describe("re-render discipline", () => {
   it("a change to one parameter re-renders only that parameter's control", async () => {
     const client = connectBrowser(bindings, { signals: [] });
@@ -528,8 +555,7 @@ describe("re-render discipline", () => {
 
   it("a saved value its parser refuses gives the fallback", async () => {
     const { client, push } = await connectWithPushes(bindings);
-    const views = ["list", "grid"];
-    const asView = (saved: unknown) => (views.includes(saved as string) ? (saved as string) : undefined);
+    const asView = oneOf(["list", "grid"]);
     const { result } = renderHook(() => useEditorState("view", "list", asView), {
       wrapper: ({ children }) => <NovaProvider client={client}>{children}</NovaProvider>,
     });
@@ -537,6 +563,8 @@ describe("re-render discipline", () => {
     expect(result.current[0]).toBe("grid");
     // As a session saved by a version that had a third view.
     act(() => push({ type: "editor-state", state: { view: { kind: "tree" } } }));
+    expect(result.current[0]).toBe("list");
+    act(() => push({ type: "editor-state", state: { view: "tree" } }));
     expect(result.current[0]).toBe("list");
     client.dispose();
   });
@@ -608,6 +636,64 @@ describe("at the size of a real editor", () => {
     expect(result.current[1]?.value).toBe(0.5);
     expect(result.current.map((band) => band.set)).toEqual(before.map((band) => band.set));
     expect(result.current.map((band) => band.setPosition)).toEqual(before.map((band) => band.setPosition));
+    client.dispose();
+  });
+});
+
+describe("useEvent", () => {
+  it("hears the main-thread side's events by name until the component unmounts", async () => {
+    const client = connectBrowser(bindings, { signals: [] });
+    await client.ready;
+    const listeners = new Map<string, (value: unknown) => void>();
+    client.onEvent = (name, listener) => {
+      listeners.set(name, listener as (value: unknown) => void);
+      return () => listeners.delete(name);
+    };
+    const heard: unknown[] = [];
+    function Status() {
+      useEvent<{ licensed: boolean }>("licence", (state) => heard.push(state.licensed));
+      return null;
+    }
+    const view = render(
+      <NovaProvider client={client}>
+        <Status />
+      </NovaProvider>,
+    );
+    act(() => listeners.get("licence")?.({ licensed: true }));
+    expect(heard).toEqual([true]);
+    view.unmount();
+    expect(listeners.has("licence")).toBe(false);
+    client.dispose();
+  });
+});
+
+describe("useFileDrop", () => {
+  it("takes dropped files with its extensions while mounted", async () => {
+    const client = connectBrowser(bindings, { signals: [] });
+    await client.ready;
+    let listener: ((drop: { paths: string[] }) => void) | undefined;
+    const taken: (readonly string[] | undefined)[] = [];
+    let stopped = 0;
+    client.onFileDrop = (next, options) => {
+      listener = next as typeof listener;
+      taken.push(options?.extensions);
+      return () => stopped++;
+    };
+    const heard: string[][] = [];
+    function Pad() {
+      useFileDrop((drop) => heard.push(drop.paths), ["wav", "aif"]);
+      return null;
+    }
+    const view = render(
+      <NovaProvider client={client}>
+        <Pad />
+      </NovaProvider>,
+    );
+    expect(taken).toEqual([["wav", "aif"]]);
+    act(() => listener?.({ paths: ["/samples/Kick.wav"] }));
+    expect(heard).toEqual([["/samples/Kick.wav"]]);
+    view.unmount();
+    expect(stopped).toBe(1);
     client.dispose();
   });
 });

@@ -3,16 +3,16 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The extension of state files (File > Save State As).
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 const STATE_EXTENSION: &str = "novastate";
 
 /// What a command says when the app is in the middle of something else on the main
 /// thread (a plugin callback that opened a dialog): nothing was done.
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 pub(crate) const APP_BUSY: &str = "the app is busy; try again";
 
 /// What the File menu's state commands tell the user in a dialog.
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 enum StateNotice {
     /// News, not a failure: the plugin keeps no state.
     NothingToSave,
@@ -20,7 +20,7 @@ enum StateNotice {
     NotSaved(String),
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 impl StateNotice {
     fn title(&self) -> &'static str {
         match self {
@@ -41,7 +41,7 @@ impl StateNotice {
 /// File > Load State, once a file is chosen: reads `path` and gives the plugin its
 /// bytes through `load`, the platform's way to the app, which answers `None` while the
 /// app is busy.
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 fn load_state_file(
     path: &std::path::Path,
     load: impl FnOnce(Vec<u8>) -> Option<Result<(), String>>,
@@ -54,7 +54,7 @@ fn load_state_file(
 
 /// File > Save State As, before a file is chosen: the state to write (`state` is
 /// `App::plugin_state`'s answer), or what to tell the user instead.
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 fn state_to_save(state: Result<Option<Vec<u8>>, String>) -> Result<Vec<u8>, StateNotice> {
     match state {
         Ok(Some(state)) => Ok(state),
@@ -64,11 +64,13 @@ fn state_to_save(state: Result<Option<Vec<u8>>, String>) -> Result<Vec<u8>, Stat
 }
 
 /// File > Save State As, once a file is chosen.
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 fn save_state_file(path: &std::path::Path, state: &[u8]) -> Result<(), StateNotice> {
     std::fs::write(path, state).map_err(|error| StateNotice::NotSaved(error.to_string()))
 }
 
+#[cfg(target_os = "macos")]
+mod app_menus;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(all(target_os = "macos", not(feature = "webview-settings")))]
@@ -97,7 +99,6 @@ pub(crate) fn init_main_thread() {
 /// The microphone permission: not needed when the app opens no input; the user's answer
 /// on macOS; granted elsewhere, where the system asks no permission of desktop apps' audio
 /// devices.
-#[cfg(not(target_os = "linux"))]
 pub(crate) fn microphone_status(takes_input: bool) -> crate::settings_view::Microphone {
     if !takes_input {
         return crate::settings_view::Microphone::NotNeeded;
@@ -109,15 +110,23 @@ pub(crate) fn microphone_status(takes_input: bool) -> crate::settings_view::Micr
 }
 
 /// Asks the system for microphone access (macOS); nothing elsewhere.
-#[cfg(not(target_os = "linux"))]
 pub(crate) fn request_microphone() {
     #[cfg(target_os = "macos")]
     macos::request_microphone();
 }
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::run;
+// Linux's window arithmetic, compiled elsewhere for its tests.
+#[cfg(any(target_os = "linux", test))]
+mod linux_layout;
+
+// Linux without a display, and systems without a window of Nova's.
 #[cfg(not(any(target_os = "macos", windows)))]
 mod headless;
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 pub(crate) use headless::run;
 
 /// Set by SIGINT and SIGTERM (Ctrl+C and Ctrl+Break on Windows): the app quits as if

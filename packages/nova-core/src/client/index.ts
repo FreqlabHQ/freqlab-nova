@@ -14,8 +14,10 @@ import { createFrameLoop } from "./frames";
 import { createHistory } from "./history";
 import { createHostServices } from "./host";
 import { createKeyboard } from "./keyboard";
+import { createFileDrops } from "./file-drop";
 import { createMessaging } from "./messages";
 import { initialData, listenToPlugin } from "./page-hooks";
+import { createParamMenus } from "./param-menu";
 import { createParamSync, defaultParamStates } from "./params";
 import { createPresets } from "./presets";
 import { createSessionState } from "./session";
@@ -32,6 +34,8 @@ export type {
   ControlBox,
   EditHistory,
   FileDialogOptions,
+  FileDrop,
+  FileDropOptions,
   FrameCallback,
   Frameloop,
   HiddenParams,
@@ -109,6 +113,7 @@ export function createClient<B extends GeneratedBindings>(bindings: B, link: Cli
     indications: {},
     modulation: {},
     fault: null,
+    busConfig: { index: 0, names: [] },
     userScale: 1,
     keyboardMode: bindings.plugin.ui.keyboard ?? "host",
     controlClicks: false,
@@ -131,6 +136,7 @@ export function createClient<B extends GeneratedBindings>(bindings: B, link: Cli
   const params = createParamSync({ bindings, store, runtime, calls, recorder, native });
   const session = createSessionState(store, calls, recorder);
   const messaging = createMessaging(runtime, calls);
+  const fileDrops = createFileDrops(runtime);
   const keyboard = createKeyboard(store, runtime, calls);
   const page = createPageVisibility();
   const subscription = createSignalSubscription({
@@ -156,7 +162,9 @@ export function createClient<B extends GeneratedBindings>(bindings: B, link: Cli
   // A push carries the whole value, freshly parsed. Only what differs from the store gets
   // a new identity, so a selector of one key doesn't see every other key's changes (or the
   // echo of the editor's own write).
-  const showPushed = <K extends "editorState" | "data" | "track" | "indications" | "modulation" | "fault">(
+  const showPushed = <
+    K extends "editorState" | "data" | "track" | "indications" | "modulation" | "fault" | "busConfig",
+  >(
     key: K,
     pushed: NovaState[K],
   ) => {
@@ -191,11 +199,18 @@ export function createClient<B extends GeneratedBindings>(bindings: B, link: Cli
       case "fault":
         showPushed("fault", message.fault);
         break;
+      case "busConfig":
+        showPushed("busConfig", message.busConfig);
+        break;
       case "messages":
       case "midi":
       case "sysex":
       case "bytes":
+      case "events":
         messaging.receive(message);
+        break;
+      case "fileDrop":
+        fileDrops.receive(message);
         break;
       default:
         message satisfies never;
@@ -213,6 +228,7 @@ export function createClient<B extends GeneratedBindings>(bindings: B, link: Cli
       indications: hello.indications ?? {},
       modulation: hello.modulation ?? {},
       fault: hello.fault ?? null,
+      busConfig: hello.busConfig ?? { index: 0, names: [] },
       keyboardMode: hello.keyboardMode,
       controlClicks: hello.controlClicks ?? false,
       // The plugin forgets a page's editor keys when it says hello.
@@ -267,7 +283,14 @@ export function createClient<B extends GeneratedBindings>(bindings: B, link: Cli
     setText: params.setText,
     reset: params.reset,
     renameParam: params.rename,
-    showParamMenu: params.showParamMenu,
+    ...createParamMenus({
+      runtime,
+      params,
+      text: (key) => store.getState().params[key]?.text ?? "",
+      setTextFocus: keyboard.api.setTextFocus,
+    }),
+    requestBusConfig: (index) =>
+      runtime.invoke<{ ok: boolean }>("nova.busConfig.request", { index }).then((response) => response.ok),
     reportControls: params.reportControls,
     controlClick: params.controlClick,
     learnMidi: params.learnMidi,
@@ -275,6 +298,7 @@ export function createClient<B extends GeneratedBindings>(bindings: B, link: Cli
     midiMap: params.midiMap,
     ...session,
     ...messaging.api,
+    ...fileDrops.api,
     ...createPresets({ bindings, runtime, params }),
     ...keyboard.api,
     ...createEditorView(store, runtime, calls),
@@ -298,6 +322,7 @@ export function createClient<B extends GeneratedBindings>(bindings: B, link: Cli
       paramHold.dispose();
       page.dispose();
       messaging.dispose();
+      fileDrops.dispose();
       opened?.close?.();
     },
   };

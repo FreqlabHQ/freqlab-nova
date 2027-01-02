@@ -141,7 +141,8 @@ pub enum HostRequest {
     /// The plugin suggests showing this remote-control page.
     RemoteControlsSuggestPage(u32),
     /// The note names changed (read them again with
-    /// [`ClapInstance::note_names`](crate::ClapInstance::note_names)).
+    /// [`ClapInstance::note_names`](crate::ClapInstance::note_names), or a VST3's with
+    /// `Vst3Instance::note_names`, which a program list change announces too).
     NoteNamesChanged,
     /// The voice count or capacity changed (read it again with
     /// [`ClapInstance::voice_info`](crate::ClapInstance::voice_info)).
@@ -224,7 +225,7 @@ pub enum ContextMenuTarget {
 }
 
 /// What the host tells a plugin about the track it sits on (CLAP `track-info`).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct TrackInfo {
     /// The track's name, if it has one.
     pub name: Option<String>,
@@ -293,9 +294,6 @@ pub(crate) struct HostShared {
     pub(crate) fds: Mutex<Vec<(i32, u32)>>,
     /// The plugin, for thread-pool execution (set once it exists).
     pub(crate) plugin: std::sync::atomic::AtomicPtr<clap_sys::plugin::clap_plugin>,
-    /// Set while the plugin's thread-pool tasks run: a task asking for more is refused
-    /// rather than recursing.
-    pub(crate) in_exec: std::sync::atomic::AtomicBool,
     /// Callbacks made from the wrong thread (counted in debug builds).
     pub(crate) violations: Violations,
     /// What the processor found wrong with the plugin's audio, for `poll` to report.
@@ -334,7 +332,6 @@ impl HostShared {
             menu: Mutex::new(Vec::new()),
             fds: Mutex::new(Vec::new()),
             plugin: std::sync::atomic::AtomicPtr::new(ptr::null_mut()),
-            in_exec: std::sync::atomic::AtomicBool::new(false),
             violations: Violations::new(),
             faults: crate::fault::FaultState::new(),
             audio_log: AudioLog::new(),

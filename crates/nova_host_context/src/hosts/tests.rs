@@ -21,6 +21,8 @@ const ONE_PATH_PER_RULE: &[(Platform, &str, HostFamily, &str)] = &[
     (Macos, "/usr/local/bin/clap-validator", F::Validator, "Validator"),
     (Macos, "/Applications/AAX Validator/CommandLineTools/aaxval_dsh", F::AaxValidator, "AAX Validator"),
     (Other, "/work/nova/target/debug/xtask", F::NovaXtask, "Nova xtask"),
+    (Macos, "/Applications/VST Live Pro.app/Contents/MacOS/VST Live Pro", F::SteinbergVstLive, "Steinberg VST Live"),
+    (Windows, r"C:\Program Files\Steinberg\VST Live 2\VST Live 2.exe", F::SteinbergVstLive, "Steinberg VST Live"),
     (Macos, "/Applications/Final Cut Pro.app/Contents/MacOS/Final Cut Pro", F::AppleFinalCut, "Final Cut"),
     (Macos, "/Applications/Final Cut Pro Trial.app/Contents/MacOS/Final Cut Pro Trial", F::AppleFinalCut, "Final Cut"),
     (Macos, "/Applications/Ableton Live 11 Suite.app/Contents/MacOS/Live", F::AbletonLive, "Ableton Live 11"),
@@ -51,6 +53,8 @@ const ONE_PATH_PER_RULE: &[(Platform, &str, HostFamily, &str)] = &[
     (Windows, r"C:\Program Files\Steinberg\WaveLab 6\WaveLab.exe", F::SteinbergWavelab, "Steinberg Wavelab 6"),
     (Windows, r"C:\Program Files\Steinberg\Nuendo 13\Nuendo13.exe", F::SteinbergNuendo, "Steinberg Nuendo"),
     (Macos, "/Applications/WaveLab Pro 12.app/Contents/MacOS/WaveLab Pro 12", F::SteinbergWavelab, "Steinberg Wavelab"),
+    (Windows, r"C:\Program Files\Steinberg\Dorico5\Dorico5.exe", F::SteinbergDorico, "Steinberg Dorico"),
+    (Macos, "/Applications/Steinberg/VSTAudioEngine5.app/Contents/MacOS/VSTAudioEngine5", F::SteinbergDorico, "Steinberg Dorico"),
     (Macos, "/Applications/WaveBurner.app/Contents/MacOS/WaveBurner", F::WaveBurner, "WaveBurner"),
     (Windows, r"C:\Program Files\Steinberg\VST3PluginTestHost\VST3PluginTestHost.exe", F::SteinbergTestHost, "Steinberg TestHost"),
     (Windows, r"C:\Program Files\Muse Research\rm-host.exe", F::MuseReceptor, "Muse Receptor"),
@@ -95,6 +99,28 @@ fn every_rule_is_the_first_to_match_its_own_executable() {
         assert_eq!(matched.family, family, "{path}");
         assert_eq!(matched.display_name, name, "{path}");
         assert_eq!(HOST_RULES[index].family, family, "{path}");
+    }
+}
+
+#[test]
+fn steinbergs_other_hosts_and_the_new_sonar_are_known_by_the_names_they_report() {
+    for (platform, path, expected) in [
+        (
+            Windows,
+            r"C:\Program Files\Cakewalk\Sonar\Sonar.exe",
+            F::CakewalkSonar,
+        ),
+        (
+            Windows,
+            r"C:\Program Files\BandLab\Sonar\Sonar.exe",
+            F::CakewalkSonar,
+        ),
+        (Macos, "Dorico", F::SteinbergDorico),
+        (Windows, "Dorico", F::SteinbergDorico),
+        (Macos, "VST Live", F::SteinbergVstLive),
+        (Windows, "VST Live", F::SteinbergVstLive),
+    ] {
+        assert_eq!(family(platform, path), Some(expected), "{path}");
     }
 }
 

@@ -5,10 +5,23 @@ import { type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, 
 import { useShallow } from "zustand/react/shallow";
 
 import { PluginBrowser } from "./browser";
+import { type AddToChain, ChainView } from "./chain";
 import { useRack, useRackFailure, useRackInfo, useRackStatus } from "./context";
-import { BypassIcon, CloseIcon, DiagnosticsIcon, MacrosIcon, ReloadIcon, RoutingIcon, SettingsIcon } from "./icons";
+import {
+  BypassIcon,
+  ChainIcon,
+  CloseIcon,
+  DiagnosticsIcon,
+  MacrosIcon,
+  PresetsIcon,
+  ReloadIcon,
+  RoutingIcon,
+  SettingsIcon,
+} from "./icons";
+import { RackMenu } from "./menu";
 import { BuildChanges, DiagnosticsPanel, MacroMapper, RoutingMatrix } from "./panels";
-import type { LatencyMode, RackStatus } from "./types";
+import { PresetBrowser } from "./presets";
+import type { CatalogQuery, ChainPosition, Kind, LatencyMode, RackInfo, RackStatus, SlotRole } from "./types";
 
 /** The fixed latency budgets the settings offer. */
 const FIXED_BUDGETS = [256, 512, 1024, 2048];
@@ -48,28 +61,48 @@ export function SourceActions() {
 }
 
 /** The drawers `RackApp` opens over the hosted editor. */
-export type DrawerName = "browser" | "changes" | "routing" | "macros" | "diagnostics" | "settings";
+export type DrawerName =
+  "browser" | "presets" | "changes" | "routing" | "macros" | "diagnostics" | "settings" | "chain";
 
-/** What the strip shows of the status: everything but the scan and the editor's window,
- * which change without the strip changing. */
-type StripStatus = Omit<RackStatus, "scan" | "editor">;
+/** What the strip shows of the status: the selected slot and the rack's settings, without
+ * the scan, the editor's window, the chain, the menu and MIDI learn, which change without
+ * the strip changing. */
+type StripStatus = Omit<
+  RackStatus,
+  "scan" | "editor" | "topology" | "slots" | "chainError" | "menu" | "learning" | "midi"
+>;
 
 function stripStatus(status: RackStatus | null): StripStatus | null {
   if (!status) return null;
-  const { scan: _scan, editor: _editor, ...rest } = status;
+  const {
+    scan: _scan,
+    editor: _editor,
+    topology: _topology,
+    slots: _slots,
+    chainError: _chainError,
+    menu: _menu,
+    learning: _learning,
+    midi: _midi,
+    ...rest
+  } = status;
   return rest;
+}
+
+/** How many slots the chain has; `null` for a rack without a chain. */
+function chainLength(status: RackStatus | null): number | null {
+  return status?.topology ? (status.slots?.length ?? 0) : null;
 }
 
 /** The status light: green running, amber reloading/standby/placeholder/latency pending, red error. */
 export function statusLevel(
   status: Pick<
     RackStatus,
-    "crash" | "error" | "placeholder" | "state" | "pendingLatency" | "latency" | "plugin"
+    "crash" | "error" | "placeholder" | "state" | "pendingLatency" | "latency" | "plugin" | "loading"
   > | null,
 ): "ok" | "warn" | "error" | "empty" {
   if (!status) return "empty";
   if (status.crash || status.error) return "error";
-  const waiting = status.state === "standby" || status.state === "reloading";
+  const waiting = status.state === "standby" || status.state === "reloading" || status.loading !== null;
   if (status.placeholder || waiting || status.pendingLatency !== status.latency) return "warn";
   return status.plugin ? "ok" : "empty";
 }
@@ -86,6 +119,7 @@ function statusText(status: StripStatus | null, failure: string | null): string 
   if (!status) return failure ?? "Connecting…";
   if (failure) return failure;
   if (status.crash) return `Crashed: ${status.crash}`;
+  if (status.loading) return `Loading ${status.loading.name}…`;
   if (status.error) return status.error;
   if (status.placeholder) return `Missing: ${status.placeholder.reason}`;
   if (!status.plugin) return "No plugin";
@@ -128,7 +162,8 @@ function useBypassBox(button: RefObject<HTMLButtonElement | null>) {
   }, [client, button]);
 }
 
-/** The strip: plugin name, browser, reload, bypass, diagnostics, the status light. */
+/** The strip: plugin name, browser, reload, bypass, diagnostics, the status light; in a
+ * rack with a chain, the chain's drawer, with the slot count once there are several. */
 export function RackStrip({
   drawer,
   onDrawer,
@@ -143,6 +178,7 @@ export function RackStrip({
   const info = useRackInfo();
   const failure = useRackFailure();
   const status = useRackStatus(useShallow(stripStatus));
+  const slots = useRackStatus(chainLength);
   const open = (name: DrawerName) => onDrawer(drawer === name ? null : name);
   const bypass = useRef<HTMLButtonElement>(null);
   useBypassBox(bypass);
@@ -178,6 +214,18 @@ export function RackStrip({
         {plugin ? <span className="nhk-title-meta">{plugin.format}</span> : null}
         <span aria-hidden>▾</span>
       </button>
+      {plugin ? (
+        <button
+          type="button"
+          className="nhk-preset-button"
+          aria-pressed={drawer === "presets"}
+          title="Presets"
+          onClick={() => open("presets")}
+        >
+          <PresetsIcon />
+          <span className="nhk-preset-name">{status?.preset ?? "Presets"}</span>
+        </button>
+      ) : null}
       {badge ?? (ownBadge ? <span className="nhk-badge">{ownBadge}</span> : null)}
       {status?.adapted ? (
         <span
@@ -232,6 +280,23 @@ export function RackStrip({
         >
           <BypassIcon />
         </button>
+        {slots === null ? null : (
+          <button
+            type="button"
+            className="nhk-icon-button nhk-chain-button"
+            aria-label={slots > 1 ? `Chain: ${slots} slots` : "Chain"}
+            aria-pressed={drawer === "chain"}
+            title="The chain: add, order, bypass and mix plugins"
+            onClick={() => open("chain")}
+          >
+            <ChainIcon />
+            {slots > 1 ? (
+              <span className="nhk-count" aria-hidden>
+                {slots}
+              </span>
+            ) : null}
+          </button>
+        )}
         {info?.audio === false ? null : drawerButton("routing", "Routing", <RoutingIcon />)}
         {drawerButton("macros", "Macros", <MacrosIcon />)}
         {drawerButton("diagnostics", "Diagnostics", <DiagnosticsIcon />)}
@@ -303,6 +368,9 @@ export function RackSettings({ crashTest = false }: { crashTest?: boolean }) {
             watch: status.watch,
             watching: status.watching,
             isolation: status.isolation,
+            isolationChoice: status.isolationChoice,
+            editorWindow: status.editorWindow,
+            editorWindowChoice: status.editorWindowChoice,
             latencyMode: status.latencyMode,
             pinned: status.pinned,
             autoFollow: status.autoFollow,
@@ -347,12 +415,33 @@ export function RackSettings({ crashTest = false }: { crashTest?: boolean }) {
       <label className="nhk-setting">
         <input
           type="checkbox"
-          checked={settings.isolation === "in-process"}
+          checked={(settings.isolationChoice ? settings.isolation : settings.plugin?.isolation) === "in-process"}
+          disabled={!settings.isolationChoice}
+          title={settings.isolationChoice ? undefined : "This product decides where this plugin runs"}
           onChange={(event) =>
             void run((client) => client.setIsolation(event.target.checked ? "in-process" : "out-of-process"))
           }
         />
-        Run in process (the editor embeds in the rack; a crash takes the DAW down)
+        Run in process (lighter, but a crash takes the DAW down)
+      </label>
+      <label className="nhk-setting">
+        Plugin window
+        <select
+          aria-label="Plugin window"
+          value={settings.editorWindow}
+          disabled={!settings.editorWindowChoice}
+          title={
+            settings.editorWindowChoice
+              ? "An editor that can't embed (out of process on macOS) is kept over the rack"
+              : "This product decides where plugin windows show"
+          }
+          onChange={(event) =>
+            void run((client) => client.setEditorWindow(event.target.value === "separate" ? "separate" : "attached"))
+          }
+        >
+          <option value="attached">In the rack's window</option>
+          <option value="separate">A window of its own, where you put it</option>
+        </select>
       </label>
       <label className="nhk-setting">
         Latency
@@ -417,12 +506,37 @@ export function EditorArea() {
   const slot = useRackStatus(
     useShallow((status) =>
       status
-        ? { crash: status.crash, lastGood: status.lastGood, placeholder: status.placeholder, plugin: status.plugin }
+        ? {
+            crash: status.crash,
+            lastGood: status.lastGood,
+            placeholder: status.placeholder,
+            plugin: status.plugin,
+            editorError: status.editor?.error ?? null,
+            editorWindow: status.editorWindow,
+            loading: status.loading,
+          }
         : null,
     ),
   );
   if (!slot) return null;
-  const { crash, lastGood, placeholder, plugin } = slot;
+  const { crash, lastGood, placeholder, plugin, editorError, editorWindow, loading } = slot;
+  if (loading) {
+    return (
+      <div className="nhk-area" role="status">
+        <span className="nhk-spinner" aria-hidden="true" />
+        <h2>Loading {loading.name}…</h2>
+        <p className="nhk-muted">
+          {loading.background
+            ? "It starts in its own process; the DAW goes on, and the current plugin plays until it's in."
+            : "It loads in the DAW's process, which waits while it starts."}
+          {loading.seconds >= 2 ? ` ${loading.seconds} s` : ""}
+        </p>
+        <button type="button" className="nhk-button" onClick={() => void run((client) => client.cancelLoad())}>
+          Cancel
+        </button>
+      </div>
+    );
+  }
   if (crash) {
     return (
       <div className="nhk-area nhk-area-error" role="alert">
@@ -480,13 +594,25 @@ export function EditorArea() {
       </div>
     );
   }
+  if (plugin.editor === "own") {
+    return (
+      <div className="nhk-area">
+        <h2>{plugin.name}'s editor is in its own window</h2>
+        <p className="nhk-muted">
+          The plugin opens its editor in a window it makes itself. It closes when the rack's window does.
+        </p>
+      </div>
+    );
+  }
   if (plugin.editor === "floating") {
     return (
       <div className="nhk-area">
         <h2>{plugin.name}'s editor is in its own window</h2>
         <p className="nhk-muted">
-          It runs in a separate process, so its editor can't be inside the rack on macOS. Run it in process (settings)
-          to embed it.
+          {editorWindow === "attached"
+            ? "It runs in a separate process whose editor can't embed here, so it is a window of its own, kept over the rack as it moves. Run it in process to embed it."
+            : "It is in a window of its own, left where you put it."}{" "}
+          Settings choose where it goes.
         </p>
         <button
           type="button"
@@ -506,6 +632,22 @@ export function EditorArea() {
       </div>
     );
   }
+  if (editorError && plugin.editor === "closed") {
+    return (
+      <div className="nhk-area nhk-area-error" role="alert">
+        <h2>{plugin.name}'s editor didn't open</h2>
+        <p>{editorError}</p>
+        <p className="nhk-muted">The plugin is still running; only its editor is missing.</p>
+        <button
+          type="button"
+          className="nhk-button nhk-primary"
+          onClick={() => void run((client) => client.openEditor())}
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
   return (
     <div className="nhk-area">
       <button type="button" className="nhk-button" onClick={() => void run((client) => client.openEditor())}>
@@ -517,15 +659,28 @@ export function EditorArea() {
 
 const TITLES: Record<DrawerName, string> = {
   browser: "Plugins",
+  presets: "Presets",
   changes: "What changed",
   routing: "Routing",
   macros: "Macros",
   diagnostics: "Diagnostics",
   settings: "Settings",
+  chain: "Chain",
 };
 
-/** The default rack UI: the strip, the editor area and the drawers. A product replaces any
- * part (`drawers` adds or replaces drawer contents; `badge` fills the strip's slot). */
+/** What the browser opens on: the rack's own kind, adding to the chain too (an instrument
+ * rack layers an instrument added to its chain beside its instruments; the other chips
+ * find effects). */
+function browserKinds(kind: RackInfo["kind"] | undefined): CatalogQuery {
+  if (!kind) return {};
+  const kinds: Kind[] = [kind];
+  return { kinds };
+}
+
+/** The default rack UI: the strip, the editor area, the drawers and a plugin's context menu.
+ * A product replaces any part (`drawers` adds or replaces drawer contents; `badge` fills
+ * the strip's slot). Adding to the chain opens the browser for the new slot's plugin, and
+ * goes back to the chain once it is picked. */
 export function RackApp({
   drawers = {},
   badge,
@@ -534,31 +689,54 @@ export function RackApp({
   badge?: ReactNode;
 }) {
   const { client } = useRack();
+  const kind = useRackInfo()?.kind;
   const [drawer, setDrawer] = useState<DrawerName | null>(null);
-  const covered = drawer !== null;
+  // Where the browser adds a slot, while it is open for that.
+  const [adding, setAdding] = useState<{ at: ChainPosition; role: SlotRole } | null>(null);
+  // A menu covers the editor as a drawer does: the page can't draw over the hosted editor.
+  const menu = useRackStatus((status) => Boolean(status?.menu));
+  const covered = drawer !== null || menu;
   useEffect(() => {
     client.setDrawer(covered).catch((error: unknown) => reportFailure("rack.ui.drawer", error));
   }, [client, covered]);
-  const close = useCallback(() => setDrawer(null), []);
+  const show = useCallback((name: DrawerName | null) => {
+    setAdding(null);
+    setDrawer(name);
+  }, []);
+  const close = useCallback(() => show(null), [show]);
+  const add = useCallback<AddToChain>((at, role) => {
+    setAdding({ at, role });
+    setDrawer("browser");
+  }, []);
+  const added = useCallback(() => show("chain"), [show]);
   const content: Record<DrawerName, ReactNode> = {
-    browser: <PluginBrowser onLoaded={close} />,
+    // An instrument rack's browser opens on instruments, an effect rack's on effects; the
+    // filter can be turned off.
+    browser: adding ? (
+      <PluginBrowser key="add" at={adding.at} onLoaded={added} initialQuery={browserKinds(kind)} />
+    ) : (
+      <PluginBrowser onLoaded={close} initialQuery={browserKinds(kind)} />
+    ),
+    presets: <PresetBrowser />,
     changes: <BuildChanges />,
     routing: <RoutingMatrix />,
     macros: <MacroMapper />,
     diagnostics: <DiagnosticsPanel />,
     settings: <RackSettings />,
+    chain: <ChainView onAdd={add} />,
     ...drawers,
   };
   return (
     <div className="nhk-rack" data-drawer={drawer ?? "none"}>
-      <RackStrip drawer={drawer} onDrawer={setDrawer} badge={badge} />
+      <RackStrip drawer={drawer} onDrawer={show} badge={badge} />
       <main className="nhk-main">
         <EditorArea />
         {drawer ? (
-          <Drawer title={TITLES[drawer]} onClose={close}>
+          <Drawer title={drawer === "browser" && adding ? "Add a plugin" : TITLES[drawer]} onClose={close}>
             {content[drawer]}
           </Drawer>
         ) : null}
+        <RackMenu />
       </main>
     </div>
   );

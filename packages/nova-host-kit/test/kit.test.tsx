@@ -17,11 +17,13 @@ import {
   RackProvider,
   RackSettings,
   type RackClient,
+  ScanStatus,
   statusLevel,
   useCatalog,
   withGain,
 } from "../src";
 import { createMockRackClient } from "../src/mock";
+import { createRackSession } from "../src/store";
 
 afterEach(() => {
   cleanup();
@@ -48,12 +50,14 @@ describe("createRackClient", () => {
     await client.load("clap:x", "Installed");
     await client.setMatrix(true, null);
     await client.mapMacro(3, 7);
+    await client.paramAction(7, 2);
     await client.reportBypassBox([300, 6, 24, 24]);
     expect(await client.devBuilds("/p")).toEqual(["/a.clap"]);
     expect(invoke.mock.calls).toEqual([
       ["rack.load", { identifier: "clap:x", source: "Installed" }],
       ["rack.matrix.set", { input: true, matrix: null }],
       ["rack.macros.map", { index: 3, paramId: 7 }],
+      ["rack.params.action", { paramId: 7, action: 2 }],
       ["rack.controls", { bypass: [300, 6, 24, 24] }],
       ["rack.devBuilds", { project: "/p" }],
     ]);
@@ -146,6 +150,12 @@ describe("the browser", () => {
     renderRack(client);
     fireEvent.click(await screen.findByRole("button", { name: /No plugin/ }));
     const browser = await screen.findByRole("dialog", { name: "Plugins" });
+    // An effect rack's browser opens on effects.
+    const effects = within(browser).getByRole("button", { name: "Effects" });
+    expect(effects.getAttribute("aria-pressed")).toBe("true");
+    await within(browser).findByText("AUDelay");
+    expect(within(browser).queryByText("Surge XT")).toBeNull();
+    fireEvent.click(effects);
     await within(browser).findByText("Surge XT");
     fireEvent.input(within(browser).getByRole("searchbox", { name: "Search plugins" }), {
       target: { value: "gain vst3" },
@@ -172,7 +182,7 @@ describe("the browser", () => {
   });
 
   it("works from the keyboard: one Tab stop, arrows pick, Enter loads", async () => {
-    const client = createMockRackClient();
+    const client = createMockRackClient({ kind: "instrument" });
     renderRack(client);
     fireEvent.click(await screen.findByRole("button", { name: /No plugin/ }));
     const browser = await screen.findByRole("dialog", { name: "Plugins" });
@@ -201,7 +211,7 @@ describe("the browser", () => {
   });
 
   it("Space picks the focused row without loading it", async () => {
-    const client = createMockRackClient();
+    const client = createMockRackClient({ kind: "instrument" });
     const load = vi.spyOn(client, "load");
     renderRack(client);
     fireEvent.click(await screen.findByRole("button", { name: /No plugin/ }));
@@ -214,6 +224,9 @@ describe("the browser", () => {
 
   it("asks for the catalog once for the list and the scan status, and once the search settles", async () => {
     const client = createMockRackClient();
+    // The scan the browser starts, which ends with the catalog asked for again, has its
+    // own test.
+    vi.spyOn(client, "rescan").mockResolvedValue();
     const catalog = vi.spyOn(client, "catalog");
     render(
       <RackProvider client={client} pollMs={1000}>
@@ -231,10 +244,123 @@ describe("the browser", () => {
     expect(catalog.mock.calls.map(([query]) => query.text)).toEqual([undefined, "gain"]);
   });
 
+  it("scans for plugins installed since the last scan when it opens", async () => {
+    const client = createMockRackClient();
+    const rescan = vi.spyOn(client, "rescan");
+    render(
+      <RackProvider client={client} pollMs={1000}>
+        <PluginBrowser />
+      </RackProvider>,
+    );
+    await screen.findByText("Surge XT");
+    expect(rescan).toHaveBeenCalledWith(false);
+  });
+
+  it("opens on instruments in an instrument rack", async () => {
+    renderRack(createMockRackClient({ kind: "instrument" }));
+    fireEvent.click(await screen.findByRole("button", { name: /No plugin/ }));
+    const browser = await screen.findByRole("dialog", { name: "Plugins" });
+    expect(within(browser).getByRole("button", { name: "Instruments" }).getAttribute("aria-pressed")).toBe("true");
+    await within(browser).findByText("Surge XT");
+    expect(within(browser).queryByText("AUDelay")).toBeNull();
+  });
+
+  it("shows a running scan's progress, stops it, and skips a file slow to scan", async () => {
+    const mock = createMockRackClient();
+    let scan = {
+      running: true,
+      done: 12,
+      total: 400,
+      current: null,
+      scanning: [
+        { path: "/Library/Audio/Plug-Ins/VST3/Slow Synth.vst3", seconds: 14.6 },
+        { path: "/Library/Audio/Plug-Ins/CLAP/Quick.clap", seconds: 0.4 },
+      ],
+      stopped: false,
+      waiting: false,
+      error: null,
+    };
+    const client: RackClient = { ...mock, status: async () => ({ ...(await mock.status()), scan }) };
+    const stop = vi.spyOn(client, "stopScan");
+    const skip = vi.spyOn(client, "skipScan");
+    render(
+      <RackProvider client={client} pollMs={20}>
+        <ScanStatus />
+      </RackProvider>,
+    );
+    await screen.findByText("Scanning 12 of 400");
+    const bar = screen.getByRole<HTMLProgressElement>("progressbar", { name: "Scan progress" });
+    expect([bar.value, bar.max]).toEqual([12, 400]);
+    // Rescanning waits for this scan; a slow file says how long it has taken, and a quick
+    // one isn't listed.
+    expect(screen.queryByRole("button", { name: "Rescan" })).toBeNull();
+    expect(screen.getByText("14 s")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Skip Quick.clap" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Skip Slow Synth.vst3" }));
+    await waitFor(() => expect(skip).toHaveBeenCalledWith("/Library/Audio/Plug-Ins/VST3/Slow Synth.vst3"));
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(stop).toHaveBeenCalled());
+
+    scan = { ...scan, stopped: true };
+    await screen.findByText("Stopping…");
+    expect(screen.queryByRole("list", { name: "Slow to scan" })).toBeNull();
+    scan = { ...scan, running: false, scanning: [] };
+    await screen.findByText(/^Scan stopped: \d+ plugins\. Rescan to finish\.$/);
+    expect(screen.getByRole("button", { name: "Rescan" })).toBeTruthy();
+  });
+
+  it("lists each file that couldn't be scanned on a row, with the whole error under it and Retry", async () => {
+    const client = createMockRackClient();
+    const rescan = vi.spyOn(client, "rescan");
+    render(
+      <RackProvider client={client} pollMs={20}>
+        <ScanStatus />
+      </RackProvider>,
+    );
+    await screen.findByText("1 plugin couldn't be scanned");
+    expect(screen.getByText("Crashy")).toBeTruthy();
+    expect(screen.getByText("CLAP")).toBeTruthy();
+    expect(screen.getByText("Crashed while being scanned · left out until retried")).toBeTruthy();
+    expect(screen.getByText("the plugin crashed the scanner (signal 11)")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry Crashy" }));
+    await waitFor(() => expect(rescan).toHaveBeenCalledWith(false, ["/Library/Audio/Plug-Ins/CLAP/Crashy.clap"]));
+  });
+
+  it("says so while another instance's scan is waited for", async () => {
+    const mock = createMockRackClient();
+    const scan = {
+      running: true,
+      done: 0,
+      total: 0,
+      current: null,
+      scanning: [],
+      stopped: false,
+      waiting: true,
+      error: null,
+    };
+    const client: RackClient = { ...mock, status: async () => ({ ...(await mock.status()), scan }) };
+    render(
+      <RackProvider client={client} pollMs={20}>
+        <ScanStatus />
+      </RackProvider>,
+    );
+    await screen.findByText("Waiting for another instance's scan…");
+    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+  });
+
   it("shows a running scan's finds once a second, and its result when it ends", async () => {
     vi.useFakeTimers();
     const mock = createMockRackClient();
-    let scan = { running: true, done: 0, total: 400, current: null, error: null };
+    let scan = {
+      running: true,
+      done: 0,
+      total: 400,
+      current: null,
+      scanning: [],
+      stopped: false,
+      waiting: false,
+      error: null,
+    };
     const client: RackClient = {
       ...mock,
       status: async () => {
@@ -377,6 +503,128 @@ describe("the rack", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("crashed");
   });
 
+  it("chooses where an editor shows, in process too, and the area says where it is", async () => {
+    const client = createMockRackClient();
+    await client.load("clap:com.freqlab.nova-gain");
+    const setEditorWindow = vi.spyOn(client, "setEditorWindow");
+    renderRack(client);
+    await screen.findByText(/kept over the rack as it moves/);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const choice = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Plugin window" });
+    expect(choice.value).toBe("attached");
+    fireEvent.change(choice, { target: { value: "separate" } });
+    await waitFor(() => expect(setEditorWindow).toHaveBeenCalledWith("separate"));
+    await waitFor(() => expect(choice.value).toBe("separate"));
+    await screen.findByText(/left where you put it/);
+    // Floating is a choice of view: an in-process plugin's editor can float too.
+    await client.setIsolation("in-process");
+    await waitFor(() => expect(choice.disabled).toBe(false));
+  });
+
+  it("shows a picked plugin loading at once, says how long it takes, and cancels it", async () => {
+    const mock = createMockRackClient();
+    let loading: { name: string; seconds: number; background: boolean } | null = null;
+    const client: RackClient = {
+      ...mock,
+      status: async () => ({ ...(await mock.status()), loading }),
+      load: async () => {
+        loading = { name: "Big Synth", seconds: 3, background: true };
+      },
+      cancelLoad: vi.fn(async () => {
+        loading = null;
+      }),
+    };
+    const picked = createRackSession(client);
+    await picked.refresh();
+    const shown = picked.pick({ identifier: "clap:big", name: "Big Synth" });
+    // Before the plugin answers, from the pick alone.
+    expect(picked.store.getState().status?.loading).toEqual({ name: "Big Synth", seconds: 0, background: true });
+    await shown;
+    render(
+      <RackProvider client={client} pollMs={20}>
+        <EditorArea />
+      </RackProvider>,
+    );
+    await screen.findByText("Loading Big Synth…");
+    expect(screen.getByRole("status").textContent).toContain("3 s");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(client.cancelLoad).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByText("Loading Big Synth…")).toBeNull());
+  });
+
+  it("shows where plugins run and windows show as the product decided, without offering them", async () => {
+    const mock = createMockRackClient();
+    await mock.load("clap:com.freqlab.nova-gain");
+    const client: RackClient = {
+      ...mock,
+      status: async () => ({ ...(await mock.status()), isolationChoice: false, editorWindowChoice: false }),
+    };
+    renderRack(client);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const inProcess = await screen.findByRole<HTMLInputElement>("checkbox", { name: /Run in process/ });
+    expect(inProcess.disabled).toBe(true);
+    expect(inProcess.title).toBe("This product decides where this plugin runs");
+    expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Plugin window" }).disabled).toBe(true);
+  });
+
+  it("lists a plugin's presets by category, loads one, and saves and deletes the user's", async () => {
+    const client = createMockRackClient();
+    await client.load("clap:com.freqlab.nova-gain");
+    const loadPreset = vi.spyOn(client, "loadPreset");
+    renderRack(client);
+    fireEvent.click(await screen.findByRole("button", { name: "Presets" }));
+    const pads = await screen.findByRole("region", { name: "pad" });
+    fireEvent.click(within(pads).getByRole("button", { name: "Warm Pad" }));
+    await waitFor(() => expect(loadPreset).toHaveBeenCalledWith({ kind: "program", index: 1 }));
+    // The strip names the preset loaded last.
+    await screen.findByRole("button", { name: "Warm Pad", pressed: true });
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Preset name" }), { target: { value: "Mine" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const yours = await screen.findByRole("region", { name: "Your presets" });
+    expect(within(yours).getByRole("button", { name: "Mine" })).toBeTruthy();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search presets" }), { target: { value: "bass" } });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Warm Pad" })).toBeNull());
+    expect(screen.getByRole("button", { name: "Sub Bass" })).toBeTruthy();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search presets" }), { target: { value: "" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Delete Mine" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Your presets" })).toBeNull());
+  });
+
+  it("saves a preset in the plugin where it keeps them, and deletes only those the user saved", async () => {
+    const client = createMockRackClient({ pluginPresets: true });
+    await client.load("clap:com.freqlab.nova-gain");
+    const savePluginPreset = vi.spyOn(client, "savePluginPreset");
+    const deletePluginPreset = vi.spyOn(client, "deletePluginPreset");
+    renderRack(client);
+    fireEvent.click(await screen.findByRole("button", { name: "Presets" }));
+    await screen.findByRole("region", { name: "pad" });
+    // Factory presets can't be deleted.
+    expect(screen.queryByRole("button", { name: /from the plugin$/ })).toBeNull();
+    fireEvent.change(screen.getByRole("textbox", { name: "Preset name" }), { target: { value: " Lead " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save in plugin" }));
+    await waitFor(() => expect(savePluginPreset).toHaveBeenCalledWith("Lead"));
+    // Listed with the plugin's own, not the rack's.
+    const other = await screen.findByRole("region", { name: "Other" });
+    expect(within(other).getByRole("button", { name: "Lead" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Your presets" })).toBeNull();
+    fireEvent.change(screen.getByRole("textbox", { name: "Preset name" }), { target: { value: "Lead" } });
+    expect(screen.getByRole("button", { name: "Replace in plugin" })).toBeTruthy();
+    fireEvent.click(within(other).getByRole("button", { name: "Delete Lead from the plugin" }));
+    await waitFor(() => expect(deletePluginPreset).toHaveBeenCalledWith({ kind: "au-user", number: -1 }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Lead" })).toBeNull());
+  });
+
+  it("offers no saving in the plugin where it keeps no presets", async () => {
+    const client = createMockRackClient();
+    await client.load("clap:com.freqlab.nova-gain");
+    renderRack(client);
+    fireEvent.click(await screen.findByRole("button", { name: "Presets" }));
+    await screen.findByRole("region", { name: "pad" });
+    expect(screen.queryByRole("button", { name: /in plugin$/ })).toBeNull();
+    await expect(client.savePluginPreset("Lead")).rejects.toThrow("keeps no presets");
+  });
+
   it("re-renders the editor area only when what it shows changes", async () => {
     const client = createMockRackClient();
     await client.load("clap:com.freqlab.nova-gain");
@@ -442,6 +690,32 @@ describe("the rack", () => {
     fireEvent.click(cell);
     await waitFor(async () => expect((await client.matrix()).inputCustom).toBe(true));
     await screen.findByRole("button", { name: "Reset" });
+  });
+
+  it("offers the rack's own actions for each parameter, as a plugin's menu has them", async () => {
+    const client = createMockRackClient();
+    await client.load("clap:com.freqlab.nova-gain");
+    renderRack(client);
+    fireEvent.click(await screen.findByRole("button", { name: "Macros" }));
+    const params = await screen.findByRole("region", { name: "Parameters" });
+    const pick = async (...path: string[]) => {
+      fireEvent.click(within(params).getByRole("button", { name: "Actions for Tone" }));
+      for (const name of path) fireEvent.click(await within(params).findByRole("menuitem", { name }));
+    };
+    await pick("Map to Macro", "Macro 3");
+    await waitFor(async () => expect((await client.macros()).macros[2]?.paramName).toBe("Tone"));
+    await within(params).findByText("Macro 3");
+    expect(within(params).queryByRole("menu"), "closed once chosen").toBeNull();
+    // Learning uses the macro it has.
+    await pick("Learn MIDI");
+    await waitFor(async () => expect((await client.status()).learning).toBe(2));
+    await pick("Remove Mapping");
+    await waitFor(async () => expect((await client.macros()).macros[2]?.paramId).toBeNull());
+    // Escape closes the menu without a choice.
+    fireEvent.click(within(params).getByRole("button", { name: "Actions for Tone" }));
+    const first = await within(params).findByRole("menuitem", { name: "Map to Macro" });
+    fireEvent.keyDown(first, { key: "Escape" });
+    await waitFor(() => expect(within(params).queryByRole("menu")).toBeNull());
   });
 
   it("labels a 7.1.4 rack's routing by speaker", async () => {
@@ -574,6 +848,43 @@ describe("the rack", () => {
     fireEvent.click(within(changes).getByRole("button", { name: "Roll back to build 1" }));
     await waitFor(() => expect(rollback).toHaveBeenCalled());
     await waitFor(() => expect(screen.queryByRole("button", { name: "Changes" })).toBeNull());
+  });
+
+  it("says why the hosted editor didn't open, and tries again", async () => {
+    const mock = createMockRackClient();
+    await mock.load("clap:com.freqlab.nova-gain");
+    const client: RackClient = {
+      ...mock,
+      status: async () => {
+        const status = await mock.status();
+        return {
+          ...status,
+          plugin: status.plugin && { ...status.plugin, hasEditor: true, editor: "closed" },
+          editor: status.editor && { ...status.editor, error: "the host window has no view to embed in" },
+        };
+      },
+    };
+    const open = vi.spyOn(client, "openEditor");
+    renderRack(client);
+    await screen.findByRole("heading", { name: "Nova Gain's editor didn't open" });
+    expect(screen.getByText("the host window has no view to embed in")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(open).toHaveBeenCalled());
+  });
+
+  it("says a plugin's editor is in a window it made itself", async () => {
+    const mock = createMockRackClient();
+    await mock.load("clap:com.freqlab.nova-gain");
+    const client: RackClient = {
+      ...mock,
+      status: async () => {
+        const status = await mock.status();
+        return { ...status, plugin: status.plugin && { ...status.plugin, hasEditor: true, editor: "own" } };
+      },
+    };
+    renderRack(client);
+    await screen.findByRole("heading", { name: "Nova Gain's editor is in its own window" });
+    expect(screen.getByText(/in a window it makes itself/)).toBeTruthy();
   });
 
   it("names channels and judges the status light", () => {

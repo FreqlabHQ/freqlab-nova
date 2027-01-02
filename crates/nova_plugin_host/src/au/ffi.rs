@@ -256,7 +256,9 @@ pub(crate) const kAudioUnitProperty_ParameterStringFromValue: u32 = 33;
 pub(crate) const kAudioUnitProperty_PresentPreset: u32 = 36;
 pub(crate) const kAudioUnitProperty_OfflineRender: u32 = 37;
 pub(crate) const kAudioUnitProperty_ParameterValueFromString: u32 = 38;
+pub(crate) const kAudioUnitProperty_MIDIOutputCallbackInfo: u32 = 47;
 pub(crate) const kAudioUnitProperty_MIDIOutputCallback: u32 = 48;
+pub(crate) const kAudioUnitProperty_SupportsMPE: u32 = 58;
 pub(crate) const kAudioUnitProperty_ParameterValueStrings: u32 = 16;
 pub(crate) const kAudioUnitProperty_ParameterClumpName: u32 = 35;
 pub(crate) const kAudioUnitProperty_MIDIOutputEventListCallback: u32 = 63;
@@ -282,6 +284,8 @@ pub(crate) const kAudioFormatFlagIsNonInterleaved: u32 = 1 << 5;
 pub(crate) const kAudioTimeStampSampleTimeValid: u32 = 1 << 0;
 
 pub(crate) const kCFStringEncodingUTF8: u32 = 0x0800_0100;
+/// `kCFNumberSInt64Type`.
+pub(crate) const kCFNumberSInt64Type: CFIndex = 4;
 pub(crate) const kCFPropertyListBinaryFormat_v1_0: CFIndex = 200;
 pub(crate) const kCFPropertyListImmutable: usize = 0;
 
@@ -459,6 +463,11 @@ unsafe extern "C" {
         return_after_source: u8,
     ) -> i32;
     pub(crate) fn CFRelease(value: CFTypeRef);
+    pub(crate) fn CFGetTypeID(value: CFTypeRef) -> usize;
+    pub(crate) fn CFDictionaryGetTypeID() -> usize;
+    pub(crate) fn CFNumberGetTypeID() -> usize;
+    pub(crate) fn CFDictionaryGetValue(dictionary: CFTypeRef, key: *const c_void) -> CFTypeRef;
+    pub(crate) fn CFNumberGetValue(number: CFTypeRef, kind: CFIndex, value: *mut c_void) -> u8;
     pub(crate) fn CFStringCreateWithBytes(
         allocator: *const c_void,
         bytes: *const u8,

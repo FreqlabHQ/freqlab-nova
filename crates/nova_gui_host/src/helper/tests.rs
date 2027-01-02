@@ -13,7 +13,7 @@ const ROLE: &str = "NOVA_TEST_HELPER_ROLE";
 
 /// The helper side. Not a test unless the role is set: then it echoes frames (`echo`),
 /// reports its environment and descriptors (`inspect`), or ignores the socket, open or
-/// closed, and sleeps (`hang`).
+/// closed, and sleeps (`hang`), after one message (`say-and-hang`).
 #[test]
 fn helper_role() {
     let Some(role) = std::env::var_os(ROLE) else {
@@ -44,6 +44,12 @@ fn helper_role() {
         "hang" => loop {
             std::thread::sleep(Duration::from_secs(60));
         },
+        "say-and-hang" => {
+            channel.send(b"{}", &[], &[]).unwrap();
+            loop {
+                std::thread::sleep(Duration::from_secs(60));
+            }
+        }
         other => panic!("unknown role {other}"),
     }
 }
@@ -163,6 +169,61 @@ fn a_helper_that_stopped_reading_cannot_hold_the_drop() {
     drop(process);
     let elapsed = started.elapsed();
     assert!(elapsed < EXIT_GRACE * 6, "closing took {elapsed:?}");
+    assert!(matches!(
+        next(&heard),
+        Heard::Exited(Some(HelperExit::Signal(libc::SIGKILL)))
+    ));
+}
+
+/// Events whose message handler waits until the test lets it return.
+struct HeldUp {
+    entered: mpsc::Sender<()>,
+    release: mpsc::Receiver<()>,
+    heard: mpsc::Sender<Heard>,
+}
+
+impl HelperEvents for HeldUp {
+    fn message(&mut self, _frame: Frame) {
+        let _ = self.entered.send(());
+        let _ = self.release.recv();
+    }
+
+    fn exited(&mut self, exit: Option<HelperExit>) {
+        let _ = self.heard.send(Heard::Exited(exit));
+    }
+}
+
+#[test]
+fn a_reader_held_up_in_a_handler_cannot_hold_the_drop() {
+    let (entered_sender, entered) = mpsc::channel();
+    let (release, release_receiver) = mpsc::channel();
+    let (heard_sender, heard) = mpsc::channel();
+    let mut environment = x11();
+    environment.set(ROLE, "say-and-hang");
+    let process = HelperProcess::spawn(
+        &HelperProgram::Path(std::env::current_exe().unwrap()),
+        &role_args(),
+        &environment,
+        HeldUp {
+            entered: entered_sender,
+            release: release_receiver,
+            heard: heard_sender,
+        },
+    )
+    .unwrap();
+    entered
+        .recv_timeout(Duration::from_secs(20))
+        .expect("the helper's message reached the handler");
+    let started = Instant::now();
+    drop(process);
+    let elapsed = started.elapsed();
+    // The wait after the shutdown, then the one after the kill: not as long as the handler.
+    assert!(
+        elapsed >= EXIT_GRACE * 3 && elapsed < EXIT_GRACE * 6,
+        "closing took {elapsed:?}"
+    );
+    // The helper was killed; the reader reports it once the handler returns.
+    release.send(()).unwrap();
     assert!(matches!(
         next(&heard),
         Heard::Exited(Some(HelperExit::Signal(libc::SIGKILL)))

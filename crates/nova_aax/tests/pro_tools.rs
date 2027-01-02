@@ -16,8 +16,8 @@
 //! aax_plugin_ids = { stereo = "NvGS", mono = "NvGM", "5.1" = "NvG5" }
 //! ```
 //!
-//! (Ducker: a `stereo` ID), then `nova build -t clap,vst3,aax --backend
-//! vst3=native,aax=native` in the example.
+//! (Ducker: a `stereo` ID), then `nova build -t clap,vst3,aax --backend aax=native` in the
+//! example.
 
 #![allow(
     clippy::mod_module_files,
@@ -442,7 +442,7 @@ fn every_object_is_released() {
         assert!(min_width <= width && min_height <= height);
         assert_eq!(gui.detach(), AAX_SUCCESS);
     }
-    assert_eq!(plugin.live_objects(), 0, "ACFCanUnloadNow");
+    assert_eq!(plugin.can_unload_now(), ACF_OK, "ACFCanUnloadNow");
 }
 
 const BLOCK: usize = 256;

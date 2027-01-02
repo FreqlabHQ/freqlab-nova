@@ -1,8 +1,9 @@
 import { channelLabels } from "@freqlab/nova-core";
-import { memo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { hostedBuild, useRack, useRackData, useRackStatus } from "./context";
+import { HostedParams, paramLabel } from "./params";
 import {
   type BusShape,
   type ChangeSummary,
@@ -10,8 +11,10 @@ import {
   type LogEntry,
   type MacroFlag,
   type MacroInfo,
+  type MacroList,
   type MappableParam,
   matrixGain,
+  type MidiBinding,
   type NotePorts,
   type StateOutcome,
   withGain,
@@ -177,9 +180,7 @@ export function flagText(macro: MacroInfo): string {
   return `Was ${macro.paramName ?? "?"}: not sure which parameter it is now (${WHY[flag.why]}). It drives nothing until you choose.${suggestion}`;
 }
 
-type MacroData = { macros: MacroInfo[]; params: MappableParam[] };
-
-const paramLabel = (param: MappableParam) => (param.module ? `${param.module} / ${param.name}` : param.name);
+type MacroData = MacroList;
 
 /** Macros a new build left in doubt, each with Accept (the suggestion) and a picker to fix
  * it by hand. Automation is never moved to another parameter without this click. */
@@ -243,8 +244,93 @@ export function FlaggedMappings() {
   return data ? <FlaggedList data={data} /> : null;
 }
 
-/** One macro: its target and its value. Memoised, so a macro the DAW moves redraws alone. */
-const MacroRow = memo(function MacroRow({ macro, params }: { macro: MacroInfo; params: MappableParam[] }) {
+/** A controller as the user knows it: `CC 74 · ch 3` (channels from 1). */
+export function controllerText(binding: MidiBinding): string {
+  return `CC ${binding.controller} · ch ${binding.channel + 1}`;
+}
+
+/** The MIDI controllers that drive a macro, Learn (or, while learning, Cancel) and Forget. */
+function MacroMidi({ index, learning, bindings }: { index: number; learning: boolean; bindings: MidiBinding[] }) {
+  const { run } = useRack();
+  const number = index + 1;
+  if (learning) {
+    return (
+      <span className="nhk-macro-midi" data-learning>
+        <span role="status" title="Move a MIDI controller to drive this macro">
+          Learning…
+        </span>
+        <button
+          type="button"
+          className="nhk-button nhk-small"
+          aria-label={`Stop learning macro ${number}`}
+          onClick={() => void run((client) => client.cancelLearn())}
+        >
+          Cancel
+        </button>
+      </span>
+    );
+  }
+  return (
+    <span className="nhk-macro-midi">
+      {bindings.length ? (
+        <>
+          <span className="nhk-macro-cc" aria-label={`Macro ${number} MIDI`}>
+            {bindings.map(controllerText).join(", ")}
+          </span>
+          <button
+            type="button"
+            className="nhk-button nhk-small"
+            aria-label={`Forget MIDI for macro ${number}`}
+            title="Its controllers no longer drive it"
+            onClick={() => void run((client) => client.forgetMidi(index))}
+          >
+            Forget
+          </button>
+        </>
+      ) : null}
+      <button
+        type="button"
+        className="nhk-button nhk-small"
+        aria-label={`Learn MIDI for macro ${number}`}
+        title="The next MIDI controller that moves drives this macro"
+        onClick={() => void run((client) => client.learnMidi(index))}
+      >
+        Learn
+      </button>
+    </span>
+  );
+}
+
+/** The macros' MIDI controllers, by macro; `null` for a rack without MIDI learn. */
+function useMidiBindings(): { learning: number | null; byMacro: Map<number, MidiBinding[]> } | null {
+  const midi = useRackStatus((status) => status?.midi);
+  const learning = useRackStatus((status) => status?.learning ?? null);
+  // Grouped once per change to the bindings, so each macro's list keeps its identity.
+  const byMacro = useMemo(() => {
+    const grouped = new Map<number, MidiBinding[]>();
+    for (const binding of midi ?? []) grouped.set(binding.index, [...(grouped.get(binding.index) ?? []), binding]);
+    return grouped;
+  }, [midi]);
+  return midi ? { learning, byMacro } : null;
+}
+
+const NO_BINDINGS: MidiBinding[] = [];
+
+/** One macro: its target, its value and, in a rack with MIDI learn, its controllers.
+ * Memoised, so a macro the DAW moves redraws alone. */
+const MacroRow = memo(function MacroRow({
+  macro,
+  params,
+  learning = false,
+  bindings = null,
+}: {
+  macro: MacroInfo;
+  params: MappableParam[];
+  /** It is being learnt. */
+  learning?: boolean;
+  /** The controllers that drive it; `null` in a rack without MIDI learn. */
+  bindings?: MidiBinding[] | null;
+}) {
   const { run } = useRack();
   const missing = macro.paramId !== null && !macro.present;
   return (
@@ -274,16 +360,19 @@ const MacroRow = memo(function MacroRow({ macro, params }: { macro: MacroInfo; p
         ))}
       </select>
       <meter min={0} max={1} value={macro.value} aria-label={`Macro ${macro.index + 1} value`} />
+      {bindings ? <MacroMidi index={macro.index} learning={learning} bindings={bindings} /> : null}
     </li>
   );
 });
 
-/** Which hosted parameter each macro drives, and each macro's value now: the mapping is
- * asked for again every `everyMs` while the panel is shown, as the DAW's automation moves
- * macros too. */
+/** Which hosted parameter each macro drives, each macro's value now and, in a rack with
+ * MIDI learn, the controllers that drive it, then the hosted parameters with the rack's
+ * actions for each (`HostedParams`): the mapping is asked for again every `everyMs` while
+ * the panel is shown, as the DAW's automation moves macros too. */
 export function MacroMapper({ shown = 16, everyMs = 500 }: { shown?: number; everyMs?: number }) {
   const { run } = useRack();
   const data = useMacros(everyMs);
+  const midi = useMidiBindings();
   const [count, setCount] = useState(shown);
   if (!data) return null;
   return (
@@ -295,9 +384,15 @@ export function MacroMapper({ shown = 16, everyMs = 500 }: { shown?: number; eve
         </button>
         <span className="nhk-muted">IDs never change: DAW automation of a macro survives swaps.</span>
       </div>
-      <ol className="nhk-macro-list">
+      <ol className="nhk-macro-list" data-midi={midi ? true : undefined}>
         {data.macros.slice(0, count).map((macro) => (
-          <MacroRow key={macro.index} macro={macro} params={data.params} />
+          <MacroRow
+            key={macro.index}
+            macro={macro}
+            params={data.params}
+            learning={midi?.learning === macro.index}
+            bindings={midi ? (midi.byMacro.get(macro.index) ?? NO_BINDINGS) : null}
+          />
         ))}
       </ol>
       {count < data.macros.length ? (
@@ -305,6 +400,7 @@ export function MacroMapper({ shown = 16, everyMs = 500 }: { shown?: number; eve
           Show all {data.macros.length}
         </button>
       ) : null}
+      <HostedParams data={data} />
     </div>
   );
 }

@@ -172,6 +172,15 @@ int32_t AAX_CALLBACK AAXWrapper_BackgroundProc()
 
 // --------------------------------------------------------------------------------------------------------
 
+// [Freqlab Nova] Whether Pro Tools keeps processing through silence and the latency the plugin
+// starts with (clap.plugin-aax-processing/1), or null.
+static const clap_plugin_aax_processing_t *novaProcessing(const Clap::Library *clapFactory,
+                                                          uint32_t plugindex)
+{
+  return static_cast<const clap_plugin_aax_processing_t *>(
+      CLAPAAX::getAAXExtension(clapFactory, plugindex, CLAP_PLUGIN_AAX_PROCESSING));
+}
+
 // AAX needs all the description for a component in advance - there is no dynamic thing in here.
 static void DescribeAlgorithmComponent(AAX_IComponentDescriptor *outDesc,
                                        const Clap::Library *clapFactory, uint32_t plugindex,
@@ -350,6 +359,15 @@ static void DescribeAlgorithmComponent(AAX_IComponentDescriptor *outDesc,
   // Pro Tools then sends AAX_eNotificationEvent_TransportStateChanged, the only
   // place AAX reports whether it is recording. Set with the component's properties.
   err = properties->AddProperty(AAX_eProperty_ObservesTransportState, true);
+  // [Freqlab Nova] \see novaProcessing()
+  if (auto *processing = novaProcessing(clapFactory, plugindex))
+  {
+    if (processing->always_process)
+      err = properties->AddProperty(AAX_eProperty_Constraint_AlwaysProcess, true);
+    if (processing->latency > 0)
+      err = properties->AddProperty(AAX_eProperty_LatencyContribution,
+                                    static_cast<AAX_CPropertyValue>(processing->latency));
+  }
 
   // The aux output stems, after the main output's channels in mAudioOutputs. A host
   // without aux outputs refuses them; that must not fail the whole component.
@@ -429,6 +447,19 @@ static AAX_Result DescribeEffectFromClap(AAX_IEffectDescriptor *outDescriptor,
   else
   {  // , or derive from feature string
     err = outDescriptor->AddCategory(clapCategoriesToAAX(clapDescriptor->features));
+  }
+
+  // [Freqlab Nova] The SDK documents these as the effect's properties; each component's map
+  // has them too, where hosts have long read them. Nova's own AAX backend sets both.
+  {
+    AAX_IPropertyMap *const effectProperties = outDescriptor->NewPropertyMap();
+    if (!effectProperties) err = AAX_ERROR_NULL_OBJECT;
+    err = effectProperties->AddProperty(AAX_eProperty_RequiresChunkCallsOnMainThread, true);
+    err = effectProperties->AddProperty(AAX_eProperty_ObservesTransportState, true);
+    auto *processing = novaProcessing(clapFactory, plugindex);
+    if (processing && processing->always_process)
+      err = effectProperties->AddProperty(AAX_eProperty_Constraint_AlwaysProcess, true);
+    err = outDescriptor->SetProperties(effectProperties);
   }
 
   // Effect components
@@ -969,20 +1000,19 @@ AAX_Result ClapAsAAX::GetParameterNumberOfSteps(AAX_CParamID iParameterID, int32
   }
 
   auto &info = n->second->_clap_param_info;
+  // [Freqlab Nova] The AAX Validator fails a parameter with more than 2048 steps, and control
+  // surfaces cope with no more: a continuous parameter reports 2048, a stepped one its own
+  // count capped there, as Nova's own AAX backend reports them.
+  static constexpr double kNovaMaxSteps = 2048.0;
   if (!(info.flags & CLAP_PARAM_IS_STEPPED))
   {
-    // A continuous CLAP parameter has no step count of its own, but AAX still
-    // requires a positive one: AAX_IParameter::SetNumberOfSteps documents that
-    // "numSteps MUST be greater than zero. All other values may be considered
-    // an error by the host." AAX_CParameter already carries the right default
-    // for that case - 128, one full turn of a Command|8 style encoder - so let
-    // the base class report it rather than inventing a number here.
-    return AAX_CEffectParameters::GetParameterNumberOfSteps(iParameterID, aNumSteps);
+    *aNumSteps = (int32_t)kNovaMaxSteps;
+    return AAX_SUCCESS;
   }
 
   // A stepped parameter covers every integer in [min, max], so min=0 max=1 is 2 steps.
   const double steps = std::floor(info.max_value) - std::ceil(info.min_value) + 1.0;
-  *aNumSteps = (int32_t)std::clamp(steps, 1.0, 2147483647.0);
+  *aNumSteps = (int32_t)std::clamp(steps, 1.0, kNovaMaxSteps);
   return AAX_SUCCESS;
 }
 
@@ -1129,8 +1159,9 @@ AAX_Result ClapAsAAX::UpdateParameterNormalizedValue(AAX_CParamID iParameterID, 
   }
   auto *ptr = p->second.get();
 
-  _paramsToProcess.push(
-      {ptr->_clap_param_info.id, ptr->asClapValue(iValue), ptr->_clap_param_info.cookie});
+  // [Freqlab Nova] numbered, for GenerateCoefficients() to release with its audio
+  _paramsToProcess.push({ptr->_clap_param_info.id, ptr->asClapValue(iValue),
+                         ptr->_clap_param_info.cookie, ++_novaParamSeq});
 
   // calling the base class makes sure that things like numParameterChanges are being updated
   return AAX_CEffectParameters::UpdateParameterNormalizedValue(iParameterID, iValue, iSource);
@@ -1242,14 +1273,42 @@ AAX_Result ClapAsAAX::NotificationReceived(AAX_CTypeID inNotificationType,
       }
       break;
     case AAX_eNotificationEvent_TrackNameChanged:
+      // [Freqlab Nova] the track name, for the plugin's track_info_get
+      if (inNotificationData)
+      {
+        const auto *name = static_cast<const AAX_IString *>(inNotificationData);
+        {
+          std::lock_guard<std::mutex> guard(_novaTrackNameLock);
+          _novaTrackName = name->Get() ? name->Get() : "";
+        }
+        if (_plugin && _plugin->_ext._trackinfo)
+        {
+          auto raise = _plugin->AlwaysMainThread();
+          _plugin->_ext._trackinfo->changed(_plugin->_plugin);
+        }
+      }
+      break;
+    case AAX_eNotificationEvent_ASProcessingState:
+      // [Freqlab Nova] An AudioSuite pass renders offline, as Nova's own AAX backend
+      // renders it: Pro Tools announces it this way, not as offline mode.
+      if (inNotificationData && inNotificationDataSize >= sizeof(int32_t))
+      {
+        const auto state = *static_cast<const int32_t *>(inNotificationData);
+        if (state == AAX_eProcessingState_StartPass || state == AAX_eProcessingState_BeginPassGroup)
+          novaSetRenderMode(CLAP_RENDER_OFFLINE);
+        else if (state == AAX_eProcessingState_StopPass || state == AAX_eProcessingState_EndPassGroup)
+          novaSetRenderMode(CLAP_RENDER_REALTIME);
+      }
       break;
     case AAX_eNotificationEvent_PresetOpened:
       break;
     case AAX_eNotificationEvent_SessionBeingOpened:
       break;
     case AAX_eNotificationEvent_EnteringOfflineMode:
+      novaSetRenderMode(CLAP_RENDER_OFFLINE);  // [Freqlab Nova] a bounce
       break;
     case AAX_eNotificationEvent_ExitingOfflineMode:
+      novaSetRenderMode(CLAP_RENDER_REALTIME);  // [Freqlab Nova]
       break;
     case AAX_eNotificationEvent_SessionPathChanged:
       break;
@@ -1591,7 +1650,40 @@ bool ClapAsAAX::unregister_timer(clap_id timer_id)
 
 bool ClapAsAAX::track_info_get(clap_track_info_t *info)
 {
-  return false;
+  // [Freqlab Nova] the name from AAX_eNotificationEvent_TrackNameChanged
+  std::lock_guard<std::mutex> guard(_novaTrackNameLock);
+  if (!info || _novaTrackName.empty()) return false;
+  memset(info, 0, sizeof(*info));
+  info->flags = CLAP_TRACK_INFO_HAS_TRACK_NAME;
+  strncpy(info->name, _novaTrackName.c_str(), sizeof(info->name) - 1);
+  return true;
+}
+
+// [Freqlab Nova] The plugin's render mode; AAX says it through notifications on the main
+// thread.
+void ClapAsAAX::novaSetRenderMode(clap_plugin_render_mode mode)
+{
+  if (!_plugin || !_plugin->_ext._render) return;
+  auto raise = _plugin->AlwaysMainThread();
+  _plugin->_ext._render->set(_plugin->_plugin, mode);
+}
+
+// [Freqlab Nova] Pro Tools sets automated values on the main thread a buffer or two before
+// their audio. Each value is numbered as it arrives (UpdateParameterNormalizedValue), and the
+// latest number goes out as a packet on mCurrentStateNum, a buffered data-in port: the host
+// delivers it in time with the audio, and the algorithm takes only the values it releases
+// (AAXProcessAdapter::process), as Nova's own AAX backend does.
+AAX_Result ClapAsAAX::GenerateCoefficients()
+{
+  const auto result = AAX_CEffectParameters::GenerateCoefficients();  // the bypass packets
+  const uint64_t seq = _novaParamSeq.load();
+  if (seq != _novaPostedSeq && Controller())
+  {
+    Controller()->PostPacket(AAX_FIELD_INDEX(SAAX_Wrapper_AlgorithmicContext, mCurrentStateNum), &seq,
+                             sizeof(seq));
+    _novaPostedSeq = seq;
+  }
+  return result;
 }
 
 const char *ClapAsAAX::host_get_name()

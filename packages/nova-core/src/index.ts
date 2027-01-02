@@ -32,12 +32,14 @@ export {
   type ParamTaper,
 } from "./params";
 export type {
+  BusConfigState,
   CpuLoad,
   GeneratedBindings,
   HelloResponse,
   KeyboardMode,
   NovaRegister,
   ParamIndication,
+  ParamMenuItem,
   ParamPayload,
   PluginInfo,
   PluginKind,
@@ -71,6 +73,8 @@ export {
   type ConnectOptions,
   type ControlBox,
   type FileDialogOptions,
+  type FileDrop,
+  type FileDropOptions,
   type FrameCallback,
   type Frameloop,
   type HiddenParams,

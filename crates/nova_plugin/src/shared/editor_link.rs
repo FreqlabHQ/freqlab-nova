@@ -44,6 +44,9 @@ pub(crate) struct EditorLink {
     pub(crate) to_editor_bytes: ByteQueue,
     /// Messages from the main-thread side to the editor (main thread only).
     pub(crate) from_main: Mutex<VecDeque<Message>>,
+    /// Events from the main-thread side to the editor (`MainContext::emit`), as names and
+    /// JSON values (main thread only).
+    pub(crate) main_events: Mutex<VecDeque<(String, serde_json::Value)>>,
     /// The host's MIDI as MIDI 1.0 channel messages, for an editor that asked
     /// (`client.onMidi`); dropped when full or nobody listens.
     pub(crate) midi: nova_sync::SpscRing<[u8; 3]>,
@@ -69,6 +72,7 @@ impl EditorLink {
             to_dsp_bytes: ByteQueue::new(TO_DSP_BYTES),
             to_editor_bytes: ByteQueue::new(TO_EDITOR_BYTES),
             from_main: Mutex::new(VecDeque::new()),
+            main_events: Mutex::new(VecDeque::new()),
             midi: nova_sync::SpscRing::new(MIDI_CAPACITY),
             midi_wanted: AtomicBool::new(false),
             sysex: SysExQueue::new(info.midi_input),

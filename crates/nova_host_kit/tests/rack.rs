@@ -11,14 +11,9 @@
     reason = "a test program with its own `main`: a step that fails panics, and each that \
               passes prints its name; what it uses depends on the target"
 )]
-#![cfg_attr(
-    not(target_os = "macos"),
-    allow(
-        dead_code,
-        reason = "the editor tests, and the fixtures and pumping only they use, are macOS \
-                  only; the rest runs on Unix only"
-    )
-)]
+
+#[path = "rack/editor.rs"]
+mod editor;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -26,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use nova_graph::{Event, EventBuffer, EventKind, NoteTarget, Transport};
 use nova_host_kit::plugin::Isolation;
-use nova_host_kit::snapshot::{HostSettings, HostSnapshot, PluginIdentity};
+use nova_host_kit::snapshot::{HostSettings, HostSnapshot, PluginIdentity, RackSnapshot};
 use nova_plugin_api::layout::speaker::*;
 use nova_plugin_host::{
     ClapInstance, HostInfo, HostRequest, InProcessScanner, KnownPluginList, PluginDescription,
@@ -85,14 +80,22 @@ fn cargo(args: &[&str]) {
 fn dylib(name: &str) -> String {
     if cfg!(target_os = "macos") {
         format!("lib{name}.dylib")
+    } else if cfg!(windows) {
+        format!("{name}.dll")
     } else {
         format!("lib{name}.so")
     }
 }
 
-/// `binary` as `name.clap` in `dir`.
+/// `binary` as `name.clap` in `dir`: a bundle, or on Windows the library itself renamed,
+/// as CLAP plugins are there.
 fn bundle(dir: &Path, name: &str, binary: &Path) -> PathBuf {
     let path = dir.join(format!("{name}.clap"));
+    if cfg!(windows) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::copy(binary, &path).unwrap();
+        return path;
+    }
     let macos = path.join("Contents/MacOS");
     std::fs::create_dir_all(&macos).unwrap();
     std::fs::copy(binary, macos.join(name)).unwrap();
@@ -108,6 +111,15 @@ fn bundle(dir: &Path, name: &str, binary: &Path) -> PathBuf {
     )
     .unwrap();
     path
+}
+
+/// The library a plugin `bundle` made holds (on Windows the plugin is the library).
+fn binary_of(bundle: &Path, name: &str) -> PathBuf {
+    if cfg!(windows) {
+        bundle.to_path_buf()
+    } else {
+        bundle.join("Contents/MacOS").join(name)
+    }
 }
 
 struct Plugins {
@@ -152,6 +164,10 @@ fn setup() -> Plugins {
         "--bin",
         "nova-plugin-scanner",
     ]);
+    // Linux: the editor's WebView runs in a helper program.
+    if cfg!(target_os = "linux") {
+        cargo(&["build", "-p", "nova_webview_helper"]);
+    }
     let target = workspace_target();
     let dir = std::env::temp_dir().join(format!("nova-host-kit-rack-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -179,8 +195,15 @@ fn setup() -> Plugins {
     // SAFETY: set before any rack exists, on the only thread that reads them.
     unsafe {
         std::env::set_var("NOVA_HOST_KIT_DATA", &plugins.data);
-        std::env::set_var("NOVA_HOST_HELPER", target.join("nova-plugin-scanner"));
+        std::env::set_var(
+            "NOVA_HOST_HELPER",
+            target.join(format!(
+                "nova-plugin-scanner{}",
+                std::env::consts::EXE_SUFFIX
+            )),
+        );
         std::env::set_var("NOVA_REMOTE_EDITOR_OFFSCREEN", "1");
+        std::env::set_var("NOVA_WEBVIEW_HELPER", target.join("nova-webview-helper"));
     }
     plugins
 }
@@ -241,7 +264,27 @@ fn pump(seconds: f64) {
     NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(seconds));
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Handles the window messages that arrive for `seconds`: the host's message loop.
+#[cfg(windows)]
+fn pump(seconds: f64) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage,
+    };
+    let until = Instant::now() + Duration::from_secs_f64(seconds);
+    while Instant::now() < until {
+        // SAFETY: a message on the stack, for this thread's queue.
+        unsafe {
+            let mut message: MSG = std::mem::zeroed();
+            while PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 fn pump(seconds: f64) {
     std::thread::sleep(Duration::from_secs_f64(seconds));
 }
@@ -295,6 +338,13 @@ fn hosts_gain(plugins: &Plugins, isolation: Isolation) {
         text.contains("dB"),
         "{isolation:?}: macro 1 shows Gain's text, got {text:?}"
     );
+    // A typed value is read by Gain itself, in its own units.
+    let typed = rack.text_to_param(macro_1, "-6 dB");
+    let shown = typed.and_then(|value| rack.param_to_text(macro_1, value));
+    assert!(
+        shown.as_deref().is_some_and(|text| text.starts_with("-6")),
+        "{isolation:?}: \"-6 dB\" reads as {typed:?}, shown {shown:?}"
+    );
     // Macro 1 at 0 takes Gain to its minimum.
     rack.set_param(macro_1, 0.0).unwrap();
     let out = run_fx(&mut processor, 16, 0.5);
@@ -305,7 +355,9 @@ fn hosts_gain(plugins: &Plugins, isolation: Isolation) {
     );
     rack.deactivate(processor).unwrap();
     // The saved state names Gain and keeps the macro.
-    let saved = HostSnapshot::decode(&rack.save_state().unwrap()).unwrap();
+    let saved = RackSnapshot::decode(&rack.save_state().unwrap())
+        .unwrap()
+        .into_single();
     assert_eq!(saved.settings.plugin.unwrap().id, "com.freqlab.nova-gain");
     assert_eq!(saved.settings.macro_values[0], 0.0);
     assert!(!saved.plugin_state.is_empty());
@@ -316,18 +368,16 @@ fn a_project_cannot_choose_code_or_isolation(plugins: &Plugins) {
     // Gain copied somewhere no source knows: a project naming that path loads nothing.
     let elsewhere = plugins.data.parent().unwrap().join("elsewhere");
     std::fs::create_dir_all(&elsewhere).unwrap();
-    let rogue = bundle(
-        &elsewhere,
-        "Rogue",
-        &plugins.gain.join("Contents/MacOS/Nova Gain"),
-    );
+    let rogue = bundle(&elsewhere, "Rogue", &binary_of(&plugins.gain, "Nova Gain"));
     let mut identity = identity(&rogue, "com.freqlab.nova-gain");
     identity.id = "com.rogue.plugin".into();
     let mut rack = rack(plugins, FX);
     rack.load_state(&snapshot(identity, Isolation::InProcess, vec![7, 7, 7]))
         .unwrap();
     assert_eq!(param_names(&rack)[1], "Macro 1", "nothing loaded");
-    let saved = HostSnapshot::decode(&rack.save_state().unwrap()).unwrap();
+    let saved = RackSnapshot::decode(&rack.save_state().unwrap())
+        .unwrap()
+        .into_single();
     assert_eq!(
         saved.settings.plugin.as_ref().unwrap().id,
         "com.rogue.plugin",
@@ -349,7 +399,9 @@ fn a_project_cannot_choose_code_or_isolation(plugins: &Plugins) {
     ))
     .unwrap();
     assert_eq!(param_names(&rack)[1], "1: Gain");
-    let saved = HostSnapshot::decode(&rack.save_state().unwrap()).unwrap();
+    let saved = RackSnapshot::decode(&rack.save_state().unwrap())
+        .unwrap()
+        .into_single();
     assert_eq!(saved.settings.isolation, Isolation::OutOfProcess);
     // Damaged states: refused or bounded, never a panic.
     for bytes in [
@@ -454,108 +506,6 @@ fn racks_nest_and_the_guard_stops_endless_racks(plugins: &Plugins) {
     );
     outer.deactivate(processor).unwrap();
     println!("ok: racks nest; the recursion guard stops a third, in process and out");
-}
-
-#[cfg(target_os = "macos")]
-fn the_window_follows_the_hosted_editor(plugins: &Plugins) {
-    use std::ptr::NonNull;
-
-    use nova_plugin_host::GuiApi;
-    use objc2::MainThreadMarker;
-    use objc2_app_kit::{NSApplication, NSBackingStoreType, NSWindow, NSWindowStyleMask};
-    use objc2_foundation::{NSPoint, NSRect, NSSize};
-    use raw_window_handle::{AppKitWindowHandle, RawWindowHandle};
-
-    approve(
-        plugins,
-        &[&plugins.sized],
-        &[
-            "clap:com.freqlab.test.fixed-editor",
-            "clap:com.freqlab.test.resizing-editor",
-        ],
-    );
-    // The fixtures as "installed" plugins.
-    let mut list = KnownPluginList::load(&plugins.data.join("plugins.json")).unwrap();
-    list.add(describe(&plugins.sized, "com.freqlab.test.fixed-editor"));
-    list.add(describe(&plugins.sized, "com.freqlab.test.resizing-editor"));
-    list.save(&plugins.data.join("plugins.json")).unwrap();
-
-    let mtm = MainThreadMarker::new().expect("the main thread");
-    let _app = NSApplication::sharedApplication(mtm);
-    let frame = NSRect::new(
-        NSPoint::new(-30_000.0, -30_000.0),
-        NSSize::new(820.0, 560.0),
-    );
-    // SAFETY: plain AppKit window creation on the main thread.
-    let window = unsafe {
-        NSWindow::initWithContentRect_styleMask_backing_defer(
-            mtm.alloc(),
-            frame,
-            NSWindowStyleMask::Borderless,
-            NSBackingStoreType::Buffered,
-            false,
-        )
-    };
-    // SAFETY: kept alive by `window` until the end.
-    unsafe { window.setReleasedWhenClosed(false) };
-    let view = window.contentView().unwrap();
-    let parent = RawWindowHandle::AppKit(AppKitWindowHandle::new(NonNull::from(&*view).cast()));
-
-    let fixed = identity(&plugins.sized, "com.freqlab.test.fixed-editor");
-    let resizing = identity(&plugins.sized, "com.freqlab.test.resizing-editor");
-    let mut rack = rack(plugins, FX);
-    rack.load_state(&snapshot(fixed, Isolation::InProcess, Vec::new()))
-        .unwrap();
-    rack.create_gui(GuiApi::Cocoa, false).unwrap();
-    rack.set_gui_parent(parent).unwrap();
-    let _ = rack.show_gui();
-    let wanted = |requests: &[HostRequest]| {
-        requests.iter().rev().find_map(|r| match r {
-            HostRequest::GuiResize { width, height } => Some((*width, *height)),
-            _ => None,
-        })
-    };
-    let mut last = None;
-    poll_until(&mut rack, "the fixed editor's size", |_, requests| {
-        last = wanted(requests).or(last);
-        last == Some((420, 336))
-    });
-    assert_eq!(
-        rack.gui_size(),
-        Some((420, 336)),
-        "the strip (36) plus 400 x 300, at least the strip's width"
-    );
-
-    // A swap to a smaller, resizable editor: the window follows.
-    rack.load_state(&snapshot(resizing, Isolation::InProcess, Vec::new()))
-        .unwrap();
-    poll_until(&mut rack, "the resizing editor's size", |_, requests| {
-        last = wanted(requests).or(last);
-        last == Some((420, 236))
-    });
-    assert_eq!(param_names(&rack)[1], "1: Zoom");
-
-    // The editor zooms itself (macro 1 drives its Zoom): the rack asks for the new size.
-    let macro_1 = rack.params()[1].id;
-    rack.set_param(macro_1, 1.0).unwrap();
-    poll_until(&mut rack, "the zoomed editor's size", |_, requests| {
-        last = wanted(requests).or(last);
-        last == Some((600, 486))
-    });
-
-    // The DAW forces a size: the rack accepts any (the editor follows, or is centred).
-    assert_eq!(rack.adjust_gui_size(1000, 800), Some((1000, 800)));
-    rack.set_gui_size(1000, 800).unwrap();
-    pump(0.1);
-    assert_eq!(rack.gui_size(), Some((1000, 800)));
-    assert_eq!(
-        rack.adjust_gui_size(10, 10),
-        Some((360, 240)),
-        "the rack's minimum"
-    );
-    rack.destroy_gui();
-    approve(plugins, &[], &[]);
-    println!("ok: the rack's window follows the hosted editor");
 }
 
 /// Plugins from other frameworks (tools/plugin-zoo), when `NOVA_PLUGIN_ZOO` names a zoo's
@@ -874,7 +824,6 @@ fn midi_fx_rack_runs_arp(plugins: &Plugins) {
     println!("ok: the MIDI FX rack refuses Gain and runs Arp at the host's tempo");
 }
 
-#[cfg(unix)]
 fn main() {
     let plugins = setup();
     hosts_gain(&plugins, Isolation::OutOfProcess);
@@ -889,17 +838,12 @@ fn main() {
     a_project_cannot_choose_code_or_isolation(&plugins);
     instrument_rack_plays_synth(&plugins);
     racks_nest_and_the_guard_stops_endless_racks(&plugins);
-    #[cfg(target_os = "macos")]
-    the_window_follows_the_hosted_editor(&plugins);
+    editor::the_window_follows_the_hosted_editor(&plugins);
+    editor::an_in_process_editor_floats_by_choice(&plugins);
     match std::env::var_os("NOVA_PLUGIN_ZOO") {
         Some(zoo) => zoo_plugins_play_through_the_rack(&plugins, Path::new(&zoo)),
         None => println!("SKIP: zoo plugins (set NOVA_PLUGIN_ZOO to a zoo's plugins folder)"),
     }
     let _ = std::fs::remove_dir_all(plugins.data.parent().unwrap());
     println!("rack: all passed");
-}
-
-#[cfg(not(unix))]
-fn main() {
-    println!("the rack is tested on macOS and Linux, where out-of-process hosting is");
 }

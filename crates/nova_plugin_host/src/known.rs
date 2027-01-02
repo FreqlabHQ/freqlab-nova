@@ -8,10 +8,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::description::{Category, PluginDescription, modified_time};
 use crate::error::{CrashInfo, ScanError};
-use crate::scan::{OutOfProcessScanner, Scanner};
+use crate::scan::{OutOfProcessScanner, ScanControl, Scanner};
 
-/// The cache format version [`KnownPluginList::save`] writes.
-const CACHE_VERSION: u32 = 1;
+/// The cache format version [`KnownPluginList::save`] writes. 2: VST3, AU and LV2
+/// plugins have their note dialects.
+const CACHE_VERSION: u32 = 2;
 
 /// A file that failed to scan, and its modification time then (it is retried once it
 /// changes, unless blocked).
@@ -84,7 +85,7 @@ impl KnownPluginList {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Self::new()),
             Err(error) => return Err(error.into()),
         };
-        let list: Self = serde_json::from_str(&text).map_err(|error| ScanError::Io {
+        let mut list: Self = serde_json::from_str(&text).map_err(|error| ScanError::Io {
             message: format!("{}: {error}", path.display()),
         })?;
         if list.version > CACHE_VERSION {
@@ -96,7 +97,23 @@ impl KnownPluginList {
                 ),
             });
         }
+        list.upgrade();
         Ok(list)
+    }
+
+    /// Brings a list from an older cache format up to this one: plugins whose
+    /// descriptions that format lacked something for are rescanned (they stay listed until
+    /// then).
+    fn upgrade(&mut self) {
+        if self.version < 2 {
+            // Before 2, only CLAP plugins had note dialects.
+            for plugin in &mut self.plugins {
+                if plugin.format != crate::PluginFormat::Clap {
+                    plugin.modified = None;
+                }
+            }
+        }
+        self.version = CACHE_VERSION;
     }
 
     /// Writes the list as JSON, atomically: instances of a host that share the file may
@@ -337,6 +354,20 @@ impl KnownPluginList {
         scanner: &OutOfProcessScanner,
         paths: &[PathBuf],
         jobs: usize,
+        progress: impl FnMut(&Path, usize, usize),
+    ) -> ScanReport {
+        self.scan_parallel_with(scanner, paths, jobs, &ScanControl::new(), progress)
+    }
+
+    /// As [`scan_parallel`](Self::scan_parallel), stopped or skipping files through
+    /// `control` from another thread. A skipped file is blocked like one that hung; after a
+    /// stop, the files not finished stay as they were, to be scanned next time.
+    pub fn scan_parallel_with(
+        &mut self,
+        scanner: &OutOfProcessScanner,
+        paths: &[PathBuf],
+        jobs: usize,
+        control: &ScanControl,
         mut progress: impl FnMut(&Path, usize, usize),
     ) -> ScanReport {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -357,10 +388,13 @@ impl KnownPluginList {
             for _ in 0..jobs.clamp(1, todo.len().max(1)) {
                 let (sender, next, todo) = (sender.clone(), &next, &todo);
                 scope.spawn(move || {
-                    loop {
+                    while !control.is_stopped() {
                         let index = next.fetch_add(1, Ordering::Relaxed);
                         let Some(file) = todo.get(index) else { break };
-                        if sender.send((index, scanner.scan(file))).is_err() {
+                        if sender
+                            .send((index, scanner.scan_with(file, control)))
+                            .is_err()
+                        {
                             break;
                         }
                     }
@@ -375,6 +409,9 @@ impl KnownPluginList {
         results.sort_unstable_by_key(|&(index, _)| index);
         for (index, result) in results {
             let file = &todo[index];
+            if matches!(result, Err(ScanError::Stopped)) {
+                continue;
+            }
             report.scanned.push(file.clone());
             match self.record(file, result) {
                 Ok(_) => report
@@ -482,6 +519,28 @@ mod tests {
                 &["audio-effect"],
             )]),
         }
+    }
+
+    #[test]
+    fn a_list_from_before_dialects_rescans_the_formats_that_lacked_them() {
+        let dir = scratch("upgrade");
+        let (clap, vst3) = (dir.join("a.clap"), dir.join("b.vst3"));
+        std::fs::write(&clap, b"").unwrap();
+        std::fs::write(&vst3, b"").unwrap();
+        let mut old = KnownPluginList::new();
+        old.version = 1;
+        old.plugins
+            .push(description(&clap, "com.test.a", "A", "Test", &[]));
+        let mut other = description(&vst3, "B0", "B", "Test", &[]);
+        other.format = PluginFormat::Vst3;
+        old.plugins.push(other);
+        let file = dir.join("list.json");
+        old.save(&file).unwrap();
+        let list = KnownPluginList::load(&file).unwrap();
+        assert_eq!(list.version, CACHE_VERSION);
+        assert!(!list.needs_scan(&clap));
+        assert!(list.needs_scan(&vst3), "rescanned for its dialects");
+        assert_eq!(list.len(), 2, "still listed meanwhile");
     }
 
     #[test]

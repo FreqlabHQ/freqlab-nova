@@ -21,6 +21,7 @@
 #include "public.sdk/source/vst/vstpresetfile.h"
 #include "pluginterfaces/base/funknownimpl.h"
 #include "pluginterfaces/gui/iplugview.h"
+#include "pluginterfaces/gui/iplugviewcontentscalesupport.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivstchannelcontextinfo.h"
 #include "pluginterfaces/vst/ivstcomponent.h"
@@ -109,6 +110,7 @@ constexpr uint32_t kTransportBeats = 2;
 constexpr uint32_t kTransportTimeSignature = 4;
 constexpr uint32_t kTransportBar = 8;
 constexpr uint32_t kTransportLoop = 16;
+constexpr uint32_t kTransportSamples = 32;
 
 // Edit::kind, as nova_vst3_pop_edit hands it to vst3::ffi.
 constexpr int32_t kEditValue = 0;
@@ -134,11 +136,13 @@ struct MenuAction
 
 class HostMenu;
 
-class Handler : public U::Implements<U::Directly<IComponentHandler, IComponentHandler2, IComponentHandler3>>
+class Handler : public U::Implements<U::Directly<IComponentHandler, IComponentHandler2, IComponentHandler3, IUnitHandler>>
 {
 public:
   std::atomic<int32> restartFlags{0};
   std::atomic<bool> dirty{false};
+  // A program list changed (IUnitHandler): its names, or the keys' names its programs give.
+  std::atomic<bool> programListChanged{false};
   std::mutex mutex;
   std::vector<Edit> edits;
   // The host's own context-menu items (set by the application), put in every menu a
@@ -187,6 +191,12 @@ public:
   tresult PLUGIN_API startGroupEdit() override { return kResultOk; }
   tresult PLUGIN_API finishGroupEdit() override { return kResultOk; }
   IContextMenu *PLUGIN_API createContextMenu(IPlugView *view, const ParamID *paramID) override;
+  tresult PLUGIN_API notifyUnitSelection(UnitID) override { return kResultOk; }
+  tresult PLUGIN_API notifyProgramListChange(ProgramListID, int32) override
+  {
+    programListChanged = true;
+    return kResultOk;
+  }
 };
 
 // What a host item of a menu does when chosen: the application hears about it from poll.
@@ -289,12 +299,30 @@ class Frame : public U::Implements<U::Directly<IPlugFrame>>
 {
 public:
   std::atomic<int64_t> request{-1};
+  // The size the view was last given, and whether it is being given one now: a plugin that
+  // answers onSize with resizeView for the same size isn't sized again (and again).
+  ViewRect given{};
+  bool inOnSize = false;
+
   tresult PLUGIN_API resizeView(IPlugView *view, ViewRect *size) override
   {
     if (!view || !size) return kInvalidArgument;
     request = (static_cast<int64_t>(size->getWidth()) << 32) | static_cast<uint32_t>(size->getHeight());
-    view->onSize(size);
+    bool same = size->getWidth() == given.getWidth() && size->getHeight() == given.getHeight();
+    if (!(inOnSize && same)) give(view, *size);
     return kResultTrue;
+  }
+
+  // Gives the view `rect` (IPlugView::onSize), guarded against a plugin resizing itself
+  // from inside the call.
+  tresult give(IPlugView *view, ViewRect rect)
+  {
+    bool outer = !inOnSize;
+    inOnSize = true;
+    given = rect;
+    tresult result = view->onSize(&rect);
+    if (outer) inOnSize = false;
+    return result;
   }
 
 #if SMTG_OS_LINUX
@@ -595,6 +623,7 @@ struct NovaVst3Transport
   int32_t numerator;
   int32_t denominator;
   uint32_t valid; // kTransport* bits
+  int64_t project_samples;
 };
 
 struct NovaVst3Process
@@ -632,6 +661,10 @@ struct NovaVst3Plugin
   IPtr<Handler> handler;
   IPtr<Frame> frame;
   IPtr<IPlugView> view;
+  // The display scale for the editor (IPlugViewContentScaleSupport), 0 until the host
+  // gives one; and whether the view is being given it now.
+  float contentScale = 0.f;
+  bool scaling = false;
   bool active = false;
   bool processing = false;
   int32 sampleSize = kSample32;
@@ -1170,7 +1203,9 @@ int32_t nova_vst3_process(NovaVst3Plugin *plugin, NovaVst3Process *p) noexcept
 
   auto &context = plugin->context;
   context.sampleRate = p->sample_rate;
-  context.projectTimeSamples = p->sample_time;
+  // The song position when the host gives one; frames rendered otherwise.
+  context.projectTimeSamples =
+      p->transport && (p->transport->valid & kTransportSamples) ? p->transport->project_samples : p->sample_time;
   context.continousTimeSamples = p->sample_time;
   context.state = ProcessContext::kContTimeValid;
   if (const auto *t = p->transport)
@@ -1379,6 +1414,29 @@ bool nova_vst3_program_name(NovaVst3Plugin *plugin, int32_t list_id, int32_t ind
   return true;
 }
 
+bool nova_vst3_take_program_list_changed(NovaVst3Plugin *plugin) noexcept
+{
+  return plugin->handler->programListChanged.exchange(false);
+}
+
+// Whether program `program` of list `list_id` names keys (IUnitInfo::hasProgramPitchNames).
+bool nova_vst3_has_pitch_names(NovaVst3Plugin *plugin, int32_t list_id, int32_t program) noexcept
+{
+  auto units = U::cast<IUnitInfo>(plugin->controller);
+  return units && units->hasProgramPitchNames(list_id, program) == kResultTrue;
+}
+
+// The name program `program` of list `list_id` gives key `pitch` (IUnitInfo::getProgramPitchName).
+bool nova_vst3_pitch_name(NovaVst3Plugin *plugin, int32_t list_id, int32_t program, int16_t pitch,
+                          NovaVst3Text out) noexcept
+{
+  auto units = U::cast<IUnitInfo>(plugin->controller);
+  String128 name{};
+  if (!units || units->getProgramPitchName(list_id, program, pitch, name) != kResultTrue) return false;
+  copyOut(out, name);
+  return true;
+}
+
 // The parameter that selects a program of `list_id` (VST3 names it by the list's ID),
 // and its step count.
 bool nova_vst3_program_param(NovaVst3Plugin *plugin, int32_t list_id, uint32_t *id, int32_t *steps) noexcept
@@ -1403,6 +1461,26 @@ bool nova_vst3_view_supported(NovaVst3Plugin *plugin, const char *platform) noex
   return view && view->isPlatformTypeSupported(platform) == kResultTrue;
 }
 
+// Gives the open view the host's display scale until it has the latest (a plugin may
+// move itself to another monitor from inside the call, and the host may give another
+// scale then). Returns whether the view takes a scale.
+static bool applyScale(NovaVst3Plugin *plugin)
+{
+  if (!plugin->view || plugin->contentScale <= 0.f || plugin->scaling) return false;
+  auto scalable = U::cast<IPlugViewContentScaleSupport>(plugin->view);
+  if (!scalable) return false;
+  plugin->scaling = true;
+  float applied = 0.f;
+  tresult result = kResultFalse;
+  for (int tries = 0; tries < 4 && applied != plugin->contentScale; ++tries)
+  {
+    applied = plugin->contentScale;
+    result = scalable->setContentScaleFactor(applied);
+  }
+  plugin->scaling = false;
+  return result == kResultTrue;
+}
+
 bool nova_vst3_view_open(NovaVst3Plugin *plugin, void *parent, const char *platform, int32_t *width,
                          int32_t *height) noexcept
 {
@@ -1420,6 +1498,7 @@ bool nova_vst3_view_open(NovaVst3Plugin *plugin, void *parent, const char *platf
     plugin->view = nullptr;
     return false;
   }
+  applyScale(plugin);
   ViewRect rect{};
   if (plugin->view->getSize(&rect) == kResultOk)
   {
@@ -1427,6 +1506,17 @@ bool nova_vst3_view_open(NovaVst3Plugin *plugin, void *parent, const char *platf
     *height = rect.getHeight();
   }
   return true;
+}
+
+bool nova_vst3_view_set_scale(NovaVst3Plugin *plugin, float scale) noexcept
+{
+  if (!(scale > 0.f)) return false;
+  plugin->contentScale = scale;
+  // Inside the view's own scaling the scale is kept, and applied before that returns.
+  if (plugin->scaling) return true;
+  // Without a view open it is given when one opens.
+  if (!plugin->view) return true;
+  return applyScale(plugin);
 }
 
 #if SMTG_OS_LINUX
@@ -1450,12 +1540,29 @@ bool nova_vst3_view_can_resize(NovaVst3Plugin *plugin) noexcept
   return plugin->view && plugin->view->canResize() == kResultTrue;
 }
 
+// The size nearest to `width` x `height` the view takes: checkSizeConstraint's adjusted
+// rect for a resizable view (whatever it answers: plugins adjust the rect either way), its
+// own size for one that isn't.
+bool nova_vst3_view_check_size(NovaVst3Plugin *plugin, int32_t *width, int32_t *height) noexcept
+{
+  if (!plugin->view) return false;
+  ViewRect rect{0, 0, *width, *height};
+  if (plugin->view->canResize() == kResultTrue)
+    plugin->view->checkSizeConstraint(&rect);
+  else if (plugin->view->getSize(&rect) != kResultOk)
+    return false;
+  if (rect.getWidth() <= 0 || rect.getHeight() <= 0) return false;
+  *width = rect.getWidth();
+  *height = rect.getHeight();
+  return true;
+}
+
 bool nova_vst3_view_resize(NovaVst3Plugin *plugin, int32_t width, int32_t height) noexcept
 {
   if (!plugin->view) return false;
-  ViewRect rect{0, 0, width, height};
-  if (plugin->view->checkSizeConstraint(&rect) != kResultTrue) return false;
-  return plugin->view->onSize(&rect) == kResultOk;
+  int32_t w = width, h = height;
+  if (!nova_vst3_view_check_size(plugin, &w, &h)) return false;
+  return plugin->frame->give(plugin->view, ViewRect{0, 0, w, h}) == kResultOk;
 }
 
 bool nova_vst3_take_resize_request(NovaVst3Plugin *plugin, int32_t *width, int32_t *height) noexcept

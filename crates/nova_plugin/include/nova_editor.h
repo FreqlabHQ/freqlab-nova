@@ -149,6 +149,7 @@ enum {
     /* The web build and offline renders have no native editor. */
     NOVA_FORMAT_WEB = 5,
     NOVA_FORMAT_OFFLINE = 6,
+    NOVA_FORMAT_LV2 = 7,
 };
 
 /* `nova_editor_host.log` levels. */
@@ -217,6 +218,8 @@ struct nova_editor_host {
     bool (*data_changed)(const nova_editor_host *host);
     /* The editor's own state (a JSON object saved with the session), as `data`. */
     size_t (*editor_state)(const nova_editor_host *host, char *buffer, size_t capacity);
+    /* Saved without marking the session changed: keep what the user would mind losing in
+     * the plugin data (`set_data`). */
     bool (*set_editor_state)(const nova_editor_host *host, const char *json);
 
     /* Asks the host for `size` (kept within plugin.toml's limits). True when the host
@@ -252,6 +255,33 @@ struct nova_editor_host {
     bool (*fault_changed)(const nova_editor_host *host);
     /* While faulted, asks the host to restart the plugin; false, asking nothing, otherwise. */
     bool (*request_reload)(const nova_editor_host *host);
+
+    /* Appended within version 1: check `NOVA_EDITOR_HOST_HAS(host, perform_param_menu)`
+     * first (the two arrived together).
+     *
+     * Nova's own menu for a parameter, for when `show_param_menu` returns false (AU and
+     * LV2 hosts, the standalone): the same items in the same order as the web editor's.
+     * JSON into `buffer` as `format_param` does: an array of
+     * `{"type":"entry","label","action","enabled","checked"}`, `{"type":"separator"}` and
+     * `{"type":"submenu","label","items"}`. An entry's `action` is "enterValue" (ask for
+     * text, then `parse_param` and `set_param` in one gesture), "reset" (`reset_param`) or
+     * a number for `perform_param_menu`. */
+    size_t (*param_menu)(const nova_editor_host *host, uint32_t index, char *buffer,
+                         size_t capacity);
+    /* Performs a numeric `action` of `param_menu` (MIDI learn, the plugin's own items);
+     * false for one the menu doesn't have. */
+    bool (*perform_param_menu)(const nova_editor_host *host, uint32_t index, uint32_t action);
+
+    /* Appended within version 1: check `NOVA_EDITOR_HOST_HAS(host, request_bus_config)`
+     * first (the two arrived together).
+     *
+     * plugin.toml's `[audio] bus_configs`: the set in use and every set's name, as JSON
+     * into `buffer` as `format_param` does: `{"index":0,"names":["Stereo","Side-chain"]}`
+     * (no names without bus sets). */
+    size_t (*bus_config)(const nova_editor_host *host, char *buffer, size_t capacity);
+    /* Asks for bus set `index`: the plugin changes its own buses (while inactive; the host
+     * restarts it first), and `bus_config` follows once it's applied. False out of range. */
+    bool (*request_bus_config)(const nova_editor_host *host, uint32_t index);
 };
 
 /*

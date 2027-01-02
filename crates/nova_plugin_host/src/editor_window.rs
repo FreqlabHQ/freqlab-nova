@@ -124,6 +124,13 @@ impl EditorWindow {
         }
     }
 
+    /// The window's top-left corner (AppKit screen points, y up), as [`place`](Self::place)
+    /// takes it.
+    pub fn top_left(&self) -> (f64, f64) {
+        let frame = self.window.frame();
+        (frame.origin.x, frame.origin.y + frame.size.height)
+    }
+
     /// Keeps the window above ordinary windows, as DAWs float their plugin windows.
     pub fn set_floating(&self, floating: bool) {
         self.window.setLevel(if floating {
@@ -131,6 +138,18 @@ impl EditorWindow {
         } else {
             objc2_app_kit::NSNormalWindowLevel
         });
+    }
+
+    /// Hides the window while this application isn't the active one, and shows it again
+    /// when it is (`hidesOnDeactivate`): a floating editor then doesn't stay above other
+    /// applications' windows while the host is in the background.
+    pub fn set_hides_on_deactivate(&self, hides: bool) {
+        self.window.setHidesOnDeactivate(hides);
+    }
+
+    /// Whether [`set_hides_on_deactivate`](Self::set_hides_on_deactivate) is on.
+    pub fn hides_on_deactivate(&self) -> bool {
+        self.window.hidesOnDeactivate()
     }
 
     /// False once the user closed it.

@@ -32,12 +32,12 @@ pub use commands::{
     PluginvalConfig, PluginvalRtcheck, REPORT_SCHEMA, RustPluginBuild, SkippedValidatorTest,
     Uninstalled, WrapperBuild, WrapperTarget, build_editor_helper, build_gui, build_host_helper,
     build_macos_universal_wrappers, build_native_aax, build_native_au, build_native_auv3,
-    build_native_standalone, build_native_vst3, build_rust_plugin, build_wrapper_target,
-    bundle_package, check_bundle_credentials, check_install_dir, clean, configure_wrapper,
-    hot_reload_library, install_plugin_target, installed_rust_targets, launch, make_universal_clap,
-    make_universal_native, package_clap, print_build_outputs, rebuild_hot_reload_library,
-    reset_validation_report, retired_key_warning, run_codegen, sync_codegen, tool_command,
-    uninstall_plugin_target, validate_plugin_target,
+    build_native_lv2, build_native_standalone, build_native_vst3, build_rust_plugin,
+    build_wrapper_target, bundle_package, check_bundle_credentials, check_install_dir, clean,
+    configure_wrapper, hot_reload_library, install_plugin_target, installed_rust_targets, launch,
+    make_universal_clap, make_universal_native, package_clap, print_build_outputs,
+    rebuild_hot_reload_library, reset_validation_report, retired_key_warning, run_codegen,
+    sync_codegen, tool_command, uninstall_plugin_target, validate_plugin_target,
 };
 pub use context::{BuildContext, cargo_target_dir};
 pub use error::{ErrorKind, OpsError};
@@ -117,8 +117,9 @@ pub struct WorkspacePackage {
 /// Where `nova install` puts bundles.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum InstallScope {
-    /// Each format's usual place: the user's plugin folders, except where a format is
-    /// installed system-wide only (AAX).
+    /// Each format's usual place: the user's plugin folders, except for a format installed
+    /// system-wide only (AAX) and on Windows, where some hosts scan only the system's
+    /// folders. A Windows install without administrator rights falls back to the user's.
     #[default]
     Default,
     /// The current user's plugin folders.

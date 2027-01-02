@@ -21,6 +21,10 @@ nova_manifest = { workspace = true }
 # The name of the variable the plugin build script embeds the Linux editor helper from.
 nova_build = { workspace = true }
 nova_codegen = { workspace = true }
+# The LV2 bundle's factory presets, with the state each carries.
+nova_export = { workspace = true }
+# The LV2 bundle's Turtle description.
+nova_lv2_gen = { workspace = true }
 nova_workflow = { workspace = true }
 # Reads the standalone app's icon and writes the sizes each system shows.
 png = "0.18"

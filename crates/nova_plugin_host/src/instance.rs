@@ -19,6 +19,7 @@ use clap_sys::ext::render::{
 };
 use clap_sys::ext::state::{CLAP_EXT_STATE, clap_plugin_state};
 use clap_sys::ext::tail::{CLAP_EXT_TAIL, clap_plugin_tail};
+use clap_sys::ext::thread_pool::CLAP_EXT_THREAD_POOL;
 use clap_sys::ext::timer_support::{CLAP_EXT_TIMER_SUPPORT, clap_plugin_timer_support};
 use clap_sys::plugin::clap_plugin;
 use clap_sys::stream::{clap_istream, clap_ostream};
@@ -52,7 +53,9 @@ pub(crate) struct PluginHandle {
     pub(crate) plugin: *const clap_plugin,
     pub(crate) shared: Box<HostShared>,
     _host: Box<HostBox>,
-    _library: ClapLibrary,
+    /// The library the plugin came from, kept loaded while it lives; preset discovery
+    /// reads it too.
+    pub(crate) library: ClapLibrary,
     pub(crate) active: AtomicBool,
     pub(crate) processing: AtomicBool,
     /// The processor was dropped off the main thread: deactivating (a main-thread call)
@@ -174,7 +177,7 @@ pub struct NotePortInfo {
 }
 
 /// How long a hosted plugin keeps sounding after its input stops.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Tail {
     /// Silent as soon as the input is.
     None,
@@ -256,7 +259,7 @@ impl ClapInstance {
             plugin,
             shared,
             _host: host,
-            _library: library.clone(),
+            library: library.clone(),
             active: AtomicBool::new(false),
             processing: AtomicBool::new(false),
             deactivation_owed: AtomicBool::new(false),
@@ -363,6 +366,12 @@ impl ClapInstance {
             // SAFETY: reads a field of the plugin's vtable on the main thread; the plugin lives
             // until this instance drops.
             unsafe { (*self.plugin()).activate }.ok_or(HostError::Refused("activate"))?;
+        // On the main thread, so a request never waits for the pool to start.
+        #[cfg(any(unix, windows))]
+        crate::thread_pool::start_for(
+            self.extension(CLAP_EXT_THREAD_POOL),
+            f64::from(max_block) / sample_rate,
+        );
         // latency.changed is allowed only while this runs.
         let activating = crate::threads::Activating::enter();
         // SAFETY: inactive, on the main thread.

@@ -1,8 +1,19 @@
 // The Nova default layout: a light frame, the scene in a dark scope, controls below.
-import { Glyph, Knob, ParamPanel, usePluginInfo, useVersionLabel } from "@freqlab/nova-react";
-import { Suspense, lazy, useState } from "react";
+import {
+  Glyph,
+  Knob,
+  ParamPanel,
+  ResizeHandle,
+  ZoomMenu,
+  oneOf,
+  useEditorState,
+  usePluginInfo,
+  useVersionLabel,
+} from "@freqlab/nova-react";
+import { Suspense, lazy } from "react";
 
 import { Diagnostics } from "./components/Diagnostics";
+import { Files } from "./components/Files";
 
 // Code-split so three.js loads after the controls are usable.
 const Scene = lazy(() => import("./components/Scene"));
@@ -13,11 +24,13 @@ const VIEWS: [View, string][] = [
   ["params", "Parameters"],
   ["test", "Test"],
 ];
+const asView = oneOf(VIEWS.map(([value]) => value));
 
 export function App() {
   const { plugin } = usePluginInfo();
   const version = useVersionLabel();
-  const [view, setView] = useState<View>("scene");
+  // Saved with the session, so the editor reopens on the view it was left on.
+  const [view, setView] = useEditorState<View>("view", "scene", asView);
   return (
     <div className="nova-editor">
       <header className="nova-topbar">
@@ -28,6 +41,7 @@ export function App() {
           {import.meta.env.PROD ? "" : " · debug"}
         </span>
         <span className="nova-spacer" />
+        <ZoomMenu />
         <div className="nova-tabs" role="group" aria-label="View">
           {VIEWS.map(([value, label]) => (
             <button key={value} type="button" aria-pressed={view === value} onClick={() => setView(value)}>
@@ -50,12 +64,14 @@ export function App() {
       )}
       {view === "test" && (
         <div className="nova-sheet">
+          <Files />
           <Diagnostics />
         </div>
       )}
       <footer className="nova-controls">
         <Knob param="gain" label="Gain" />
       </footer>
+      <ResizeHandle />
     </div>
   );
 }

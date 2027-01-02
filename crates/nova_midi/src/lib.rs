@@ -19,10 +19,12 @@
 //!   (N)RPNs), fed from MIDI 1.0 or UMP, reported for MIDI-CI process inquiry.
 //! - [`mpe`]: sending MPE configuration, pitch-bend ranges and (N)RPNs, assigning member
 //!   channels to outgoing notes, merging MPE sources, and 14-bit MPE values.
+//! - [`arp`]: an arpeggiator playing the held notes in time with the host's beat.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
 
+pub mod arp;
 pub mod ci;
 pub mod file;
 pub mod message;

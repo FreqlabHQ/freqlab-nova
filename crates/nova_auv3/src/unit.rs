@@ -38,6 +38,9 @@ pub(crate) struct HostSide {
     pub(crate) preset: Option<(isize, String)>,
     pub(crate) context_name: Option<String>,
     pub(crate) offline: bool,
+    /// Inside a bus set change the unit makes: the plugin's port rescans are what the unit
+    /// reads anyway.
+    pub(crate) scanning_ports: bool,
 }
 
 /// Requests only AUv3 has, raised from any thread and served by the main thread's tick,
@@ -159,6 +162,14 @@ impl UnitHost for Unit {
         self.plugin_loaded_preset(load_key);
     }
 
+    fn port_rescan_supported(&self, flag: nova_plugin_api::AudioPortsRescanFlags) -> bool {
+        self.port_rescan_allowed(flag)
+    }
+
+    fn ports_rescanned(self: &Arc<Self>, flags: nova_plugin_api::AudioPortsRescanFlags) {
+        self.plugin_rescanned_ports(flags);
+    }
+
     fn resize_requested(self: &Arc<Self>, size: GuiSize) -> PluginResult<()> {
         crate::view::request_resize(self, size)
     }
@@ -209,6 +220,7 @@ impl Unit {
                 preset: None,
                 context_name: None,
                 offline: false,
+                scanning_ports: false,
             })),
             requests: Requests::default(),
             allocated: AtomicBool::new(false),

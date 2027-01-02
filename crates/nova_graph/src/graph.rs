@@ -661,6 +661,7 @@ impl Graph {
         if !self.dirty && self.removed.is_empty() {
             return self.latency;
         }
+        let mut dip = false;
         if self.config.commit_fade > 0 {
             for connection in self.committed.difference(&self.connections) {
                 if let (Port::Audio(_), Port::Audio(_)) =
@@ -674,12 +675,17 @@ impl Graph {
             }
             if self.order(true).is_none() {
                 // A connection fading out runs against one added (a -> b removed, b -> a
-                // added): those cut at once.
+                // added, as reordering two nodes does): the old wiring can't run beside
+                // the new, so the whole output dips instead.
                 self.fading_out.clear();
+                dip = true;
             }
         }
         self.generation += 1;
-        let (sequence, latency, delays) = self.build();
+        let (mut sequence, latency, delays) = self.build();
+        if dip {
+            sequence.dip = Some(1.0 / self.config.commit_fade as f32);
+        }
         self.committed.clone_from(&self.connections);
         self.unsent_fades = false;
         for entry in self.nodes.values_mut() {

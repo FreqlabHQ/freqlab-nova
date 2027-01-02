@@ -64,8 +64,66 @@ export const SettingsIcon = () => (
   </Icon>
 );
 
+export const PresetsIcon = () => (
+  <Icon>
+    <path d="M3 3.5h10M3 8h10M3 12.5h6" />
+    <path d="m11.5 11 1.5 1.5L15 10" />
+  </Icon>
+);
+
 export const CloseIcon = () => (
   <Icon>
     <path d="m4 4 8 8M12 4l-8 8" />
+  </Icon>
+);
+
+export const ChainIcon = () => (
+  <Icon>
+    <rect x="1.5" y="5" width="4.5" height="6" rx="1" />
+    <rect x="10" y="5" width="4.5" height="6" rx="1" />
+    <path d="M6 8h4" />
+  </Icon>
+);
+
+export const AddIcon = () => (
+  <Icon>
+    <path d="M8 3v10M3 8h10" />
+  </Icon>
+);
+
+export const ParallelIcon = () => (
+  <Icon>
+    <path d="M1.5 4.5h6.5M1.5 11.5h6.5" />
+    <path d="M12 5.5v5M9.5 8h5" />
+  </Icon>
+);
+
+export const GripIcon = () => (
+  <Icon>
+    <path d="M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01" strokeWidth="2.2" />
+  </Icon>
+);
+
+export const EarlierIcon = () => (
+  <Icon>
+    <path d="m10 3.5-4.5 4.5 4.5 4.5" />
+  </Icon>
+);
+
+export const LaterIcon = () => (
+  <Icon>
+    <path d="m6 3.5 4.5 4.5-4.5 4.5" />
+  </Icon>
+);
+
+export const UpIcon = () => (
+  <Icon>
+    <path d="m3.5 10 4.5-4.5 4.5 4.5" />
+  </Icon>
+);
+
+export const DownIcon = () => (
+  <Icon>
+    <path d="m3.5 6 4.5 4.5 4.5-4.5" />
   </Icon>
 );

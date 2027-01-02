@@ -201,6 +201,25 @@ button:disabled {
 .nhk-area-error h2 {
   color: var(--nhk-error);
 }
+.nhk-spinner {
+  width: 22px;
+  height: 22px;
+  border: 2px solid var(--nhk-border);
+  border-top-color: var(--nhk-accent);
+  border-radius: 50%;
+  animation: nhk-spin 0.9s linear infinite;
+}
+@keyframes nhk-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+/* Still, it still says it loads; the seconds count shows it going on. */
+@media (prefers-reduced-motion: reduce) {
+  .nhk-spinner {
+    animation: none;
+  }
+}
 
 /* Focused when it opens, to put the keyboard inside it; it isn't a control, so no ring. */
 .nhk-drawer:focus {
@@ -241,7 +260,8 @@ button:disabled {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  align-items: center;
+  /* The search stays put while the scan beside it lists slow files. */
+  align-items: flex-start;
 }
 .nhk-search {
   flex: 1 1 180px;
@@ -258,6 +278,44 @@ button:disabled {
   flex-wrap: wrap;
   gap: 6px;
   align-items: center;
+}
+.nhk-scan-running {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.nhk-scan-line {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.nhk-progress {
+  width: 140px;
+  height: 6px;
+  accent-color: var(--nhk-accent);
+}
+.nhk-scanning {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.nhk-scanning li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+.nhk-scanning .nhk-button {
+  padding: 0 8px;
+}
+.nhk-scanning .nhk-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .nhk-filters {
   display: flex;
@@ -402,9 +460,60 @@ button:disabled {
 .nhk-error {
   color: var(--nhk-error);
 }
+.nhk-failures {
+  flex-basis: 100%;
+}
+.nhk-failures > summary {
+  color: var(--nhk-text-2);
+  cursor: pointer;
+}
 .nhk-failures ul {
-  margin: 4px 0;
-  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+/* Name, format and reason on one line, Retry at the end; the path and the whole error
+   open under them. */
+.nhk-failure {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: start;
+  padding: 3px 6px;
+  background: var(--nhk-bg-2);
+  border-radius: var(--nhk-radius);
+}
+.nhk-failure summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: baseline;
+  cursor: pointer;
+}
+.nhk-failure-name {
+  font-weight: 600;
+}
+.nhk-failure-details {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 0 2px;
+}
+.nhk-failure-details pre {
+  max-height: 8em;
+  margin: 0;
+  overflow: auto;
+  font-family: var(--nhk-mono);
+  font-size: 11px;
+  color: var(--nhk-text-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.nhk-failure .nhk-button {
+  padding: 0 8px;
 }
 
 .nhk-routing {
@@ -473,9 +582,71 @@ button:disabled {
   gap: 6px;
   align-items: center;
 }
+/* With MIDI learn, each macro's controllers and Learn follow its meter. */
+.nhk-macro-list[data-midi] {
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+}
+.nhk-macro-list[data-midi] li {
+  grid-template-columns: 28px minmax(0, 1fr) 60px auto;
+}
+.nhk-macro-midi {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  white-space: nowrap;
+}
+.nhk-macro-midi[data-learning] {
+  color: var(--nhk-warn);
+}
+.nhk-macro-cc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--nhk-mono);
+  font-size: 11px;
+  color: var(--nhk-text-2);
+}
+.nhk-small {
+  padding: 1px 6px;
+  font-size: 12px;
+}
 .nhk-macro-index {
   color: var(--nhk-text-2);
   text-align: right;
+}
+.nhk-params-title {
+  margin: 8px 0 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--nhk-text-2);
+}
+.nhk-param-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 4px 12px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.nhk-param-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 6px;
+  align-items: center;
+}
+.nhk-param-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* A parameter's menu opens under its row. */
+.nhk-param-row .nhk-menu {
+  top: 100%;
+  right: 0;
+  left: auto;
+  max-height: none;
 }
 .nhk-missing select {
   border-color: var(--nhk-warn);
@@ -560,4 +731,388 @@ button:disabled {
   gap: 8px;
   align-items: center;
   flex-wrap: wrap;
+}
+
+/* The strip's preset button: the preset loaded last, or "Presets". */
+.nhk-preset-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 22%;
+  padding: 3px 8px;
+  font: inherit;
+  color: var(--nhk-text);
+  background: var(--nhk-elevated);
+  border: 1px solid var(--nhk-border);
+  border-radius: var(--nhk-radius);
+  cursor: pointer;
+}
+.nhk-preset-button[aria-pressed="true"] {
+  border-color: var(--nhk-accent);
+}
+.nhk-preset-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nhk-presets {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+/* The search box keeps its own height in the drawer's column. */
+.nhk-presets > .nhk-search {
+  flex: none;
+}
+.nhk-preset-save {
+  display: flex;
+  gap: 8px;
+}
+.nhk-preset-lists {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: auto;
+}
+.nhk-preset-lists h3 {
+  margin: 0 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--nhk-text-2);
+}
+.nhk-preset-lists ul {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.nhk-preset {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 0 4px;
+  border-radius: var(--nhk-radius);
+}
+.nhk-preset:hover {
+  background: var(--nhk-bg-2);
+}
+.nhk-preset[aria-current="true"] {
+  background: var(--nhk-bg-2);
+  box-shadow: inset 2px 0 0 var(--nhk-accent);
+}
+.nhk-preset-load {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 2px;
+  overflow: hidden;
+  font: inherit;
+  color: var(--nhk-text);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+/* The strip's chain button, with the slot count once there are several. */
+.nhk-chain-button {
+  position: relative;
+}
+.nhk-count {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 12px;
+  padding: 0 2px;
+  border-radius: 999px;
+  background: var(--nhk-accent);
+  color: #fff;
+  font-size: 9px;
+  line-height: 12px;
+  text-align: center;
+}
+
+/* The chain: steps left to right, joined by a line; a split's lanes stacked. It scrolls
+ * sideways when it is longer than the window. */
+.nhk-chain-view {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.nhk-chain-view > .nhk-error {
+  margin: 0;
+}
+.nhk-chain,
+.nhk-split,
+.nhk-lane,
+.nhk-chain-loading {
+  display: flex;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.nhk-chain {
+  align-items: center;
+  overflow-x: auto;
+  padding: 4px 2px 8px;
+}
+.nhk-step {
+  position: relative;
+  flex: none;
+}
+.nhk-step + .nhk-step::before,
+.nhk-lane > li + li::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: -16px;
+  width: 16px;
+  border-top: 1px solid var(--nhk-border);
+}
+.nhk-lane > li {
+  position: relative;
+}
+.nhk-split {
+  flex-direction: column;
+  gap: 6px;
+  /* Room on the sides to drop a slot before or after the whole stack. */
+  padding: 6px 14px;
+  border: 1px dashed var(--nhk-border);
+  border-radius: var(--nhk-radius);
+}
+.nhk-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 176px;
+  box-sizing: border-box;
+  padding: 5px 6px;
+  background: var(--nhk-bg-2);
+  border: 1px solid var(--nhk-border);
+  border-radius: var(--nhk-radius);
+}
+.nhk-slot[data-selected] {
+  border-color: var(--nhk-accent);
+  box-shadow: inset 2px 0 0 var(--nhk-accent);
+}
+/* Bypassed, or in a lane left out: heard as if it weren't there. */
+.nhk-slot[data-dimmed] {
+  opacity: 0.5;
+}
+.nhk-slot-head,
+.nhk-slot-controls {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+}
+.nhk-slot-name {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 1px 2px;
+  font: inherit;
+  color: var(--nhk-text);
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: var(--nhk-radius);
+  cursor: pointer;
+}
+.nhk-slot-name > span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nhk-slot-state,
+.nhk-slot-role,
+.nhk-slot-percent {
+  font-size: 11px;
+  color: var(--nhk-text-2);
+}
+.nhk-slot-button {
+  width: 22px;
+  height: 20px;
+  flex: none;
+}
+.nhk-slot-button .nhk-icon-glyph {
+  width: 13px;
+  height: 13px;
+}
+.nhk-slot-cancel {
+  flex: none;
+  padding: 0 6px;
+  height: 20px;
+  font-size: 11px;
+}
+.nhk-solo {
+  font-size: 11px;
+  font-weight: 600;
+}
+.nhk-slot-mix {
+  display: flex;
+  flex: 1;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+}
+.nhk-slot-mix input {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--nhk-accent);
+}
+.nhk-slot-percent {
+  width: 30px;
+  text-align: right;
+  font-family: var(--nhk-mono);
+}
+.nhk-slot-role {
+  margin-left: auto;
+}
+.nhk-lane-end {
+  align-self: center;
+}
+.nhk-lane-add {
+  opacity: 0.6;
+}
+.nhk-lane-add:hover,
+.nhk-lane-add:focus-visible {
+  opacity: 1;
+}
+.nhk-chain-add {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+}
+.nhk-chain-loading .nhk-slot {
+  flex-direction: row;
+  align-items: center;
+  color: var(--nhk-text-2);
+}
+.nhk-chain-loading .nhk-spinner {
+  width: 12px;
+  height: 12px;
+}
+
+/* A plugin's context menu, under the strip: a column per open submenu. */
+.nhk-menu {
+  position: absolute;
+  top: 2px;
+  left: 8px;
+  z-index: 2;
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+  max-width: calc(100% - 16px);
+  max-height: calc(100% - 4px);
+}
+.nhk-menu:focus {
+  outline: none;
+}
+.nhk-menu-column {
+  min-width: 160px;
+  max-width: 280px;
+  max-height: 100%;
+  margin: 0;
+  padding: 4px 0;
+  overflow: auto;
+  list-style: none;
+  background: var(--nhk-elevated);
+  border: 1px solid var(--nhk-border);
+  border-radius: var(--nhk-radius);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 35%);
+  box-sizing: border-box;
+}
+.nhk-menu-item {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  width: 100%;
+  padding: 3px 10px 3px 6px;
+  font: inherit;
+  color: var(--nhk-text);
+  text-align: left;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.nhk-menu-item:hover:not(:disabled),
+.nhk-menu-item:focus-visible,
+.nhk-menu-item[aria-expanded="true"] {
+  background: var(--nhk-accent);
+  color: #fff;
+  outline: none;
+}
+.nhk-menu-check {
+  width: 12px;
+  flex: none;
+  text-align: center;
+}
+.nhk-menu-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nhk-menu-title {
+  padding: 4px 10px 2px 24px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--nhk-text-2);
+}
+.nhk-menu-separator {
+  margin: 4px 0;
+  border-top: 1px solid var(--nhk-border);
+}
+
+/* Dragging a slot: where it would land on the chip under the pointer. */
+.nhk-slot-grip {
+  cursor: grab;
+  touch-action: none;
+}
+.nhk-slot[data-dragging] {
+  opacity: 0.5;
+}
+.nhk-slot[data-dragging] .nhk-slot-grip {
+  cursor: grabbing;
+}
+.nhk-slot[data-landing="before"] {
+  box-shadow: inset 3px 0 0 var(--nhk-accent);
+}
+.nhk-slot[data-landing="after"] {
+  box-shadow: inset -3px 0 0 var(--nhk-accent);
+}
+.nhk-slot[data-landing="above"] {
+  box-shadow: inset 0 3px 0 var(--nhk-accent);
+}
+.nhk-slot[data-landing="below"] {
+  box-shadow: inset 0 -3px 0 var(--nhk-accent);
+}
+.nhk-step[data-landing="stepBefore"] {
+  border-radius: var(--nhk-radius);
+  box-shadow: -4px 0 0 var(--nhk-accent);
+}
+.nhk-step[data-landing="stepAfter"] {
+  border-radius: var(--nhk-radius);
+  box-shadow: 4px 0 0 var(--nhk-accent);
+}
+.nhk-step[data-landing] .nhk-chain-add {
+  box-shadow: inset 3px 0 0 var(--nhk-accent);
 }

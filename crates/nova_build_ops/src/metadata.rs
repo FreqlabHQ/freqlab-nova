@@ -11,6 +11,8 @@ pub(crate) struct PluginMetadata {
     pub(crate) company_name: String,
     pub(crate) auv2_manufacturer_code: String,
     pub(crate) bundle_name: String,
+    /// The LV2 bundle's and binary's file name, without extension.
+    pub(crate) lv2_bundle_name: String,
     pub(crate) bundle_identifier: String,
     pub(crate) copyright: String,
     pub(crate) homepage_url: String,
@@ -40,6 +42,9 @@ pub(crate) struct PluginFormatPolicy {
 pub(crate) struct PluginProductMetadata {
     pub(crate) plugin_id: String,
     pub(crate) plugin_name: String,
+    /// The LV2 plugin URI, and whether plugin.toml leaves it derived.
+    pub(crate) lv2_uri: String,
+    pub(crate) lv2_uri_derived: bool,
     /// The VST3 class ID (plugin.toml `vst3_component`), as
     /// [`vst3_class_id`](nova_manifest::vst3_class_id) spells it.
     pub(crate) vst3_class_id: String,
@@ -71,6 +76,9 @@ pub(crate) struct PluginProductMetadata {
     /// Whether the editor is a web page (`[ui] option` is `dom` or an `r3f` one), which
     /// WebKit shows.
     pub(crate) web_editor: bool,
+    /// Whether the web editor declares origins beyond its own bundle
+    /// ([`UiSection::reaches_network`](nova_manifest::nova_schema::UiSection::reaches_network)).
+    pub(crate) editor_network: bool,
 }
 
 /// Environment variable read by the embedded wry's build script.
@@ -107,10 +115,10 @@ impl PluginMetadata {
             nova_manifest::discover_manifest(manifest_path).map_err(crate::error::manifest)?;
         let crate_manifest =
             nova_manifest::CrateManifest::read(&path).map_err(crate::error::manifest)?;
-        let web_editors: Vec<bool> = crate_manifest
+        let editors: Vec<(bool, bool)> = crate_manifest
             .plugins()
             .iter()
-            .map(|(_, plugin)| plugin.ui.option.is_web())
+            .map(|(_, plugin)| (plugin.ui.option.is_web(), plugin.ui.reaches_network()))
             .collect();
         let mut manifest = crate_manifest
             .to_plugin_manifest()
@@ -144,10 +152,15 @@ impl PluginMetadata {
         }
         let mut metadata =
             Self::from_manifest(manifest, factory_presets).map_err(crate::error::manifest)?;
-        for (plugin, web_editor) in metadata.plugins.iter_mut().zip(web_editors) {
+        for (plugin, (web_editor, editor_network)) in metadata.plugins.iter_mut().zip(editors) {
             plugin.web_editor = web_editor;
+            plugin.editor_network = editor_network;
         }
         Ok(metadata)
+    }
+
+    pub(crate) fn lv2_bundle_name(&self) -> String {
+        format!("{}.lv2", self.lv2_bundle_name)
     }
 
     pub(crate) fn clap_bundle_name(&self) -> String {
@@ -219,6 +232,7 @@ impl PluginMetadata {
             company_name: manifest.company_name,
             auv2_manufacturer_code: manifest.auv2_manufacturer_code,
             bundle_name: manifest.bundle_name,
+            lv2_bundle_name: manifest.lv2_bundle_name,
             bundle_identifier: manifest.bundle_identifier,
             copyright: manifest.copyright,
             homepage_url: manifest.homepage_url,
@@ -250,6 +264,8 @@ impl PluginMetadata {
                             .collect::<std::result::Result<_, _>>()?,
                         plugin_id: plugin.plugin_id,
                         plugin_name: plugin.plugin_name,
+                        lv2_uri: plugin.lv2_uri,
+                        lv2_uri_derived: plugin.lv2_uri_derived,
                         vst3_subcategories: plugin.vst3_subcategories,
                         standalone_name: plugin.standalone_name,
                         standalone_audio_input: plugin.standalone_audio_input,
@@ -266,6 +282,7 @@ impl PluginMetadata {
                         icon: plugin.icon,
                         // Read from each plugin's `[ui]` by `read_discovered`.
                         web_editor: false,
+                        editor_network: false,
                     })
                 })
                 .collect::<Result<_>>()?,
@@ -373,6 +390,7 @@ pub(crate) mod tests {
             company_name: "Example".to_string(),
             auv2_manufacturer_code: "ExCo".to_string(),
             bundle_name: "Test Plugin".to_string(),
+            lv2_bundle_name: "test-plugin".to_string(),
             bundle_identifier: "com.example.test-plugin".to_string(),
             copyright: "Copyright Example".to_string(),
             homepage_url: "https://example.com".to_string(),
@@ -399,6 +417,8 @@ pub(crate) mod tests {
             plugins: vec![PluginProductMetadata {
                 plugin_id: "com.example.test-plugin".to_string(),
                 plugin_name: "Test Plugin".to_string(),
+                lv2_uri: "https://example.com/plugins/test-plugin".to_string(),
+                lv2_uri_derived: true,
                 vst3_class_id: "5C65BB456F84527B915AA51A30EA5854".to_string(),
                 vst3_subcategories: "Fx|Tools".to_string(),
                 standalone_name: "Test Plugin Standalone".to_string(),
@@ -416,6 +436,7 @@ pub(crate) mod tests {
                 vst3_snapshot: None,
                 icon: None,
                 web_editor: true,
+                editor_network: false,
             }],
         }
     }

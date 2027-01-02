@@ -1,10 +1,10 @@
 //! The main thread's idle tick, and the process-wide list of live instances.
 //!
 //! VST3 gives a plugin no main-thread callback, so every instance's
-//! [`Instance::idle`](crate::instance::Instance::idle) runs from a timer on the UI thread:
-//! a `CFRunLoopTimer` on the main run loop on macOS, a thread timer on the UI thread's
-//! message loop on Windows (both started with the first instance and stopped with the
-//! last, under the list's lock so a start can't race a stop). On Linux the host's
+//! [`Instance::idle`](crate::instance::Instance::idle) runs from the shared main-thread
+//! tick (`nova_format_runtime::MainTick`: the main run loop on macOS, the UI thread's
+//! message loop on Windows), started with the first instance and stopped with the last,
+//! under the list's lock so a start can't race a stop. On Linux the host's
 //! `IRunLoop`, which only an open editor's `IPlugFrame` offers, drives it; without an
 //! editor the controller ticks on the host's own calls (`quirks::idle_rides_host_calls`).
 //!
@@ -59,66 +59,27 @@ pub(crate) fn has_host_timers(instance: &Instance) -> bool {
     }
 }
 
-#[cfg(target_os = "macos")]
 mod timer {
-    use std::ffi::c_void;
+    use nova_format_runtime::{MainTick, Tick};
 
-    use nova_format_runtime::MainTimer;
+    static TICK: MainTick = MainTick::new("vst3", super::TICK_MS);
 
-    static TIMER: MainTimer = MainTimer::new("vst3");
+    struct Idle;
 
-    extern "C" fn fire(_timer: *mut c_void, _context: *mut c_void) {
-        super::tick();
+    impl Tick for Idle {
+        fn tick() {
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            super::tick();
+        }
     }
 
     pub(super) fn start() {
-        TIMER.start(super::TICK_MS, fire);
+        TICK.start::<Idle>();
     }
 
     pub(super) fn stop() {
-        TIMER.stop();
+        TICK.stop();
     }
-}
-
-#[cfg(target_os = "windows")]
-mod timer {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    use windows_sys::Win32::Foundation::HWND;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
-
-    static TIMER: AtomicUsize = AtomicUsize::new(0);
-
-    unsafe extern "system" fn fire(_window: HWND, _message: u32, _id: usize, _time: u32) {
-        super::tick();
-    }
-
-    /// A thread timer: the UI thread's message loop (which every host runs) fires it.
-    pub(super) fn start() {
-        // SAFETY: a thread timer (no window) on the calling thread; `fire` is a plain
-        // function that lives as long as the module.
-        let id = unsafe { SetTimer(std::ptr::null_mut(), 0, super::TICK_MS, Some(fire)) };
-        if id == 0 {
-            log::warn!("vst3: no main-thread timer; requests wait for host calls");
-        }
-        TIMER.store(id, Ordering::Release);
-    }
-
-    pub(super) fn stop() {
-        let id = TIMER.swap(0, Ordering::AcqRel);
-        if id != 0 {
-            // SAFETY: the ID `start` got; a timer set on another thread is left to that
-            // thread's exit, which `KillTimer` reports by failing.
-            unsafe { KillTimer(std::ptr::null_mut(), id) };
-        }
-    }
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-mod timer {
-    pub(super) fn start() {}
-
-    pub(super) fn stop() {}
 }
 
 #[cfg(target_os = "linux")]

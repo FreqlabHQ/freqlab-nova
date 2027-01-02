@@ -3,7 +3,7 @@ name = "nova_plugin_host"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Hosting CLAP, VST3 and AU plugins from Nova: search paths, out-of-process scanning, a cached plugin list, instances with parameters, state, latency, tail, note ports, editor embedding, and real-time processing as graph nodes"
+description = "Hosting CLAP, VST3, AU and LV2 plugins from Nova: search paths, out-of-process scanning, a cached plugin list, instances with parameters, state, latency, tail, note ports, editor embedding, and real-time processing as graph nodes"
 license.workspace = true
 repository.workspace = true
 publish = false
@@ -17,7 +17,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 [features]
 # VST3 hosting: builds a C++ shim over the vendored VST3 SDK's hosting helpers, which
 # needs the vst3sdk submodule. Opt-in, as in `nova` (`hosting-vst3`).
-vst3 = ["dep:nova_midi"]
+vst3 = []
 # The plugin's side of a VST3 context menu, compiled into the shim for this crate's tests
 # (`Vst3Instance::emulate_plugin_context_menu`). Not for products.
 vst3-test-support = ["vst3"]
@@ -28,13 +28,24 @@ name = "nova-plugin-scanner"
 path = "src/bin/nova-plugin-scanner.rs"
 
 [dependencies]
+base64 = { workspace = true }
+dirs = { workspace = true }
+# The C allocator, for paths LV2 plugins may free themselves; posix-fd-support (Unix):
+# polling the file descriptors plugins register.
+libc = { workspace = true }
+oxrdf = { workspace = true }
+oxttl = { workspace = true }
 clap-sys = { workspace = true }
 libloading = { workspace = true }
 log = { workspace = true }
 nova_files = { workspace = true }
 nova_graph = { workspace = true }
+# The LV2 C interface, URIs, atoms and time positions, shared with the LV2 plugin backend.
+nova_lv2_sys = { workspace = true }
 # MIDI conversions for the VST3 and AU processors: with `vst3`, and always on macOS.
-nova_midi = { workspace = true, optional = true }
+nova_midi = { workspace = true }
+# The audio workgroup the thread pool's workers join.
+nova_plugin_api = { workspace = true }
 # How VST3 speaker arrangements and AU channel layouts spell a port's speakers: the same
 # table Nova's plugin backends use, so a layout asked for here is one they offer.
 nova_speakers = { workspace = true }
@@ -44,14 +55,20 @@ raw-window-handle = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
-[target.'cfg(unix)'.dependencies]
-# posix-fd-support: polling the file descriptors plugins register.
-libc = { workspace = true }
 # The out-of-process host's channel, shared memory and wait/wake (`ipc`).
+[target.'cfg(any(unix, windows))'.dependencies]
 nova_ipc = { workspace = true }
 
+# The helper watches its host's process, ends itself without running a stuck plugin's exit
+# handlers, and shows editors in windows of its own.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+
+# The size of an LV2 editor's X11 window, for one that doesn't say.
+[target.'cfg(not(any(target_os = "macos", windows)))'.dependencies]
+x11-dl = { workspace = true }
+
 [target.'cfg(target_os = "macos")'.dependencies]
-nova_midi = { workspace = true }
 # The AU's UMP MIDI output (kAudioUnitProperty_MIDIOutputEventListCallback) is a block.
 block2 = { workspace = true }
 # Audio Unit editors are Cocoa views.
@@ -65,6 +82,8 @@ cc = { workspace = true }
 [dev-dependencies]
 nova_alloc_check = { workspace = true }
 nova_export = { workspace = true }
+# The Turtle the build writes for an example built as LV2 (`tests/lv2_backend.rs`).
+nova_lv2_gen = { workspace = true }
 
 # The Linux editor test's parent window and its look at the X server.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
@@ -84,6 +103,12 @@ harness = false
 # on the main thread for AppKit, so without the libtest harness too.
 [[test]]
 name = "nesting"
+harness = false
+
+# The user presets Nova's LV2 backend mirrors, in a home folder of the test's own: it
+# sets the process's environment first, so without the harness's threads.
+[[test]]
+name = "lv2_user_presets"
 harness = false
 
 # CLAP plugins that misbehave on purpose (crash, hang, bad answers), loaded by the
@@ -119,6 +144,16 @@ harness = false
 
 [[test]]
 name = "auv3_parity"
+harness = false
+
+# An Audio Unit's editor is a Cocoa view: on the main thread, without libtest's harness.
+[[test]]
+name = "au_editor"
+harness = false
+
+# Nova's editors as LV2 UIs: Cocoa views on the main thread, without libtest's harness.
+[[test]]
+name = "lv2_editor"
 harness = false
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]

@@ -1,17 +1,24 @@
 //! One interface over every hosted format: a plugin instance made from a description.
 
+mod in_process;
+
 use std::path::Path;
 
 use nova_graph::Node;
-use raw_window_handle::RawWindowHandle;
 
-use crate::description::{PluginDescription, PluginFormat};
+pub use self::in_process::InProcessPlugin;
+use crate::description::{NotePorts, PluginDescription, PluginFormat};
 use crate::error::HostError;
-use crate::extensions::{PortRequest, PortShapes};
-use crate::gui::{GuiApi, GuiResizeHints};
-use crate::host::{HostInfo, HostRequest};
+use crate::extensions::{
+    MenuChoice, MenuItem, NoteName, PopupMenu, PortRequest, PortShapes, RemoteControlsPage,
+    VoiceInfo,
+};
+use crate::host::{ContextMenuTarget, HostInfo, HostRequest, TrackInfo};
 use crate::instance::{ClapInstance, Tail};
 use crate::params::ParamInfo;
+#[cfg(any(feature = "vst3", target_os = "macos"))]
+use crate::plugin_presets::read_preset_file;
+use crate::plugin_presets::{PluginPreset, PresetRef};
 
 /// A hosted plugin of any format, main-thread half. Values are in the format's own
 /// units: CLAP's and AU's plain values, VST3's normalised ones (see each
@@ -81,6 +88,11 @@ pub trait HostedPlugin {
     fn configure_ports(&mut self, requests: &[PortRequest]) -> Result<(), HostError>;
     /// Every audio port's channel count and layout, read from the plugin on each call.
     fn port_shapes(&self) -> PortShapes;
+    /// The note ports and the dialects they take and send, read from the plugin on each
+    /// call (after [`HostRequest::NotePortsRescan`], say): CLAP's note ports, VST3's event
+    /// buses (CLAP-style notes and MIDI), an Audio Unit's MIDI (with MPE or MIDI 2.0 when
+    /// it takes them), LV2's MIDI atom ports.
+    fn note_ports(&self) -> NotePorts;
     /// Renders offline (faster or slower than real time, where the plugin may use costlier
     /// algorithms) or in real time, from now on. A VST3 plugin takes the mode when it is
     /// activated, so while active it applies from the next activation; out of process,
@@ -92,6 +104,127 @@ pub trait HostedPlugin {
     /// real-time requirement, an Audio Unit that doesn't take `OfflineRender`); out of
     /// process, the helper's errors.
     fn set_offline(&mut self, offline: bool) -> Result<(), HostError>;
+    /// The plugin's own presets, for a browser: CLAP preset discovery, VST3 programs,
+    /// Audio Unit factory presets ([`preset_files`](crate::preset_files) lists the preset
+    /// files in the format's folders). None by default.
+    fn presets(&mut self) -> Vec<PluginPreset> {
+        Vec::new()
+    }
+    /// Loads a preset that [`presets`](Self::presets) or
+    /// [`preset_files`](crate::preset_files) listed.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::Unsupported`] for a preset of another format or one the plugin can't
+    /// load; a file that can't be read or is too big; the plugin's refusal.
+    fn load_preset(&mut self, preset: &PresetRef) -> Result<(), HostError> {
+        let _ = preset;
+        Err(HostError::Unsupported("presets"))
+    }
+    /// Sets the host's own items for the plugin's context menus (CLAP context-menu, VST3
+    /// `IComponentHandler3`): a plugin that builds its menu shows them with its own, and a
+    /// menu it asks the host to show has them first ([`popup_menu`](Self::popup_menu)).
+    /// Picking one comes back from [`poll`](Self::poll) as
+    /// [`HostRequest::ContextMenuAction`]. Formats without context menus ignore them.
+    fn set_context_menu_items(&mut self, items: &[MenuItem]) {
+        let _ = items;
+    }
+    /// The menu to show after the plugin asked for one with
+    /// [`HostRequest::ContextMenu`]: the host's items and the plugin's own for `target`.
+    /// `None` when there is nothing to show.
+    fn popup_menu(&mut self, target: ContextMenuTarget) -> Option<PopupMenu> {
+        let _ = target;
+        None
+    }
+    /// Carries out what the user did with a [`popup_menu`](Self::popup_menu): a plugin
+    /// item reaches the plugin; a host item comes back from [`poll`](Self::poll) as
+    /// [`HostRequest::ContextMenuAction`].
+    ///
+    /// # Errors
+    ///
+    /// The plugin's refusal of its item, or [`HostError::Unsupported`] for a format
+    /// without context menus.
+    fn choose_context_menu_item(
+        &mut self,
+        target: ContextMenuTarget,
+        choice: MenuChoice,
+    ) -> Result<(), HostError> {
+        let _ = (target, choice);
+        Err(HostError::Unsupported("context menus"))
+    }
+    /// The value `text` names for parameter `id`, in [`param_value`](Self::param_value)'s
+    /// units: the plugin's own parser (CLAP, VST3, Audio Units), or the parameter's
+    /// description (LV2: a value's label, or a number with or without its unit). `None`
+    /// when it can't be read.
+    fn text_to_param(&self, id: u32, text: &str) -> Option<f64> {
+        let _ = (id, text);
+        None
+    }
+    /// How long the plugin sounds after its input stops, at `sample_rate`; `None` when it
+    /// doesn't say. Where the format has no way to report one (LV2) this is
+    /// [`default_tail`](crate::default_tail), and [`tail_is_estimate`](Self::tail_is_estimate)
+    /// says so. [`HostRequest::TailChanged`] means it changed.
+    fn tail(&self, sample_rate: f64) -> Option<Tail> {
+        let _ = sample_rate;
+        None
+    }
+    /// Whether [`tail`](Self::tail) is the host's estimate rather than the plugin's own: a
+    /// host may end it once the output has gone silent ([`TailWatch`](crate::TailWatch)).
+    fn tail_is_estimate(&self) -> bool {
+        false
+    }
+    /// The plugin's pages of parameters for a controller (CLAP remote-controls); none by
+    /// default. [`HostRequest::RemoteControlsChanged`] means they changed.
+    fn remote_control_pages(&self) -> Vec<RemoteControlsPage> {
+        Vec::new()
+    }
+    /// The plugin's names for its notes (CLAP note-name; a drum map); none by default.
+    fn note_names(&self) -> Vec<NoteName> {
+        Vec::new()
+    }
+    /// An instrument's voice count and capacity (CLAP voice-info, read while active).
+    fn voice_info(&self) -> Option<VoiceInfo> {
+        None
+    }
+    /// Tells the plugin about the track it is on (CLAP track-info, VST3
+    /// `IInfoListener`). Returns whether it listens.
+    fn set_track_info(&mut self, info: &TrackInfo) -> bool {
+        let _ = info;
+        false
+    }
+    /// Whether the plugin keeps presets the user saves through it (Audio Unit v3 user
+    /// presets; LV2 preset bundles in the user's LV2 folder). Other formats' user presets
+    /// are files ([`preset_files`](crate::preset_files)) or the host's own.
+    fn can_save_presets(&self) -> bool {
+        false
+    }
+    /// Saves the plugin's current state as a preset named `name`, replacing one of the
+    /// user's of that name; returns it as [`presets`](Self::presets) lists it.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::Unsupported`] when [`can_save_presets`](Self::can_save_presets) is
+    /// false; [`HostError::InvalidArgument`] for an empty name; the format's refusal or
+    /// an error writing the preset.
+    fn save_preset(&mut self, name: &str) -> Result<PluginPreset, HostError> {
+        let _ = name;
+        Err(HostError::Unsupported("saving presets"))
+    }
+    /// Deletes a preset [`save_preset`](Self::save_preset) made.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::Unsupported`] for a preset that isn't a user preset of the plugin's;
+    /// the format's refusal or an error removing it.
+    fn delete_preset(&mut self, preset: &PresetRef) -> Result<(), HostError> {
+        let _ = preset;
+        Err(HostError::Unsupported("deleting presets"))
+    }
+}
+
+/// The error for a preset of another format than the plugin's.
+fn other_format() -> HostError {
+    HostError::Unsupported("a preset of another format")
 }
 
 impl HostedPlugin for ClapInstance {
@@ -139,6 +272,23 @@ impl HostedPlugin for ClapInstance {
     fn port_shapes(&self) -> PortShapes {
         ClapInstance::port_shapes(self)
     }
+    fn note_ports(&self) -> NotePorts {
+        let (inputs, outputs) = (
+            ClapInstance::note_ports(self, true),
+            ClapInstance::note_ports(self, false),
+        );
+        let dialects = |ports: &[crate::NotePortInfo]| {
+            ports
+                .iter()
+                .fold(0, |all, port| all | port.supported_dialects)
+        };
+        NotePorts {
+            inputs: inputs.len() as u32,
+            outputs: outputs.len() as u32,
+            dialects_in: dialects(&inputs),
+            dialects_out: dialects(&outputs),
+        }
+    }
     fn set_offline(&mut self, offline: bool) -> Result<(), HostError> {
         // A plugin without the render extension has nothing to be told.
         if self
@@ -150,6 +300,69 @@ impl HostedPlugin for ClapInstance {
             return Ok(());
         }
         crate::error::accepted(ClapInstance::set_offline(self, offline), "render.set")
+    }
+    fn presets(&mut self) -> Vec<PluginPreset> {
+        let id = &self.descriptor().id;
+        self.handle
+            .library
+            .discover_presets()
+            .presets
+            .into_iter()
+            .filter(|preset| preset.plugin_ids.is_empty() || preset.plugin_ids.contains(id))
+            .map(PluginPreset::from_clap)
+            .collect()
+    }
+    fn load_preset(&mut self, preset: &PresetRef) -> Result<(), HostError> {
+        match preset {
+            PresetRef::Clap { location, load_key } => {
+                ClapInstance::load_preset(self, location, load_key)
+            }
+            _ => Err(other_format()),
+        }
+    }
+    fn set_context_menu_items(&mut self, items: &[MenuItem]) {
+        ClapInstance::set_context_menu_items(self, items.to_vec());
+    }
+    fn popup_menu(&mut self, target: ContextMenuTarget) -> Option<PopupMenu> {
+        // A plugin without context-menu of its own still shows the host's items.
+        let plugin = self.context_menu(target).unwrap_or_default();
+        Some(PopupMenu {
+            target,
+            host: self.host_menu_items(),
+            plugin,
+        })
+    }
+    fn choose_context_menu_item(
+        &mut self,
+        target: ContextMenuTarget,
+        choice: MenuChoice,
+    ) -> Result<(), HostError> {
+        match choice {
+            MenuChoice::Host(action) => {
+                self.host_menu_action(target, action);
+                Ok(())
+            }
+            MenuChoice::Plugin(action) => self.perform_context_menu_action(target, action),
+            MenuChoice::Dismissed => Ok(()),
+        }
+    }
+    fn text_to_param(&self, id: u32, text: &str) -> Option<f64> {
+        ClapInstance::text_to_param(self, id, text)
+    }
+    fn tail(&self, _sample_rate: f64) -> Option<Tail> {
+        ClapInstance::tail(self)
+    }
+    fn remote_control_pages(&self) -> Vec<RemoteControlsPage> {
+        ClapInstance::remote_control_pages(self)
+    }
+    fn note_names(&self) -> Vec<NoteName> {
+        ClapInstance::note_names(self)
+    }
+    fn voice_info(&self) -> Option<VoiceInfo> {
+        ClapInstance::voice_info(self)
+    }
+    fn set_track_info(&mut self, info: &TrackInfo) -> bool {
+        ClapInstance::set_track_info(self, info.clone())
     }
 }
 
@@ -198,9 +411,63 @@ impl HostedPlugin for crate::vst3::Vst3Instance {
     fn port_shapes(&self) -> PortShapes {
         crate::vst3::Vst3Instance::port_shapes(self)
     }
+    fn note_ports(&self) -> NotePorts {
+        crate::vst3::Vst3Instance::note_ports(self)
+    }
     fn set_offline(&mut self, offline: bool) -> Result<(), HostError> {
         crate::vst3::Vst3Instance::set_offline(self, offline);
         Ok(())
+    }
+    fn presets(&mut self) -> Vec<PluginPreset> {
+        self.programs()
+            .into_iter()
+            .enumerate()
+            .map(|(index, name)| PluginPreset::factory(name, PresetRef::Program { index }))
+            .collect()
+    }
+    fn load_preset(&mut self, preset: &PresetRef) -> Result<(), HostError> {
+        match preset {
+            PresetRef::Program { index } => self.select_program(*index),
+            PresetRef::File { path } => self.load_preset_file(&read_preset_file(path)?),
+            _ => Err(other_format()),
+        }
+    }
+    fn set_context_menu_items(&mut self, items: &[MenuItem]) {
+        crate::vst3::Vst3Instance::set_context_menu_items(self, items);
+    }
+    fn popup_menu(&mut self, target: ContextMenuTarget) -> Option<PopupMenu> {
+        // The menu the plugin popped up names its own target.
+        let _ = target;
+        crate::vst3::Vst3Instance::popup_menu(self)
+    }
+    fn choose_context_menu_item(
+        &mut self,
+        target: ContextMenuTarget,
+        choice: MenuChoice,
+    ) -> Result<(), HostError> {
+        let _ = target;
+        match choice {
+            // The menu runs both kinds: the host's come back from `poll`.
+            MenuChoice::Host(action) | MenuChoice::Plugin(action) => {
+                self.perform_context_menu_item(action)
+            }
+            MenuChoice::Dismissed => {
+                self.close_context_menu();
+                Ok(())
+            }
+        }
+    }
+    fn text_to_param(&self, id: u32, text: &str) -> Option<f64> {
+        crate::vst3::Vst3Instance::text_to_param(self, id, text)
+    }
+    fn note_names(&self) -> Vec<NoteName> {
+        crate::vst3::Vst3Instance::note_names(self)
+    }
+    fn tail(&self, _sample_rate: f64) -> Option<Tail> {
+        crate::vst3::Vst3Instance::tail(self)
+    }
+    fn set_track_info(&mut self, info: &TrackInfo) -> bool {
+        crate::vst3::Vst3Instance::set_track_info(self, info, None).is_ok()
     }
 }
 
@@ -249,11 +516,59 @@ impl HostedPlugin for crate::au::AuInstance {
     fn port_shapes(&self) -> PortShapes {
         crate::au::AuInstance::port_shapes(self)
     }
+    fn note_ports(&self) -> NotePorts {
+        crate::au::AuInstance::note_ports(self)
+    }
     fn set_offline(&mut self, offline: bool) -> Result<(), HostError> {
         crate::error::accepted(
             crate::au::AuInstance::set_offline(self, offline),
             "kAudioUnitProperty_OfflineRender",
         )
+    }
+    /// Factory presets, then a v3 unit's user presets.
+    fn presets(&mut self) -> Vec<PluginPreset> {
+        self.factory_presets()
+            .into_iter()
+            .map(|(number, name)| PluginPreset::factory(name, PresetRef::Factory { number }))
+            .chain(self.user_presets().into_iter().map(PluginPreset::au_user))
+            .collect()
+    }
+    fn load_preset(&mut self, preset: &PresetRef) -> Result<(), HostError> {
+        match preset {
+            PresetRef::Factory { number } => self.load_factory_preset(*number),
+            PresetRef::AuUser { number } => self.load_user_preset(*number),
+            // An `.aupreset` is the unit's class info, as a property list.
+            PresetRef::File { path } => self.load_preset_file(&read_preset_file(path)?),
+            _ => Err(other_format()),
+        }
+    }
+    fn text_to_param(&self, id: u32, text: &str) -> Option<f64> {
+        crate::au::AuInstance::text_to_param(self, id, text).map(f64::from)
+    }
+    fn tail(&self, sample_rate: f64) -> Option<Tail> {
+        crate::au::AuInstance::tail(self, sample_rate)
+    }
+    fn can_save_presets(&self) -> bool {
+        self.supports_user_presets()
+    }
+    fn save_preset(&mut self, name: &str) -> Result<PluginPreset, HostError> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(HostError::InvalidArgument("a preset needs a name".into()));
+        }
+        let number = self.save_user_preset(name)?;
+        Ok(PluginPreset::au_user(crate::au::AuUserPreset {
+            number,
+            name: name.to_owned(),
+        }))
+    }
+    fn delete_preset(&mut self, preset: &PresetRef) -> Result<(), HostError> {
+        match preset {
+            PresetRef::AuUser { number } => self.delete_user_preset(*number),
+            _ => Err(HostError::Unsupported(
+                "deleting a preset that isn't a user preset",
+            )),
+        }
     }
 }
 
@@ -276,6 +591,8 @@ pub enum FormatInstance {
     /// An Audio Unit (v2, or v3 through the v2 API).
     #[cfg(target_os = "macos")]
     Au(crate::au::AuInstance),
+    /// An LV2 plugin.
+    Lv2(crate::lv2::Lv2Instance),
 }
 
 impl FormatInstance {
@@ -322,6 +639,10 @@ impl FormatInstance {
                     crate::au::AuInstance::from_bundle(path, Some(au))?
                 }))
             }
+            PluginFormat::Lv2 => Ok(Self::Lv2(crate::lv2::Lv2Instance::load(
+                path,
+                &description.id,
+            )?)),
             // A format this build leaves out (no VST3 feature; Audio Units off macOS).
             #[cfg(not(all(feature = "vst3", target_os = "macos")))]
             _ => Err(HostError::Unsupported("this plugin format in this build")),
@@ -336,6 +657,7 @@ impl FormatInstance {
             Self::Vst3(plugin) => plugin,
             #[cfg(target_os = "macos")]
             Self::Au(plugin) => plugin,
+            Self::Lv2(plugin) => plugin,
         }
     }
 
@@ -347,6 +669,7 @@ impl FormatInstance {
             Self::Vst3(plugin) => plugin,
             #[cfg(target_os = "macos")]
             Self::Au(plugin) => plugin,
+            Self::Lv2(plugin) => plugin,
         }
     }
 
@@ -358,245 +681,7 @@ impl FormatInstance {
             Self::Vst3(plugin) => Box::new(plugin),
             #[cfg(target_os = "macos")]
             Self::Au(plugin) => Box::new(plugin),
-        }
-    }
-}
-
-/// A plugin of any format in this process, with its embedded editor: what the formats
-/// name differently (editor, tail) under one name each. Main thread only.
-///
-/// The format's own type stays reachable ([`instance`](Self::instance)) for calls only
-/// one format has.
-#[derive(Debug)]
-pub struct InProcessPlugin {
-    /// An Audio Unit's editor is a view the host holds; the other formats keep theirs.
-    /// Declared first, so that it closes before its plugin goes.
-    #[cfg(target_os = "macos")]
-    au_editor: Option<crate::au::AuGui>,
-    instance: FormatInstance,
-}
-
-impl From<FormatInstance> for InProcessPlugin {
-    fn from(instance: FormatInstance) -> Self {
-        Self {
-            instance,
-            #[cfg(target_os = "macos")]
-            au_editor: None,
-        }
-    }
-}
-
-impl From<ClapInstance> for InProcessPlugin {
-    fn from(instance: ClapInstance) -> Self {
-        FormatInstance::Clap(instance).into()
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn whole((width, height): (f64, f64)) -> (u32, u32) {
-    (width.round() as u32, height.round() as u32)
-}
-
-impl InProcessPlugin {
-    /// [`FormatInstance::load`], wrapped.
-    ///
-    /// # Errors
-    ///
-    /// As [`FormatInstance::load`].
-    pub fn load(description: &PluginDescription, host: &HostInfo) -> Result<Self, HostError> {
-        FormatInstance::load(description, host).map(Self::from)
-    }
-
-    /// [`FormatInstance::load_from`], wrapped.
-    ///
-    /// # Errors
-    ///
-    /// As [`FormatInstance::load_from`].
-    pub fn load_from(
-        path: &Path,
-        description: &PluginDescription,
-        host: &HostInfo,
-    ) -> Result<Self, HostError> {
-        FormatInstance::load_from(path, description, host).map(Self::from)
-    }
-
-    /// The plugin as its format's own type.
-    pub fn instance(&self) -> &FormatInstance {
-        &self.instance
-    }
-
-    /// The plugin as its format's own type, mutably.
-    pub fn instance_mut(&mut self) -> &mut FormatInstance {
-        &mut self.instance
-    }
-
-    /// The plugin behind the interface every format shares.
-    pub fn hosted(&self) -> &dyn HostedPlugin {
-        self.instance.hosted()
-    }
-
-    /// The plugin behind the interface every format shares, mutably.
-    pub fn hosted_mut(&mut self) -> &mut dyn HostedPlugin {
-        self.instance.hosted_mut()
-    }
-
-    /// The tail, where the format reports it outside processing (`sample_rate` turns an
-    /// Audio Unit's seconds into samples).
-    pub fn tail(
-        &self,
-        #[cfg_attr(
-            not(target_os = "macos"),
-            expect(unused_variables, reason = "only an Audio Unit's tail is in seconds")
-        )]
-        sample_rate: f64,
-    ) -> Option<Tail> {
-        match &self.instance {
-            FormatInstance::Clap(plugin) => plugin.tail(),
-            #[cfg(feature = "vst3")]
-            FormatInstance::Vst3(plugin) => plugin.tail(),
-            #[cfg(target_os = "macos")]
-            FormatInstance::Au(plugin) => plugin.tail(sample_rate),
-        }
-    }
-
-    /// Callbacks the plugin made from a thread its format doesn't allow, as the host
-    /// counts them (CLAP, debug builds).
-    pub fn thread_violations(&self) -> u32 {
-        match &self.instance {
-            FormatInstance::Clap(plugin) => plugin
-                .thread_violations()
-                .iter()
-                .map(|violation| violation.count)
-                .sum(),
-            #[cfg(any(feature = "vst3", target_os = "macos"))]
-            _ => 0,
-        }
-    }
-
-    /// Whether the plugin offers an editor this host can embed.
-    pub fn has_editor(&self) -> bool {
-        match &self.instance {
-            FormatInstance::Clap(plugin) => plugin.has_gui(),
-            #[cfg(feature = "vst3")]
-            FormatInstance::Vst3(plugin) => plugin.has_gui(),
-            #[cfg(target_os = "macos")]
-            FormatInstance::Au(plugin) => plugin.has_gui(),
-        }
-    }
-
-    /// Embeds the editor in `parent` and shows it; returns its size. An editor already
-    /// open is closed first.
-    ///
-    /// # Errors
-    ///
-    /// The format's refusal to create, parent or size the editor:
-    /// [`HostError::Unsupported`] without one, [`HostError::Refused`] or
-    /// [`HostError::Status`] when a call fails, [`HostError::InvalidArgument`] for a
-    /// window of a kind the editor can't be embedded in.
-    pub fn open_editor(&mut self, parent: RawWindowHandle) -> Result<(u32, u32), HostError> {
-        self.close_editor();
-        match &mut self.instance {
-            FormatInstance::Clap(plugin) => {
-                plugin.create_gui(GuiApi::native(), false)?;
-                plugin.set_gui_parent(parent)?;
-                // Many editors refuse show/hide (they show once parented); not an error.
-                let _ = plugin.show_gui();
-                plugin.gui_size().ok_or(HostError::Refused("gui.get_size"))
-            }
-            #[cfg(feature = "vst3")]
-            FormatInstance::Vst3(plugin) => plugin.create_gui(parent),
-            #[cfg(target_os = "macos")]
-            FormatInstance::Au(plugin) => {
-                let editor = plugin.create_gui(parent)?;
-                let size = whole(editor.size());
-                self.au_editor = Some(editor);
-                Ok(size)
-            }
-        }
-    }
-
-    /// The open editor's size (pixels: physical on Windows and X11, logical on macOS).
-    pub fn editor_size(&self) -> Option<(u32, u32)> {
-        match &self.instance {
-            FormatInstance::Clap(plugin) => plugin.gui_size(),
-            #[cfg(feature = "vst3")]
-            FormatInstance::Vst3(plugin) => plugin.gui_size(),
-            #[cfg(target_os = "macos")]
-            FormatInstance::Au(_) => self.au_editor.as_ref().map(|editor| whole(editor.size())),
-        }
-    }
-
-    /// How the open editor resizes; `None` when it has one size. A format that only says
-    /// whether it resizes resizes freely.
-    pub fn editor_resize_hints(&self) -> Option<GuiResizeHints> {
-        let free = GuiResizeHints {
-            horizontal: true,
-            vertical: true,
-            aspect: None,
-        };
-        match &self.instance {
-            FormatInstance::Clap(plugin) => plugin
-                .can_resize_gui()
-                .then(|| plugin.gui_resize_hints().unwrap_or(free)),
-            #[cfg(feature = "vst3")]
-            FormatInstance::Vst3(plugin) => plugin.can_resize_gui().then_some(free),
-            #[cfg(target_os = "macos")]
-            FormatInstance::Au(_) => None,
-        }
-    }
-
-    /// The nearest size to `width` × `height` the editor accepts (CLAP `adjust_size`;
-    /// the other formats are given what was asked).
-    pub fn adjust_editor_size(&self, width: u32, height: u32) -> (u32, u32) {
-        match &self.instance {
-            FormatInstance::Clap(plugin) => plugin
-                .adjust_gui_size(width, height)
-                .unwrap_or((width, height)),
-            #[cfg(any(feature = "vst3", target_os = "macos"))]
-            _ => (width, height),
-        }
-    }
-
-    /// Resizes the open editor (after the host resized its parent).
-    ///
-    /// # Errors
-    ///
-    /// [`HostError::Unsupported`] or [`HostError::Refused`] if the editor won't take the
-    /// size; [`HostError::InvalidArgument`] if no CLAP editor is open. An Audio Unit's
-    /// editor never fails.
-    pub fn set_editor_size(&mut self, width: u32, height: u32) -> Result<(), HostError> {
-        match &mut self.instance {
-            FormatInstance::Clap(plugin) => plugin.set_gui_size(width, height),
-            #[cfg(feature = "vst3")]
-            FormatInstance::Vst3(plugin) => plugin.set_gui_size(width, height),
-            #[cfg(target_os = "macos")]
-            FormatInstance::Au(_) => {
-                if let Some(editor) = &self.au_editor {
-                    editor.set_size(f64::from(width), f64::from(height));
-                }
-                Ok(())
-            }
-        }
-    }
-
-    /// Passes the host's display scale to the editor (CLAP `set_scale`); false when the
-    /// format or the editor doesn't take one.
-    pub fn set_editor_scale(&mut self, scale: f64) -> bool {
-        match &mut self.instance {
-            FormatInstance::Clap(plugin) => plugin.set_gui_scale(scale),
-            #[cfg(any(feature = "vst3", target_os = "macos"))]
-            _ => false,
-        }
-    }
-
-    /// Closes the editor, if open (also done when the plugin is dropped).
-    pub fn close_editor(&mut self) {
-        match &mut self.instance {
-            FormatInstance::Clap(plugin) => plugin.destroy_gui(),
-            #[cfg(feature = "vst3")]
-            FormatInstance::Vst3(plugin) => plugin.destroy_gui(),
-            #[cfg(target_os = "macos")]
-            FormatInstance::Au(_) => self.au_editor = None,
+            Self::Lv2(plugin) => Box::new(plugin),
         }
     }
 }

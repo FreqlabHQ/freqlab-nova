@@ -124,6 +124,7 @@ const fn descriptor(id: &'static str, features: &'static [PluginFeature]) -> Plu
         features,
         auv2: None,
         vst3: None,
+        lv2: None,
         aax: None,
     }
 }
@@ -143,6 +144,7 @@ const fn spec(plugin_id: &'static str, kind: RackKind, audio: RackAudio) -> Rack
         macro_ids: &MACROS,
         bypass_id: BYPASS,
         ui: UiSource::DevServer("http://127.0.0.1:1"),
+        editor_helper: &[],
         product: "Nova Rack Layouts Test",
         setup: None,
         network: RackNetwork::OFFLINE,

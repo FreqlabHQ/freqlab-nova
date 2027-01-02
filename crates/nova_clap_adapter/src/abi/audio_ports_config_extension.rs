@@ -10,6 +10,7 @@ use clap_sys::plugin::clap_plugin;
 
 use super::audio_ports::{audio_port_type, write_audio_port_info};
 use super::ffi::{ffi_bool, ffi_bool_or, ffi_u32, ffi_u32_or, fill_c_char_array};
+use super::surround_extension::clap_port_type;
 use super::{PluginInstanceState, Via};
 use crate::nova_h::NovaPluginAudioPortsDefaultActive;
 use nova_plugin_api::PluginAudioPortsConfigExtension;
@@ -77,16 +78,21 @@ unsafe extern "C" fn get(
         fill_c_char_array(&mut config.name, &info.name);
         config.input_port_count = info.input_port_count;
         config.output_port_count = info.output_port_count;
+        // Every configuration has the current main layouts, the main port first.
+        let main_port_type = |port_type, is_input| {
+            // SAFETY: `plugin` is this callback's own argument (see `from_plugin`).
+            audio_port_type(unsafe { clap_port_type(plugin, port_type, is_input, 0) })
+        };
         config.has_main_input = info.main_input.is_some();
         config.main_input_channel_count = info.main_input.map_or(0, |(channels, _)| channels);
         config.main_input_port_type = info.main_input.map_or(std::ptr::null(), |(_, port_type)| {
-            audio_port_type(port_type)
+            main_port_type(port_type, true)
         });
         config.has_main_output = info.main_output.is_some();
         config.main_output_channel_count = info.main_output.map_or(0, |(channels, _)| channels);
         config.main_output_port_type =
             info.main_output.map_or(std::ptr::null(), |(_, port_type)| {
-                audio_port_type(port_type)
+                main_port_type(port_type, false)
             });
         true
     })
@@ -137,12 +143,22 @@ unsafe extern "C" fn config_info_get(
             return false;
         };
         // SAFETY: `plugin` is this callback's own argument (see `from_plugin`).
-        let Some(port) = unsafe { extension(plugin, "audio_ports_config_info.get") }
-            .and_then(|(_, extension)| extension.config_port_info(config_id, port_index, is_input))
+        let Some((port, is_current)) = unsafe { extension(plugin, "audio_ports_config_info.get") }
+            .and_then(|(_, extension)| {
+                let port = extension.config_port_info(config_id, port_index, is_input)?;
+                Some((port, extension.current_config() == Some(config_id)))
+            })
         else {
             return false;
         };
-        write_audio_port_info(&port, info);
+        // The current ports' speakers, which a main port has in every configuration.
+        let port_type = if is_current || port.flags.is_main {
+            // SAFETY: `plugin` is this callback's own argument (see `from_plugin`).
+            unsafe { clap_port_type(plugin, port.port_type, is_input, port_index) }
+        } else {
+            port.port_type
+        };
+        write_audio_port_info(&port, port_type, info);
         true
     })
 }

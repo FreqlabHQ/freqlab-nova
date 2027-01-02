@@ -23,10 +23,10 @@ use nova_plugin_api::{PluginDescriptor, PluginFeature};
 
 use crate::clap_wrapper_h::{
     CLAP_PLUGIN_AAX_AUDIOSUITE, CLAP_PLUGIN_AAX_AUX_OUTPUTS, CLAP_PLUGIN_AAX_METERS,
-    CLAP_PLUGIN_AAX_PAGE_TABLE, CLAP_PLUGIN_AAX_SIDECHAIN, CLAP_PLUGIN_AAX_STEM_CHANNEL_MAPS,
-    ClapPluginAaxAudiosuite, ClapPluginAaxAuxOutputs, ClapPluginAaxMeters, ClapPluginAaxPageTable,
-    ClapPluginAaxSidechain, ClapPluginAaxStemChannelMaps, ClapPluginInfoAsAax,
-    ClapPluginInfoAsVst3,
+    CLAP_PLUGIN_AAX_PAGE_TABLE, CLAP_PLUGIN_AAX_PROCESSING, CLAP_PLUGIN_AAX_SIDECHAIN,
+    CLAP_PLUGIN_AAX_STEM_CHANNEL_MAPS, ClapPluginAaxAudiosuite, ClapPluginAaxAuxOutputs,
+    ClapPluginAaxMeters, ClapPluginAaxPageTable, ClapPluginAaxProcessing, ClapPluginAaxSidechain,
+    ClapPluginAaxStemChannelMaps, ClapPluginInfoAsAax, ClapPluginInfoAsVst3,
 };
 
 fn plugin_feature_cstr(feature: PluginFeature) -> &'static CStr {
@@ -82,6 +82,7 @@ struct AaxExtensions {
     meters: Option<ClapPluginAaxMeters>,
     audiosuite: Option<ClapPluginAaxAudiosuite>,
     page_table: Option<ClapPluginAaxPageTable>,
+    processing: ClapPluginAaxProcessing,
 }
 
 // `clap_plugin_descriptor` holds only pointers, so the strings and the feature array they
@@ -231,6 +232,10 @@ impl ClapDescriptorStorage {
             page_table: aax.page_table_file.map(|file| ClapPluginAaxPageTable {
                 file_name: file.as_ptr(),
             }),
+            processing: ClapPluginAaxProcessing {
+                always_process: aax.always_process,
+                latency: aax.latency,
+            },
         });
 
         let clap_descriptor = clap_plugin_descriptor {
@@ -336,6 +341,8 @@ impl ClapDescriptorStorage {
             ptr_of_optional(&ext.audiosuite)
         } else if id == CLAP_PLUGIN_AAX_PAGE_TABLE {
             ptr_of_optional(&ext.page_table)
+        } else if id == CLAP_PLUGIN_AAX_PROCESSING {
+            ptr_of(&ext.processing)
         } else {
             ptr::null()
         }
@@ -395,6 +402,7 @@ mod tests {
             features: &[],
             auv2: None,
             vst3: None,
+            lv2: None,
             aax: Some(AaxDescriptor {
                 package_name: "Test",
                 package_version: 0x0100_0000,
@@ -411,6 +419,8 @@ mod tests {
                 page_table_file: Some(c"Pages.xml"),
                 midi_input,
                 midi_output,
+                always_process: true,
+                latency: 64,
             }),
         }
     }
@@ -493,6 +503,12 @@ mod tests {
                 .as_ref()
                 .expect("channel maps");
             assert!(maps.get_channel_map.is_some());
+            let processing = ext(CLAP_PLUGIN_AAX_PROCESSING)
+                .cast::<ClapPluginAaxProcessing>()
+                .as_ref()
+                .expect("processing");
+            assert!(processing.always_process);
+            assert_eq!(processing.latency, 64);
         }
 
         // An extension the plugin has nothing for is absent, not empty: no aux outputs here,

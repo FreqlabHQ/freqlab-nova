@@ -1,7 +1,8 @@
 //! The native AU builds against the clap-wrapper builds of the same examples: the
-//! parameters both list with their AU flags (and the list committed for each example), the
-//! factory presets, state that loads from one into the other, and audio rendered
-//! bit-identically from the same input and automation.
+//! parameters both list with their AU flags and units (and the list committed for each
+//! example), the optional properties both answer, the factory presets, state that loads
+//! from one into the other, and audio rendered bit-identically from the same input and
+//! automation.
 //!
 //! Both builds register the same AU codes, and AudioToolbox keeps one component per
 //! description in a process, so each build is loaded in a child process of this test
@@ -9,7 +10,7 @@
 //! compared here.
 //!
 //! Each test uses the release bundles that are there (`nova build --release --target au`
-//! with and without `--backend au=native`) and skips, with a note, what isn't.
+//! with and without `--backend au=wrapper`) and skips, with a note, what isn't.
 //! `NOVA_UPDATE_AU_IDS=1` rewrites the committed lists from the native builds.
 
 #![allow(
@@ -233,6 +234,90 @@ mod raw {
             }
         }
 
+        /// The size of global property `id`, or `None` when the unit doesn't answer it.
+        pub(super) fn property_size(&self, id: u32) -> Option<u32> {
+            let (mut size, mut writable) = (0u32, 0u8);
+            // SAFETY: the unit's property info, into two locals.
+            let status =
+                unsafe { AudioUnitGetPropertyInfo(self.0, id, 0, 0, &mut size, &mut writable) };
+            (status == 0).then_some(size)
+        }
+
+        /// `AllParameterMIDIMappings`: each mapping's parameter, flags, status and data byte.
+        pub(super) fn midi_mappings(&self) -> Vec<(u32, u32, u8, u8)> {
+            #[repr(C)]
+            #[derive(Clone, Copy, Default)]
+            struct Mapping {
+                scope: u32,
+                element: u32,
+                param: u32,
+                flags: u32,
+                min: f32,
+                max: f32,
+                status: u8,
+                data1: u8,
+                reserved: [u8; 2],
+                reserved3: u32,
+            }
+            let Some(mut size) = self.property_size(41) else {
+                return Vec::new();
+            };
+            let mut mappings = vec![Mapping::default(); size as usize / size_of::<Mapping>()];
+            if mappings.is_empty() {
+                return Vec::new();
+            }
+            // SAFETY: a buffer of the size the unit gave.
+            let status = unsafe {
+                AudioUnitGetProperty(self.0, 41, 0, 0, mappings.as_mut_ptr().cast(), &mut size)
+            };
+            assert_eq!(status, 0);
+            mappings
+                .iter()
+                .map(|m| (m.param, m.flags, m.status, m.data1))
+                .collect()
+        }
+
+        /// `value` as the unit writes it (`ParameterStringFromValue`) and reads that text
+        /// back (`ParameterValueFromString`): `None` when either isn't answered.
+        pub(super) fn round_trip(&self, id: u32, value: f32) -> Option<f32> {
+            #[repr(C)]
+            struct StringFromValue {
+                param: u32,
+                value: *const f32,
+                text: CfRef,
+            }
+            #[repr(C)]
+            struct ValueFromString {
+                param: u32,
+                text: CfRef,
+                value: f32,
+            }
+            let mut request = StringFromValue {
+                param: id,
+                value: &value,
+                text: std::ptr::null(),
+            };
+            let mut size = size_of::<StringFromValue>() as u32;
+            // SAFETY: the structs AudioUnitProperties.h defines; the text is released below.
+            unsafe {
+                let status =
+                    AudioUnitGetProperty(self.0, 33, 0, 0, (&raw mut request).cast(), &mut size);
+                if status != 0 || request.text.is_null() {
+                    return None;
+                }
+                let mut parse = ValueFromString {
+                    param: id,
+                    text: request.text,
+                    value: f32::NAN,
+                };
+                let mut size = size_of::<ValueFromString>() as u32;
+                let status =
+                    AudioUnitGetProperty(self.0, 38, 0, 0, (&raw mut parse).cast(), &mut size);
+                CFRelease(request.text);
+                (status == 0).then_some(parse.value)
+            }
+        }
+
         pub(super) fn parameter(&self, id: u32) -> ParameterInfo {
             let mut info = std::mem::MaybeUninit::<RawParameterInfo>::zeroed();
             let mut size = size_of::<RawParameterInfo>() as u32;
@@ -300,6 +385,7 @@ fn child() {
     let result: Vec<u8> = match task.kind.as_str() {
         "ids" => id_list(bundle).into_bytes(),
         "units" => units(bundle).into_bytes(),
+        "properties" => properties(bundle).into_bytes(),
         "presets" => format!("{:?}", open(bundle).factory_presets()).into_bytes(),
         "save" => save_edited(bundle),
         "load" => load(bundle, &task.input).into_bytes(),
@@ -310,8 +396,7 @@ fn child() {
 }
 
 /// One line per parameter, in the order the unit lists them: what a session, a mapping
-/// or a generic view depends on. Units are left out: the native build reports a unit's
-/// own AU unit where the wrapper build reports generic (checked separately).
+/// or a generic view depends on. Units are checked separately.
 fn id_list(path: &Path) -> String {
     let unit = raw::Unit::open(path);
     unit.parameter_ids()
@@ -332,6 +417,32 @@ fn units(path: &Path) -> String {
         .into_iter()
         .map(|id| format!("{id} {}\n", unit.parameter(id).unit))
         .collect()
+}
+
+/// What hosts read besides the parameter list: which optional properties the unit answers,
+/// its MIDI mappings, and each writable parameter's default written as text and read back.
+fn properties(path: &Path) -> String {
+    const KINDS: [(u32, &str); 3] = [
+        (41, "AllParameterMIDIMappings"),
+        (1006, "MIDIXMLNames"),
+        (60, "RenderContextObserver"),
+    ];
+    let unit = raw::Unit::open(path);
+    let mut out = String::new();
+    for (id, name) in KINDS {
+        out += &format!("{name}: {}\n", unit.property_size(id).is_some());
+    }
+    out += &format!("mappings: {:?}\n", unit.midi_mappings());
+    for id in unit.parameter_ids() {
+        let info = unit.parameter(id);
+        // Readable and writable: a visible control, not a meter or a placeholder.
+        if info.flags & (3 << 30) != 3 << 30 {
+            continue;
+        }
+        let back = unit.round_trip(id, info.default);
+        out += &format!("{id} {} -> {back:?}\n", info.default);
+    }
+    out
 }
 
 fn fixture(project: &str) -> PathBuf {
@@ -368,23 +479,41 @@ fn both_builds_list_the_committed_parameters() {
     }
 }
 
-/// The wrapper build reports every continuous parameter as generic; the native build
-/// reports the AU unit its unit text names. Stepped parameters (indexed, boolean) agree.
+/// Both builds list the same parameters in the same order with the same flags, display
+/// curves included.
 #[test]
-fn units_differ_only_where_the_native_build_names_one() {
+fn both_builds_list_the_same_parameters() {
+    for (project, name) in EXAMPLES {
+        let Some((wrapper, native)) = both(project, name) else {
+            continue;
+        };
+        let read = |path: &Path| String::from_utf8(in_child("ids", path, &[])).unwrap();
+        assert_eq!(read(&wrapper), read(&native), "{project}");
+    }
+}
+
+/// Both builds report the AU unit a parameter's unit text names.
+#[test]
+fn both_builds_report_the_same_units() {
     for (project, name) in EXAMPLES {
         let Some((wrapper, native)) = both(project, name) else {
             continue;
         };
         let read = |path: &Path| String::from_utf8(in_child("units", path, &[])).unwrap();
-        for (old, new) in read(&wrapper).lines().zip(read(&native).lines()) {
-            let (id, old) = old.split_once(' ').unwrap();
-            let (_, new) = new.split_once(' ').unwrap();
-            assert!(
-                old == new || old == "0",
-                "{project} {id}: the wrapper build's unit {old}, the native build's {new}"
-            );
-        }
+        assert_eq!(read(&wrapper), read(&native), "{project}");
+    }
+}
+
+/// Both builds answer the same optional properties: MIDI mappings, key names, the render
+/// context observer, and typed-in values.
+#[test]
+fn both_builds_answer_the_same_properties() {
+    for (project, name) in EXAMPLES {
+        let Some((wrapper, native)) = both(project, name) else {
+            continue;
+        };
+        let read = |path: &Path| String::from_utf8(in_child("properties", path, &[])).unwrap();
+        assert_eq!(read(&wrapper), read(&native), "{project}");
     }
 }
 
@@ -444,8 +573,8 @@ fn both_builds_render_the_same_samples() {
 }
 
 /// The listing with the display-curve bits (`kAudioUnitParameterFlag_DisplayMask`) cleared:
-/// the native build sets them from the core's taper, the wrapper builds don't, and nothing
-/// else about a parameter may differ.
+/// the committed lists predate them (both builds set them alike, checked by
+/// `both_builds_list_the_same_parameters`).
 fn without_display_curves(listing: &str) -> String {
     const DISPLAY_MASK: u32 = (7 << 16) | (1 << 22);
     listing

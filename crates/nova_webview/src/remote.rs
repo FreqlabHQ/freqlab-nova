@@ -330,13 +330,15 @@ fn latest_wins(message: &ToHelper) -> Option<u32> {
         ToHelper::SetVisible(_) => Some(2),
         ToHelper::SetKeyboardRouting(_) => Some(3),
         ToHelper::SetTitle(_) => Some(4),
+        ToHelper::SetFileDrops(_) => Some(5),
         ToHelper::Open(_)
         | ToHelper::EvaluateScript(_)
         | ToHelper::LoadHtml(_)
         | ToHelper::Reload
         | ToHelper::FocusParent
         | ToHelper::SchemeResponse { .. }
-        | ToHelper::ShowFileDialog { .. } => None,
+        | ToHelper::ShowFileDialog { .. }
+        | ToHelper::StartFileDrag(_) => None,
     }
 }
 
@@ -455,6 +457,18 @@ impl WebView for RemoteWebView {
             .target
             .post(ToHelper::SetTitle(title.to_string()))
     }
+
+    fn set_file_drops(&self, on: bool) -> WebViewResult<()> {
+        self.state.target.post(ToHelper::SetFileDrops(on))
+    }
+
+    fn start_file_drag(&self, paths: &[std::path::PathBuf]) -> WebViewResult<()> {
+        let paths = paths
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        self.state.target.post(ToHelper::StartFileDrag(paths))
+    }
 }
 
 impl FileDialogs for EditorState {
@@ -500,6 +514,9 @@ impl EditorState {
                 }
             }
             FromHelper::WindowClosed => self.events.report(WebViewEvent::WindowClosed),
+            FromHelper::FilesDropped(paths) => self.events.report(WebViewEvent::FilesDropped(
+                paths.into_iter().map(std::path::PathBuf::from).collect(),
+            )),
             FromHelper::Log { level, message } => {
                 log::log!(level.into(), "editor helper: {message}");
             }

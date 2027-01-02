@@ -20,11 +20,18 @@
 //! must hear about asks it for a restart (or, with a fixed latency budget, never).
 
 mod builds;
+mod bypass;
 mod chain;
 mod config;
 mod error;
+mod load;
+mod menus;
+mod notes;
 mod report;
+mod requests;
+mod rewire;
 mod routing;
+mod tails;
 #[cfg(test)]
 mod tests;
 
@@ -33,19 +40,19 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use nova_graph::{Connection, Graph, GraphConfig, GraphProcessor, NodeId};
-use nova_plugin_host::{CrashInfo, HostRequest, PluginDescription, PortShape};
+use nova_plugin_host::{ContextMenuTarget, CrashInfo, MenuItem, PluginDescription, PortShape};
 
 use crate::copies::BundleCopy;
-use crate::diagnostics::{EventLog, Level, LoadMeter, Timings, millis};
-use crate::hooks::{GateDecision, GateRequest, LoadGate, OutputPolicy};
+use crate::diagnostics::{EventLog, Level, LoadMeter, Timings};
+use crate::hooks::{LoadGate, OutputPolicy};
 use crate::matrix::{ChannelMatrix, MatrixHandle, MatrixNode};
-use crate::plugin::{Isolation, LoadOptions, LoadedPlugin};
+use crate::plugin::{LoadOptions, LoadedPlugin};
 use crate::rematch::MappingHint;
-use crate::source::Resolved;
 
 pub use builds::{LastGood, StateOutcome};
 pub use config::{LatencyMode, SlotConfig};
 pub use error::{SlotError, StartError};
+pub use tails::{OVERRUN, QuietMeter};
 
 use config::{bus_list, channels, counts};
 
@@ -55,9 +62,20 @@ use config::{bus_list, channels, counts};
 pub enum SlotEvent {
     /// Report a new latency: restart (deactivate and activate) to do it.
     LatencyChanged(u32),
+    /// The plugin asks to be restarted (deactivated and activated): a restart of the
+    /// host does it. It may report a new latency then.
+    RestartRequested,
     /// The hosted plugin's parameters changed (another plugin, a new build, a rescan):
     /// rebind macros and rename them.
     ParamsChanged,
+    /// The plugin's editor took hold of a parameter (`begin`) or let go of it: the
+    /// changes in between are one gesture.
+    ParamGesture {
+        /// The parameter's ID.
+        id: u32,
+        /// True when the gesture starts, false when it ends.
+        begin: bool,
+    },
     /// A hosted parameter moved by itself (its editor).
     ParamChanged {
         /// The parameter's ID.
@@ -80,6 +98,30 @@ pub enum SlotEvent {
     EditorHintsChanged,
     /// The user closed its floating editor.
     EditorClosed,
+    /// The plugin asks the host to show its context menu for `target`
+    /// ([`Slot::popup_menu`]), clicked `x` from the left of its embedded editor (in the
+    /// editor's units: points on macOS, pixels elsewhere); `None` for a floating one.
+    ContextMenu {
+        /// What the menu is for.
+        target: ContextMenuTarget,
+        /// Where it was asked for, across an embedded editor.
+        x: Option<i32>,
+    },
+    /// One of the host's items ([`Slot::set_context_menu_items`]) was picked from a context
+    /// menu of the plugin's.
+    ContextMenuAction {
+        /// What the menu was for.
+        target: ContextMenuTarget,
+        /// The item's action.
+        action: u32,
+    },
+    /// The plugin loaded one of its presets by itself (its own preset browser).
+    PresetLoaded {
+        /// Where the preset came from.
+        location: nova_plugin_host::PresetLocation,
+        /// Its key within the location (for some formats its name).
+        load_key: String,
+    },
     /// The plugin's process died; it is silent until reloaded.
     Crashed(String),
 }
@@ -143,11 +185,31 @@ struct Chain {
     policy: Option<NodeId>,
     input: Option<MatrixHandle>,
     output: Option<MatrixHandle>,
+    /// The dry/wet mix, for a slot with a main input and output (see [`Slot::set_mix`]).
+    mix: Option<MatrixHandle>,
+    /// How long the plugin's output has been quiet (see `tails`).
+    quiet: Arc<QuietMeter>,
+    /// The gate in front of a plugin that takes events: never bypassed (see `notes`).
+    notes: Option<(NodeId, notes::NoteGateHandle)>,
 }
 
 impl Chain {
     fn plugin(&self) -> NodeId {
         self.nodes[0]
+    }
+
+    /// The note gate's handle, for a plugin that takes events.
+    fn note_gate(&self) -> Option<&notes::NoteGateHandle> {
+        self.notes.as_ref().map(|(_, handle)| handle)
+    }
+
+    /// The nodes a bypass bypasses: all but the output policy's and the note gate's.
+    fn bypassable(&self) -> impl Iterator<Item = NodeId> + '_ {
+        let gate = self.notes.as_ref().map(|(gate, _)| *gate);
+        self.nodes
+            .iter()
+            .copied()
+            .filter(move |&node| Some(node) != self.policy && Some(node) != gate)
     }
 }
 
@@ -162,8 +224,8 @@ struct Active {
     announced: Option<u32>,
     /// While nothing is hosted (and nothing is missing), the main input goes to the main
     /// output, as a bypassed rack would, through the default mix when their layouts
-    /// differ, and notes go straight through; not with an output policy, whose host
-    /// passes nothing it didn't run through the policy.
+    /// differ, and notes go straight through; not for a slot set silent when empty, nor
+    /// with an output policy (see `Slot::may_pass_through`).
     through: Vec<Connection>,
     /// The default mix's node, when the main buses' layouts differ.
     through_mix: Option<NodeId>,
@@ -236,6 +298,35 @@ struct Current {
     events: bool,
     /// The note dialects it takes (`CLAP_NOTE_DIALECT_*`, 0 when unknown).
     dialects_in: u32,
+    /// Its note ports as it reported them after a rescan; until one, the scan's.
+    note_ports: Option<nova_plugin_host::NotePorts>,
+}
+
+impl Current {
+    /// The note ports: as the plugin last reported them, else as scanned; `None` when
+    /// neither is known.
+    fn note_ports(&self) -> Option<nova_plugin_host::NotePorts> {
+        self.note_ports.or_else(|| {
+            let ports = self.plugin.description().ports.as_ref()?;
+            Some(nova_plugin_host::NotePorts {
+                inputs: ports.note_inputs,
+                outputs: ports.note_outputs,
+                dialects_in: ports.note_dialects_in,
+                dialects_out: ports.note_dialects_out,
+            })
+        })
+    }
+
+    /// Whether notes and MIDI reach the plugin: its node takes events, and it has a note
+    /// input, as far as it says.
+    fn takes_notes(&self) -> bool {
+        self.events && self.note_ports().is_none_or(|ports| ports.inputs > 0)
+    }
+
+    /// Whether the plugin sends notes or MIDI, as far as it says.
+    fn sends_notes(&self) -> bool {
+        self.note_ports().is_some_and(|ports| ports.outputs > 0)
+    }
 }
 
 /// The slot (main thread).
@@ -247,14 +338,26 @@ pub struct Slot {
     active: Option<Active>,
     /// Replaced plugins whose nodes the audio thread may still run.
     retiring: Vec<Retiring>,
+    /// The plugin's node while its chain is down to be wired again (see `rewire`).
+    rewiring: Option<NodeId>,
+    /// Replaced plugins heard out with their input cut (see `tails`).
+    tailing: Vec<tails::Tailing>,
+    /// The bypassed plugin heard out (see `bypass`).
+    bypass_ring: Option<bypass::BypassRing>,
     /// Events from loads, handed out by the next poll.
     pending: Vec<SlotEvent>,
-    /// Bundles loaded in process before (see `load`).
+    /// Bundles this slot loaded in process before (see `load`).
     loaded_paths: std::collections::HashSet<std::path::PathBuf>,
+    /// The host's items for its plugins' context menus, given to each plugin it loads.
+    menu_items: Vec<MenuItem>,
+    /// The host's track, told to each plugin it loads.
+    track: Option<nova_plugin_host::TrackInfo>,
     /// The user's matrices; `None` uses the default mix for the plugin's buses.
     input_matrix: Option<ChannelMatrix>,
     output_matrix: Option<ChannelMatrix>,
     bypassed: bool,
+    /// The plugin's share of the main output, 0 (dry) to 1 (see [`set_mix`](Self::set_mix)).
+    mix: f32,
     /// Offline rendering, told to each plugin the slot loads (see
     /// [`set_offline`](Self::set_offline)).
     offline: bool,
@@ -270,6 +373,9 @@ pub struct Slot {
     last_state_at: Option<Instant>,
     gate: Option<Arc<dyn LoadGate>>,
     policy: Option<Arc<dyn OutputPolicy>>,
+    /// Whether the main input and notes go straight through while nothing is hosted (see
+    /// [`set_through_when_empty`](Self::set_through_when_empty)).
+    through_when_empty: bool,
     /// The build a newer one replaced, to roll back to.
     last_good: Option<LastGood>,
     /// The state the running build was given when it replaced the previous one.
@@ -284,6 +390,9 @@ pub struct Slot {
     /// may come from anyone. Declared last, so a build running from a copy is unloaded
     /// before its copy goes.
     made_copies: std::collections::HashMap<PathBuf, BundleCopy>,
+    /// A plugin loading out of process in the background ([`Slot::begin_load`]).
+    #[cfg(any(unix, windows))]
+    loading: Option<load::Loading>,
 }
 
 impl std::fmt::Debug for Slot {
@@ -319,11 +428,17 @@ impl Slot {
             placeholder: None,
             active: None,
             retiring: Vec::new(),
+            rewiring: None,
+            tailing: Vec::new(),
+            bypass_ring: None,
             pending: Vec::new(),
             loaded_paths: std::collections::HashSet::new(),
+            menu_items: Vec::new(),
+            track: None,
             input_matrix: None,
             output_matrix: None,
             bypassed: false,
+            mix: 1.0,
             offline: false,
             standby: false,
             meter: Arc::new(LoadMeter::default()),
@@ -334,12 +449,15 @@ impl Slot {
             last_state_at: None,
             gate: None,
             policy: None,
+            through_when_empty: true,
             last_good: None,
             previous_state: None,
             state_outcome: StateOutcome::Fresh,
             build_copies: None,
             current_copy: None,
             made_copies: std::collections::HashMap::new(),
+            #[cfg(any(unix, windows))]
+            loading: None,
         }
     }
 
@@ -373,6 +491,20 @@ impl Slot {
     /// activation.
     pub fn set_policy(&mut self, policy: Option<Arc<dyn OutputPolicy>>) {
         self.policy = policy;
+    }
+
+    /// Whether the slot passes its main input and notes straight through while nothing is
+    /// hosted, as a bypassed effect would (the default), or stays silent and sends nothing,
+    /// as an instrument with nothing to play does. Applies from the next activation,
+    /// unload or rewire.
+    pub fn set_through_when_empty(&mut self, through: bool) {
+        self.through_when_empty = through;
+    }
+
+    /// Whether an empty slot may pass its input through: not when set silent, nor with an
+    /// output policy, whose host passes nothing it didn't run through the policy.
+    fn may_pass_through(&self) -> bool {
+        self.through_when_empty && self.policy.is_none()
     }
 
     /// Changes how latency is reported, from the next activation or swap.
@@ -495,12 +627,24 @@ impl Slot {
             || differs(&self.config.outputs, &current.outputs)
     }
 
-    /// Bypasses the hosted plugin (channel `n` to `n`, crossfaded by the graph). The dry
-    /// signal goes around the plugin and its channel mapping only: the output policy still
-    /// runs on it, so bypassing never skips a product's limiter.
-    pub fn set_bypassed(&mut self, bypassed: bool) {
-        self.bypassed = bypassed;
-        self.apply_bypass();
+    /// Whether events (notes, MIDI) come out of the slot: its plugin's, when it says it
+    /// sends them (a MIDI effect or an arpeggiator does; its note ports after a rescan,
+    /// else its scan's), or its input's while it passes that through (nothing hosted,
+    /// nothing missing, and [`set_through_when_empty`](Self::set_through_when_empty) on
+    /// with no output policy).
+    pub fn sends_events(&self) -> bool {
+        let passes_through = match &self.active {
+            Some(active) => !active.through.is_empty(),
+            // As the next activation will.
+            None => self.current.is_none() && self.placeholder.is_none() && self.may_pass_through(),
+        };
+        passes_through || self.current.as_ref().is_some_and(Current::sends_notes)
+    }
+
+    /// Whether notes and MIDI reach the hosted plugin: its note inputs after a rescan,
+    /// else its scan's (a plugin that says nothing is taken to).
+    pub fn takes_notes(&self) -> bool {
+        self.current.as_ref().is_some_and(Current::takes_notes)
     }
 
     /// Offline or realtime rendering, from now on: for the plugin loaded now and every one
@@ -522,249 +666,9 @@ impl Slot {
         }
     }
 
-    /// Puts the slot in standby or takes it out: the chain is bypassed as by
-    /// [`set_bypassed`](Self::set_bypassed), so an effect passes its input through dry and
-    /// an instrument (no input) is silent, while the plugin stays loaded for the user to
-    /// stay with it.
-    pub fn set_standby(&mut self, standby: bool) {
-        self.standby = standby;
-        self.apply_bypass();
-    }
-
-    /// Whether the slot is in standby (see [`set_standby`](Self::set_standby)).
-    pub fn is_standby(&self) -> bool {
-        self.standby
-    }
-
-    fn chain_bypassed(&self) -> bool {
-        self.bypassed || self.standby
-    }
-
-    fn apply_bypass(&self) {
-        let bypassed = self.chain_bypassed();
-        if let Some(active) = &self.active
-            && let Some(chain) = &active.chain
-        {
-            for &node in chain
-                .nodes
-                .iter()
-                .filter(|&&node| Some(node) != chain.policy)
-            {
-                active.graph.set_bypassed(node, bypassed);
-            }
-        }
-    }
-
     /// Keeps a plugin that couldn't be loaded, with its state.
     pub fn set_placeholder(&mut self, placeholder: Option<Placeholder>) {
         self.placeholder = placeholder;
-    }
-
-    /// Loads a plugin and, while active, swaps it in with a crossfade.
-    ///
-    /// # Errors
-    ///
-    /// [`SlotError::Refused`] by the load gate, [`SlotError::Load`] when the plugin
-    /// couldn't be loaded and [`SlotError::Start`] when it couldn't be activated or wired
-    /// into the running graph. The current plugin keeps running, and the error is logged.
-    pub fn load(
-        &mut self,
-        resolved: &Resolved,
-        source: &str,
-        start: StartState,
-    ) -> Result<(), SlotError> {
-        let began = Instant::now();
-        let description = &resolved.description;
-        if let Some(gate) = &self.gate
-            && let GateDecision::Refuse(reason) = gate.check(&GateRequest {
-                description,
-                version: &resolved.version,
-                source,
-            })
-        {
-            return Err(self.failed(SlotError::Refused {
-                plugin: description.name.clone(),
-                reason,
-            }));
-        }
-        let mut carried = None;
-        let state = match start {
-            StartState::Fresh => None,
-            StartState::Bytes(bytes) => Some(bytes).filter(|bytes| !bytes.is_empty()),
-            StartState::Carry => {
-                let same = self
-                    .identity()
-                    .is_some_and(|(d, _)| d.identifier() == description.identifier());
-                same.then(|| self.plugin_state())
-                    .filter(|bytes| !bytes.is_empty())
-            }
-            StartState::NewBuild { hint } => {
-                carried = Some(self.carried(hint));
-                None
-            }
-        };
-        // A bundle loaded before in this process is loaded from a fresh copy (a rebuilt
-        // library at the same path would come back as the old code); a first load uses
-        // the bundle itself, so a plugin that hosts plugins shares this binary's
-        // recursion guard with its own copies.
-        let mut options = self.options.clone();
-        if !self.loaded_paths.contains(&description.path) {
-            options.shadow_dir = None;
-        }
-        let mut plugin = match LoadedPlugin::load(description, &options) {
-            Ok(plugin) => plugin,
-            Err(error) => {
-                let error = SlotError::Load {
-                    plugin: description.name.clone(),
-                    error,
-                };
-                if self.current.is_none() {
-                    self.placeholder = Some(Placeholder {
-                        description: description.clone(),
-                        version: resolved.version.clone(),
-                        state: state.unwrap_or_default(),
-                        reason: error.to_string(),
-                    });
-                }
-                return Err(self.failed(error));
-            }
-        };
-        if plugin.isolation() == Isolation::InProcess {
-            self.loaded_paths.insert(description.path.clone());
-        }
-        if self.offline
-            && let Err(error) = plugin.set_offline(true)
-        {
-            log::warn!("slot: {} renders in real time: {error}", description.name);
-        }
-        let loaded_at = Instant::now();
-        let outcome = match (&carried, &state) {
-            (Some(carried), _) => self.start_new_build(&mut plugin, carried),
-            (None, Some(bytes)) => match plugin.load_state(bytes) {
-                Ok(()) => StateOutcome::Restored,
-                Err(error) => {
-                    self.log.push(
-                        Level::Warning,
-                        format!("{} refused the state: {error}", description.name),
-                    );
-                    StateOutcome::Refused
-                }
-            },
-            (None, None) => StateOutcome::Fresh,
-        };
-        let state_at = Instant::now();
-        let (inputs, outputs) = SlotConfig::buses(
-            &description
-                .ports
-                .as_ref()
-                .map(|p| p.audio_inputs.clone())
-                .unwrap_or_default(),
-            &description
-                .ports
-                .as_ref()
-                .map(|p| p.audio_outputs.clone())
-                .unwrap_or_else(|| vec![2]),
-        );
-        let mut current = Current {
-            plugin,
-            version: resolved.version.clone(),
-            source: source.to_owned(),
-            inputs,
-            outputs,
-            events: true,
-            dialects_in: description.ports.as_ref().map_or(0, |p| p.note_dialects_in),
-        };
-        self.configure_plugin(&mut current);
-        let old = self.current.as_ref().map(|old| {
-            (
-                old.plugin.description().clone(),
-                old.version.clone(),
-                old.source.clone(),
-                old.inputs.clone(),
-                old.outputs.clone(),
-            )
-        });
-        let old_crashed = self.crash.is_some();
-        if let Some(mut active) = self.active.take() {
-            let swapped = self.swap_in(&mut active, &mut current);
-            self.active = Some(active);
-            if let Err(FailedChain { error, node }) = swapped {
-                // Taken out of the graph again, its node may still be on the audio
-                // thread: the plugin waits for it as a replaced one does.
-                self.retiring.push(Retiring {
-                    _plugin: current.plugin,
-                    node,
-                });
-                return Err(self.failed(SlotError::Start {
-                    plugin: description.name.clone(),
-                    error,
-                }));
-            }
-        } else {
-            self.retire_current(None);
-        }
-        let done = Instant::now();
-        self.timings = Timings {
-            load_ms: millis(loaded_at - began),
-            state_ms: millis(state_at - loaded_at),
-            activate_ms: millis(done - state_at),
-            total_ms: millis(done - began),
-        };
-        self.log.push(
-            Level::Info,
-            format!(
-                "loaded {} {} ({}, {:.0} ms)",
-                description.name,
-                resolved.version,
-                match current.plugin.isolation() {
-                    Isolation::InProcess => "in process",
-                    Isolation::OutOfProcess => "out of process",
-                },
-                self.timings.total_ms
-            ),
-        );
-        let old_buses = old
-            .as_ref()
-            .filter(|_| carried.is_some())
-            .map(|(.., inputs, outputs)| (inputs.clone(), outputs.clone()));
-        let rack = (self.config.inputs.clone(), self.config.outputs.clone());
-        self.fit_matrices(
-            old_buses.map(|plugin| (rack.clone(), plugin)),
-            (&current.inputs, &current.outputs),
-        );
-        self.current = Some(current);
-        self.push_matrices();
-        self.placeholder = None;
-        self.crash = None;
-        self.state_outcome = outcome;
-        self.last_state = state;
-        let old_copy = self.current_copy.take();
-        match (carried, old) {
-            (Some(carried), Some((description, version, source, ..))) => {
-                if outcome == StateOutcome::Restored {
-                    self.last_state = Some(carried.state.clone());
-                }
-                self.previous_state = Some(carried.state.clone());
-                self.retire_build(
-                    (description, version, source),
-                    old_copy,
-                    carried.state,
-                    old_crashed,
-                );
-            }
-            _ => {
-                // Another plugin, or a state given: no going back across it.
-                self.previous_state = None;
-                let last_copy = self
-                    .last_good
-                    .take()
-                    .map(|good| good.resolved.description.path);
-                self.drop_copy(last_copy);
-                self.drop_copy(old_copy);
-            }
-        }
-        self.keep_build();
-        Ok(())
     }
 
     fn failed(&mut self, error: SlotError) -> SlotError {
@@ -773,11 +677,16 @@ impl Slot {
     }
 
     /// Sets the current plugin aside until `node`, its node in the graph, has left the
-    /// audio thread (see [`Retiring`]); the next poll drops it otherwise.
+    /// audio thread (see [`Retiring`]); the next poll drops it otherwise. Its editor closes
+    /// now: the plugin only fades out, and a window left open would show it over its
+    /// replacement until then. A chain down to be wired again still has its node leaving.
     fn retire_current(&mut self, node: Option<NodeId>) {
+        let node = node.or(self.rewiring.take());
         if let Some(old) = self.current.take() {
+            let mut plugin = old.plugin;
+            plugin.close_editor();
             self.retiring.push(Retiring {
-                _plugin: old.plugin,
+                _plugin: plugin,
                 node,
             });
         }
@@ -785,20 +694,18 @@ impl Slot {
 
     /// Unloads the plugin (fading out while active).
     pub fn unload(&mut self) {
-        let mut node = None;
         if let Some(mut active) = self.active.take() {
             if let Some(chain) = active.chain.take() {
-                node = Some(chain.plugin());
-                active.remove_nodes(chain.nodes);
+                self.release(&mut active, chain);
             }
-            if active.through.is_empty() && self.policy.is_none() {
+            if active.through.is_empty() && self.may_pass_through() {
                 active.pass_through(&self.config.inputs, &self.config.outputs);
             }
             let latency = active.graph.commit();
             self.check_latency(&mut active, latency);
             self.active = Some(active);
         }
-        self.retire_current(node);
+        self.retire_current(None);
         self.placeholder = None;
     }
 
@@ -824,11 +731,10 @@ impl Slot {
                 return Err(failed);
             }
         }
-        let old_node = old.as_ref().map(Chain::plugin);
-        if let Some(old) = old {
-            active.remove_nodes(old.nodes);
+        match old {
+            Some(old) => self.release(active, old),
+            None => self.retire_current(None),
         }
-        self.retire_current(old_node);
         let latency = active.graph.commit();
         self.check_latency(active, latency);
         Ok(())
@@ -899,7 +805,7 @@ impl Slot {
             }
             self.current = Some(current);
         }
-        if active.chain.is_none() && self.placeholder.is_none() && self.policy.is_none() {
+        if active.chain.is_none() && self.placeholder.is_none() && self.may_pass_through() {
             active.pass_through(&self.config.inputs, &self.config.outputs);
         }
         let latency = active.graph.commit();
@@ -912,6 +818,9 @@ impl Slot {
     /// After the host deactivated (and dropped the processor, with the plugin's node).
     pub fn deactivate(&mut self) {
         self.active = None;
+        self.rewiring = None;
+        self.bypass_ring = None;
+        self.tailing.clear();
         self.retiring.clear();
     }
 
@@ -920,62 +829,7 @@ impl Slot {
     /// callbacks or a timer.
     pub fn poll(&mut self) -> Vec<SlotEvent> {
         let mut events = std::mem::take(&mut self.pending);
-        let reported = self.active.as_ref().map(|active| active.reported_latency);
-        if let Some(current) = self.current.as_mut() {
-            for request in current.plugin.poll() {
-                match request {
-                    HostRequest::Restart | HostRequest::LatencyChanged => {
-                        // The running node keeps its old compensation; restarting the host
-                        // re-activates the plugin, which then reports the new latency.
-                        if let Some(reported) = reported {
-                            events.push(SlotEvent::LatencyChanged(reported));
-                        }
-                    }
-                    HostRequest::ParamsRescan(_) => events.push(SlotEvent::ParamsChanged),
-                    HostRequest::ParamChanged { id, value } => {
-                        events.push(SlotEvent::ParamChanged { id, value })
-                    }
-                    HostRequest::StateDirty => {
-                        events.push(SlotEvent::StateDirty);
-                        if self
-                            .last_state_at
-                            .is_none_or(|at| at.elapsed() >= STATE_REFRESH)
-                            && let Ok(bytes) = current.plugin.save_state()
-                        {
-                            self.last_state = Some(bytes);
-                            self.last_state_at = Some(Instant::now());
-                        }
-                    }
-                    HostRequest::TailChanged => events.push(SlotEvent::TailChanged),
-                    HostRequest::GuiResize { width, height } => {
-                        events.push(SlotEvent::EditorResize { width, height })
-                    }
-                    HostRequest::GuiResizeHintsChanged => {
-                        events.push(SlotEvent::EditorHintsChanged)
-                    }
-                    HostRequest::GuiClosed { .. } => {
-                        current.plugin.editor_closed();
-                        events.push(SlotEvent::EditorClosed);
-                    }
-                    HostRequest::Fault(fault) => self.log.push(Level::Warning, fault.to_string()),
-                    HostRequest::Crashed(crash) => {
-                        let text = crash.to_string();
-                        self.log.push(
-                            Level::Error,
-                            format!("{} crashed: {text}", current.plugin.name()),
-                        );
-                        self.crash = Some(crash);
-                        events.push(SlotEvent::Crashed(text));
-                    }
-                    HostRequest::Restarted => {
-                        self.crash = None;
-                        self.log
-                            .push(Level::Info, "the plugin's process was restarted");
-                    }
-                    _ => {}
-                }
-            }
-        }
+        self.take_requests(&mut events, self.active.is_some());
         if let Some(mut active) = self.active.take() {
             active.graph.poll();
             if active.graph.latency_changed() || active.graph.has_uncommitted_changes() {
@@ -984,6 +838,9 @@ impl Slot {
             }
             self.active = Some(active);
         }
+        self.finish_rewire();
+        self.finish_tails();
+        self.finish_bypass_ring();
         let graph = self.active.as_ref().map(|active| &active.graph);
         self.retiring.retain(|retiring| {
             matches!((graph, retiring.node), (Some(graph), Some(node)) if graph.is_leaving(node))

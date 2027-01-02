@@ -240,6 +240,12 @@ impl ChangeSummary {
             && self.tail.is_none()
             && self.editor.is_none()
     }
+
+    /// The same build loaded again as it was: the same version, nothing changed, and its
+    /// state taken back. A reload, with nothing to show.
+    pub fn is_same_build(&self) -> bool {
+        self.from == self.to && self.is_empty() && self.state == StateOutcome::Restored
+    }
 }
 
 #[cfg(test)]
@@ -322,5 +328,22 @@ mod tests {
         assert!(summary.tail.is_none());
         assert!(summary.editor.is_some());
         assert!(ChangeSummary::between(&old, &old, None, StateOutcome::Restored).is_empty());
+    }
+
+    #[test]
+    fn only_the_same_build_reloaded_with_its_state_is_the_same_build() {
+        let build = profile("1.0.0", vec![shape(0, "Gain", 1.0)]);
+        let same = |old: &BuildProfile, new: &BuildProfile, state| {
+            ChangeSummary::between(old, new, None, state).is_same_build()
+        };
+        assert!(same(&build, &build, StateOutcome::Restored));
+        // A new build, though nothing in its shape changed: it can be rolled back.
+        let next = profile("1.0.0 (build 2)", vec![shape(0, "Gain", 1.0)]);
+        assert!(!same(&build, &next, StateOutcome::Restored));
+        let mut wider = build.clone();
+        wider.params[0].max = 2.0;
+        assert!(!same(&build, &wider, StateOutcome::Restored));
+        assert!(!same(&build, &build, StateOutcome::Refused));
+        assert!(!same(&build, &build, StateOutcome::Rebuilt { values: 1 }));
     }
 }

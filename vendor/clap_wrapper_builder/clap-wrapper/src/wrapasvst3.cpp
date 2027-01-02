@@ -251,6 +251,7 @@ tresult PLUGIN_API ClapAsVst3::setActive(TBool state)
         componentHandler, this, _gesturedparameters,
         _expressionmap & clap_supported_note_expressions::AS_VST3_NOTE_EXPRESSION_PRESSURE,
         _expressionmap & clap_supported_note_expressions::AS_VST3_NOTE_EXPRESSION_TUNING);
+    _processAdapter->setNovaTransportContext(_plugin->_ext._nova_transport_context);  // [Freqlab Nova]
 
     // the freshly created ProcessAdapter needs the current bus activation states
     updateAudioBusses();
@@ -376,8 +377,11 @@ tresult PLUGIN_API ClapAsVst3::setState(IBStream *state)
   // a plugin may request a value rescan from within load(), which syncs the values for us
   _paramValuesSyncedDuringLoad = false;
 
+  // [Freqlab Nova] \see param_rescan()
+  _inSetState = true;
   auto result =
       (_plugin->load(CLAPVST3StreamAdapter(state)) ? Steinberg::kResultOk : Steinberg::kResultFalse);
+  _inSetState = false;
 
   // if the state was loaded correctly, values must be updated
   if (result == kResultOk && !_paramValuesSyncedDuringLoad)
@@ -953,6 +957,8 @@ tresult PLUGIN_API ClapAsVst3::getMidiControllerAssignment(int32 busIndex, int16
                                                            Vst::CtrlNumber midiControllerNumber,
                                                            Vst::ParamID &id /*out*/)
 {
+  // [Freqlab Nova] the plugin's own map first, as Nova's own VST3 backend answers
+  if (novaMidiControllerAssignment(busIndex, channel, midiControllerNumber, id)) return kResultTrue;
   // Only for the channels the parameters were made for: past them the table holds
   // zeros (parameter 0) or lies out of bounds. A negative controller number is no
   // controller at all.
@@ -974,7 +980,11 @@ uint32 PLUGIN_API ClapAsVst3::getProcessContextRequirements()
   // what Clap::ProcessAdapter::process() turns into the CLAP transport and steady time
   using R = Vst::IProcessContextRequirements;
   return R::kNeedContinousTimeSamples | R::kNeedProjectTimeMusic | R::kNeedBarPositionMusic |
-         R::kNeedCycleMusic | R::kNeedTempo | R::kNeedTimeSignature | R::kNeedTransportState;
+         R::kNeedCycleMusic | R::kNeedTempo | R::kNeedTimeSignature | R::kNeedTransportState |
+         // [Freqlab Nova] the fields NOVA_PLUGIN_TRANSPORT_CONTEXT passes on
+         (_plugin && _plugin->_ext._nova_transport_context
+              ? R::kNeedSystemTime | R::kNeedSamplesToNextClock | R::kNeedChord | R::kNeedFrameRate
+              : 0u);
 }
 
 //----from IPrefetchableSupport--------------------------------
@@ -1723,6 +1733,7 @@ void ClapAsVst3::setupParameters(const clap_plugin_t *plugin, const clap_plugin_
         parameters.addParameter(p);
 
         auto programlist = new Steinberg::Vst::ProgramList(STR16("Program Changes"), x, midiUnitInfo.id);
+        _novaProgramListChannel[x] = int16(channel);  // [Freqlab Nova] for its pitch names
         for (int pc = 0; pc < 128; ++pc)
         {
           auto programname = fmt::format("Program {}", pc + 1);
@@ -2059,6 +2070,21 @@ void ClapAsVst3::param_rescan(clap_param_rescan_flags flags)
         applyShortTitle(p, info);  // [Freqlab Nova]
       }
     }
+  }
+
+  // [Freqlab Nova] Ableton Live ignores kParamTitlesChanged sent from inside setState(): a
+  // plugin whose parameter names follow its state would keep the names Live read before the
+  // project loaded. The titles (with the values) go from the next idle tick, after setState()
+  // has returned; the rest goes now. Nova's own VST3 backend does the same
+  // (nova_vst3 quirks::titles_wait_for_the_state_load). Source: Steinberg forum,
+  // "restartComponent kParamTitlesChanged during session recall" (2025); not verified in
+  // Live.
+  if (_inSetState && (vstflags & Vst::RestartFlags::kParamTitlesChanged))
+  {
+    _deferredRestartFlags.fetch_or(Vst::RestartFlags::kParamTitlesChanged |
+                                   Vst::RestartFlags::kParamValuesChanged);
+    vstflags &= ~Vst::RestartFlags::kParamTitlesChanged;
+    if (vstflags == 0) return;
   }
 
   // a plugin can request a rescan from within state load(), which a host may
@@ -2878,7 +2904,9 @@ double PLUGIN_API ClapAsVst3::getGainReductionValueInDb()
   auto *gr = _plugin->_ext._gainreduc;
   if (gr)
   {
-    return gr->get(_plugin->_plugin);
+    // [Freqlab Nova] 0 or below, as the interface asks (parenthesised past windows.h's min)
+    const auto gain = gr->get(_plugin->_plugin);
+    return std::isfinite(gain) ? (std::min)(gain, 0.0) : 0.0;
   }
   return 0.0;
 }

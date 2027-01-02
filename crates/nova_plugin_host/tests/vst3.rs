@@ -635,6 +635,54 @@ fn the_host_puts_its_items_in_a_plugins_context_menu() {
     gain.poll();
     gain.close_context_menu();
     assert!(gain.context_menu().is_none());
+    // The same through the interface every format has: the host's items, then the
+    // plugin's, and each choice where it belongs.
+    use nova_plugin_host::{HostedPlugin, MenuChoice};
+    let hosted: &mut dyn HostedPlugin = &mut gain;
+    hosted.set_context_menu_items(&[MenuItem::Entry {
+        label: "Learn MIDI".into(),
+        enabled: true,
+        action: 7,
+    }]);
+    let target = ContextMenuTarget::Param(level);
+    assert!(hosted.popup_menu(target).is_none(), "nothing popped up");
+    gain.emulate_plugin_context_menu(target, 0, 0);
+    let hosted: &mut dyn HostedPlugin = &mut gain;
+    hosted.poll();
+    let menu = hosted.popup_menu(target).unwrap();
+    assert_eq!(menu.host.len(), 1);
+    assert_eq!(
+        menu.plugin,
+        [MenuItem::Entry {
+            label: "Plugin Item".into(),
+            enabled: true,
+            action: 1
+        }]
+    );
+    let MenuItem::Entry { action, .. } = menu.host[0] else {
+        panic!("{:?}", menu.host)
+    };
+    hosted
+        .choose_context_menu_item(target, MenuChoice::Host(action))
+        .unwrap();
+    assert_eq!(
+        hosted.poll(),
+        [HostRequest::ContextMenuAction { target, action: 7 }]
+    );
+    gain.emulate_plugin_context_menu(target, 0, 0);
+    let hosted: &mut dyn HostedPlugin = &mut gain;
+    hosted.poll();
+    hosted
+        .choose_context_menu_item(target, MenuChoice::Plugin(1))
+        .unwrap();
+    assert_eq!(Vst3Instance::emulated_plugin_menu_executed(), Some(42));
+    gain.emulate_plugin_context_menu(target, 0, 0);
+    let hosted: &mut dyn HostedPlugin = &mut gain;
+    hosted.poll();
+    hosted
+        .choose_context_menu_item(target, MenuChoice::Dismissed)
+        .unwrap();
+    assert!(gain.context_menu().is_none());
 }
 
 #[test]
@@ -692,7 +740,7 @@ fn a_host_process_ends_cleanly_with_or_without_unloading() {
         );
         return;
     }
-    // The wrapper's build, or the native one with NOVA_VST3_BACKEND=native.
+    // The native build, or clap-wrapper's with NOVA_VST3_BACKEND=wrapper.
     let Some(path) = common::wrapped_bundle("gain", "Nova Gain", "vst3") else {
         return;
     };
@@ -717,4 +765,24 @@ fn a_host_process_ends_cleanly_with_or_without_unloading() {
             String::from_utf8_lossy(&output.stderr)
         );
     }
+}
+
+#[test]
+fn a_plugins_key_names_come_from_its_program_lists() {
+    let Some(path) = common::native_bundle("latency-probe", "Nova Latency Probe", "vst3") else {
+        return;
+    };
+    let probe = Vst3Instance::load(&path, None).unwrap();
+    // plugin.toml names key 36 on every channel and key 38 on channel 10. Without presets
+    // or MIDI, the plugin's one list carries them, and VST3 keeps no channel for them.
+    let names = probe.note_names();
+    let names: Vec<(i16, &str, i16)> = names
+        .iter()
+        .map(|name| (name.key, name.name.as_str(), name.channel))
+        .collect();
+    assert_eq!(names, [(36, "Kick", -1), (38, "Snare", -1)]);
+    assert!(
+        probe.programs().is_empty(),
+        "a list no parameter selects holds no presets"
+    );
 }

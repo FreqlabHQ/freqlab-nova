@@ -103,9 +103,11 @@ pub(crate) enum Restore {
 }
 
 impl Shared {
-    /// `[main-thread]` Replaces the editor's own state (a JSON object) and marks the
-    /// session changed. Nova's settings in it are Nova's, not the editor's: they stay, and
-    /// the editor can't write them through `state`.
+    /// `[main-thread]` Replaces the editor's own state (a JSON object). Nova's settings in
+    /// it are Nova's, not the editor's: they stay, and the editor can't write them through
+    /// `state`. Like the window's size, it doesn't mark the session changed: it is how the
+    /// editor was left (a view, a scroll position), saved with the session's next save, and
+    /// a host shouldn't ask to save a project that was only looked at.
     #[cfg(any(feature = "editor", feature = "native-editor"))]
     pub(crate) fn replace_editor_state(&self, mut state: serde_json::Value) {
         {
@@ -119,7 +121,6 @@ impl Shared {
                 current[NOVA_EDITOR_KEY] = nova;
             }
         }
-        self.host.state.mark_dirty();
     }
 
     /// `[main-thread]` Records the editor's size in `editor.nova.window` when the user
@@ -185,8 +186,27 @@ impl Shared {
             self.info.id,
             self.info.state_version,
             editor,
-            serde_json::Value::Object(self.pipeline.data.lock().clone()),
+            serde_json::Value::Object(self.data_to_save()),
         )
+    }
+
+    /// `[main-thread]` The plugin data, with what the main-thread side adds as the state is
+    /// saved (`MainThread::save`).
+    fn data_to_save(&self) -> DataMap {
+        let mut data = self.pipeline.data.lock().clone();
+        let Some(mut guard) = self.main_thread.plugin.try_lock() else {
+            // A save from inside the main-thread side's own callback: what it holds can't
+            // be asked for, so the plugin data alone is saved.
+            log::warn!(
+                "{}: saved from inside the main-thread side's callback; MainThread::save skipped",
+                self.info.id
+            );
+            return data;
+        };
+        if let Some(main) = guard.as_mut() {
+            self.with_main_context(|context| main.save(&mut data, context));
+        }
+        data
     }
 
     /// `[main-thread]` A MIDI map a learn or a forget changed goes into the session (the
@@ -202,7 +222,7 @@ impl Shared {
         set_nova_editor_setting(&mut self.editor.state.lock(), MIDI_MAP_KEY, table);
         self.editor.state_generation.fetch_add(1, Ordering::AcqRel);
         self.gestures.host_params.midi_mappings_changed();
-        self.host.state.mark_dirty();
+        self.host.mark_dirty();
     }
 
     /// `[main-thread]` The session's MIDI map, or plugin.toml's defaults without one.
@@ -257,12 +277,18 @@ impl Shared {
             serde_json::Value::Object(map) => map,
             _ => DataMap::new(),
         };
+        if !data.is_empty() && self.active.sample_rate() > 0.0 {
+            // Prepared on the worker, which says when it's done.
+            self.host
+                .state
+                .progress(nova_plugin_api::ProgressKind::StateLoad, Some(0.0));
+        }
         self.set_data(data, true);
         if mode == Restore::Preset {
             self.gestures
                 .host_params
                 .rescan(nova_plugin_api::ParamRescanFlags::VALUES);
-            self.host.state.mark_dirty();
+            self.host.mark_dirty();
         }
     }
 
@@ -328,7 +354,6 @@ impl Shared {
 
     /// `[main-thread]` Saves the current state as a user preset: into the user preset
     /// folder under `name`, or at `path` (a save dialog's choice).
-    #[cfg(feature = "editor")]
     pub(crate) fn save_user_preset(
         &self,
         name: &str,
@@ -654,5 +679,55 @@ mod tests {
             0.0,
             "a project restores everything"
         );
+    }
+
+    #[cfg(any(feature = "editor", feature = "native-editor"))]
+    #[test]
+    fn the_editors_own_state_is_saved_without_marking_the_session_changed() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        #[derive(Default)]
+        struct Marks(AtomicU32);
+        impl nova_plugin_api::HostState for Marks {
+            fn mark_dirty(&self) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        let marks = Arc::new(Marks::default());
+        let first = Shared::bare(&INFO, Arc::new(NoHost), marks.clone(), Arc::new(NoHost));
+        // The user switched to another view: a host shouldn't ask to save for that.
+        first.replace_editor_state(serde_json::json!({ "view": "test" }));
+        assert_eq!(marks.0.load(Ordering::Relaxed), 0);
+        // The next save still has it, and a reopened session gets it back.
+        let saved = first.save_state_bytes().unwrap();
+        let reopened = shared();
+        reopened
+            .restore_state_bytes(&saved, Restore::Session)
+            .unwrap();
+        assert_eq!(reopened.editor.state.lock()["view"], "test");
+        // Plugin data is the plugin's state: changing it marks the session.
+        crate::midi_ci::CiState::set_data(&*first, DataMap::new());
+        assert_eq!(marks.0.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_host_saves_a_user_preset_where_the_user_chose_and_loads_it_back() {
+        use nova_plugin_api::PluginPresetLoadExtension;
+        let shared = shared();
+        let presets = crate::shared::PresetLoadExtension(shared.clone());
+        let folder = std::env::temp_dir().join(format!("nova-host-preset-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("Loud.novapreset");
+        shared.params.set_at(0, 6.0);
+        presets.save_user_preset("Loud", &path).unwrap();
+        shared.params.set_at(0, -30.0);
+        let location = path.to_string_lossy().into_owned();
+        presets.load_preset(Some(&location), "").unwrap();
+        assert_eq!(shared.params.get_at(0), 6.0);
+        assert!(
+            presets
+                .save_user_preset("Nowhere", &folder.join("missing/x.novapreset"))
+                .is_err()
+        );
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }

@@ -232,6 +232,19 @@ pub struct NovaEditorHost {
     /// While faulted, asks the host to restart the plugin
     /// ([`EditorContext::request_reload`](super::EditorContext::request_reload)).
     pub request_reload: unsafe extern "C" fn(HostPtr) -> bool,
+    /// Nova's own menu for a parameter, for when `show_param_menu` returns false
+    /// ([`EditorContext::param_menu`](super::EditorContext::param_menu)), as JSON copied as
+    /// `format_param` copies text. Appended within version 1, with `perform_param_menu`.
+    pub param_menu: unsafe extern "C" fn(HostPtr, u32, *mut c_char, usize) -> usize,
+    /// Performs an item of `param_menu` by its numeric action
+    /// ([`EditorContext::perform_param_menu`](super::EditorContext::perform_param_menu)).
+    pub perform_param_menu: unsafe extern "C" fn(HostPtr, u32, u32) -> bool,
+    /// The bus set in use and every set's name, `{"index","names"}`, as JSON copied as
+    /// `format_param` copies text. Appended within version 1, with `request_bus_config`.
+    pub bus_config: unsafe extern "C" fn(HostPtr, *mut c_char, usize) -> usize,
+    /// Asks for a bus set
+    /// ([`EditorContext::request_bus_config`](super::EditorContext::request_bus_config)).
+    pub request_bus_config: unsafe extern "C" fn(HostPtr, u32) -> bool,
 }
 
 type HandlePtr = *const NovaEditorHandle;

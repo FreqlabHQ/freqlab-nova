@@ -2,6 +2,7 @@ use super::ump_output;
 use crate::engine::buffers::DryDelay;
 
 mod drops;
+mod midi2;
 mod output;
 mod precision;
 
@@ -213,6 +214,7 @@ fn every_task_result_reaches_the_dsp_through_the_worker() {
             lifecycle: Arc::new(NoHost),
             gui: None,
             audio_ports: None,
+            note_ports: None,
             #[cfg(any(feature = "editor", feature = "native-editor"))]
             fault: Arc::default(),
         },
@@ -419,7 +421,7 @@ fn the_host_automation_mode_reaches_the_main_thread() {
     let shared = bare_shared();
     let seen = Arc::new(Mutex::new(Vec::new()));
     *shared.main_thread.plugin.lock() = Some(Box::new(Seen(seen.clone())));
-    // Off until a host says otherwise (CLAP and AU never do).
+    // Off until a host says otherwise (AU never does).
     shared.run_main_thread();
     let extension = crate::shared::HostAutomationExtension(shared.clone());
     extension.set_automation_state(HostAutomationState {
@@ -444,6 +446,40 @@ fn the_host_automation_mode_reaches_the_main_thread() {
         write: true,
     };
     assert_eq!(*seen.lock().unwrap(), [off, read, both, off]);
+}
+
+#[test]
+fn clap_automation_states_add_up_to_the_host_automation_mode() {
+    use nova_plugin_api::{ParamAutomation, PluginParamIndicationExtension};
+
+    use nova_params::{ParamKind, ParamSpec};
+
+    static PARAMS: [ParamSpec; 2] = [
+        ParamSpec::new("gain", ParamKind::Float, 0.0, 1.0, 0.5),
+        ParamSpec::new("pan", ParamKind::Float, 0.0, 1.0, 0.5),
+    ];
+    static INFO: crate::PluginInfo = crate::PluginInfo {
+        params: &PARAMS,
+        ..crate::offline::tests::INFO
+    };
+    let shared = shared_for(&INFO);
+    let id = |index: usize| PARAMS[index].id;
+    let indication = crate::shared::ParamIndicationExtension(shared.clone());
+    let mode = |read, write| crate::HostAutomation { read, write };
+    assert_eq!(shared.host.automation(), mode(false, false));
+
+    indication.set_automation(id(0), ParamAutomation::Present, None);
+    assert_eq!(shared.host.automation(), mode(false, false));
+    indication.set_automation(id(0), ParamAutomation::Playing, None);
+    assert_eq!(shared.host.automation(), mode(true, false));
+    indication.set_automation(id(1), ParamAutomation::Recording, None);
+    assert_eq!(shared.host.automation(), mode(true, true));
+    indication.set_automation(id(0), ParamAutomation::Overriding, None);
+    assert_eq!(shared.host.automation(), mode(true, true));
+    indication.set_automation(id(0), ParamAutomation::None, None);
+    assert_eq!(shared.host.automation(), mode(false, true));
+    indication.set_automation(id(1), ParamAutomation::Present, None);
+    assert_eq!(shared.host.automation(), mode(false, false));
 }
 
 #[test]

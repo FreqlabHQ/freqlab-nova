@@ -1,11 +1,12 @@
-//! Out-of-process hosting (Unix): a plugin in a helper process of its own, so a crash or
+//! Out-of-process hosting (Unix and Windows): a plugin in a helper process of its own, so a crash or
 //! hang takes down the helper, not the host.
 //!
 //! - The helper is any program that calls [`helper_main`](crate::helper_main)
 //!   first thing (the `nova-plugin-scanner` binary does): started with
 //!   [`REMOTE_ARG`], it loads one plugin of any format and serves it.
 //! - **Main thread**: parameters, state, port layouts, activation, polling and the editor
-//!   are requests over a Unix socket ([`crate::ipc::Channel`]), each with a time limit.
+//!   are requests over a channel ([`crate::ipc::Channel`]: a Unix socket, or a pair of
+//!   named pipes on Windows), each with a time limit.
 //! - **Audio**: [`RemoteProcessor`] is a graph node. Each block's audio, events (notes,
 //!   MIDI, SysEx, parameter changes) and transport go through shared memory; the audio
 //!   thread bumps a counter, wakes the helper's audio thread only if it sleeps, and waits
@@ -14,18 +15,29 @@
 //!   but those two wakes. A block the helper doesn't finish by the deadline is silent,
 //!   and the next blocks are silent until it catches up (a dropout, never a stall).
 //! - **Crashes**: a helper that dies, or doesn't finish a block for
-//!   [`RemoteOptions::hang_timeout`], is detected by [`RemotePlugin::poll`] (or the call
+//!   [`RemoteOptions::hang_timeout`], is detected by [`poll`](crate::HostedPlugin::poll) (or the call
 //!   that found it). The processor goes silent and `poll` reports
 //!   [`HostRequest::Crashed`]; with [`OnCrash::Restart`] a new helper is started with the
 //!   last state, parameters, port layouts and activation, on the same shared memory, so
 //!   the node in the graph keeps working ([`HostRequest::Restarted`]).
-//! - **Editor**: on macOS the helper opens the plugin's editor in a window of its own
-//!   ([`RemotePlugin::open_editor`]): AppKit can't put one process's view inside another
-//!   process's window without private API.
+//! - **Editor**: the helper opens the plugin's editor in a window of its own
+//!   ([`RemotePlugin::open_editor`], macOS and Windows), or embeds it in the host's window
+//!   ([`RemotePlugin::embed_editor`]: an X11 window on Linux, an HWND on Windows). AppKit
+//!   can't put one process's view inside another process's window without private API. On
+//!   Windows an embedded editor ties the two processes' input together: a plugin that stops
+//!   answering stalls the host's window until the hang timeout ends the helper, which a
+//!   floating editor never does.
 
 pub(crate) mod block;
+mod budget;
+mod cache;
 pub(crate) mod child;
+mod editor;
+#[cfg(windows)]
+mod embed_win;
+mod hosted;
 mod options;
+mod poll;
 mod process;
 mod processor;
 pub(crate) mod protocol;
@@ -38,26 +50,23 @@ use std::time::{Duration, Instant};
 use nova_graph::{EventBuffer, Node};
 
 use self::block::{Block, Layout};
+pub use self::budget::BlockBudget;
 pub use self::options::{OnCrash, RemoteOptions};
 use self::process::{Process, io_error};
 use self::processor::AudioLink;
 pub use self::processor::RemoteProcessor;
 use self::protocol::{Reply, Request, recv, recv_if_started_within, send, timed_out};
 use crate::error::millis;
-use crate::format::HostedPlugin;
 use crate::ipc;
-use crate::{
-    CrashInfo, HostError, HostInfo, HostRequest, ParamInfo, PluginDescription, PortRequest,
-    PortShapes,
-};
+use crate::{CrashInfo, HostError, HostInfo, HostRequest, PluginDescription, PortRequest};
 
 /// The argument that makes a program serve one plugin for a host.
 pub const REMOTE_ARG: &str = "--nova-host-plugin";
 
-/// How long a poll waits for a state snapshot's answer. A slower save is read by a later
-/// poll, which doesn't wait, so the main thread is never held for a snapshot. One still
+/// How long a poll waits for a state snapshot's answer: barely, so the main thread isn't
+/// held while the helper saves. A later poll, which doesn't wait, reads it. One still
 /// unanswered after [`RemoteOptions::call_timeout`] is a hung helper.
-const SNAPSHOT_WAIT: Duration = Duration::from_millis(50);
+const SNAPSHOT_WAIT: Duration = Duration::from_millis(1);
 
 /// A state snapshot that was asked for and whose answer hasn't been read.
 struct DueSnapshot {
@@ -96,6 +105,11 @@ struct Inner {
     /// Offline rendering: told to the helper, kept by each activation's link, and
     /// restored with the rest after a restart.
     offline: bool,
+    /// The host's context-menu items, the track and the editor's display scale, restored
+    /// after a restart.
+    menu: Vec<crate::MenuItem>,
+    track: Option<crate::TrackInfo>,
+    editor_scale: Option<f64>,
     /// What a restart restores: the port layouts asked for, the last state seen, and
     /// parameters set since.
     ports: Vec<PortRequest>,
@@ -104,12 +118,20 @@ struct Inner {
     state_stale: bool,
     state_read: Option<Instant>,
     snapshot_due: Option<DueSnapshot>,
+    /// When the poll whose answer hasn't been read was asked ([`poll`](poll)).
+    poll_owed: Option<Instant>,
+    /// The parameter list and value texts already asked for.
+    cache: cache::ParamCache,
     restarts: u32,
     crashed: Option<CrashInfo>,
     restarting: bool,
     /// The block the helper has been working on, and since when.
     stall: Option<(u32, Instant)>,
     reports: Vec<HostRequest>,
+    /// The editor embedded in the host's window, while it is open.
+    embedded: Option<editor::Embedded>,
+    /// The editor is open in a window it made itself.
+    own_window: bool,
 }
 
 impl Inner {
@@ -131,17 +153,24 @@ impl Inner {
             link: None,
             activation: None,
             offline: false,
+            menu: Vec::new(),
+            track: None,
+            editor_scale: None,
             ports: Vec::new(),
             state: None,
             params_since: Vec::new(),
             state_stale: false,
             state_read: None,
             snapshot_due: None,
+            poll_owed: None,
+            cache: cache::ParamCache::default(),
             restarts: 0,
             crashed: None,
             restarting: false,
             stall: None,
             reports: Vec::new(),
+            embedded: None,
+            own_window: false,
         };
         // A failed first load is the caller's error, not a crash to recover from.
         plugin.restarting = true;
@@ -152,6 +181,11 @@ impl Inner {
     }
 
     fn start(&mut self) -> Result<(), HostError> {
+        // A new helper has no editor open, owes no answer, and is asked afresh.
+        self.poll_owed = None;
+        self.cache.clear();
+        self.embedded = None;
+        self.own_window = false;
         self.process = Some(Process::spawn(&self.options)?);
         let reply = self.call_with(
             Request::Load {
@@ -195,6 +229,28 @@ impl Inner {
         }
     }
 
+    /// Sends a request the helper doesn't answer.
+    fn tell(&mut self, request: Request) -> Result<(), HostError> {
+        let Some(process) = &mut self.process else {
+            return Err(HostError::Crashed(self.crashed.clone().unwrap_or_default()));
+        };
+        match send(&mut process.channel, &request, &[], &[]) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                let hung = timed_out(&error);
+                let crash = self.lost(hung);
+                Err(if hung {
+                    HostError::TimedOut {
+                        call: request.name().into(),
+                        millis: millis(self.options.call_timeout),
+                    }
+                } else {
+                    HostError::Crashed(crash)
+                })
+            }
+        }
+    }
+
     fn call(&mut self, request: Request, payload: &[u8]) -> Result<(Reply, Vec<u8>), HostError> {
         let timeout = self.options.call_timeout;
         self.call_with(request, payload, &[], timeout)
@@ -204,11 +260,20 @@ impl Inner {
         &mut self,
         request: Request,
         payload: &[u8],
-        fds: &[std::os::fd::RawFd],
+        passed: &[protocol::Passed],
         timeout: Duration,
     ) -> Result<(Reply, Vec<u8>), HostError> {
-        let name = request_name(&request);
-        // Answers come in the order of the requests: a snapshot's comes first.
+        let name = request.name();
+        // Answers come in the order of the requests: an owed poll's or a snapshot's comes
+        // first.
+        if matches!(self.settle_poll(timeout), poll::Owed::Pending) {
+            self.poll_owed = None;
+            self.lost(true);
+            return Err(HostError::TimedOut {
+                call: name.into(),
+                millis: millis(timeout),
+            });
+        }
         if self.snapshot_due.is_some() {
             match self.take_snapshot(timeout) {
                 Snapshot::Taken => {}
@@ -225,13 +290,15 @@ impl Inner {
         let Some(process) = &mut self.process else {
             return Err(HostError::Crashed(self.crashed.clone().unwrap_or_default()));
         };
-        let result = send(&mut process.channel, &request, payload, fds)
+        let result = send(&mut process.channel, &request, payload, passed)
             .and_then(|()| recv::<Reply>(&mut process.channel, Some(timeout)));
         match result {
             Ok((Reply::Error(message), _)) => Err(HostError::Remote(message)),
             Ok((reply, frame)) => Ok((reply, frame.payload)),
             Err(error) => {
-                let timed_out = timed_out(&error);
+                // A helper that exited without its channel closing (a handle to it left
+                // open elsewhere) crashed; it didn't hang.
+                let timed_out = timed_out(&error) && !self.exited();
                 let crash = self.lost(timed_out);
                 Err(if timed_out {
                     HostError::TimedOut {
@@ -262,6 +329,7 @@ impl Inner {
         }
         self.crashed = Some(info.clone());
         self.stall = None;
+        self.poll_owed = None;
         // An answer that will never come: what was set before asking is restored again.
         if let Some(due) = self.snapshot_due.take() {
             let mut before = due.params;
@@ -317,6 +385,15 @@ impl Inner {
         if self.offline {
             self.call(Request::SetOffline(true), &[])?;
         }
+        if !self.menu.is_empty() {
+            self.call(Request::SetMenuItems(self.menu.clone()), &[])?;
+        }
+        if let Some(track) = self.track.clone() {
+            self.call(Request::SetTrackInfo(track), &[])?;
+        }
+        if let Some(scale) = self.editor_scale {
+            self.call(Request::SetEditorScale(scale), &[])?;
+        }
         let (Some(activation), Some(link)) = (self.activation, self.link.clone()) else {
             return Ok(None);
         };
@@ -335,9 +412,9 @@ impl Inner {
         // A child that exited by itself left its stop word set; the new one's audio
         // thread would end at once.
         link.block.control().stop.store(0, Ordering::Release);
-        let fd = link.block.memory().fd();
+        let passed = link.block.passed();
         let timeout = self.options.call_timeout;
-        self.call_with(Request::Attach, &[], &[fd], timeout)?;
+        self.call_with(Request::Attach, &[], &passed, timeout)?;
         self.wait_ready(&link)?;
         Ok(Some(latency))
     }
@@ -386,9 +463,16 @@ impl Inner {
                 }
                 Snapshot::Taken
             }
-            Err(error) if timed_out(&error) => Snapshot::StillDue,
+            Err(error) if timed_out(&error) && !self.exited() => Snapshot::StillDue,
             Err(_) => Snapshot::Lost(self.lost(false)),
         }
+    }
+
+    /// Whether the helper process has ended, whatever its channel says.
+    fn exited(&mut self) -> bool {
+        self.process
+            .as_mut()
+            .is_some_and(|process| matches!(process.child.try_wait(), Ok(Some(_))))
     }
 
     /// Looks for the due snapshot's answer without waiting. True while the helper is
@@ -422,7 +506,7 @@ impl Inner {
                     millis: millis(timeout),
                 });
             }
-            ipc::wait(ready, 0, timeout - elapsed);
+            link.block.signals().ready.wait(ready, 0, timeout - elapsed);
         }
         Ok(())
     }
@@ -463,30 +547,8 @@ impl Inner {
     }
 }
 
-fn request_name(request: &Request) -> &'static str {
-    match request {
-        Request::Load { .. } => "load",
-        Request::Params => "params",
-        Request::ParamValue(_) => "param_value",
-        Request::SetParam(..) => "set_param",
-        Request::ParamToText(..) => "param_to_text",
-        Request::SaveState => "save_state",
-        Request::LoadState => "load_state",
-        Request::ConfigurePorts(_) => "configure_ports",
-        Request::PortShapes => "port_shapes",
-        Request::SetOffline(_) => "set_offline",
-        Request::Activate { .. } => "activate",
-        Request::Attach => "attach",
-        Request::Deactivate => "deactivate",
-        Request::Poll => "poll",
-        Request::OpenEditor { .. } => "open_editor",
-        Request::CloseEditor => "close_editor",
-        Request::PlaceEditor { .. } => "place_editor",
-    }
-}
-
 /// A plugin hosted in a helper process: the main-thread half. Implements
-/// [`HostedPlugin`], so it can stand in for an in-process instance.
+/// [`HostedPlugin`](crate::HostedPlugin), so it can stand in for an in-process instance.
 ///
 /// Every call is a request to the helper, answered within
 /// [`RemoteOptions::call_timeout`]; one that isn't answered stops the helper
@@ -498,6 +560,12 @@ pub struct RemotePlugin {
     // in-process instance.
     inner: Box<RefCell<Inner>>,
 }
+
+// A host may load one on a thread of its own and hand it to its main thread.
+const _: fn() = || {
+    fn send<T: Send>() {}
+    send::<RemotePlugin>();
+};
 
 impl RemotePlugin {
     /// Starts a helper process and loads `description` in it.
@@ -531,7 +599,7 @@ impl RemotePlugin {
     }
 
     /// Whether a restart would bring back the plugin as it is now: no change since the
-    /// last state the host read, and none still being read. [`poll`](HostedPlugin::poll)
+    /// last state the host read, and none still being read. [`poll`](crate::HostedPlugin::poll)
     /// keeps it so, about once a second.
     pub fn state_is_current(&self) -> bool {
         let inner = self.inner.borrow();
@@ -550,7 +618,7 @@ impl RemotePlugin {
     }
 
     /// Offline or realtime rendering, from now on: the plugin is told (as
-    /// [`HostedPlugin::set_offline`]), and offline the audio thread waits for every block
+    /// [`HostedPlugin::set_offline`](crate::HostedPlugin::set_offline)), and offline the audio thread waits for every block
     /// (up to the hang timeout) instead of dropping late ones. Kept across activations and
     /// restarts.
     ///
@@ -562,78 +630,9 @@ impl RemotePlugin {
         self.inner.get_mut().set_offline(offline)
     }
 
-    /// Opens the plugin's editor in a window the helper owns, titled `title`; returns its
-    /// size. The user closing it is reported as [`HostRequest::GuiClosed`].
-    ///
-    /// # Errors
-    ///
-    /// [`HostError::TimedOut`] if the helper doesn't answer within
-    /// [`RemoteOptions::call_timeout`], [`HostError::Crashed`] if it is down or dies, and
-    /// [`HostError::Remote`] for the helper's own error.
-    pub fn open_editor(&mut self, title: &str) -> Result<(u32, u32), HostError> {
-        self.inner.get_mut().open_editor(title)
-    }
-
-    /// Closes the editor's window, if open.
-    ///
-    /// # Errors
-    ///
-    /// [`HostError::TimedOut`] if the helper doesn't answer within
-    /// [`RemoteOptions::call_timeout`], [`HostError::Crashed`] if it is down or dies, and
-    /// [`HostError::Remote`] for the helper's own error.
-    pub fn close_editor(&mut self) -> Result<(), HostError> {
-        self.inner
-            .get_mut()
-            .call(Request::CloseEditor, &[])
-            .map(drop)
-    }
-
-    /// Moves the editor's window (see [`open_editor`](Self::open_editor)) so its top-left
-    /// corner is at `x`, `y` in AppKit screen points (y up), bringing it to the front when
-    /// `focus`: a host keeps it over its own window this way, since another process's
-    /// window can't be a child of its own.
-    ///
-    /// # Errors
-    ///
-    /// [`HostError::TimedOut`] if the helper doesn't answer within
-    /// [`RemoteOptions::call_timeout`], [`HostError::Crashed`] if it is down or dies, and
-    /// [`HostError::Remote`] for the helper's own error.
-    pub fn place_editor(&mut self, x: f64, y: f64, focus: bool) -> Result<(), HostError> {
-        self.inner
-            .get_mut()
-            .call(Request::PlaceEditor { x, y, focus }, &[])
-            .map(drop)
-    }
-
     /// Ends the helper as a crash would (to try an application's crash handling).
     pub fn kill(&mut self) {
         self.inner.get_mut().kill();
-    }
-
-    /// Asks the helper something [`HostedPlugin`] has no error for: `None` without an
-    /// answer. A helper that died or hung is logged and reported by `poll` already; any
-    /// other failure is logged here.
-    fn ask<T>(&self, request: Request, answer: impl FnOnce(Reply) -> Option<T>) -> Option<T> {
-        let mut inner = self.inner.borrow_mut();
-        let name = request_name(&request);
-        match inner.call(request, &[]) {
-            Ok((reply, _)) => {
-                let answered = answer(reply);
-                if answered.is_none() {
-                    log::warn!(
-                        target: "nova_plugin_host::remote",
-                        "{}: unexpected answer to {name}",
-                        inner.name
-                    );
-                }
-                answered
-            }
-            Err(HostError::Crashed(_) | HostError::TimedOut { .. }) => None,
-            Err(error) => {
-                log::warn!(target: "nova_plugin_host::remote", "{}: {name}: {error}", inner.name);
-                None
-            }
-        }
     }
 }
 
@@ -651,79 +650,6 @@ impl std::fmt::Debug for RemotePlugin {
                 .field("crashed", &inner.crashed);
         }
         debug.finish_non_exhaustive()
-    }
-}
-
-impl HostedPlugin for RemotePlugin {
-    fn format(&self) -> crate::PluginFormat {
-        self.inner.borrow().description.format
-    }
-
-    fn name(&self) -> String {
-        self.inner.borrow().name.clone()
-    }
-
-    fn params(&self) -> Vec<ParamInfo> {
-        self.ask(Request::Params, |reply| match reply {
-            Reply::Params(params) => Some(params),
-            _ => None,
-        })
-        .unwrap_or_default()
-    }
-
-    fn param_value(&self, id: u32) -> Option<f64> {
-        self.ask(Request::ParamValue(id), |reply| match reply {
-            Reply::Value(value) => Some(value),
-            _ => None,
-        })
-        .flatten()
-    }
-
-    fn set_param(&mut self, id: u32, value: f64) -> Result<(), HostError> {
-        self.inner.get_mut().set_param(id, value)
-    }
-
-    fn param_to_text(&self, id: u32, value: f64) -> Option<String> {
-        self.ask(Request::ParamToText(id, value), |reply| match reply {
-            Reply::Text(text) => Some(text),
-            _ => None,
-        })
-        .flatten()
-    }
-
-    fn save_state(&self) -> Result<Vec<u8>, HostError> {
-        self.inner.borrow_mut().save_state()
-    }
-
-    fn load_state(&mut self, bytes: &[u8]) -> Result<(), HostError> {
-        self.inner.get_mut().load_state(bytes)
-    }
-
-    fn is_active(&self) -> bool {
-        self.inner.borrow().is_active()
-    }
-
-    fn activate(&mut self, sample_rate: f64, max_block: u32) -> Result<Box<dyn Node>, HostError> {
-        self.inner.get_mut().activate(sample_rate, max_block)
-    }
-
-    fn poll(&mut self) -> Vec<HostRequest> {
-        self.inner.get_mut().poll()
-    }
-
-    fn configure_ports(&mut self, requests: &[PortRequest]) -> Result<(), HostError> {
-        self.inner.get_mut().configure_ports(requests)
-    }
-
-    fn port_shapes(&self) -> PortShapes {
-        self.ask(Request::PortShapes, |reply| match reply {
-            Reply::Shapes(shapes) => Some(shapes),
-            _ => None,
-        })
-        .unwrap_or_default()
-    }
-    fn set_offline(&mut self, offline: bool) -> Result<(), HostError> {
-        RemotePlugin::set_offline(self, offline)
     }
 }
 
@@ -753,18 +679,6 @@ impl Inner {
         Ok(())
     }
 
-    fn open_editor(&mut self, title: &str) -> Result<(u32, u32), HostError> {
-        match self.call(
-            Request::OpenEditor {
-                title: title.into(),
-            },
-            &[],
-        )? {
-            (Reply::Editor { width, height }, _) => Ok((width, height)),
-            _ => Err(HostError::Remote("unexpected answer to open_editor".into())),
-        }
-    }
-
     fn kill(&mut self) {
         if let Some(process) = &mut self.process {
             let _ = process.child.kill();
@@ -772,12 +686,15 @@ impl Inner {
     }
 
     fn set_param(&mut self, id: u32, value: f64) -> Result<(), HostError> {
+        // Another parameter's text may follow this one.
+        self.cache.forget_texts();
         if !value.is_finite() {
             return Err(HostError::InvalidArgument(format!(
                 "{value} for parameter {id}"
             )));
         }
         self.call(Request::SetParam(id, value), &[])?;
+        self.cache.set_value(id, value);
         self.params_since.retain(|(known, _)| *known != id);
         self.params_since.push((id, value));
         Ok(())
@@ -826,6 +743,8 @@ impl Inner {
         if self.is_active() {
             return Err(HostError::Active);
         }
+        // A value's text may follow the rate (a time in samples).
+        self.cache.forget_texts();
         crate::limits::check_format(sample_rate, max_block)?;
         let (inputs, outputs, latency) = self.call_activate(sample_rate, max_block)?;
         // The helper's answer sizes the shared block and the graph's delay lines, and the
@@ -876,58 +795,22 @@ impl Inner {
     ) -> Result<Arc<AudioLink>, HostError> {
         let layout = Layout::new(inputs as usize, outputs as usize, max_block as usize);
         let block = Block::create(layout).map_err(io_error)?;
-        let fd = block.memory().fd();
+        let passed = block.passed();
         let link = Arc::new(AudioLink {
             block,
             attached: AtomicBool::new(true),
             offline: AtomicBool::new(self.offline),
             hang_timeout: self.options.hang_timeout,
             deadline: self.options.deadline,
+            budget: self.options.budget.clone(),
             late: AtomicU32::new(0),
             skipped: AtomicU32::new(0),
             automated: AtomicBool::new(false),
         });
         let timeout = self.options.call_timeout;
-        self.call_with(Request::Attach, &[], &[fd], timeout)?;
+        self.call_with(Request::Attach, &[], &passed, timeout)?;
         self.wait_ready(&link)?;
         Ok(link)
-    }
-
-    fn poll(&mut self) -> Vec<HostRequest> {
-        self.watch();
-        if !self.snapshot_pending()
-            && self.process.is_some()
-            && let Ok((Reply::Requests(requests), _)) = self.call(Request::Poll, &[])
-        {
-            if requests.iter().any(|request| {
-                matches!(
-                    request,
-                    HostRequest::StateDirty | HostRequest::ParamChanged { .. }
-                )
-            }) {
-                self.state_stale = true;
-            }
-            self.reports.extend(requests);
-        }
-        if self
-            .link
-            .as_ref()
-            .is_some_and(|link| link.automated.swap(false, Ordering::AcqRel))
-        {
-            self.state_stale = true;
-        }
-        // Keep what a restart restores close to what the plugin holds, without asking for
-        // its whole state on every poll.
-        if self.state_stale
-            && self.snapshot_due.is_none()
-            && self.process.is_some()
-            && self
-                .state_read
-                .is_none_or(|read| read.elapsed() >= Duration::from_secs(1))
-        {
-            self.ask_for_snapshot();
-        }
-        std::mem::take(&mut self.reports)
     }
 }
 
@@ -938,7 +821,7 @@ impl Drop for Inner {
         }
         if let Some(process) = self.process.take() {
             // Closing the socket ends the helper; a stuck one is killed after a moment.
-            let _ = process.channel.stream().shutdown(std::net::Shutdown::Both);
+            let _ = process.channel.shutdown();
             process.end(false);
         }
     }

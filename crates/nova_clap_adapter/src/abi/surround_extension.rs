@@ -4,7 +4,8 @@
 use clap_sys::ext::ambisonic::{clap_ambisonic_config, clap_plugin_ambisonic};
 use clap_sys::ext::surround::clap_plugin_surround;
 use clap_sys::plugin::clap_plugin;
-use nova_plugin_api::layout::SpeakerMask;
+use nova_plugin_api::AudioPortType;
+use nova_plugin_api::layout::{SpeakerMask, speaker};
 
 use super::ffi::{ffi_bool, ffi_u32};
 use super::{PluginInstanceState, Via};
@@ -28,6 +29,47 @@ pub(super) unsafe fn surround<'a>(
     .map(|(_, extension)| extension)
 }
 
+/// Whether CLAP numbers every position of `map`. It has no number for the wide pair
+/// (`speaker::WIDE_LEFT`, `WIDE_RIGHT`), so a port with it is told to CLAP hosts by its
+/// channel count alone: no port type and no channel map.
+pub(super) fn is_clap_map(map: &[u8]) -> bool {
+    map.iter().all(|&position| position <= speaker::CLAP_LAST)
+}
+
+/// Whether CLAP numbers every position in `speakers`.
+fn is_clap_mask(speakers: SpeakerMask) -> bool {
+    speakers.bits() >> (speaker::CLAP_LAST + 1) == 0
+}
+
+/// The port type CLAP hosts are told for port `port_index` of the current ports: none for a
+/// surround port with a speaker CLAP doesn't number ([`is_clap_map`]).
+///
+/// # Safety
+///
+/// As [`PluginInstanceState::from_plugin`].
+pub(super) unsafe fn clap_port_type(
+    plugin: *const clap_plugin,
+    port_type: AudioPortType,
+    is_input: bool,
+    port_index: u32,
+) -> AudioPortType {
+    if port_type != AudioPortType::Surround {
+        return port_type;
+    }
+    // SAFETY: guaranteed by the caller.
+    let map = unsafe {
+        PluginInstanceState::extension(plugin, "audio_ports.port_type", Via::Realtime, |runtime| {
+            runtime.surround.as_ref()
+        })
+    }
+    .and_then(|(_, extension)| extension.channel_map(is_input, port_index));
+    if map.is_some_and(|map| !is_clap_map(map)) {
+        AudioPortType::Unspecified
+    } else {
+        port_type
+    }
+}
+
 pub(super) static SURROUND: clap_plugin_surround = clap_plugin_surround {
     is_channel_mask_supported: Some(surround_is_channel_mask_supported),
     get_channel_map: Some(surround_get_channel_map),
@@ -38,9 +80,11 @@ unsafe extern "C" fn surround_is_channel_mask_supported(
     channel_mask: u64,
 ) -> bool {
     ffi_bool(|| {
+        let speakers = SpeakerMask::from_bits(channel_mask);
         // SAFETY: `plugin` is this callback's own argument (see `from_plugin`).
-        unsafe { surround(plugin, "surround.is_channel_mask_supported") }
-            .is_some_and(|ext| ext.supports_speakers(SpeakerMask::from_bits(channel_mask)))
+        is_clap_mask(speakers)
+            && unsafe { surround(plugin, "surround.is_channel_mask_supported") }
+                .is_some_and(|ext| ext.supports_speakers(speakers))
     })
 }
 
@@ -55,6 +99,7 @@ unsafe extern "C" fn surround_get_channel_map(
         // SAFETY: `plugin` is this callback's own argument (see `from_plugin`).
         let Some(map) = unsafe { surround(plugin, "surround.get_channel_map") }
             .and_then(|ext| ext.channel_map(is_input, port_index))
+            .filter(|map| is_clap_map(map))
         else {
             return 0;
         };

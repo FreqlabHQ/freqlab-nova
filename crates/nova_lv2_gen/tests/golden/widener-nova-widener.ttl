@@ -1,0 +1,257 @@
+@prefix atom: <http://lv2plug.in/ns/ext/atom#> .
+@prefix bufsz: <http://lv2plug.in/ns/ext/buf-size#> .
+@prefix doap: <http://usefulinc.com/ns/doap#> .
+@prefix foaf: <http://xmlns.com/foaf/0.1/> .
+@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
+@prefix midi: <http://lv2plug.in/ns/ext/midi#> .
+@prefix midnam: <http://ardour.org/lv2/midnam#> .
+@prefix opts: <http://lv2plug.in/ns/ext/options#> .
+@prefix param: <http://lv2plug.in/ns/ext/parameters#> .
+@prefix pg: <http://lv2plug.in/ns/ext/port-groups#> .
+@prefix pprops: <http://lv2plug.in/ns/ext/port-props#> .
+@prefix pset: <http://lv2plug.in/ns/ext/presets#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix rsz: <http://lv2plug.in/ns/ext/resize-port#> .
+@prefix state: <http://lv2plug.in/ns/ext/state#> .
+@prefix time: <http://lv2plug.in/ns/ext/time#> .
+@prefix units: <http://lv2plug.in/ns/extensions/units#> .
+@prefix urid: <http://lv2plug.in/ns/ext/urid#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+<https://freqlab.com/plugins/nova-widener>
+    a lv2:Plugin , doap:Project ;
+    doap:name "Nova Widener" ;
+    doap:maintainer [ foaf:name "Freqlab" ; foaf:homepage <https://github.com/FreqlabHQ/freqlab-nova> ] ;
+    rdfs:comment "Freqlab Nova example: mono-to-stereo widener with no editor" ;
+    lv2:minorVersion 1 ;
+    lv2:microVersion 0 ;
+    lv2:requiredFeature urid:map ;
+    lv2:optionalFeature lv2:hardRTCapable , lv2:isLive , opts:options , bufsz:boundedBlockLength , state:threadSafeRestore ;
+    opts:supportedOption param:sampleRate , bufsz:maxBlockLength , bufsz:nominalBlockLength ;
+    lv2:extensionData state:interface ;
+    pg:mainInput <https://freqlab.com/plugins/nova-widener#audio-in> ;
+    pg:mainOutput <https://freqlab.com/plugins/nova-widener#audio-out> ;
+    lv2:port [
+        a lv2:InputPort , atom:AtomPort ;
+        lv2:index 0 ;
+        lv2:symbol "control" ;
+        lv2:name "Control" ;
+        atom:bufferType atom:Sequence ;
+        atom:supports time:Position ;
+        lv2:designation lv2:control ;
+        lv2:portProperty lv2:connectionOptional ;
+        rsz:minimumSize 73728
+    ] , [
+        a lv2:OutputPort , atom:AtomPort ;
+        lv2:index 1 ;
+        lv2:symbol "notify" ;
+        lv2:name "Notify" ;
+        atom:bufferType atom:Sequence ;
+        lv2:designation lv2:control ;
+        lv2:portProperty lv2:connectionOptional ;
+        rsz:minimumSize 73728
+    ] , [
+        a lv2:OutputPort , lv2:ControlPort ;
+        lv2:index 2 ;
+        lv2:symbol "latency" ;
+        lv2:name "Latency" ;
+        lv2:designation lv2:latency ;
+        lv2:default 0.0 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 1048576.0 ;
+        lv2:portProperty lv2:reportsLatency , lv2:integer , lv2:connectionOptional , pprops:notOnGUI ;
+        units:unit units:frame
+    ] , [
+        a lv2:InputPort , lv2:ControlPort ;
+        lv2:index 3 ;
+        lv2:symbol "enabled" ;
+        lv2:name "Enabled" ;
+        lv2:designation lv2:enabled ;
+        lv2:default 1.0 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 1.0 ;
+        lv2:portProperty lv2:toggled , lv2:connectionOptional , pprops:notOnGUI
+    ] , [
+        a lv2:InputPort , lv2:ControlPort ;
+        lv2:index 4 ;
+        lv2:symbol "freeWheeling" ;
+        lv2:name "Free-wheeling" ;
+        lv2:designation lv2:freeWheeling ;
+        lv2:default 0.0 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 1.0 ;
+        lv2:portProperty lv2:toggled , lv2:connectionOptional , pprops:notOnGUI
+    ] , [
+        a lv2:InputPort , lv2:ControlPort ;
+        lv2:index 5 ;
+        lv2:symbol "width" ;
+        lv2:name "Width" ;
+        lv2:default 100.0 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 200.0 ;
+        units:unit units:pc
+    ] , [
+        a lv2:InputPort , lv2:ControlPort ;
+        lv2:index 6 ;
+        lv2:symbol "spread" ;
+        lv2:name "Spread" ;
+        lv2:default 12.0 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 30.0 ;
+        units:unit units:ms
+    ] , [
+        a lv2:InputPort , lv2:AudioPort ;
+        lv2:index 7 ;
+        lv2:symbol "in_l" ;
+        lv2:name "In L" ;
+        pg:group <https://freqlab.com/plugins/nova-widener#audio-in> ;
+        lv2:designation pg:left
+    ] , [
+        a lv2:InputPort , lv2:AudioPort ;
+        lv2:index 8 ;
+        lv2:symbol "in_r" ;
+        lv2:name "In R" ;
+        pg:group <https://freqlab.com/plugins/nova-widener#audio-in> ;
+        lv2:designation pg:right
+    ] , [
+        a lv2:OutputPort , lv2:AudioPort ;
+        lv2:index 9 ;
+        lv2:symbol "out_l" ;
+        lv2:name "Out L" ;
+        pg:group <https://freqlab.com/plugins/nova-widener#audio-out> ;
+        lv2:designation pg:left
+    ] , [
+        a lv2:OutputPort , lv2:AudioPort ;
+        lv2:index 10 ;
+        lv2:symbol "out_r" ;
+        lv2:name "Out R" ;
+        pg:group <https://freqlab.com/plugins/nova-widener#audio-out> ;
+        lv2:designation pg:right
+    ] .
+
+<https://freqlab.com/plugins/nova-widener#audio-in>
+    a pg:StereoGroup , pg:InputGroup ;
+    lv2:symbol "in" ;
+    lv2:name "Main In" .
+
+<https://freqlab.com/plugins/nova-widener#audio-out>
+    a pg:StereoGroup , pg:OutputGroup ;
+    lv2:symbol "out" ;
+    lv2:name "Main Out" ;
+    pg:source <https://freqlab.com/plugins/nova-widener#audio-in> .
+
+<https://freqlab.com/plugins/nova-widener#mono-to-stereo>
+    a lv2:Plugin , doap:Project ;
+    doap:name "Nova Widener (Mono to Stereo)" ;
+    doap:maintainer [ foaf:name "Freqlab" ; foaf:homepage <https://github.com/FreqlabHQ/freqlab-nova> ] ;
+    rdfs:comment "Freqlab Nova example: mono-to-stereo widener with no editor" ;
+    lv2:minorVersion 1 ;
+    lv2:microVersion 0 ;
+    lv2:requiredFeature urid:map ;
+    lv2:optionalFeature lv2:hardRTCapable , lv2:isLive , opts:options , bufsz:boundedBlockLength , state:threadSafeRestore ;
+    opts:supportedOption param:sampleRate , bufsz:maxBlockLength , bufsz:nominalBlockLength ;
+    lv2:extensionData state:interface ;
+    pg:mainInput <https://freqlab.com/plugins/nova-widener#mono-to-stereo-audio-in> ;
+    pg:mainOutput <https://freqlab.com/plugins/nova-widener#mono-to-stereo-audio-out> ;
+    lv2:port [
+        a lv2:InputPort , atom:AtomPort ;
+        lv2:index 0 ;
+        lv2:symbol "control" ;
+        lv2:name "Control" ;
+        atom:bufferType atom:Sequence ;
+        atom:supports time:Position ;
+        lv2:designation lv2:control ;
+        lv2:portProperty lv2:connectionOptional ;
+        rsz:minimumSize 73728
+    ] , [
+        a lv2:OutputPort , atom:AtomPort ;
+        lv2:index 1 ;
+        lv2:symbol "notify" ;
+        lv2:name "Notify" ;
+        atom:bufferType atom:Sequence ;
+        lv2:designation lv2:control ;
+        lv2:portProperty lv2:connectionOptional ;
+        rsz:minimumSize 73728
+    ] , [
+        a lv2:OutputPort , lv2:ControlPort ;
+        lv2:index 2 ;
+        lv2:symbol "latency" ;
+        lv2:name "Latency" ;
+        lv2:designation lv2:latency ;
+        lv2:default 0.0 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 1048576.0 ;
+        lv2:portProperty lv2:reportsLatency , lv2:integer , lv2:connectionOptional , pprops:notOnGUI ;
+        units:unit units:frame
+    ] , [
+        a lv2:InputPort , lv2:ControlPort ;
+        lv2:index 3 ;
+        lv2:symbol "enabled" ;
+        lv2:name "Enabled" ;
+        lv2:designation lv2:enabled ;
+        lv2:default 1.0 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 1.0 ;
+        lv2:portProperty lv2:toggled , lv2:connectionOptional , pprops:notOnGUI
+    ] , [
+        a lv2:InputPort , lv2:ControlPort ;
+        lv2:index 4 ;
+        lv2:symbol "freeWheeling" ;
+        lv2:name "Free-wheeling" ;
+        lv2:designation lv2:freeWheeling ;
+        lv2:default 0.0 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 1.0 ;
+        lv2:portProperty lv2:toggled , lv2:connectionOptional , pprops:notOnGUI
+    ] , [
+        a lv2:InputPort , lv2:ControlPort ;
+        lv2:index 5 ;
+        lv2:symbol "width" ;
+        lv2:name "Width" ;
+        lv2:default 100.0 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 200.0 ;
+        units:unit units:pc
+    ] , [
+        a lv2:InputPort , lv2:ControlPort ;
+        lv2:index 6 ;
+        lv2:symbol "spread" ;
+        lv2:name "Spread" ;
+        lv2:default 12.0 ;
+        lv2:minimum 0.0 ;
+        lv2:maximum 30.0 ;
+        units:unit units:ms
+    ] , [
+        a lv2:InputPort , lv2:AudioPort ;
+        lv2:index 7 ;
+        lv2:symbol "in" ;
+        lv2:name "In" ;
+        pg:group <https://freqlab.com/plugins/nova-widener#mono-to-stereo-audio-in> ;
+        lv2:designation pg:center
+    ] , [
+        a lv2:OutputPort , lv2:AudioPort ;
+        lv2:index 8 ;
+        lv2:symbol "out_l" ;
+        lv2:name "Out L" ;
+        pg:group <https://freqlab.com/plugins/nova-widener#mono-to-stereo-audio-out> ;
+        lv2:designation pg:left
+    ] , [
+        a lv2:OutputPort , lv2:AudioPort ;
+        lv2:index 9 ;
+        lv2:symbol "out_r" ;
+        lv2:name "Out R" ;
+        pg:group <https://freqlab.com/plugins/nova-widener#mono-to-stereo-audio-out> ;
+        lv2:designation pg:right
+    ] .
+
+<https://freqlab.com/plugins/nova-widener#mono-to-stereo-audio-in>
+    a pg:MonoGroup , pg:InputGroup ;
+    lv2:symbol "in" ;
+    lv2:name "Main In" .
+
+<https://freqlab.com/plugins/nova-widener#mono-to-stereo-audio-out>
+    a pg:StereoGroup , pg:OutputGroup ;
+    lv2:symbol "out" ;
+    lv2:name "Main Out" ;
+    pg:source <https://freqlab.com/plugins/nova-widener#mono-to-stereo-audio-in> .

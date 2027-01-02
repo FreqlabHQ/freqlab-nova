@@ -7,7 +7,7 @@ use clap::Args;
 use nova_build_ops::BuildConfig;
 use nova_build_ops::process::run as run_command;
 use nova_cli::tasks::{BackendArgs, Result};
-use nova_manifest::Backend;
+use nova_manifest::{Backend, Backends};
 
 /// Run the wrapper regression tests against a release bundle (default: Nova Gain).
 #[derive(Debug, Clone, Args)]
@@ -22,8 +22,8 @@ pub(crate) struct TestWrapperArgs {
     backend: BackendArgs,
 }
 
-/// `--backend vst3=native,au=native` makes the VST3 or AU checks load the native build
-/// instead of the wrapper's.
+/// The checks load the builds of the default backends (native VST3, AU and standalone);
+/// `--backend vst3=wrapper,au=wrapper,standalone=wrapper` loads clap-wrapper's instead.
 pub(crate) fn run(config: &BuildConfig, args: &TestWrapperArgs) -> Result<()> {
     let TestWrapperArgs {
         artifact_dir,
@@ -45,17 +45,19 @@ pub(crate) fn run(config: &BuildConfig, args: &TestWrapperArgs) -> Result<()> {
         .join(&config.target_namespace)
         .join(artifact_dir)
         .join("nova");
+    let defaults = Backends::default();
+    // Native builds sit in a `native` folder beside the wrapper's.
+    let backend_dir = |dir: PathBuf, backend: Backend| match backend {
+        Backend::Native => dir.join("native"),
+        Backend::Wrapper => dir,
+    };
     let plugins = artifacts.join("plugins/release");
-    let vst3_dir = if backend.vst3() == Some(Backend::Native) {
-        plugins.join("native")
-    } else {
-        plugins.clone()
-    };
-    let au_dir = if backend.au() == Some(Backend::Native) {
-        plugins.join("native")
-    } else {
-        plugins
-    };
+    let vst3_dir = backend_dir(plugins.clone(), backend.vst3().unwrap_or(defaults.vst3));
+    let au_dir = backend_dir(plugins, backend.au().unwrap_or(defaults.au));
+    let standalone_dir = backend_dir(
+        artifacts.join("standalone/release"),
+        backend.standalone().unwrap_or(defaults.standalone),
+    );
     let plugin = if extension == "vst3" {
         vst3_dir.join(format!("{bundle}.vst3"))
     } else {
@@ -92,7 +94,7 @@ pub(crate) fn run(config: &BuildConfig, args: &TestWrapperArgs) -> Result<()> {
         vst3_arg.push(artifact(vst3_dir.join(format!("{bundle}.vst3"))));
     }
     let mut standalone_arg = OsString::from("-DNOVA_TEST_STANDALONE=");
-    standalone_arg.push(artifact(artifacts.join("standalone/release").join(
+    standalone_arg.push(artifact(standalone_dir.join(
         if cfg!(target_os = "windows") {
             format!("{bundle} Standalone.exe")
         } else {

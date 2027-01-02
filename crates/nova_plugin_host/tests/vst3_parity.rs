@@ -4,7 +4,7 @@
 //! automation.
 //!
 //! Each test uses the release bundles that are there (`nova build --release --target vst3`
-//! with and without `--backend vst3=native`) and skips, with a note, what isn't.
+//! with and without `--backend vst3=wrapper`) and skips, with a note, what isn't.
 //! `NOVA_UPDATE_VST3_IDS=1` rewrites the committed ID lists from the native builds.
 
 #![expect(

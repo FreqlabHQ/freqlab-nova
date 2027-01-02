@@ -434,6 +434,7 @@ unsafe extern "C" fn preset_load_from_location(
             nova_log::rtwarn!("preset_load.from_location: rejected from realtime callback");
             return false;
         }
+        let _log = instance.forward_log();
         // SAFETY: each is null or a NUL-terminated string from the host, valid for the call.
         let (location_text, key_text) = unsafe {
             (

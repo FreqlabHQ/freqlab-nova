@@ -14,7 +14,7 @@ import {
   rateText,
   reportedLatencyText,
 } from "./format";
-import type { AudioDevice, MidiPort, StandaloneState } from "./state";
+import type { AudioDevice, MidiPort, PortChoice, PortMenu, StandaloneState } from "./state";
 
 export type SettingsPageProps = {
   client: StandaloneClient;
@@ -88,6 +88,7 @@ export function SettingsPage({ client, pollInterval = 1000 }: SettingsPageProps)
       {state ? (
         <main>
           <AudioSection state={state} client={client} run={run} />
+          <PortsSection state={state} client={client} run={run} />
           <MidiSection state={state} client={client} run={run} />
           <TransportSection state={state} client={client} run={run} />
           <MicrophoneSection state={state} client={client} run={run} />
@@ -365,11 +366,56 @@ function AudioStatus({ audio }: { audio: StandaloneState["audio"] }) {
             {stream.inputChannels > 0 && <>input {reportedLatencyText(stream.inputLatency, stream.sampleRate)}, </>}
             output {reportedLatencyText(stream.outputLatency, stream.sampleRate)}
           </p>
+          {audio.pluginLatency > 0 && (
+            <p>Plugin latency: {reportedLatencyText(audio.pluginLatency, stream.sampleRate)}</p>
+          )}
           {stream.joinedDevices && <p>Joined devices (drift-corrected)</p>}
         </>
       )}
       <p>Dropouts (xruns): {audio.xruns}</p>
     </div>
+  );
+}
+
+/** The Audio menu's port menus: each group a select of its items, the ticked one chosen. */
+function PortsSection({ state, client, run }: SectionProps) {
+  if (state.ports.length === 0) return null;
+  return (
+    <Section title="Ports">
+      {state.ports.map((menu) => (
+        <PortMenuGroups key={menu.id} menu={menu} onChoose={(choice) => run(() => client.choosePort(choice))} />
+      ))}
+    </Section>
+  );
+}
+
+const UNCHOSEN = "";
+
+function PortMenuGroups({ menu, onChoose }: { menu: PortMenu; onChoose: (choice: PortChoice) => void }) {
+  const routing = menu.groups.some((group) => group.title !== null);
+  const selects = menu.groups.map((group, index) => {
+    const chosen = group.options.findIndex((option) => option.checked);
+    const options: Option[] = group.options.map((option, at) => ({ value: String(at), label: option.title }));
+    return (
+      <Select
+        key={group.title ?? index}
+        label={group.title ?? menu.title}
+        value={chosen < 0 ? UNCHOSEN : String(chosen)}
+        options={chosen < 0 ? [{ value: UNCHOSEN, label: "—" }, ...options] : options}
+        onChange={(value) => {
+          const option = value === UNCHOSEN ? undefined : group.options[Number(value)];
+          if (option) onChoose(option.choice);
+        }}
+      />
+    );
+  });
+  return routing ? (
+    <fieldset className="settings-routing">
+      <legend>{menu.title}</legend>
+      {selects}
+    </fieldset>
+  ) : (
+    <>{selects}</>
   );
 }
 

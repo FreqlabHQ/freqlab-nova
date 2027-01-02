@@ -9,12 +9,13 @@ kind = "instrument"
 description = "Freqlab Nova example: polyphonic synth with a dom editor"
 url = "https://github.com/FreqlabHQ/freqlab-nova"
 copyright = "Copyright 2026 Freqlab"
-formats = ["clap", "vst3", "au"]
+formats = ["clap", "vst3", "au", "lv2"]
 
 [ids]
 au_manufacturer = "Frql"
 au_subtype = "NvSy"
 vst3_component = "1dec1a8f-6408-4eec-9842-abf1053a8e97"
+lv2_uri = "https://freqlab.com/plugins/nova-synth"
 
 [state]
 version = 1

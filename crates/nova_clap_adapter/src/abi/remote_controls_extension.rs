@@ -11,22 +11,23 @@ pub(super) static REMOTE_CONTROLS: clap_plugin_remote_controls = clap_plugin_rem
     get: Some(remote_controls_get),
 };
 
-/// The plugin's remote-control pages, for `callback`; none before `plugin.init`.
+/// The plugin's remote-control pages as they are now, for `callback`; none before
+/// `plugin.init`.
 ///
 /// # Safety
 ///
 /// As [`PluginInstanceState::from_plugin`].
-unsafe fn pages<'a>(
+unsafe fn pages(
     plugin: *const clap_plugin,
     callback: &str,
-) -> &'a [nova_plugin_api::RemoteControlsPage] {
+) -> Vec<nova_plugin_api::CurrentRemoteControlsPage> {
     // SAFETY: guaranteed by the caller.
     unsafe {
         PluginInstanceState::extension(plugin, callback, Via::MainThread, |runtime| {
             runtime.remote_controls.as_ref()
         })
     }
-    .map_or(&[], |(_, extension)| extension.pages())
+    .map_or_else(Vec::new, |(_, extension)| extension.current_pages())
 }
 
 unsafe extern "C" fn remote_controls_count(plugin: *const clap_plugin) -> u32 {
@@ -52,8 +53,8 @@ unsafe extern "C" fn remote_controls_get(
             log::warn!("remote_controls.get: null output pointer");
             return false;
         };
-        fill_c_char_array(&mut page.section_name, source.section);
-        fill_c_char_array(&mut page.page_name, source.name);
+        fill_c_char_array(&mut page.section_name, &source.section);
+        fill_c_char_array(&mut page.page_name, &source.name);
         page.page_id = source.id;
         page.param_ids = source.params;
         page.is_for_preset = false;

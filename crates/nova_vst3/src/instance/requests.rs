@@ -1,12 +1,17 @@
 //! What the plugin asks of the host window and run loop: resizes, the host's context menu,
-//! timers and file descriptors.
+//! bus activation, timers and file descriptors.
 
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use nova_plugin_api::{ContextMenuTarget, GuiSize, PluginError, PluginResult, PosixFdFlags};
 use vst3::ComPtr;
-use vst3::Steinberg::Vst::{IComponentHandler3, IComponentHandler3Trait, IContextMenuTrait};
+use vst3::Steinberg::Vst::BusDirections_::{kInput, kOutput};
+use vst3::Steinberg::Vst::MediaTypes_::kAudio;
+use vst3::Steinberg::Vst::{
+    BusDirection, IComponentHandler3, IComponentHandler3Trait, IComponentHandlerBusActivation,
+    IComponentHandlerBusActivationTrait, IContextMenuTrait, MediaType,
+};
 use vst3::Steinberg::kResultOk;
 
 use super::{Fd, Instance, Timer};
@@ -56,6 +61,32 @@ impl Instance {
         }
         // SAFETY: the host's menu, alive while `menu` holds its reference; same thread.
         unsafe { menu.popup(x, y) == kResultOk }
+    }
+
+    /// Asks the host to switch audio bus `index` on or off
+    /// (`IComponentHandlerBusActivation`, SDK 3.6.8): true when it took the request. The
+    /// switch arrives as the host's `activateBus`. `[main-thread]`
+    pub(crate) fn request_bus_active(&self, is_input: bool, index: u32, active: bool) -> bool {
+        let Ok(index) = i32::try_from(index) else {
+            return false;
+        };
+        let Some(host) = self
+            .handler()
+            .and_then(|handler| handler.cast::<IComponentHandlerBusActivation>())
+        else {
+            return false;
+        };
+        let direction = if is_input { kInput } else { kOutput };
+        // SAFETY: the host's live handler, on the UI thread (the core's contract for
+        // `HostAudioPorts::request_bus_active`).
+        unsafe {
+            host.requestBusActivation(
+                kAudio as MediaType,
+                direction as BusDirection,
+                index,
+                u8::from(active),
+            ) == kResultOk
+        }
     }
 
     pub(crate) fn register_timer(&self, period_ms: u32) -> u32 {
@@ -115,6 +146,26 @@ impl Instance {
     pub(crate) fn fire_timer(&self, id: u32) {
         if let Some(timers) = self.caps.timer_support.as_ref() {
             timers.on_timer(id);
+        }
+    }
+
+    /// Fires the fds the host's run loop doesn't watch that are ready
+    /// (`quirks::host_watches_fd`). `[main-thread]`
+    #[cfg(target_os = "linux")]
+    pub(crate) fn poll_unwatched_fds(&self) {
+        let unwatched: Vec<(i32, PosixFdFlags)> = self
+            .ui
+            .lock()
+            .fds
+            .iter()
+            .filter(|entry| !crate::quirks::host_watches_fd(entry.handler.is_some(), entry.fd))
+            .map(|entry| (entry.fd, entry.flags))
+            .collect();
+        if unwatched.is_empty() {
+            return;
+        }
+        for (fd, ready) in crate::quirks::ready_fds(&unwatched) {
+            self.fire_fd(fd, ready);
         }
     }
 

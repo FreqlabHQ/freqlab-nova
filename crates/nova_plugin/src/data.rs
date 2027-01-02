@@ -44,9 +44,25 @@ impl std::fmt::Debug for Data {
 /// The plugin data object.
 pub type DataMap = serde_json::Map<String, serde_json::Value>;
 
+/// Binary data as a plugin data value (base64 text), for audio or a model the plugin keeps
+/// in its state: `data.insert("take".into(), bytes_value(&wav))`. A state with much of it
+/// wants `Dsp::COMPRESS_STATE`.
+pub fn bytes_value(bytes: &[u8]) -> serde_json::Value {
+    use base64::Engine as _;
+    serde_json::Value::String(base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+/// The bytes [`bytes_value`] stored, or `None` for a value that isn't such text.
+pub fn bytes_from(value: &serde_json::Value) -> Option<Vec<u8>> {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD
+        .decode(value.as_str()?)
+        .ok()
+}
+
 // The hand-off to a host's audio thread and the background worker. The web build has
 // neither: its runner prepares and delivers data on the one thread it has.
 #[cfg(not(target_family = "wasm"))]
 mod worker;
 #[cfg(not(target_family = "wasm"))]
-pub(crate) use worker::{DataQueue, Handoff, LIVE_THREADS, Worker, WorkerNext};
+pub(crate) use worker::{DataQueue, Handoff, LIVE_THREADS, LiveThreads, Worker, WorkerNext};

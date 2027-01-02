@@ -31,13 +31,13 @@
 //!
 //! Each backend guarantees these whatever its format allows:
 //!
-//! | Call | CLAP | VST3 | AU v2 |
-//! | --- | --- | --- | --- |
-//! | `[main-thread]` | the host's main thread | the UI thread (hosts also call `setState` from others: the backend serialises them as host-main calls) | none promised: properties come from any thread, so the backend serialises them as host-main calls and sends GUI work to the real main thread |
-//! | `process`, `flush_params` while active | the audio thread | `process` (with 0 samples for a flush) | `AudioUnitRender`, `SetParameter` while rendering |
-//! | `reset` | `reset` | `setActive` or `setProcessing` | `AudioUnitReset`, sometimes on the render thread |
-//! | `activate`, `deactivate` | `activate`, `deactivate` | `setActive` | `Initialize`, `Uninitialize` |
-//! | parameter values and text | any thread | the UI thread | any thread, the render thread included |
+//! | Call | CLAP | VST3 | AU v2 | LV2 |
+//! | --- | --- | --- | --- | --- |
+//! | `[main-thread]` | the host's main thread | the UI thread (hosts also call `setState` from others: the backend serialises them as host-main calls) | none promised: properties come from any thread, so the backend serialises them as host-main calls and sends GUI work to the real main thread | none promised: on Linux a thread of the backend's own; on macOS and Windows the main tick, with creating and destroying the instance on the host's instantiation thread as host-main calls |
+//! | `process`, `flush_params` while active | the audio thread | `process` (with 0 samples for a flush) | `AudioUnitRender`, `SetParameter` while rendering | `run` (with 0 samples for a flush) |
+//! | `reset` | `reset` | `setActive` or `setProcessing` | `AudioUnitReset`, sometimes on the render thread | `activate` after `deactivate` |
+//! | `activate`, `deactivate` | `activate`, `deactivate` | `setActive` | `Initialize`, `Uninitialize` | `activate`, `deactivate`, on the host's instantiation thread |
+//! | parameter values and text | any thread | the UI thread | any thread, the render thread included | control ports, read in `run` |
 //!
 //! A host call that must return synchronously never waits for the main thread or the run
 //! loop unless it is itself `[main-thread]`: some hosts call from a background thread while
@@ -77,7 +77,7 @@ pub use core::{
 };
 pub use descriptor::{
     AaxAuxOutput, AaxChannelMaps, AaxDescriptor, AaxMeterConfig, AaxStemConfig, Auv2Descriptor,
-    PluginDescriptor, PluginFeature, Vst3Descriptor,
+    Lv2Descriptor, Lv2Variant, PluginDescriptor, PluginFeature, Vst3Descriptor,
 };
 pub use entry::{
     EntryContext, LogConfig, LogOutput, PluginEntry, PresetFileInfo, UserPresetLocation,
@@ -91,10 +91,10 @@ pub use events::{
     TransportFlags, UnknownEvent,
 };
 pub use extensions::{
-    AudioPortsConfig, ContextMenuItem, ContextMenuTarget, HostAutomationState, Keyswitch,
-    MidiController, MidiMapping, NoteName, ParamAutomation, ParamIndication,
-    PluginAudioPortsActivationExtension, PluginAudioPortsConfigExtension,
-    PluginAudioPortsExtension, PluginAutomationStateExtension,
+    AudioPortsConfig, ContextMenuItem, ContextMenuTarget, CurrentNoteName,
+    CurrentRemoteControlsPage, HostAutomationState, Keyswitch, MidiController, MidiMapping,
+    NoteName, ParamAutomation, ParamIndication, PluginAudioPortsActivationExtension,
+    PluginAudioPortsConfigExtension, PluginAudioPortsExtension, PluginAutomationStateExtension,
     PluginConfigurableAudioPortsExtension, PluginContextMenuExtension,
     PluginGuiApiSupportExtension, PluginGuiExtension, PluginGuiMainThreadExtension,
     PluginGuiQueryExtension, PluginKeyswitchExtension, PluginLatencyExtension,
@@ -111,13 +111,13 @@ pub use fault::ProcessorFault;
 pub use host::{
     AudioPortsRescanFlags, CallbackGate, GuiSizeUnit, HostAudioPorts, HostGui, HostLifecycle,
     HostNotePorts, HostParams, HostRunLoop, HostState, HostTail, NotePortsRescanFlags,
-    ParamClearFlags, ParamRescanFlags, TransportRequest,
+    ParamClearFlags, ParamRescanFlags, ProgressKind, TransportRequest,
 };
 pub use nova_host_context::{
     DetectedHost, HostContext, HostFamily, HostVersion, LoadedFormat, SystemContext,
 };
 pub use nova_params::state::MAX_STATE_BYTES;
-pub use nova_params::{PARAM_ID_MASK, ParamRole};
+pub use nova_params::{MeterKind, PARAM_ID_MASK, ParamRole};
 pub use params::{DisplayCurve, PluginParamsQuery};
 pub use process::{
     ActiveProcessor, InactiveProcessor, ParamFlushContext, ProcessContext, ProcessStatus,

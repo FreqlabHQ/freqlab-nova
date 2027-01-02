@@ -14,6 +14,7 @@
 */
 
 #include <clap/clap.h>
+#include "clapwrapper/nova.h"  // [Freqlab Nova]
 
 #ifdef __GNUC__
 #pragma GCC diagnostic push
@@ -78,6 +79,12 @@ class ProcessAdapter
                        bool supportsTuningNoteExpression);
   void process(Steinberg::Vst::ProcessData &data);
   void flush();
+  // [Freqlab Nova] what the host's process context and chord and scale events say that CLAP's
+  // transport has no field for, passed before each process call (NOVA_PLUGIN_TRANSPORT_CONTEXT)
+  void setNovaTransportContext(const nova_plugin_transport_context_t *ext)
+  {
+    _novaTransportContextExt = ext;
+  }
   void processOutputParams(Steinberg::Vst::ProcessData &data);
   // Zeroes the host's output buffers of the block being processed.
   void silenceHostOutputs();
@@ -191,6 +198,12 @@ class ProcessAdapter
 
   bool _supportsPolyPressure = false;
   bool _supportsTuningNoteExpression = false;
+
+  // [Freqlab Nova] \see setNovaTransportContext()
+  void novaTransportFromContext();
+  void novaTransportFromEvent(const Steinberg::Vst::Event &event);
+  const nova_plugin_transport_context_t *_novaTransportContextExt = nullptr;
+  nova_transport_context_t _novaTransportContext{};
 };
 
 }  // namespace Clap

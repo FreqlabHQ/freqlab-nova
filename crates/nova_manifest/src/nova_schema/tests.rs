@@ -798,6 +798,23 @@ fn reversed_meta_hidden_from_generic_ui_and_choice_keys() {
 }
 
 #[test]
+fn a_meter_resolves_to_its_kind() {
+    let text = format!(
+        "{MINIMAL}\n[[param]]\nkey = \"reduction\"\nrange = [0.0, 30.0]\nunit = \"dB\"\nreadonly = true\nmeter = \"expander-gain-reduction\"\n"
+    );
+    let params = NovaManifest::parse(&text)
+        .unwrap()
+        .resolved_params()
+        .unwrap();
+    let meter = |key: &str| params.iter().find(|param| param.key == key).unwrap().meter;
+    assert_eq!(
+        meter("reduction"),
+        Some(nova_params::MeterKind::ExpanderGainReduction)
+    );
+    assert_eq!(meter("cutoff"), None);
+}
+
+#[test]
 fn every_meter_kind_has_its_aax_meter_code() {
     for (kind, code) in [
         ("input", 0),
@@ -826,6 +843,10 @@ fn midi_maps_and_learn_need_a_note_input_and_a_known_controller() {
     };
     assert!(NovaManifest::parse(&map("cc74", "channel = 9")).is_ok());
     assert!(NovaManifest::parse(&map("pitch-bend", "")).is_ok());
+    assert!(NovaManifest::parse(&map("registered-0-5", "")).is_ok());
+    assert!(NovaManifest::parse(&map("assignable-127-127", "channel = 1")).is_ok());
+    assert!(NovaManifest::parse(&map("assignable-128-0", "")).is_err());
+    assert!(NovaManifest::parse(&map("registered-5", "")).is_err());
     assert!(NovaManifest::parse(&map("cc128", "")).is_err(), "no CC 128");
     assert!(NovaManifest::parse(&map("aftertouch", "")).is_err());
     assert!(NovaManifest::parse(&map("cc1", "channel = 16")).is_err());

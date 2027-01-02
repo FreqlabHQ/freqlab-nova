@@ -15,10 +15,13 @@
 //! Lifetime: dropping the [`HelperProcess`] closes the socket, which ends the helper's
 //! editor; the helper gets [`EXIT_GRACE`] to exit and is then killed. Both threads are
 //! joined before the drop returns, so no thread runs this library's code after a host
-//! unloads it. The drop is bounded: queued messages get [`EXIT_GRACE`] to go out before the
-//! socket is shut down under the writer, so a helper that stopped reading can't hold the
-//! host's GUI thread. A host that dies closes the socket too, so a helper never outlives
-//! its host.
+//! unloads it. The drop is bounded, so nothing the helper does can hold the host's GUI
+//! thread: queued messages get [`EXIT_GRACE`] to go out before the socket is shut down
+//! under the writer; threads the shutdown didn't end by [`EXIT_GRACE`] after the helper's
+//! own grace are ended by killing the helper, whose end of the socket then closes; a
+//! thread still running after that (held up in [`HelperEvents::message`]) is left to end
+//! on its own, with the library kept loaded for it. A host that dies closes the socket
+//! too, so a helper never outlives its host.
 //!
 //! A helper that stops reading: what is queued for it is bounded ([`MAX_QUEUED_MESSAGES`],
 //! [`MAX_QUEUED_BYTES`]), and a helper that takes nothing for [`STALL_TIMEOUT`], or lets
@@ -236,11 +239,16 @@ impl Link {
 
     /// Kills a helper that stopped reading; the reader thread then reports it as gone.
     fn kill_stalled(&self, why: &str) {
-        let mut child = self.child.lock();
         log::error!(
             "editor helper {} stopped reading ({why}); ending it",
-            child.id()
+            self.child.lock().id()
         );
+        self.kill();
+    }
+
+    /// Kills the helper; the reader thread then reports it as gone.
+    fn kill(&self) {
+        let mut child = self.child.lock();
         // A helper that has already been reaped is left alone: `kill` signals nothing then.
         if let Err(error) = child.kill() {
             log::warn!("editor helper {}: kill failed: {error}", child.id());
@@ -325,6 +333,8 @@ pub struct HelperProcess {
     writer: Option<JoinHandle<()>>,
     /// Disconnects when the writer thread has ended.
     writer_ended: mpsc::Receiver<()>,
+    /// Disconnects when the reader thread has ended.
+    reader_ended: mpsc::Receiver<()>,
 }
 
 /// A helper that has started but whose threads haven't taken it over: dropped before
@@ -414,12 +424,16 @@ impl HelperProcess {
                     drop(writer_alive);
                 })?
         };
+        let (reader_alive, reader_ended) = mpsc::channel();
         let reader = {
             let channel = Channel::from_stream(ours.try_clone()?)?;
             let link = link.clone();
             std::thread::Builder::new()
                 .name("nova-helper-reader".into())
-                .spawn(move || read_until_closed(channel, &link, events))?
+                .spawn(move || {
+                    read_until_closed(channel, &link, events);
+                    drop(reader_alive);
+                })?
         };
         starting.started();
         Ok(Self {
@@ -429,6 +443,7 @@ impl HelperProcess {
             reader: Some(reader),
             writer: Some(writer),
             writer_ended,
+            reader_ended,
         })
     }
 
@@ -452,7 +467,7 @@ impl Drop for HelperProcess {
         // A helper that stopped reading leaves the writer blocked in a send once the
         // socket's buffer is full, so the wait for it is bounded; the shutdown then fails
         // that send, and wakes the reader with an end of file even if the helper doesn't
-        // close its end. Only after it can both joins be relied on to return.
+        // close its end.
         self.link.outbox.lock().stopping = true;
         self.link.changed.notify_all();
         if self.writer_ended.recv_timeout(EXIT_GRACE) == Err(mpsc::RecvTimeoutError::Timeout) {
@@ -462,6 +477,27 @@ impl Drop for HelperProcess {
             );
         }
         let _ = self.socket.shutdown(std::net::Shutdown::Both);
+        // The reader gives the helper EXIT_GRACE to exit before killing it: the threads
+        // have that and as long again. One the shutdown didn't end is waiting on the
+        // socket, which the helper's death closes for good.
+        if !self.threads_end_within(EXIT_GRACE * 2) {
+            log::warn!(
+                "editor helper {}: its threads didn't end at the shutdown; killing it",
+                self.pid
+            );
+            self.link.kill();
+            if !self.threads_end_within(EXIT_GRACE) {
+                // Held up in an event handler: joining would hold the host's GUI thread
+                // as long as it is. The thread is left to end on its own, in a library
+                // that stays loaded for it.
+                nova_format_runtime::keep_library_loaded();
+                log::error!(
+                    "editor helper {}: a thread is still busy after the helper was killed; leaving it to end",
+                    self.pid
+                );
+                return;
+            }
+        }
         for (name, thread) in [
             ("writer", self.writer.take()),
             ("reader", self.reader.take()),
@@ -471,6 +507,20 @@ impl Drop for HelperProcess {
             }
         }
         log::debug!("editor helper {} closed", self.pid);
+    }
+}
+
+impl HelperProcess {
+    /// Whether both threads have ended (or end) within `limit`.
+    fn threads_end_within(&self, limit: Duration) -> bool {
+        let deadline = Instant::now() + limit;
+        [&self.writer_ended, &self.reader_ended]
+            .into_iter()
+            .all(|ended| {
+                // Nothing is ever sent: the channel disconnects when its thread ends.
+                let left = deadline.saturating_duration_since(Instant::now());
+                ended.recv_timeout(left) == Err(mpsc::RecvTimeoutError::Disconnected)
+            })
     }
 }
 

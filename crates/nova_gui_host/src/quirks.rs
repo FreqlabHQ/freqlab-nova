@@ -25,24 +25,59 @@
 
 #[cfg(unix)]
 pub(crate) mod helper_environment;
-pub(crate) mod parent_window_scale;
+pub(crate) mod window_scale;
 
 use std::time::Duration;
 
 use nova_host_context::{HostContext, HostFamily, LoadedFormat};
 use nova_plugin_api::{GuiSize, PluginResult};
 
-/// **Cubase reports integer VST3 scale factors on fractional-DPI monitors** (Cubase 10 on
-/// Windows): a 150 % display arrives as `setContentScaleFactor(1)` or `(2)`. The controller
-/// takes the scale from the parent window's DPI instead ([`parent_window_scale::of`]: the
-/// window's, then its monitor's), once the parent is known.
+use self::window_scale::WindowScale;
+
+/// The editor's scale, from the host's (`None` until it sends one) and the system's for
+/// the editor's window (`None` where the platform can't say: macOS, or Windows before the
+/// host gives a parent). `None` back: nothing to go by, keep the current one. Three
+/// behaviours meet here:
 ///
-/// Source: inherited (Cubase 10 on Windows). Remove once Cubase reports the monitor's own
-/// factor. Tests: `quirks::tests::only_cubase_vst3_has_its_scale_corrected` for which
-/// hosts. The correction itself reads a real window's DPI on Windows, and no test here has
-/// one.
-pub(crate) fn scale_from_parent_window(host: &HostContext) -> bool {
-    is_cubase_vst3(host.host().family, host.plugin_format)
+/// - **Hosts that send no scale.** Ableton Live on Windows with "Auto-Scale Plug-In
+///   Window" off, FL Studio and Renoise on Windows; Ardour (VST3), REAPER, Carla (without
+///   its `uiScale` option) and Qtractor on Linux. Their editors came out tiny or cropped on
+///   a HiDPI display. The editor takes the system's scale until the host sends one: the
+///   parent window's DPI on Windows (followed as the window moves between monitors), the
+///   desktop's on Linux (`Xft.dpi`, then `GDK_SCALE` or `QT_SCALE_FACTOR`). A scale the
+///   host sends later replaces it rather than multiplying it, so nothing is scaled twice.
+///   Source: Live (10–12), FL Studio (20+), Renoise (3.3–3.5) on Windows, and the Linux
+///   hosts' own code (Ardour's VST3 host, Carla) with user reports; the CLAP and VST3
+///   specifications leave the scale to the plugin when the host sends none. Stays: a host
+///   that sends no scale loses nothing. Tests:
+///   `quirks::tests::without_a_host_scale_the_system_scale_is_taken`,
+///   `controller::tests::scale::*`.
+/// - **Cubase reports integer VST3 scale factors on fractional-DPI monitors** (Cubase 10
+///   on Windows): a 150 % display arrives as `setContentScaleFactor(1)` or `(2)`. The
+///   window's DPI is taken instead. Source: inherited (Cubase 10 on Windows). Remove once
+///   Cubase reports the monitor's own factor. Test:
+///   `quirks::tests::only_cubase_vst3_has_its_scale_corrected`.
+/// - **A host scale on a window the system stretches** (Renoise on Windows keeps plugin
+///   windows DPI-unaware and may still send the monitor's scale). Windows already draws
+///   such a window at its monitor's scale, so taking the host's too would scale the editor
+///   twice: it would fill part of the window, or overflow it. The window's own scale is
+///   taken. Source: Renoise 3.3–3.5 user reports of shrunken or over-scaled editors.
+///   Stays while hosts may stretch plugin windows. Test:
+///   `quirks::tests::a_stretched_window_keeps_its_own_scale`.
+pub(crate) fn editor_scale(
+    host: &HostContext,
+    host_scale: Option<f64>,
+    system: Option<WindowScale>,
+) -> Option<f64> {
+    let Some(system) = system else {
+        return host_scale;
+    };
+    Some(match host_scale {
+        None => system.window,
+        Some(_) if is_cubase_vst3(host.host().family, host.plugin_format) => system.window,
+        Some(_) if system.is_stretched() => system.window,
+        Some(scale) => scale,
+    })
 }
 
 /// **Cubase resizes the editor's window after `set_size` returns** (Cubase 10 on macOS),
@@ -171,10 +206,58 @@ mod tests {
 
     #[test]
     fn only_cubase_vst3_has_its_scale_corrected() {
-        for (family, format, expected) in cases() {
+        let window = Some(WindowScale::uniform(1.5));
+        for (family, format, corrected) in cases() {
             assert_eq!(
-                scale_from_parent_window(&context(family, format)),
-                expected,
+                editor_scale(&context(family, format), Some(2.0), window),
+                Some(if corrected { 1.5 } else { 2.0 }),
+                "{family:?} {format:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn without_a_host_scale_the_system_scale_is_taken() {
+        for (family, format, _) in cases() {
+            let host = context(family, format);
+            assert_eq!(
+                editor_scale(&host, None, Some(WindowScale::uniform(1.25))),
+                Some(1.25),
+                "{family:?} {format:?}"
+            );
+            assert_eq!(
+                editor_scale(&host, None, None),
+                None,
+                "{family:?} {format:?}: nothing to go by"
+            );
+            assert_eq!(
+                editor_scale(&host, Some(1.75), None),
+                Some(1.75),
+                "{family:?} {format:?}: the host's, where the system can't say"
+            );
+        }
+    }
+
+    #[test]
+    fn a_host_scale_wins_over_the_system_scale_once_sent() {
+        let host = context(HostFamily::Unknown, LoadedFormat::Clap);
+        assert_eq!(
+            editor_scale(&host, Some(2.0), Some(WindowScale::uniform(1.5))),
+            Some(2.0),
+            "replaced, not multiplied"
+        );
+    }
+
+    #[test]
+    fn a_stretched_window_keeps_its_own_scale() {
+        let stretched = WindowScale {
+            window: 1.0,
+            monitor: 1.5,
+        };
+        for (family, format, _) in cases() {
+            assert_eq!(
+                editor_scale(&context(family, format), Some(1.5), Some(stretched)),
+                Some(1.0),
                 "{family:?} {format:?}"
             );
         }

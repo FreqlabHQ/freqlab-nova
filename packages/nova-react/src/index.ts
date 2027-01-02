@@ -16,15 +16,19 @@ export {
   type ParamHandle,
   type PluginInfoState,
   type SavedValueParser,
+  oneOf,
   useABCompare,
   useAnimationFrame,
   useBypass,
   useBytes,
+  useEvent,
+  useFileDrop,
   useCpuLoad,
   useData,
   useEditorSize,
   useEditorState,
   useEditorVisible,
+  useBusConfig,
   useFault,
   useKeyCapture,
   useMessage,
@@ -67,6 +71,7 @@ export { Knob } from "./Knob";
 export { PianoKeyboard } from "./PianoKeyboard";
 export { PresetBrowser } from "./PresetBrowser";
 export { ResizeHandle } from "./ResizeHandle";
+export { ZOOM_STEPS, ZoomMenu } from "./ZoomMenu";
 export { ABToggle, Choice, Meter, NumberField, Scope, Slider, Toggle, UndoButtons, XYPad } from "./components";
 export {
   Filmstrip,

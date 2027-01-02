@@ -30,7 +30,12 @@ use nova_sync::BoxSlot;
 use nova_sync::spsc::{Consumer, Producer};
 
 use crate::midi::{MidiPayload, QueuedMidi};
-use crate::transport::{TransportClock, TransportControl};
+pub use note_out::NoteOutput;
+use note_out::{NoteMessage, NoteOut};
+
+mod note_out;
+use crate::routing::{PortRoute, Routing, channels_reached};
+use crate::transport::{BlockClock, TransportClock, TransportControl};
 
 /// Messages taken from the MIDI input queue per block; the rest wait for the next.
 const INPUT_MESSAGES: usize = 256;
@@ -65,6 +70,8 @@ pub struct EngineShared {
     pub blocks_refused: AtomicU64,
     /// Blocks the plugin answered with an error. The device got silence.
     pub process_errors: AtomicU64,
+    /// Frames the engine has run, over every stream: the transport's steady clock.
+    pub steady_frames: AtomicU64,
 }
 
 impl EngineShared {
@@ -80,6 +87,7 @@ impl EngineShared {
             midi_out_dropped: AtomicU64::new(0),
             blocks_refused: AtomicU64::new(0),
             process_errors: AtomicU64::new(0),
+            steady_frames: AtomicU64::new(0),
         }
     }
 
@@ -107,16 +115,34 @@ pub struct EngineFaults {
     pub process_errors: u64,
 }
 
-/// The channel counts of the plugin's audio ports, main port first.
+/// The plugin's audio ports, main port first: their channel counts, and the device
+/// channel each starts at.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PortLayout {
     /// Channels of each input port.
     pub inputs: Vec<u32>,
     /// Channels of each output port.
     pub outputs: Vec<u32>,
+    /// The device channel each input port's first channel is; `None` for a port routed off.
+    pub input_routes: Vec<Option<u32>>,
+    /// The device channel each output port's first channel is; `None` for a port routed off.
+    pub output_routes: Vec<Option<u32>>,
+    /// A lone mono output, routed automatically, plays on both channels of the device.
+    pub mono_to_stereo: bool,
 }
 
 impl PortLayout {
+    /// Ports of these channel counts, routed as `routing` says.
+    pub fn new(inputs: Vec<u32>, outputs: Vec<u32>, routing: &Routing) -> Self {
+        Self {
+            input_routes: routing.resolve(true, &inputs),
+            output_routes: routing.resolve(false, &outputs),
+            mono_to_stereo: outputs == [1] && routing.route(false, 0) == PortRoute::Auto,
+            inputs,
+            outputs,
+        }
+    }
+
     /// Input channels over every port.
     pub fn input_channels(&self) -> u32 {
         self.inputs.iter().sum()
@@ -125,6 +151,16 @@ impl PortLayout {
     /// Output channels over every port.
     pub fn output_channels(&self) -> u32 {
         self.outputs.iter().sum()
+    }
+
+    /// Device input channels the ports are routed to: one past the highest.
+    pub fn device_inputs(&self) -> u32 {
+        channels_reached(&self.input_routes, &self.inputs)
+    }
+
+    /// Device output channels the ports are routed to: one past the highest.
+    pub fn device_outputs(&self) -> u32 {
+        channels_reached(&self.output_routes, &self.outputs)
     }
 }
 
@@ -177,6 +213,8 @@ pub struct Engine {
     midi_out: Producer<QueuedMidi>,
     sysex_out: Producer<u8>,
     midi_out_open: Arc<AtomicBool>,
+    /// The plugin's note events as MIDI.
+    notes: NoteOut,
 }
 
 // SAFETY: the raw pointers point into the engine's own buffers, which move with it; the
@@ -259,7 +297,14 @@ impl Engine {
             midi_out: midi.output,
             sysex_out: midi.output_sysex,
             midi_out_open: midi.output_open,
+            notes: NoteOut::new(NoteOutput::default()),
         }
+    }
+
+    /// Sends the plugin's note events as `output` says: MIDI 2.0 or 1.0, MPE or not.
+    pub fn with_note_output(mut self, output: NoteOutput) -> Self {
+        self.notes = NoteOut::new(output);
+        self
     }
 
     /// The processor, taken back after the stream closed (from the engine, or from the
@@ -283,34 +328,50 @@ impl Engine {
         }
     }
 
-    /// One block of at most `max_frames`, starting `offset` frames into the device's.
+    /// One block of at most `frames` (at most `max_frames`), starting `offset` frames into
+    /// the device's: the frames it ran, fewer when the transport's loop ends inside.
     fn process_part(
         &mut self,
         block: &mut DuplexBlock<'_>,
         offset: usize,
         frames: usize,
         time: PartTime,
-    ) {
+    ) -> usize {
+        let steady_frames = self.shared.steady_frames.load(Ordering::Relaxed);
+        let (transport, frames) = self.clock.next_block(
+            &self.transport,
+            frames as u32,
+            self.sample_rate,
+            BlockClock {
+                steady_frames,
+                system_time_ns: time.device_ns,
+            },
+        );
+        let frames = frames as usize;
+        self.shared
+            .steady_frames
+            .store(steady_frames + frames as u64, Ordering::Relaxed);
         let mute = self.shared.mute_input.load(Ordering::Relaxed);
-        let mut device_channel = 0usize;
         let device_inputs = block.input.len();
         for (port_index, port) in self.inputs.iter_mut().enumerate() {
-            for channel in &mut port.channels {
+            let first = self.layout.input_routes.get(port_index).copied().flatten();
+            for (index, channel) in port.channels.iter_mut().enumerate() {
                 let target = &mut channel[..frames];
-                // A mono device input feeds both channels of the plugin's main input, and
-                // no other port.
-                let source = if device_inputs == 1 && port_index == 0 && device_channel < 2 {
-                    0
-                } else {
-                    device_channel
-                };
-                match block.input.get(source) {
-                    Some(input) if !mute && source < device_inputs => {
+                // A mono device input feeds both channels of a main input routed to it,
+                // and no other port.
+                let source = first.map(|first| {
+                    if device_inputs == 1 && port_index == 0 && first == 0 && index < 2 {
+                        0
+                    } else {
+                        first as usize + index
+                    }
+                });
+                match source.and_then(|source| block.input.get(source)) {
+                    Some(input) if !mute => {
                         target.copy_from_slice(&input[offset..offset + frames]);
                     }
                     _ => target.fill(0.0),
                 }
-                device_channel += 1;
             }
         }
         for port in &mut self.outputs {
@@ -319,9 +380,6 @@ impl Engine {
             }
         }
 
-        let transport = self
-            .clock
-            .next_block(&self.transport, frames as u32, self.sample_rate);
         let arrivals_until_ns = time.arrivals_from_ns + frames_to_ns(frames, self.sample_rate);
 
         if self.processor.is_none() {
@@ -461,22 +519,30 @@ impl Engine {
             self.discard_input_before(arrivals_until_ns);
         }
 
-        let mut device_channel = 0usize;
-        let device_outputs = block.output.len();
-        let mono_main = self.layout.outputs.first() == Some(&1);
-        for port in &self.outputs {
-            for channel in &port.channels {
-                if let Some(output) = block.output.get_mut(device_channel) {
-                    output[offset..offset + frames].copy_from_slice(&channel[..frames]);
+        // Ports routed to the same channels are mixed; channels no port reaches are silent.
+        for output in block.output.iter_mut() {
+            output[offset..offset + frames].fill(0.0);
+        }
+        for (port_index, port) in self.outputs.iter().enumerate() {
+            let Some(first) = self.layout.output_routes.get(port_index).copied().flatten() else {
+                continue;
+            };
+            for (index, channel) in port.channels.iter().enumerate() {
+                if let Some(output) = block.output.get_mut(first as usize + index) {
+                    for (out, sample) in output[offset..offset + frames]
+                        .iter_mut()
+                        .zip(&channel[..frames])
+                    {
+                        *out += sample;
+                    }
                 }
-                device_channel += 1;
             }
         }
-        // A mono plugin plays on both channels of a stereo device.
-        if mono_main && device_outputs >= 2 && self.layout.outputs.len() == 1 {
+        if self.layout.mono_to_stereo && block.output.len() >= 2 {
             let (first, rest) = block.output.split_at_mut(1);
             rest[0][offset..offset + frames].copy_from_slice(&first[0][offset..offset + frames]);
         }
+        frames
     }
 
     /// Takes the input messages that arrived before `cutoff_ns` off the queue unplayed,
@@ -517,15 +583,28 @@ impl Engine {
                     port: midi.port_index,
                     payload: MidiPayload::Ump(midi.data),
                 },
-                OutputEvent::NoteOn(note) | OutputEvent::NoteOff(note) => {
-                    let channel = note.channel.clamp(0, 15) as u8;
-                    let key = note.key.clamp(0, 127) as u8;
-                    let message = if matches!(event, OutputEvent::NoteOn(_)) {
-                        nova_midi::message::note_on_unit(channel, key, note.velocity)
-                    } else {
-                        nova_midi::message::note_off_unit(channel, key, note.velocity)
-                    };
-                    QueuedMidi::short(at(note.time), note.port_index.max(0) as u16, message)
+                OutputEvent::NoteOn(_)
+                | OutputEvent::NoteOff(_)
+                | OutputEvent::NoteChoke(_)
+                | OutputEvent::NoteEnd(_)
+                | OutputEvent::NoteExpression(_) => {
+                    let (queue, dropped) = (&mut self.midi_out, &self.shared.midi_out_dropped);
+                    self.notes.convert(&event, |port, time, message| {
+                        let payload = match message {
+                            NoteMessage::Midi1(bytes) => QueuedMidi::short(0, port, bytes).payload,
+                            NoteMessage::Ump(words) => MidiPayload::Ump(words),
+                        };
+                        let queued = QueuedMidi {
+                            time_ns: at(time),
+                            port,
+                            payload,
+                        };
+                        // A full queue (the output thread stalled) drops the message.
+                        if queue.push(queued).is_err() {
+                            dropped.fetch_add(1, Ordering::Relaxed);
+                        }
+                    });
+                    continue;
                 }
                 OutputEvent::MidiSysex(sysex) => {
                     if self.sysex_out.free_slots() < sysex.data.len()
@@ -545,6 +624,7 @@ impl Engine {
                         },
                     }
                 }
+                // Parameter changes and gestures: nothing records them here.
                 _ => continue,
             };
             // A full queue (the output thread stalled) drops the message.
@@ -605,12 +685,16 @@ impl Engine {
             self.discard_input_before(arrivals_from_ns);
         }
         for (offset, part) in pieces(frames, self.max_frames) {
-            let offset_ns = frames_to_ns(offset, self.sample_rate);
-            let time = PartTime {
-                device_ns: device_ns + offset_ns,
-                arrivals_from_ns: arrivals_from_ns + offset_ns,
-            };
-            self.process_part(&mut block, offset, part, time);
+            let mut done = 0;
+            while done < part {
+                let at = offset + done;
+                let offset_ns = frames_to_ns(at, self.sample_rate);
+                let time = PartTime {
+                    device_ns: device_ns + offset_ns,
+                    arrivals_from_ns: arrivals_from_ns + offset_ns,
+                };
+                done += self.process_part(&mut block, at, part - done, time);
+            }
         }
     }
 }

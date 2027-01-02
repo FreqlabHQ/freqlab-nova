@@ -172,7 +172,8 @@ function SourceRing() {
     const target = 0.55 + level * 0.5;
     const current = ring.current.scale.x;
     ring.current.scale.setScalar(current + (target - current) * Math.min(1, delta * 12));
-    if (!still) ring.current.rotation.z += delta * 0.4;
+    // It turns while there is sound: a frame drawn for input over silence doesn't turn it.
+    if (!still && level > 0) ring.current.rotation.z += delta * 0.4;
   });
   return (
     <mesh ref={ring}>

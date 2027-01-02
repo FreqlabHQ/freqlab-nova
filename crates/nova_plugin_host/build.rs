@@ -1,9 +1,16 @@
-//! Builds the VST3 hosting shim (`vst3/shim.cpp`) with the vendored VST3 SDK's hosting
-//! helpers (MIT, `vendor/clap_wrapper_builder/vst3sdk`), when the `vst3` feature is on.
+//! Builds the LV2 log feature's C side (`lv2/log_shim.c`: its functions take C variable
+//! arguments), and the VST3 hosting shim (`vst3/shim.cpp`) with the vendored VST3 SDK's
+//! hosting helpers (MIT, `vendor/clap_wrapper_builder/vst3sdk`) when the `vst3` feature is
+//! on.
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=lv2/log_shim.c");
     println!("cargo:rerun-if-changed=vst3/shim.cpp");
+    cc::Build::new()
+        .file("lv2/log_shim.c")
+        .warnings(true)
+        .compile("nova_lv2_log");
     if std::env::var_os("CARGO_FEATURE_VST3").is_none() {
         return;
     }

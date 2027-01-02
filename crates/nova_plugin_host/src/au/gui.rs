@@ -2,16 +2,18 @@
 //! names a view factory class in a bundle; the factory makes the NSView the host embeds),
 //! or a v3 unit's view controller, whose view the host embeds.
 
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use block2::RcBlock;
 use objc2::msg_send;
-use objc2::rc::Retained;
+use objc2::rc::{Retained, Weak};
 use objc2::runtime::AnyObject;
-use objc2_app_kit::NSView;
+use objc2_app_kit::{NSAutoresizingMaskOptions, NSView};
 use objc2_foundation::{NSBundle, NSSize, NSString};
 use raw_window_handle::RawWindowHandle;
 
@@ -20,10 +22,13 @@ use super::unit::Unit;
 use super::v3::{Completion, ObjcObject};
 use super::{AuInstance, set};
 use crate::error::HostError;
+use crate::gui::GuiResizeHints;
 
 /// An embedded Audio Unit editor; dropping it removes the view from its parent.
 pub struct AuGui {
     view: Retained<NSView>,
+    /// The size the host last saw or gave, shared with the instance's [`ViewWatch`].
+    reported: Rc<Cell<(f64, f64)>>,
     /// A v3 unit's view controller, which owns the view.
     _controller: Option<ObjcObject>,
     /// The unit the view shows, kept until the view is gone (fields drop in order): a view
@@ -39,10 +44,100 @@ impl AuGui {
     }
 
     /// Resizes the view (an AU view resizes by its frame; most change it themselves from
-    /// their own controls, which [`size`](Self::size) then shows).
+    /// their own controls, which [`size`](Self::size) then shows, and the instance's
+    /// `poll` reports).
     pub fn set_size(&self, width: f64, height: f64) {
         self.view
             .setFrameSize(objc2_foundation::NSSize::new(width, height));
+        self.reported.set(self.size());
+    }
+
+    /// How the view resizes, from the way it asks to be resized with its parent
+    /// (`autoresizingMask`, for a unit's Cocoa view and a v3 unit's view alike); `None`
+    /// when it has one size.
+    pub fn resize_hints(&self) -> Option<GuiResizeHints> {
+        let mask = self.view.autoresizingMask();
+        let horizontal = mask.contains(NSAutoresizingMaskOptions::ViewWidthSizable);
+        let vertical = mask.contains(NSAutoresizingMaskOptions::ViewHeightSizable);
+        (horizontal || vertical).then_some(GuiResizeHints {
+            horizontal,
+            vertical,
+            aspect: None,
+        })
+    }
+
+    /// The size nearest to `width` × `height` the view takes: the asked size along each
+    /// way it resizes, its own size along the others.
+    pub fn adjust_size(&self, width: u32, height: u32) -> (u32, u32) {
+        let (own_width, own_height) = whole(self.size());
+        let hints = self.resize_hints();
+        (
+            if hints.is_some_and(|hints| hints.horizontal) {
+                width
+            } else {
+                own_width
+            },
+            if hints.is_some_and(|hints| hints.vertical) {
+                height
+            } else {
+                own_height
+            },
+        )
+    }
+}
+
+/// A size in whole points.
+fn whole((width, height): (f64, f64)) -> (u32, u32) {
+    (
+        width.round().max(0.0) as u32,
+        height.round().max(0.0) as u32,
+    )
+}
+
+/// What the instance keeps of its open editor: the view, weakly (the editor owns it), and
+/// the size the host last knew.
+pub(super) struct ViewWatch {
+    view: Weak<NSView>,
+    reported: Rc<Cell<(f64, f64)>>,
+}
+
+impl AuInstance {
+    /// The size the open editor's view took by itself since the host last knew it, as a
+    /// resize request.
+    pub(super) fn editor_resized(&self) -> Option<crate::HostRequest> {
+        let watch = self.editor_watch.borrow();
+        let watch = watch.as_ref()?;
+        let frame = watch.view.load()?.frame().size;
+        let (width, height) = (frame.width, frame.height);
+        let (known_width, known_height) = watch.reported.get();
+        if (width - known_width).abs() < 0.5 && (height - known_height).abs() < 0.5 {
+            return None;
+        }
+        watch.reported.set((width, height));
+        let (width, height) = whole((width, height));
+        Some(crate::HostRequest::GuiResize { width, height })
+    }
+
+    /// The editor for `view`, embedded in `parent`, watched from now on.
+    fn embed(
+        &self,
+        parent: &NSView,
+        view: Retained<NSView>,
+        controller: Option<ObjcObject>,
+    ) -> AuGui {
+        parent.addSubview(&view);
+        let frame = view.frame().size;
+        let reported = Rc::new(Cell::new((frame.width, frame.height)));
+        *self.editor_watch.borrow_mut() = Some(ViewWatch {
+            view: Weak::from_retained(&view),
+            reported: reported.clone(),
+        });
+        AuGui {
+            view,
+            reported,
+            _controller: controller,
+            _unit: self.unit.clone(),
+        }
     }
 }
 
@@ -163,12 +258,7 @@ impl AuInstance {
         let view = view.ok_or(HostError::Refused("uiViewForAudioUnit:withSize:"))?;
         // SAFETY: the caller's live NSView, on the main thread.
         let parent: &NSView = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
-        parent.addSubview(&view);
-        Ok(AuGui {
-            view,
-            _controller: None,
-            _unit: self.unit.clone(),
-        })
+        Ok(self.embed(parent, view, None))
     }
 }
 
@@ -283,11 +373,6 @@ impl AuInstance {
         view.setFrameSize(NSSize::new(size.width.max(20.0), size.height.max(20.0)));
         // SAFETY: the caller's live NSView, on the main thread.
         let parent: &NSView = unsafe { parent.cast::<NSView>().as_ref() };
-        parent.addSubview(&view);
-        Ok(AuGui {
-            view,
-            _controller: Some(controller),
-            _unit: self.unit.clone(),
-        })
+        Ok(self.embed(parent, view, Some(controller)))
     }
 }

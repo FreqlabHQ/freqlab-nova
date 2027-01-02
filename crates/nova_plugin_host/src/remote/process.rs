@@ -1,7 +1,11 @@
-//! A helper process: starting it with the socket on a known descriptor, and ending it.
+//! A helper process: starting it with its channel (on Unix a socket on a known descriptor,
+//! on Windows two pipes it opens by name), and ending it.
 
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -25,16 +29,35 @@ pub(super) struct Process {
     dir: PrivateTempDir,
 }
 
+/// The helper's stderr: a file of its own in a private folder. Appending, so the helper can
+/// empty the file when a plugin's logging has filled it and go on writing from its start.
+fn stderr_file() -> Result<(PrivateTempDir, std::fs::File), HostError> {
+    let dir = PrivateTempDir::new(crate::scan::SCAN_DIR_PREFIX).map_err(io_error)?;
+    let stderr = std::fs::OpenOptions::new()
+        .append(true)
+        .create_new(true)
+        .open(dir.path().join("stderr.txt"))
+        .map_err(io_error)?;
+    Ok((dir, stderr))
+}
+
+/// The helper's command: the program, its arguments and environment, and stdio.
+fn command(options: &RemoteOptions, stderr: std::fs::File) -> Command {
+    let mut command = Command::new(&options.program);
+    command
+        .args(&options.args)
+        .envs(options.envs.iter().map(|(key, value)| (key, value)))
+        .arg(REMOTE_ARG)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(stderr);
+    command
+}
+
 impl Process {
+    #[cfg(unix)]
     pub(super) fn spawn(options: &RemoteOptions) -> Result<Self, HostError> {
-        let dir = PrivateTempDir::new(crate::scan::SCAN_DIR_PREFIX).map_err(io_error)?;
-        // Appending, so the helper can empty the file when a plugin's logging has filled
-        // it and go on writing from its start.
-        let stderr = std::fs::OpenOptions::new()
-            .append(true)
-            .create_new(true)
-            .open(dir.path().join("stderr.txt"))
-            .map_err(io_error)?;
+        let (dir, stderr) = stderr_file()?;
         let (host_end, child_end) = UnixStream::pair().map_err(io_error)?;
         // A helper that takes no byte of a request for a call's whole time limit is hung
         // (its main thread stuck in the plugin). Without this a request larger than the
@@ -44,14 +67,7 @@ impl Process {
             .set_write_timeout(Some(options.call_timeout))
             .map_err(io_error)?;
         let fd = child_end.as_raw_fd();
-        let mut command = Command::new(&options.program);
-        command
-            .args(&options.args)
-            .envs(options.envs.iter().map(|(key, value)| (key, value)))
-            .arg(REMOTE_ARG)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(stderr);
+        let mut command = command(options, stderr);
         // SAFETY: only async-signal-safe calls between fork and exec.
         unsafe {
             command.pre_exec(move || {
@@ -77,6 +93,52 @@ impl Process {
         })?;
         drop(child_end);
         match Channel::from_stream(host_end) {
+            Ok(channel) => Ok(Self {
+                child,
+                channel,
+                dir,
+            }),
+            Err(error) => {
+                crate::scan::kill_and_reap(&mut child);
+                Err(io_error(error))
+            }
+        }
+    }
+
+    /// Starts the helper with the names of two pipes this host made, and accepts it when it
+    /// connects (it alone: the pipe checks the connecting process). A helper that doesn't
+    /// connect within the load's time limit, or exits first, is a failed start.
+    #[cfg(windows)]
+    pub(super) fn spawn(options: &RemoteOptions) -> Result<Self, HostError> {
+        use std::os::windows::io::AsHandle;
+        use std::os::windows::process::CommandExt;
+        /// `CREATE_NO_WINDOW`: the helper is a console program, and a DAW has no console
+        /// to share, so without it a window would open for it.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let (dir, stderr) = stderr_file()?;
+        let listener = crate::ipc::Listener::new().map_err(io_error)?;
+        let mut command = command(options, stderr);
+        command
+            .env(child::PIPES_ENV, listener.names())
+            .env(child::HOST_PROCESS_ENV, std::process::id().to_string())
+            .creation_flags(CREATE_NO_WINDOW);
+        let mut child = command.spawn().map_err(|error| {
+            HostError::Remote(format!(
+                "couldn't start {}: {error}",
+                options.program.display()
+            ))
+        })?;
+        let connected = child
+            .as_handle()
+            .try_clone_to_owned()
+            .and_then(|process| listener.accept(process, options.load_timeout))
+            .and_then(|mut channel| {
+                // As on Unix: a helper that takes no byte of a request for a call's whole
+                // time limit is hung.
+                channel.set_write_timeout(Some(options.call_timeout))?;
+                Ok(channel)
+            });
+        match connected {
             Ok(channel) => Ok(Self {
                 child,
                 channel,

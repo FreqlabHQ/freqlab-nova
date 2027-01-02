@@ -18,6 +18,8 @@ use nova_audio_device::DeviceInfo;
 use nova_midi_device::MidiPortInfo;
 use serde::{Deserialize, Serialize};
 
+use crate::audio_layout::MainLayout;
+use crate::routing::Routing;
 use crate::transport::{DEFAULT_TEMPO, DEFAULT_TIME_SIGNATURE};
 
 /// The settings file's format. A file of a newer version is not read, and
@@ -134,6 +136,12 @@ pub struct Settings {
     pub time_signature: (u16, u16),
     /// Where the window was; `None` lets the platform place it.
     pub window: Option<WindowFrame>,
+    /// The device channels of the plugin's ports.
+    pub routing: Routing,
+    /// The plugin's named port configuration picked, by ID; `None` for its default.
+    pub bus_config: Option<u32>,
+    /// The main ports' layout picked; `None` for the plugin's default.
+    pub main_layout: Option<MainLayout>,
 }
 
 impl Default for Settings {
@@ -152,6 +160,9 @@ impl Default for Settings {
             tempo: DEFAULT_TEMPO,
             time_signature: DEFAULT_TIME_SIGNATURE,
             window: None,
+            routing: Routing::default(),
+            bus_config: None,
+            main_layout: None,
         }
     }
 }

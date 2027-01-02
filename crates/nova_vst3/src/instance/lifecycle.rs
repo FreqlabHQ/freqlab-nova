@@ -95,6 +95,11 @@ impl Instance {
             let open = proc.idle.take_open_gestures();
             self.ui.lock().gestures_to_end.extend(open);
         }
+        // A host that activates and never calls `setProcessing` is still processed
+        // (`quirks::process_implies_set_processing`).
+        self.requests
+            .processing_told
+            .store(false, Ordering::Release);
         let latency = self.plugin_latency();
         let asked_while_inactive = {
             let mut ui = self.ui.lock();
@@ -161,6 +166,7 @@ impl Instance {
     /// records what was asked; [`super::ProcState::follow_host`] applies it.
     /// `[realtime-safe]`
     pub(crate) fn set_processing(&self, processing: bool) {
+        self.requests.processing_told.store(true, Ordering::Release);
         let was = self.requests.processing.swap(processing, Ordering::AcqRel);
         if was && !processing {
             self.requests

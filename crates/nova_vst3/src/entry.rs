@@ -11,9 +11,9 @@ use parking_lot::Mutex;
 use vst3::ComWrapper;
 use vst3::Steinberg::IPluginFactory;
 
+use crate::controller::ControllerShape;
 use crate::factory::{Classes, Factory};
 use crate::guard;
-use crate::instance::ControllerShape;
 
 /// A plugin binary's VST3 module, wrapping its core entry. `export_vst3_entry!` makes the
 /// one static each binary has.

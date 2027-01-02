@@ -15,7 +15,7 @@
 //!   never across a call into the plugin or the host, so either may call back.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::thread::ThreadId;
 use std::time::Instant;
@@ -49,19 +49,22 @@ use vst3::Steinberg::Vst::{
 use vst3::Steinberg::kResultOk;
 
 use crate::buses::{Buses, PortSources};
+use crate::controller::ControllerShape;
 use crate::entry::Vst3Entry;
 use crate::host::HostProxy;
 use crate::params::{ParamTable, TableSources};
 use crate::process::{Block, IdleFlush};
-use crate::quirks::ReportedLatency;
+use crate::quirks::{ReportedLatency, StaleValues};
 use crate::text::read_utf16;
 use crate::view::ViewShared;
 
 mod lifecycle;
 mod presets;
+pub(crate) mod progress;
 mod requests;
 mod state;
 mod tick;
+mod transport;
 
 /// The capabilities the plugin returned when the instance was created; frozen.
 pub(crate) struct Caps {
@@ -95,11 +98,13 @@ pub(crate) struct Caps {
     pub(crate) remote_controls: Option<Arc<dyn PluginRemoteControlsExtension>>,
     pub(crate) note_name: Option<Arc<dyn PluginNoteNameExtension>>,
     pub(crate) keyswitches: Option<Arc<dyn nova_plugin_api::PluginKeyswitchExtension>>,
+    pub(crate) instrument: bool,
 }
 
 impl Caps {
-    fn of(core: &dyn PluginInstance) -> Self {
+    fn of(core: &dyn PluginInstance, instrument: bool) -> Self {
         Self {
+            instrument,
             params: core.params(),
             audio_ports: core.audio_ports(),
             configurable_audio_ports: core.configurable_audio_ports(),
@@ -132,6 +137,7 @@ impl Caps {
             config: self.audio_ports_config.clone(),
             notes: self.note_ports.clone(),
             surround: self.surround.clone(),
+            instrument: self.instrument,
         }
     }
 
@@ -154,18 +160,6 @@ impl Caps {
                 all | info.supported_dialects
             })
     }
-}
-
-/// Which optional controller interfaces an instance answers. Static per plugin (it comes
-/// from plugin.toml), so the factory caches it to pick the controller's class.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct ControllerShape {
-    /// `IMidiMapping`: a note input that takes MIDI.
-    pub(crate) midi_mapping: bool,
-    /// `IParameterFunctionName`: some parameter has a role.
-    pub(crate) function_names: bool,
-    /// `IRemapParamID`: some parameter has old VST3 IDs.
-    pub(crate) remap: bool,
 }
 
 /// What the host set up processing with (`setupProcessing`).
@@ -235,6 +229,15 @@ pub(crate) enum UiEdit {
     End(u32),
 }
 
+/// The host's own gesture on a parameter (`IEditControllerHostEditing`), on its way to
+/// the plugin's next block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HostGesture {
+    /// The plugin's ID for the parameter.
+    pub(crate) param_id: u32,
+    pub(crate) begin: bool,
+}
+
 /// Requests raised off the UI thread, served by the next idle tick (or, for the
 /// processing state, by the next holder of the processor lock). Shared with the host proxy,
 /// so raising one never touches the instance itself.
@@ -260,13 +263,19 @@ pub(crate) struct Requests {
     /// [`ProcState::process_called`], for the idle tick: while the host processes, the
     /// tick leaves the processor lock to the audio thread.
     pub(crate) process_called: AtomicBool,
+    /// The host has called `setProcessing` since the last activation
+    /// (`quirks::process_implies_set_processing`).
+    pub(crate) processing_told: AtomicBool,
+    /// The core's progress per kind (`progress::slot`): a fraction's bits, or
+    /// `progress::NO_PROGRESS`.
+    pub(crate) progress: [AtomicU64; 2],
 }
 
 /// No resize waits in [`Requests::resize`]: no size has both halves all ones.
 pub(crate) const NO_RESIZE: u64 = u64::MAX;
 
 impl Requests {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             flush: AtomicBool::new(false),
             callback: AtomicBool::new(false),
@@ -280,6 +289,8 @@ impl Requests {
             processing: AtomicBool::new(false),
             processing_stopped: AtomicBool::new(false),
             process_called: AtomicBool::new(false),
+            processing_told: AtomicBool::new(false),
+            progress: progress::idle(),
         }
     }
 }
@@ -340,6 +351,8 @@ pub(crate) struct Ui {
     pub(crate) restoring_state: bool,
     pub(crate) timers: Vec<Timer>,
     pub(crate) fds: Vec<Fd>,
+    /// The operations the host shows progress for, by `progress::slot`.
+    pub(crate) progress: [Option<progress::Shown>; 2],
 }
 
 pub(crate) struct Instance {
@@ -361,6 +374,8 @@ pub(crate) struct Instance {
     pub(crate) requests: Arc<Requests>,
     /// Edits from the plugin to the host; written under `proc`, read on the UI thread.
     pub(crate) edits: SpscRing<UiEdit>,
+    /// The host's gestures, from the UI thread to the next block.
+    pub(crate) host_gestures: SpscRing<HostGesture>,
     preset_request: AtomicI64,
     preset_in_effect: AtomicI64,
     /// A state arrived through the component (`IComponent::setState` or
@@ -369,9 +384,15 @@ pub(crate) struct Instance {
     pub(crate) component_state_arrived: AtomicBool,
     /// The host, for the entries in [`crate::quirks`].
     pub(crate) host_family: HostFamily,
-    /// Values a state load changed, to edit in the host at the next idle tick
-    /// (`quirks::replays_values_after_a_load`).
-    pub(crate) load_replay: Mutex<Vec<(u32, f64)>>,
+    /// The context the host gave `initialize`.
+    host_application: Option<ComPtr<IHostApplication>>,
+    /// Playing, looping and recording, as the last block saw them (`transport`).
+    host_transport: AtomicU8,
+    /// The values a state load replaced, for the first block after it, and the parameters
+    /// that block found sent back stale, to edit in the host at the next idle tick
+    /// (`quirks::guards_a_load_against_stale_values`).
+    pub(crate) stale_values: ArcHandoff<StaleValues>,
+    pub(crate) relearn: SpscRing<u32>,
     main_thread: ThreadId,
     pub(crate) token: u64,
     /// Which of the entry's plugins this is: a controller only adopts its own class's.
@@ -406,6 +427,7 @@ fn table_sources<'a>(
                     .chain(user_presets.iter().map(|preset| preset.name.clone()))
                     .collect()
             }),
+        note_names: caps.note_name.is_some(),
         mpe: caps.input_dialects().contains(NoteDialects::MIDI_MPE),
         page_order: caps
             .remote_controls
@@ -424,6 +446,10 @@ fn table_sources<'a>(
 
 /// Most edits the plugin can queue for the host between two idle ticks.
 const EDIT_QUEUE: usize = 4096;
+/// Most host gestures that can wait for a block.
+const HOST_GESTURE_QUEUE: usize = 256;
+/// Most stale values one block can report (`quirks::guards_a_load_against_stale_values`).
+const RELEARN_QUEUE: usize = 1024;
 static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
 
 impl Instance {
@@ -478,7 +504,11 @@ impl Instance {
             display.display_name,
             host_name.as_deref().unwrap_or("")
         );
-        let caps = Caps::of(core.as_ref());
+        let instrument = descriptor
+            .features
+            .iter()
+            .any(|feature| matches!(feature, nova_plugin_api::PluginFeature::Instrument));
+        let caps = Caps::of(core.as_ref(), instrument);
         let inactive = match core.initialize_processor() {
             Ok(inactive) => inactive,
             Err(error) => {
@@ -494,6 +524,7 @@ impl Instance {
             midi_mapping: input_dialects.contains(NoteDialects::MIDI),
             function_names: caps.params.has_param_roles(),
             remap: caps.params.has_vst3_old_ids(),
+            gain_reduction: caps.params.gain_adjustment_db().is_some(),
         };
         let presets: Vec<&'static PresetDescriptor> = entry
             .presets()
@@ -549,14 +580,19 @@ impl Instance {
                 restoring_state: false,
                 timers: Vec::new(),
                 fds: Vec::new(),
+                progress: [None; 2],
             }),
             requests,
             edits: SpscRing::new(EDIT_QUEUE),
+            host_gestures: SpscRing::new(HOST_GESTURE_QUEUE),
             preset_request: AtomicI64::new(NO_PRESET_REQUEST),
             preset_in_effect: AtomicI64::new(NO_PRESET_REQUEST),
             component_state_arrived: AtomicBool::new(false),
             host_family: host_context.host().family,
-            load_replay: Mutex::new(Vec::new()),
+            host_application,
+            host_transport: AtomicU8::new(0),
+            stale_values: ArcHandoff::new(),
+            relearn: SpscRing::new(RELEARN_QUEUE),
             main_thread: std::thread::current().id(),
             token: NEXT_TOKEN.fetch_add(1, Ordering::Relaxed),
             plugin_index,
@@ -686,6 +722,24 @@ impl Instance {
                 .param_rescan
                 .fetch_or(now as u32, Ordering::AcqRel);
         }
+    }
+
+    /// The host begins or ends its own gesture on parameter `id`: the plugin hears it as a
+    /// gesture event in its next block. False for an ID that is no plugin parameter.
+    /// `[main-thread]`
+    pub(crate) fn host_gesture(&self, id: u32, begin: bool) -> bool {
+        let Some(param_id) = self
+            .table()
+            .get(id)
+            .filter(|param| param.is_plugin_owned())
+            .map(|param| param.plugin_id)
+        else {
+            return false;
+        };
+        if !self.host_gestures.push(HostGesture { param_id, begin }) {
+            log::warn!("vst3: the host's gesture on {id} was dropped; no block took the last");
+        }
+        true
     }
 
     /// `[main-thread]`

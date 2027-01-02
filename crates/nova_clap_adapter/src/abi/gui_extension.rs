@@ -94,6 +94,9 @@ unsafe extern "C" fn gui_create(
 ) -> bool {
     ffi_bool(|| {
         // SAFETY: `plugin` is this callback's own argument (see `from_plugin`).
+        let _log = unsafe { PluginInstanceState::from_plugin(plugin) }
+            .map(PluginInstanceState::forward_log);
+        // SAFETY: as above.
         let Some(gui) = (unsafe { plugin_gui_mutation(plugin, "create") }) else {
             return false;
         };
@@ -267,6 +270,9 @@ unsafe extern "C" fn gui_set_parent(
             return false;
         };
         // SAFETY: `plugin` is this callback's own argument (see `from_plugin`).
+        let _log = unsafe { PluginInstanceState::from_plugin(plugin) }
+            .map(PluginInstanceState::forward_log);
+        // SAFETY: as above.
         let Some(gui) = (unsafe { plugin_gui_mutation(plugin, "set_parent") }) else {
             return false;
         };

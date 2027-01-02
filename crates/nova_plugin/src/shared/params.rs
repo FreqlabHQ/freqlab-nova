@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use nova_params::ParamKind;
+use nova_params::{MeterKind, ParamKind};
 use nova_plugin_api::{
     ParamFlags, ParamInfo, ParamRole, PluginError, PluginParamsQuery, PluginResult,
 };
@@ -10,6 +10,109 @@ use nova_plugin_api::{
 use super::Shared;
 
 pub(crate) struct ParamsExtension(pub(crate) Arc<Shared>);
+
+/// Stores `new` in `current` and says whether it differed.
+fn replace_if_changed<T: PartialEq>(current: &parking_lot::Mutex<T>, new: T) -> bool {
+    let mut current = current.lock();
+    if *current == new {
+        return false;
+    }
+    *current = new;
+    true
+}
+
+impl Shared {
+    /// `[main-thread]` Every parameter's name from `Dsp::param_name`, by index.
+    pub(crate) fn computed_param_names(&self) -> Vec<Option<String>> {
+        self.with_param_state(|state| {
+            (0..self.info.params.len())
+                .map(|index| (self.constants.name)(index, state))
+                .collect()
+        })
+    }
+
+    /// `[main-thread]` The note names hosts show: `Dsp::note_names`' (with
+    /// `NOTE_NAMES_FOLLOW_STATE`), else plugin.toml's. Keys past 127 and channels past 15
+    /// are left out.
+    pub(crate) fn computed_note_names(&self) -> Vec<nova_plugin_api::CurrentNoteName> {
+        let from_state = self
+            .constants
+            .note_names
+            .and_then(|names| self.with_param_state(names));
+        let Some(names) = from_state else {
+            return self.info.note_names.iter().map(Into::into).collect();
+        };
+        names
+            .into_iter()
+            .filter(|name| name.key <= 127 && name.channel.is_none_or(|channel| channel <= 15))
+            .map(|name| nova_plugin_api::CurrentNoteName {
+                name: name.name,
+                port: -1,
+                key: i16::from(name.key),
+                channel: name.channel.map_or(-1, i16::from),
+            })
+            .collect()
+    }
+
+    /// `[main-thread]` The controller pages hosts show: `Dsp::remote_pages`' (with
+    /// `REMOTE_PAGES_FOLLOW_STATE`), else plugin.toml's. An index that isn't a
+    /// parameter's leaves its slot empty.
+    pub(crate) fn computed_remote_pages(&self) -> Vec<nova_plugin_api::CurrentRemoteControlsPage> {
+        use nova_plugin_api::RemoteControlsPage;
+        let from_state = self
+            .constants
+            .remote_pages
+            .and_then(|pages| self.with_param_state(pages));
+        let Some(pages) = from_state else {
+            return self.info.remote_pages.iter().map(Into::into).collect();
+        };
+        pages
+            .into_iter()
+            .map(|page| {
+                let mut params = [RemoteControlsPage::EMPTY_SLOT; 8];
+                for (slot, index) in params.iter_mut().zip(&page.params) {
+                    if let Some(spec) = index.and_then(|index| self.info.params.get(index)) {
+                        *slot = spec.id;
+                    }
+                }
+                nova_plugin_api::CurrentRemoteControlsPage {
+                    section: page.section,
+                    id: page.id,
+                    name: page.name,
+                    params,
+                }
+            })
+            .collect()
+    }
+
+    /// `[main-thread]` Asks the plugin for its parameter names, note names and controller
+    /// pages again, and tells the host about each that changed: the names and the values'
+    /// text to read again, the note names, the pages.
+    pub(crate) fn refresh_host_info(&self) {
+        self.host_info_stale
+            .store(false, std::sync::atomic::Ordering::Release);
+        if replace_if_changed(&self.param_names, self.computed_param_names()) {
+            self.gestures.host_params.rescan(
+                nova_plugin_api::ParamRescanFlags::INFO | nova_plugin_api::ParamRescanFlags::TEXT,
+            );
+        }
+        if replace_if_changed(&self.note_names, self.computed_note_names())
+            && let Some(note_ports) = &self.host.note_ports
+        {
+            note_ports.note_names_changed();
+        }
+        if replace_if_changed(&self.remote_pages, self.computed_remote_pages()) {
+            self.gestures.host_params.remote_controls_changed();
+        }
+    }
+
+    /// The name parameter `index` shows instead of plugin.toml's: the editor's
+    /// (`nova.param.rename`), else `Dsp::param_name`'s.
+    fn runtime_name(&self, index: usize) -> Option<String> {
+        let renamed = self.name_overrides.lock().get(index).cloned().flatten();
+        renamed.or_else(|| self.param_names.lock().get(index).cloned().flatten())
+    }
+}
 
 fn param_flags(spec: &nova_params::ParamSpec) -> ParamFlags {
     ParamFlags {
@@ -41,6 +144,17 @@ fn param_flags(spec: &nova_params::ParamSpec) -> ParamFlags {
     }
 }
 
+/// The meter hosts read as the plugin's gain adjustment: the first `gain-reduction` meter
+/// in dB, else the first `expander-gain-reduction` one.
+fn gain_reduction_meter(params: &[nova_params::ParamSpec]) -> Option<usize> {
+    let in_db = |spec: &nova_params::ParamSpec, kind| {
+        spec.meter == Some(kind) && spec.unit.eq_ignore_ascii_case("dB")
+    };
+    [MeterKind::GainReduction, MeterKind::ExpanderGainReduction]
+        .into_iter()
+        .find_map(|kind| params.iter().position(|spec| in_db(spec, kind)))
+}
+
 impl PluginParamsQuery for ParamsExtension {
     fn count(&self) -> u32 {
         self.0.info.params.len() as u32
@@ -51,11 +165,7 @@ impl PluginParamsQuery for ParamsExtension {
         let (min, max) = spec.host_range();
         let name = self
             .0
-            .name_overrides
-            .lock()
-            .get(index as usize)
-            .cloned()
-            .flatten()
+            .runtime_name(index as usize)
             .unwrap_or_else(|| spec.name.to_string());
         Some(ParamInfo {
             id: spec.id,
@@ -154,11 +264,12 @@ impl PluginParamsQuery for ParamsExtension {
     }
 
     /// plugin.toml's `short_name` or the name itself, whichever is longest and fits. A
-    /// parameter renamed at run time (`nova.param.rename`) offers only its new name.
+    /// parameter renamed at run time (`nova.param.rename` or `Dsp::param_name`) offers only
+    /// its new name.
     fn short_name(&self, param_id: u32, max_chars: usize) -> Option<String> {
         let index = self.0.params.index_of(param_id)?;
         let spec = &self.0.info.params[index];
-        let renamed = self.0.name_overrides.lock().get(index).cloned().flatten();
+        let renamed = self.0.runtime_name(index);
         let fits = |name: &str| !name.is_empty() && name.chars().count() <= max_chars;
         match renamed {
             Some(name) => fits(&name).then_some(name),
@@ -168,6 +279,40 @@ impl PluginParamsQuery for ParamsExtension {
                 .max_by_key(|name| name.chars().count())
                 .map(str::to_string),
         }
+    }
+
+    fn meter(&self, param_id: u32) -> Option<MeterKind> {
+        self.0.params.spec(param_id)?.meter
+    }
+
+    /// The meter's distance from its default, which plugin.toml requires to be no
+    /// reduction: a meter from 0 to 30 dB and one from -30 to 0 dB both read as a cut.
+    fn gain_adjustment_db(&self) -> Option<f64> {
+        let index = gain_reduction_meter(self.0.info.params)?;
+        let reduction = (self.0.params.get_at(index) - self.0.info.params[index].default).abs();
+        Some(if reduction.is_finite() {
+            -reduction
+        } else {
+            0.0
+        })
+    }
+
+    fn plain_value(&self, param_id: u32, value: f64) -> f64 {
+        self.0
+            .params
+            .spec(param_id)
+            .map_or(value, |spec| spec.from_host(value))
+    }
+
+    fn host_value(&self, param_id: u32, plain: f64) -> f64 {
+        self.0
+            .params
+            .spec(param_id)
+            .map_or(plain, |spec| spec.to_host(plain))
+    }
+
+    fn release_order(&self) -> Vec<u32> {
+        self.0.info.param_order.to_vec()
     }
 
     fn response_curve(&self, kind: u32, x: &[f32], y: &mut [f32]) -> bool {
@@ -246,3 +391,6 @@ pub(crate) fn apply_host_param(
         shared.params.set_at(index, spec.from_host(host_value)),
     ))
 }
+
+#[cfg(test)]
+mod tests;

@@ -500,6 +500,7 @@ mod tests {
             creation: Creation::InFlight { generation },
             pending_creation: None,
             parked: None,
+            host_scale: None,
         }))
     }
 

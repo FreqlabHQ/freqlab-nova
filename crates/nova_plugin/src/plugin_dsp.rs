@@ -9,18 +9,22 @@
 use crate::data::{Data, DataMap};
 
 mod block;
+mod host_lists;
 mod message;
 mod output;
+mod param_state;
 mod plugin_format;
 mod transport;
 
 pub use block::Block;
 pub(crate) use block::{ActiveBuses, SysExIn, SysExSpan, fill_from_input};
+pub use host_lists::{KeyName, RemotePage};
 pub use message::{Message, message_tag};
 pub(crate) use output::BlockOutput;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use output::{CiItem, ParamOutput, takes_notes};
 pub use output::{DEFAULT_EVENT_CAPACITY, NoteEnd, SYSEX_POOL_BYTES};
+pub use param_state::ParamState;
 pub use plugin_format::PluginFormat;
 pub use transport::{Chord, FrameRate, NoteModifier, PitchSet, Timecode, Transport};
 
@@ -280,6 +284,66 @@ pub trait Dsp: Send + 'static {
         None
     }
 
+    /// `[any-thread]` As [`Dsp::format_param`], with the plugin's current `state`: text
+    /// that depends on other parameters or on the plugin data, such as a slot's control
+    /// shown in the units of the effect in that slot. For `custom_text` parameters; `None`
+    /// uses Nova's text. The default calls [`Dsp::format_param`].
+    fn param_text(index: usize, plain: f64, state: &ParamState<'_>) -> Option<String> {
+        let _ = state;
+        Self::format_param(index, plain)
+    }
+
+    /// `[any-thread]` As [`Dsp::parse_param`], with the plugin's current `state`: reads
+    /// back what [`Dsp::param_text`] writes, when that depends on other parameters or on
+    /// the plugin data. `None` falls back to Nova's parser. The default calls
+    /// [`Dsp::parse_param`].
+    fn param_parse(index: usize, text: &str, state: &ParamState<'_>) -> Option<f64> {
+        let _ = state;
+        Self::parse_param(index, text)
+    }
+
+    /// `[main-thread]` The name hosts show for parameter `index` (`param_index::*`), from
+    /// the plugin's current `state`: "FX 3 Delay Time" for a slot whose controls follow the
+    /// effect in it. `None` keeps plugin.toml's name. Nova asks again after the plugin data
+    /// changes (a session or preset load included), after the editor sets a parameter, and
+    /// when the main-thread side asks
+    /// ([`MainContext::refresh_host_info`](crate::MainContext::refresh_host_info)),
+    /// and tells the host when a name changed, so the editor needn't be open. A name that
+    /// follows a parameter the host automates changes at the next of these. A name the
+    /// editor gives with `nova.param.rename` comes first.
+    fn param_name(index: usize, state: &ParamState<'_>) -> Option<String> {
+        let _ = (index, state);
+        None
+    }
+
+    /// Whether [`Dsp::note_names`] names the keys hosts show, instead of plugin.toml's
+    /// `[[note_name]]` alone.
+    const NOTE_NAMES_FOLLOW_STATE: bool = false;
+
+    /// `[main-thread]` The key names hosts show (a piano roll's or drum map's), from the
+    /// plugin's current `state`: a sampler's pads named after their samples. Called only
+    /// with [`Dsp::NOTE_NAMES_FOLLOW_STATE`]; `None` uses plugin.toml's `[[note_name]]`.
+    /// Asked again when [`Dsp::param_name`] is, and the host is told when the names change.
+    /// CLAP hosts show them, and VST3 hosts with the native VST3 backend (drum maps).
+    fn note_names(state: &ParamState<'_>) -> Option<Vec<KeyName>> {
+        let _ = state;
+        None
+    }
+
+    /// Whether [`Dsp::remote_pages`] gives the controller pages, instead of plugin.toml's
+    /// `[[remote_page]]` alone.
+    const REMOTE_PAGES_FOLLOW_STATE: bool = false;
+
+    /// `[main-thread]` The pages of controls hardware controllers show, from the plugin's
+    /// current `state`: one page per effect in a chain, named after it. Called only with
+    /// [`Dsp::REMOTE_PAGES_FOLLOW_STATE`]; `None` uses plugin.toml's `[[remote_page]]`.
+    /// Asked again when [`Dsp::param_name`] is, and the host is told when the pages change.
+    /// CLAP hosts show them.
+    fn remote_pages(state: &ParamState<'_>) -> Option<Vec<RemotePage>> {
+        let _ = state;
+        None
+    }
+
     /// `[main-thread]` Upgrades saved state from version `from` to `from + 1` (see
     /// plugin.toml `state.version`), for sessions and user presets saved by an older
     /// version. Version 0 is state that isn't a Nova chunk at all. `Err` refuses the
@@ -371,14 +435,15 @@ pub trait Dsp: Send + 'static {
 
     // What a host displays.
 
-    /// `[main-thread]` The plugin's response curve for a host's display (AAX draws EQ,
-    /// dynamics and gain-reduction curves on its EQ window and control surfaces). Fill `y`
-    /// with the response at each `x` (same length) for the parameter values `params`
-    /// (plain, by index): [`CurveKind::Eq`] dB over Hz, [`CurveKind::Dynamics`] output dB
-    /// over input dB, [`CurveKind::GainReduction`] dB of reduction over input dB. Return
-    /// false (the default) for a curve the plugin doesn't draw. Reached through Nova's
-    /// `com.freqlab.nova.response-curve/1` CLAP extension, which the AAX wrapper reads; no
-    /// CLAP, VST3 or AU host asks for it.
+    /// `[main-thread]` The plugin's response curve for a host's display: CLAP hosts draw
+    /// the curves small in their mixers (the draft mini-curve display, with the gain
+    /// reduction as an unspecified curve), AAX hosts on their EQ windows and control
+    /// surfaces, and AU v2 hosts read the EQ curve as `FrequencyResponse`. Fill `y` with
+    /// the response at each `x` (same length) for the parameter values `params` (plain, by
+    /// index): [`CurveKind::Eq`] dB over Hz, [`CurveKind::Dynamics`] output dB over input
+    /// dB, [`CurveKind::GainReduction`] dB of reduction over input dB. Return false (the
+    /// default) for a curve the plugin doesn't draw, whatever the parameters: CLAP hosts
+    /// are offered the curves that answer when the plugin loads. VST3 hosts don't ask.
     fn response_curve(kind: CurveKind, params: &[f32], x: &[f32], y: &mut [f32]) -> bool {
         let _ = (kind, params, x, y);
         false

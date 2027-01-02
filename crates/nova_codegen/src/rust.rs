@@ -89,6 +89,12 @@ pub(crate) fn rust_str(value: &str) -> String {
 
 /// A channel layout as a `crate::__nova_plugin::ChannelLayout` expression.
 fn layout_expr(spec: &nova_manifest::layouts::LayoutSpec) -> String {
+    channel_layout_expr(spec, "crate::__nova_plugin::")
+}
+
+/// A channel layout as a `ChannelLayout` expression, its types named after `path`
+/// (`crate::__nova_plugin::`, or empty where they are in scope).
+pub fn channel_layout_expr(spec: &nova_manifest::layouts::LayoutSpec, path: &str) -> String {
     use nova_manifest::layouts::LayoutKindSpec;
     let kind = match spec.kind {
         LayoutKindSpec::Mono => "Mono".to_string(),
@@ -105,7 +111,7 @@ fn layout_expr(spec: &nova_manifest::layouts::LayoutSpec) -> String {
         LayoutKindSpec::Discrete => "Discrete".to_string(),
     };
     format!(
-        "crate::__nova_plugin::ChannelLayout {{ name: {}, channels: {}, kind: crate::__nova_plugin::LayoutKind::{kind} }}",
+        "{path}ChannelLayout {{ name: {}, channels: {}, kind: {path}LayoutKind::{kind} }}",
         rust_str(spec.name),
         spec.channels
     )
@@ -158,7 +164,8 @@ fn check_generated_names(manifest: &NovaManifest, params: &[ResolvedParam]) -> R
 }
 
 /// One plugin's bindings as the module `module`: `nova_generated` for a crate with one
-/// plugin, the plugin's own name inside `nova_generated` for a bundle's.
+/// plugin, the plugin's own name inside `nova_generated` for a bundle's. `order` is every
+/// parameter ID in the order hosts list them (`params.lock`), retired ones included.
 ///
 /// # Errors
 ///
@@ -169,6 +176,7 @@ pub fn generate_rust(
     params: &[ResolvedParam],
     presets: &[PresetFile],
     module: &str,
+    order: &[u32],
 ) -> Result<String> {
     check_generated_names(manifest, params)?;
     let mut out = format!(
@@ -179,6 +187,7 @@ pub fn generate_rust(
          #[allow(unused_imports, reason = \"a plugin without buses or signals doesn't use them all\")]\n         use crate::__nova_plugin::{{BusDecl, BusDirection, PluginInfo, PluginKind, SignalDecl, SignalKind, UiInfo, UiKeyboard, UiOption}};\n\n",
     );
     write_params(&mut out, params);
+    write_param_order(&mut out, order);
     write_param_ids(&mut out, manifest, params);
     write_choices(&mut out, params);
     write_signals_and_groups(&mut out, manifest);
@@ -191,6 +200,16 @@ pub fn generate_rust(
     write_rust_presets(&mut out, manifest, presets);
     out.push_str("}\n");
     Ok(out)
+}
+
+/// `PARAM_ORDER`.
+fn write_param_order(out: &mut String, order: &[u32]) {
+    out.push_str(
+        "/// Every parameter ID in the order hosts list them (`params.lock`), retired ones included.\npub static PARAM_ORDER: &[u32] = &[",
+    );
+    let ids: Vec<String> = order.iter().map(|id| format!("0x{id:08x}")).collect();
+    out.push_str(&ids.join(", "));
+    out.push_str("];\n\n");
 }
 
 /// `PARAMS`, and the compile-time check that every ID fits VST3.
@@ -219,7 +238,7 @@ fn write_params(out: &mut String, params: &[ResolvedParam]) {
             .join(", ");
         let _ = writeln!(
             out,
-            "    ParamSpec {{ key: {key}, id: 0x{id:08x}, name: {name}, kind: ParamKind::{kind}, min: {min}, max: {max}, default: {default}, unit: {unit}, taper: Taper::{taper}, skew: {skew}, step: {step}, snap: &[{snap}], curve: &[{curve}], custom_text: {custom_text}, precision: {precision}, choices: &[{choices}], group: {group}, automatable: {automatable}, hidden: {hidden}, bypass: {bypass}, polyphonic: {polyphonic}, smoothing_ms: {smoothing}_f32, smoothing: Smoothing::{style:?}, inverted: {inverted}, readonly: {readonly}, reversed: {reversed}, meta: {meta}, hide_in_generic_ui: {hide_in_generic_ui}, choice_keys: &[{choice_keys}], labels: &[{labels}], short_name: {short_name}, role: {role}, vst3_old_ids: &[{vst3_old_ids}] }},",
+            "    ParamSpec {{ key: {key}, id: 0x{id:08x}, name: {name}, kind: ParamKind::{kind}, min: {min}, max: {max}, default: {default}, unit: {unit}, taper: Taper::{taper}, skew: {skew}, step: {step}, snap: &[{snap}], curve: &[{curve}], custom_text: {custom_text}, precision: {precision}, choices: &[{choices}], group: {group}, automatable: {automatable}, hidden: {hidden}, bypass: {bypass}, polyphonic: {polyphonic}, smoothing_ms: {smoothing}_f32, smoothing: Smoothing::{style:?}, inverted: {inverted}, readonly: {readonly}, reversed: {reversed}, meta: {meta}, hide_in_generic_ui: {hide_in_generic_ui}, choice_keys: &[{choice_keys}], labels: &[{labels}], short_name: {short_name}, role: {role}, vst3_old_ids: &[{vst3_old_ids}], meter: {meter} }},",
             key = rust_str(&param.key),
             id = param.id,
             name = rust_str(&param.name),
@@ -263,6 +282,10 @@ fn write_params(out: &mut String, params: &[ResolvedParam]) {
             short_name = rust_str(&param.short_name),
             role = match param.role {
                 Some(role) => format!("Some(crate::__nova_plugin::params::ParamRole::{role:?})"),
+                None => "None".to_owned(),
+            },
+            meter = match param.meter {
+                Some(kind) => format!("Some(crate::__nova_plugin::params::MeterKind::{kind:?})"),
                 None => "None".to_owned(),
             },
             vst3_old_ids = param
@@ -548,6 +571,12 @@ fn write_midi_map(
             Some(MidiControllerDecl::Cc(number)) => format!("Cc({number})"),
             Some(MidiControllerDecl::PitchBend) => "PitchBend".to_string(),
             Some(MidiControllerDecl::ChannelPressure) => "ChannelPressure".to_string(),
+            Some(MidiControllerDecl::Registered { bank, index }) => {
+                format!("Registered {{ bank: {bank}, index: {index} }}")
+            }
+            Some(MidiControllerDecl::Assignable { bank, index }) => {
+                format!("Assignable {{ bank: {bank}, index: {index} }}")
+            }
             None => {
                 return Err(Error::Bindings(format!(
                     "midi_map {:?}: unknown controller",
@@ -628,7 +657,7 @@ fn write_plugin_info(out: &mut String, manifest: &NovaManifest) -> Result<()> {
     };
     let _ = write!(
         out,
-        "pub static PLUGIN: PluginInfo = PluginInfo {{\n    id: {id},\n    name: {name},\n    vendor: {vendor},\n    version: env!(\"CARGO_PKG_VERSION\"),\n    kind: PluginKind::{kind},\n    state_version: {state},\n    params: PARAMS,\n    signals: SIGNALS,\n    buses: BUSES,\n    presets: PRESETS,\n    remote_pages: REMOTE_PAGES,\n    note_names: NOTE_NAMES,\n    preset_descriptors: PRESET_DESCRIPTORS,\n    midi_input: {midi_input},\n    midi_output: {midi_output},\n    voices: {voices},\n    mpe: {mpe},\n    midi_channels: {midi_channels},\n    midi_learn: {midi_learn},\n    midi_map: MIDI_MAP,\n    keyswitches: KEYSWITCHES,\n    io_configs: IO_CONFIGS,\n    bus_configs: BUS_CONFIGS,\n    main_port_names: ({main_in}, {main_out}),\n    groups: GROUPS,\n    ui: UiInfo {{ option: {option}, size: ({width}, {height}), min_size: ({min_w}, {min_h}), max_size: ({max_w}, {max_h}), resizable: {resizable}, keep_aspect_ratio: {keep_aspect}, keyboard: {keyboard}, allowed_origins: &[{origins}], image_origins: &[{image_origins}], background: {background}, keep_alive: {keep_alive} }},\n    non_portable: {non_portable},\n}};\n",
+        "pub static PLUGIN: PluginInfo = PluginInfo {{\n    id: {id},\n    name: {name},\n    vendor: {vendor},\n    version: env!(\"CARGO_PKG_VERSION\"),\n    kind: PluginKind::{kind},\n    state_version: {state},\n    params: PARAMS,\n    param_order: PARAM_ORDER,\n    signals: SIGNALS,\n    buses: BUSES,\n    presets: PRESETS,\n    remote_pages: REMOTE_PAGES,\n    note_names: NOTE_NAMES,\n    preset_descriptors: PRESET_DESCRIPTORS,\n    midi_input: {midi_input},\n    midi_output: {midi_output},\n    voices: {voices},\n    mpe: {mpe},\n    midi_channels: {midi_channels},\n    midi_learn: {midi_learn},\n    midi_map: MIDI_MAP,\n    keyswitches: KEYSWITCHES,\n    io_configs: IO_CONFIGS,\n    bus_configs: BUS_CONFIGS,\n    main_port_names: ({main_in}, {main_out}),\n    groups: GROUPS,\n    ui: UiInfo {{ option: {option}, size: ({width}, {height}), min_size: ({min_w}, {min_h}), max_size: ({max_w}, {max_h}), resizable: {resizable}, keep_aspect_ratio: {keep_aspect}, keyboard: {keyboard}, allowed_origins: &[{origins}], image_origins: &[{image_origins}], background: {background}, keep_alive: {keep_alive} }},\n    non_portable: {non_portable},\n}};\n",
         id = rust_str(&manifest.plugin.id),
         name = rust_str(&manifest.plugin.name),
         vendor = rust_str(&manifest.plugin.vendor),

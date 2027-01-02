@@ -511,7 +511,11 @@ impl Log for NovaLogger {
     }
 
     fn log(&self, record: &Record<'_>) {
-        self.logger().log(record);
+        let logger = self.logger();
+        if logger.enabled(record.metadata()) {
+            crate::forward::forward(record);
+        }
+        logger.log(record);
     }
 
     fn flush(&self) {

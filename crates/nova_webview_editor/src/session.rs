@@ -154,6 +154,10 @@ pub struct WebViewSession {
     window: Option<GuiWindow>,
     /// Called when the user closes a floating editor's window.
     on_window_closed: Option<Box<dyn Fn()>>,
+    /// Files from other apps may be dropped on the page (`set_file_drops`), kept for a
+    /// rebuilt WebView.
+    file_drops: bool,
+    on_files_dropped: Option<Box<dyn Fn(Vec<std::path::PathBuf>)>>,
     /// What the WebView is built from, again after its browser process died or on Reload.
     webview_config: WebViewConfig,
     initial_data: Option<InitialData>,
@@ -309,6 +313,8 @@ impl WebViewSession {
             notices,
             window: Some(config.window),
             on_window_closed: None,
+            file_drops: false,
+            on_files_dropped: None,
             webview_config,
             initial_data: config.initial_data,
             page_origin: url_origin(&page_origin),
@@ -382,6 +388,11 @@ impl WebViewSession {
         {
             // It still works; it shows before the host asks.
             log::warn!("the new WebView refused to hide: {error}");
+        }
+        if self.file_drops
+            && let Err(error) = webview.set_file_drops(true)
+        {
+            log::warn!("the new WebView refused file drops: {error}");
         }
         self.page_load = Some(webview.page_load());
         self.web_view = Some(webview);
@@ -495,6 +506,11 @@ impl WebViewSession {
                     closed();
                 }
             }
+            WebViewEvent::FilesDropped(paths) => {
+                if let Some(dropped) = &self.on_files_dropped {
+                    dropped(paths);
+                }
+            }
             WebViewEvent::RuntimeUnavailable(problem) => {
                 log::error!(
                     "{}: no usable WebView runtime ({problem:?})\n{}",
@@ -562,6 +578,45 @@ impl WebViewSession {
     /// CLAP `gui.closed`).
     pub fn on_window_closed(&mut self, closed: impl Fn() + 'static) {
         self.on_window_closed = Some(Box::new(closed));
+    }
+
+    /// Called with the paths of the files dropped on the page from other apps, while drops
+    /// are on ([`Self::set_file_drops`]).
+    pub fn on_files_dropped(&mut self, dropped: impl Fn(Vec<std::path::PathBuf>) + 'static) {
+        self.on_files_dropped = Some(Box::new(dropped));
+    }
+
+    /// Starts dragging the files at `paths` out of the page to other apps, from the mouse
+    /// button held now.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::Message`] when there's no WebView, the backend can't drag files out, or
+    /// no button is held.
+    pub fn start_file_drag(&self, paths: &[std::path::PathBuf]) -> PluginResult<()> {
+        let web_view = self
+            .web_view
+            .as_ref()
+            .ok_or_else(|| PluginError::Message("no WebView to drag from".into()))?;
+        web_view
+            .start_file_drag(paths)
+            .map_err(|error| PluginError::Message(format!("can't drag the files: {error}").into()))
+    }
+
+    /// Whether files dragged in from other apps may be dropped on the page (off at first),
+    /// for this WebView and any built after it.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::Message`] when the WebView refuses (it is closed).
+    pub fn set_file_drops(&mut self, on: bool) -> PluginResult<()> {
+        self.file_drops = on;
+        match &self.web_view {
+            Some(web_view) => web_view.set_file_drops(on).map_err(|error| {
+                PluginError::Message(format!("failed to set file drops: {error}").into())
+            }),
+            None => Ok(()),
+        }
     }
 
     /// A floating editor's window title.

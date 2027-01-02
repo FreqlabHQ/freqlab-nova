@@ -2,9 +2,12 @@
 //! child process: a plugin that crashes or hangs while being scanned takes down the child,
 //! and the host records the file as bad.
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use nova_files::PrivateTempDir;
@@ -104,6 +107,8 @@ pub fn scan_file(path: &Path, instantiate: bool) -> Result<Vec<PluginDescription
         Some(PluginFormat::Clap) => scan_clap(path, instantiate),
         #[cfg(feature = "vst3")]
         Some(PluginFormat::Vst3) => crate::vst3::scan_bundle(path, instantiate),
+        // Described by its Turtle files: nothing is instantiated.
+        Some(PluginFormat::Lv2) => crate::lv2::scan_bundle(path),
         #[cfg(target_os = "macos")]
         Some(PluginFormat::Au) => crate::au::scan_bundle(path, instantiate),
         _ => Err(ScanError::NotAPlugin {
@@ -129,30 +134,27 @@ fn scan_clap(path: &Path, instantiate: bool) -> Result<Vec<PluginDescription>, S
                     created_for_ports(path, &descriptor.name, created)
                 })
                 .flatten()
-                .map(|instance| PortSummary {
-                    audio_inputs: instance
-                        .audio_ports(true)
-                        .iter()
-                        .map(|port| port.channels)
-                        .collect(),
-                    audio_outputs: instance
-                        .audio_ports(false)
-                        .iter()
-                        .map(|port| port.channels)
-                        .collect(),
-                    note_inputs: instance.note_ports(true).len() as u32,
-                    note_outputs: instance.note_ports(false).len() as u32,
-                    note_dialects_in: instance
-                        .note_ports(true)
-                        .iter()
-                        .fold(0, |all, port| all | port.supported_dialects),
-                    note_dialects_out: instance
-                        .note_ports(false)
-                        .iter()
-                        .fold(0, |all, port| all | port.supported_dialects),
-                    params: instance.params().len() as u32,
-                    has_gui: instance.has_gui(),
-                    has_state: instance.has_state(),
+                .map(|instance| {
+                    let notes = crate::HostedPlugin::note_ports(&instance);
+                    PortSummary {
+                        audio_inputs: instance
+                            .audio_ports(true)
+                            .iter()
+                            .map(|port| port.channels)
+                            .collect(),
+                        audio_outputs: instance
+                            .audio_ports(false)
+                            .iter()
+                            .map(|port| port.channels)
+                            .collect(),
+                        note_inputs: notes.inputs,
+                        note_outputs: notes.outputs,
+                        note_dialects_in: notes.dialects_in,
+                        note_dialects_out: notes.dialects_out,
+                        params: instance.params().len() as u32,
+                        has_gui: instance.has_gui(),
+                        has_state: instance.has_state(),
+                    }
                 });
             let (major, minor, revision) = descriptor.clap_version;
             Ok(PluginDescription {
@@ -219,6 +221,70 @@ pub(crate) const STDERR_EXCERPT: usize = 2000;
 /// A host waits this long for one file by default.
 pub const DEFAULT_SCAN_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Stops a scan or skips files in it from another thread, and tells which files are being
+/// scanned now. One for each scan ([`KnownPluginList::scan_parallel_with`](crate::KnownPluginList::scan_parallel_with)).
+#[derive(Debug, Default)]
+pub struct ScanControl {
+    stopped: AtomicBool,
+    skipped: Mutex<HashSet<PathBuf>>,
+    scanning: Mutex<Vec<(PathBuf, Instant)>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl ScanControl {
+    /// A scan neither stopped nor skipping anything.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Stops the scan: no file starts after this, and the files being scanned are given
+    /// up ([`ScanError::Stopped`]), to be scanned next time.
+    pub fn stop(&self) {
+        self.stopped.store(true, Ordering::Release);
+    }
+
+    /// Whether [`stop`](Self::stop) was called.
+    pub fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
+    }
+
+    /// Skips `path`: its scanner process is killed if it is being scanned, or it isn't
+    /// started if it hasn't been yet ([`ScanError::Skipped`]).
+    pub fn skip(&self, path: &Path) {
+        lock(&self.skipped).insert(path.to_path_buf());
+    }
+
+    /// The files being scanned now, each with how long it has taken so far, longest first.
+    pub fn scanning(&self) -> Vec<(PathBuf, Duration)> {
+        lock(&self.scanning)
+            .iter()
+            .map(|(path, started)| (path.clone(), started.elapsed()))
+            .collect()
+    }
+
+    /// Why `path` mustn't be scanned on, if it mustn't.
+    fn interruption(&self, path: &Path) -> Option<ScanError> {
+        if self.is_stopped() {
+            Some(ScanError::Stopped)
+        } else if lock(&self.skipped).contains(path) {
+            Some(ScanError::Skipped)
+        } else {
+            None
+        }
+    }
+
+    fn begin(&self, path: &Path) {
+        lock(&self.scanning).push((path.to_path_buf(), Instant::now()));
+    }
+
+    fn end(&self, path: &Path) {
+        lock(&self.scanning).retain(|(scanning, _)| scanning != path);
+    }
+}
+
 impl OutOfProcessScanner {
     /// Runs `program` (which must call [`helper_main`]) for each file.
     pub fn new(program: impl Into<PathBuf>) -> Self {
@@ -263,12 +329,38 @@ impl OutOfProcessScanner {
 impl Scanner for OutOfProcessScanner {
     fn scan(&self, path: &Path) -> Result<Vec<PluginDescription>, ScanError> {
         let dir = PrivateTempDir::new(SCAN_DIR_PREFIX)?;
-        self.run_child(path, dir.path())
+        self.run_child(path, dir.path(), None)
     }
 }
 
 impl OutOfProcessScanner {
-    fn run_child(&self, path: &Path, dir: &Path) -> Result<Vec<PluginDescription>, ScanError> {
+    /// As [`Scanner::scan`], killing the scanner process if `control` stops the scan or
+    /// skips the file meanwhile.
+    ///
+    /// # Errors
+    ///
+    /// As [`Scanner::scan`], and [`ScanError::Stopped`] or [`ScanError::Skipped`].
+    pub fn scan_with(
+        &self,
+        path: &Path,
+        control: &ScanControl,
+    ) -> Result<Vec<PluginDescription>, ScanError> {
+        if let Some(error) = control.interruption(path) {
+            return Err(error);
+        }
+        let dir = PrivateTempDir::new(SCAN_DIR_PREFIX)?;
+        control.begin(path);
+        let result = self.run_child(path, dir.path(), Some(control));
+        control.end(path);
+        result
+    }
+
+    fn run_child(
+        &self,
+        path: &Path,
+        dir: &Path,
+        control: Option<&ScanControl>,
+    ) -> Result<Vec<PluginDescription>, ScanError> {
         let out = dir.join("result.json");
         let stderr_path = dir.join("stderr.txt");
         let stderr = std::fs::File::create_new(&stderr_path)?;
@@ -298,6 +390,10 @@ impl OutOfProcessScanner {
                 return Err(ScanError::TimedOut {
                     millis: millis(self.timeout),
                 });
+            }
+            if let Some(error) = control.and_then(|control| control.interruption(path)) {
+                kill_and_reap(&mut child);
+                return Err(error);
             }
             std::thread::sleep(Duration::from_millis(10));
         };
@@ -381,7 +477,7 @@ struct ChildResult {
 /// Does what this process was started for, if it was started as a host's helper, and
 /// returns the exit code to end with; `None` for a normal start. A helper either scans
 /// one file (`--nova-scan-plugin <file> --out <result> [--instantiate]` anywhere in its
-/// arguments, see [`OutOfProcessScanner`]) or, on Unix, serves one plugin to its host
+/// arguments, see [`OutOfProcessScanner`]) or serves one plugin to its host
 /// (`--nova-host-plugin`, see `RemotePlugin`).
 ///
 /// Call it first thing in `main` of a host that is its own helper
@@ -403,7 +499,7 @@ pub fn helper_main() -> Option<i32> {
 )]
 pub fn helper_main_from(args: impl IntoIterator<Item = OsString>) -> Option<i32> {
     let args: Vec<OsString> = args.into_iter().collect();
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     if args.iter().any(|arg| arg == crate::REMOTE_ARG) {
         return Some(crate::remote::child::run());
     }

@@ -1,6 +1,8 @@
 use super::*;
 use nova_manifest::nova_schema::param_id;
 
+mod order;
+
 #[test]
 fn a_recorded_id_with_the_top_bit_set_explains_itself() {
     let manifest = NovaManifest::parse(MANIFEST).unwrap();
@@ -52,7 +54,7 @@ fn setup(name: &str, manifest: &str) -> PluginPaths {
 fn generates_bindings_and_registry() {
     let manifest = NovaManifest::parse(MANIFEST).unwrap();
     let params = manifest.resolved_params().unwrap();
-    let rust = generate_rust(&manifest, &params, &[], "nova_generated").unwrap();
+    let rust = generate_rust(&manifest, &params, &[], "nova_generated", &[]).unwrap();
     assert!(rust.contains(&format!(
         "pub const TIME: u32 = 0x{:08x};",
         param_id("time")
@@ -75,7 +77,7 @@ fn curves_snaps_smoothing_and_inversion_reach_both_bindings() {
     );
     let manifest = NovaManifest::parse(&text).unwrap();
     let params = manifest.resolved_params().unwrap();
-    let rust = generate_rust(&manifest, &params, &[], "nova_generated").unwrap();
+    let rust = generate_rust(&manifest, &params, &[], "nova_generated", &[]).unwrap();
     assert!(rust.contains(
         "taper: Taper::Curve, skew: 1.0, step: 0.0, snap: &[], curve: &[(0.0, 20.0), (0.5, 1000.0), (1.0, 20000.0)]"
     ));
@@ -86,6 +88,25 @@ fn curves_snaps_smoothing_and_inversion_reach_both_bindings() {
     assert!(ts.contains(r#"taper: "curve""#));
     assert!(ts.contains("curve: [[0, 20], [0.5, 1000], [1, 20000]], inverted: true }"));
     assert!(ts.contains("snap: [125, 250] }"));
+}
+
+#[test]
+fn a_meter_reaches_the_rust_bindings() {
+    let text = format!(
+        "{MANIFEST}\n[[param]]\nkey = \"reduction\"\nrange = [-30.0, 0.0]\ndefault = 0.0\nunit = \"dB\"\nreadonly = true\nmeter = \"gain-reduction\"\n"
+    );
+    let manifest = NovaManifest::parse(&text).unwrap();
+    let params = manifest.resolved_params().unwrap();
+    let rust = generate_rust(&manifest, &params, &[], "nova_generated", &[]).unwrap();
+    assert!(
+        rust.contains("meter: Some(crate::__nova_plugin::params::MeterKind::GainReduction) },")
+    );
+    assert!(rust.contains("key: \"time\""));
+    assert_eq!(
+        rust.matches("meter: None }").count(),
+        3,
+        "time, mode and bypass"
+    );
 }
 
 #[test]
@@ -101,7 +122,7 @@ fn param_arrays_expand_and_generate_index_arrays() {
     let params = manifest.resolved_params().unwrap();
     let second = params.iter().find(|p| p.key == "band_gain_2").unwrap();
     assert_eq!(second.name, "Band 2 Gain");
-    let rust = generate_rust(&manifest, &params, &[], "nova_generated").unwrap();
+    let rust = generate_rust(&manifest, &params, &[], "nova_generated", &[]).unwrap();
     let first = params.iter().position(|p| p.key == "band_gain_1").unwrap();
     assert!(rust.contains(&format!(
         "pub const BAND_GAIN: [usize; 3] = [{}, {}, {}];",
@@ -123,7 +144,7 @@ fn param_arrays_expand_and_generate_index_arrays() {
 fn the_editor_kind_and_keyboard_default_are_generated_as_enums() {
     let manifest = NovaManifest::parse(MANIFEST).unwrap();
     let params = manifest.resolved_params().unwrap();
-    let rust = generate_rust(&manifest, &params, &[], "nova_generated").unwrap();
+    let rust = generate_rust(&manifest, &params, &[], "nova_generated", &[]).unwrap();
     let option = manifest.ui.option.as_str();
     let variant = match option {
         "dom" => "Dom",
@@ -141,7 +162,7 @@ fn the_editor_kind_and_keyboard_default_are_generated_as_enums() {
     let text = format!("{MANIFEST}\n[ui]\noption = \"none\"\nkeyboard = \"js\"\n");
     let manifest = NovaManifest::parse(&text).unwrap();
     let params = manifest.resolved_params().unwrap();
-    let rust = generate_rust(&manifest, &params, &[], "nova_generated").unwrap();
+    let rust = generate_rust(&manifest, &params, &[], "nova_generated", &[]).unwrap();
     assert!(rust.contains("option: UiOption::None,"));
     assert!(rust.contains("keyboard: UiKeyboard::Js,"));
 }
@@ -153,7 +174,7 @@ fn note_names_and_mpe_are_generated() {
     );
     let manifest = NovaManifest::parse(&text).unwrap();
     let params = manifest.resolved_params().unwrap();
-    let rust = generate_rust(&manifest, &params, &[], "nova_generated").unwrap();
+    let rust = generate_rust(&manifest, &params, &[], "nova_generated", &[]).unwrap();
     assert!(rust.contains("NoteName { name: \"Kick\", port: -1, key: 36, channel: -1 }"));
     assert!(rust.contains("key: 38, channel: 9 }"));
     assert!(rust.contains("note_names: NOTE_NAMES,"));
@@ -170,7 +191,7 @@ fn bus_defaults_bus_configs_and_discrete_layouts_are_generated() {
     );
     let manifest = NovaManifest::parse(&text).unwrap();
     let params = manifest.resolved_params().unwrap();
-    let rust = generate_rust(&manifest, &params, &[], "nova_generated").unwrap();
+    let rust = generate_rust(&manifest, &params, &[], "nova_generated", &[]).unwrap();
     assert!(rust.contains(
         "channels: 3, layout: &crate::__nova_plugin::ChannelLayout { name: \"discrete-3\", channels: 3, kind: crate::__nova_plugin::LayoutKind::Discrete }, default_active: false }"
     ));
@@ -192,6 +213,7 @@ fn bus_defaults_bus_configs_and_discrete_layouts_are_generated() {
         &plain.resolved_params().unwrap(),
         &[],
         "nova_generated",
+        &[],
     )
     .unwrap();
     assert!(rust.contains("pub static BUS_CONFIGS: &[crate::__nova_plugin::BusConfig] = &[\n];"));
@@ -320,7 +342,7 @@ fn colliding_constant_names_are_rejected() {
     let manifest = NovaManifest::parse(&text).unwrap();
     let params = manifest.resolved_params().unwrap();
     assert!(
-        generate_rust(&manifest, &params, &[], "nova_generated")
+        generate_rust(&manifest, &params, &[], "nova_generated", &[])
             .unwrap_err()
             .to_string()
             .contains("A_B")
@@ -337,7 +359,7 @@ fn array_and_param_constants_and_choice_enums_must_not_collide() {
     // step_1/step_2 and step are distinct keys, so codegen must catch the constants.
     let manifest = NovaManifest::parse(&text).unwrap();
     let params = manifest.resolved_params().unwrap();
-    let error = generate_rust(&manifest, &params, &[], "nova_generated")
+    let error = generate_rust(&manifest, &params, &[], "nova_generated", &[])
         .unwrap_err()
         .to_string();
     assert!(error.contains("STEP"), "{error}");
@@ -347,7 +369,7 @@ fn array_and_param_constants_and_choice_enums_must_not_collide() {
     );
     let manifest = NovaManifest::parse(&text).unwrap();
     let params = manifest.resolved_params().unwrap();
-    let error = generate_rust(&manifest, &params, &[], "nova_generated")
+    let error = generate_rust(&manifest, &params, &[], "nova_generated", &[])
         .unwrap_err()
         .to_string();
     assert!(error.contains("choice::Osc1"), "{error}");
@@ -360,7 +382,7 @@ fn remote_pages_use_the_resolved_host_id() {
     );
     let manifest = NovaManifest::parse(&text).unwrap();
     let params = manifest.resolved_params().unwrap();
-    let rust = generate_rust(&manifest, &params, &[], "nova_generated").unwrap();
+    let rust = generate_rust(&manifest, &params, &[], "nova_generated", &[]).unwrap();
     let page = rust
         .lines()
         .find(|line| line.contains("RemoteControlsPage {"))
@@ -378,7 +400,7 @@ fn remote_page_ids_hash_the_page_key() {
     );
     let manifest = NovaManifest::parse(&text).unwrap();
     let params = manifest.resolved_params().unwrap();
-    let rust = generate_rust(&manifest, &params, &[], "nova_generated").unwrap();
+    let rust = generate_rust(&manifest, &params, &[], "nova_generated", &[]).unwrap();
     let pages: Vec<&str> = rust
         .lines()
         .filter(|line| line.contains("RemoteControlsPage {"))
@@ -407,7 +429,7 @@ fn preset_tags_come_from_the_mediabay_vocabulary_or_plugin_toml() {
     let presets = read_presets(&paths.presets, &manifest, &params).unwrap();
     assert_eq!(presets[0].tags, ["Warm", "Analog"]);
     assert_eq!(presets[0].author, "Test", "the vendor by default");
-    let rust = generate_rust(&manifest, &params, &presets, "nova_generated").unwrap();
+    let rust = generate_rust(&manifest, &params, &presets, "nova_generated", &[]).unwrap();
     assert!(
         rust.contains(r#"creator: c"Test", tags: &[c"Warm", c"Analog"]"#),
         "{rust}"
@@ -533,11 +555,11 @@ fn a_bundle_gets_a_module_per_plugin_and_files_beside_each() {
 #[test]
 fn midi_maps_and_learn_are_generated_with_parameter_indices() {
     let text = format!(
-        "{MANIFEST}\n[midi]\ninput = true\nlearn = true\n\n[[midi_map]]\nparam = \"mode\"\ncontroller = \"cc71\"\nchannel = 2\n\n[[midi_map]]\nparam = \"time\"\ncontroller = \"pitch-bend\"\n"
+        "{MANIFEST}\n[midi]\ninput = true\nlearn = true\n\n[[midi_map]]\nparam = \"mode\"\ncontroller = \"cc71\"\nchannel = 2\n\n[[midi_map]]\nparam = \"time\"\ncontroller = \"pitch-bend\"\n\n[[midi_map]]\nparam = \"mode\"\ncontroller = \"assignable-1-20\"\n"
     );
     let manifest = NovaManifest::parse(&text).unwrap();
     let params = manifest.resolved_params().unwrap();
-    let rust = generate_rust(&manifest, &params, &[], "nova_generated").unwrap();
+    let rust = generate_rust(&manifest, &params, &[], "nova_generated", &[]).unwrap();
     let index = |key: &str| params.iter().position(|param| param.key == key).unwrap();
     assert!(rust.contains(&format!(
         "MidiMapEntry {{ param: {}, channel: Some(2), controller: crate::__nova_plugin::MidiController::Cc(71) }}",
@@ -546,6 +568,10 @@ fn midi_maps_and_learn_are_generated_with_parameter_indices() {
     assert!(rust.contains(&format!(
         "MidiMapEntry {{ param: {}, channel: None, controller: crate::__nova_plugin::MidiController::PitchBend }}",
         index("time")
+    )));
+    assert!(rust.contains(&format!(
+        "MidiMapEntry {{ param: {}, channel: None, controller: crate::__nova_plugin::MidiController::Assignable {{ bank: 1, index: 20 }} }}",
+        index("mode")
     )));
     assert!(rust.contains("midi_learn: true,"));
     assert!(rust.contains("midi_map: MIDI_MAP,"));
@@ -558,7 +584,7 @@ fn keyswitches_are_generated_with_short_names_and_ranges() {
     );
     let manifest = NovaManifest::parse(&text).unwrap();
     let params = manifest.resolved_params().unwrap();
-    let rust = generate_rust(&manifest, &params, &[], "nova_generated").unwrap();
+    let rust = generate_rust(&manifest, &params, &[], "nova_generated", &[]).unwrap();
     assert!(rust.contains(
         "Keyswitch { name: \"Staccatissimo\", short_name: \"Staccati\", key_min: 24, key_max: 24 }"
     ));
@@ -577,7 +603,7 @@ fn bindings_are_one_module_with_the_presets_inside() {
     let manifest = NovaManifest::parse(MANIFEST).unwrap();
     let params = manifest.resolved_params().unwrap();
     for module in ["nova_generated", "trim"] {
-        let rust = generate_rust(&manifest, &params, &[], module).unwrap();
+        let rust = generate_rust(&manifest, &params, &[], module, &[]).unwrap();
         let header = format!(
             "// Generated by nova_codegen from plugin.toml. Do not edit.\n#[allow(dead_code, missing_docs, clippy::all, reason = \"generated: a plugin uses the items it needs\")]\npub mod {module} {{\n"
         );
@@ -602,7 +628,7 @@ fn an_empty_remote_slot_is_not_parameter_zero() {
     );
     let manifest = NovaManifest::parse(&text).unwrap();
     let params = manifest.resolved_params().unwrap();
-    let rust = generate_rust(&manifest, &params, &[], "nova_generated").unwrap();
+    let rust = generate_rust(&manifest, &params, &[], "nova_generated", &[]).unwrap();
     let page = rust
         .lines()
         .find(|line| line.contains("RemoteControlsPage {"))
@@ -619,7 +645,7 @@ fn an_empty_remote_slot_is_not_parameter_zero() {
 fn choice_text_is_escaped_into_the_enum_docs() {
     let manifest = NovaManifest::parse(MANIFEST).unwrap();
     let params = manifest.resolved_params().unwrap();
-    let rust = generate_rust(&manifest, &params, &[], "nova_generated").unwrap();
+    let rust = generate_rust(&manifest, &params, &[], "nova_generated", &[]).unwrap();
     assert!(
         rust.contains("    #[doc = \"`mode`: Clean, Tape \\\"warm\\\".\"]\n"),
         "{rust}"

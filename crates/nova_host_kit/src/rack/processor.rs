@@ -1,25 +1,27 @@
-//! The rack's audio thread: the host's buses, notes and transport into the slot's graph,
-//! the graph's output back.
+//! The rack's audio thread: the host's buses, notes and transport into the slot graph,
+//! the macros into their slots' plugins, and the graph's output back.
 
 use std::any::Any;
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use nova_graph::{Event, EventBuffer, EventKind, GraphProcessor, Node, NoteTarget};
+use nova_graph::EventBuffer;
 use nova_plugin_api::layout::ChannelLayout;
 use nova_plugin_api::{
     ActiveProcessor, AudioChannelPair, AudioPortChannels, HostTail, InactiveProcessor, InputEvent,
-    ParamFlushContext, PluginResult, ProcessContext, ProcessStatus,
+    OutputEvent, ParamFlushContext, ParamValueEvent, PluginResult, ProcessContext, ProcessStatus,
 };
 
+use super::automation::AutomationSender;
 use super::layout::RackLayout;
 use super::params::host_param;
 use super::shared::Shared;
+use crate::slot_graph::SlotGraphProcessor;
 
 pub(crate) struct RackProcessor {
     shared: Arc<Shared>,
-    graph: GraphProcessor,
+    graph: SlotGraphProcessor,
     host_tail: Option<Box<dyn HostTail>>,
     /// The graph's input channels: every input bus's, main first.
     inputs: Vec<Vec<f32>>,
@@ -32,6 +34,7 @@ pub(crate) struct RackProcessor {
     max_block: usize,
     events_in: EventBuffer,
     events_out: EventBuffer,
+    automation: AutomationSender,
 }
 
 /// Each bus's channels among a side's, bus after bus at its layout's width.
@@ -70,7 +73,7 @@ impl RackProcessor {
     /// `[main-thread]` Allocates everything `process` uses, for the buses at `layout`.
     pub(crate) fn new(
         shared: Arc<Shared>,
-        graph: GraphProcessor,
+        graph: SlotGraphProcessor,
         host_tail: Option<Box<dyn HostTail>>,
         layout: &RackLayout,
         max_block: usize,
@@ -89,20 +92,17 @@ impl RackProcessor {
             host_tail,
             events_in: EventBuffer::default(),
             events_out: EventBuffer::default(),
+            automation: AutomationSender::default(),
         }
     }
 
-    /// The macro's value as the hosted parameter it drives, at `time`.
-    fn send_macro(&mut self, index: usize, time: u32) {
-        if let Some((param_id, value)) = self.shared.macros[index].plain() {
-            self.events_in.push(Event {
-                time,
-                kind: EventKind::ParamValue {
-                    param_id,
-                    note: NoteTarget::ALL,
-                    value,
-                },
-            });
+    /// The macro's value as the hosted parameter it drives, at `time`: only its slot's
+    /// plugin hears it.
+    fn send_macro(&self, index: usize, time: u32) {
+        if let Some(plain) = self.shared.macros[index].plain() {
+            // Dropped only past the hundreds of changes a slot takes in one block.
+            self.graph
+                .set_param(plain.to, time, plain.param_id, plain.value);
         }
     }
 }
@@ -122,6 +122,12 @@ impl ActiveProcessor for RackProcessor {
         let frames = (context.frames_count as usize).min(self.max_block);
         self.events_in.clear();
         self.events_out.clear();
+        // First: they are at the block's start.
+        self.automation.send(
+            &self.shared.automation,
+            self.shared.spec.macro_ids,
+            &mut context.events.output,
+        );
         for index in 0..self.shared.macros.len() {
             if self.shared.macros[index]
                 .pending
@@ -136,6 +142,32 @@ impl ActiveProcessor for RackProcessor {
                 InputEvent::ParamValue(change) => {
                     if let Some(index) = host_param(&self.shared, change.param_id, change.value) {
                         self.send_macro(index, change.time);
+                    }
+                }
+                // A controller bound to a macro (or being learnt) moves the macro instead
+                // of reaching the plugin; the host hears the macro's new value.
+                InputEvent::Midi(midi)
+                    if midi.data[0] & 0xF0 == 0xB0
+                        && let Some(moved) = self.shared.midi_learn.control_change(
+                            midi.data[0] & 0x0F,
+                            midi.data[1],
+                            midi.data[2],
+                        ) =>
+                {
+                    self.shared.macros[moved.index].value.set(moved.value);
+                    self.send_macro(moved.index, midi.time);
+                    if let Some(&param_id) = self.shared.spec.macro_ids.get(moved.index) {
+                        let _ = context.events.output.try_push(OutputEvent::ParamValue(
+                            ParamValueEvent {
+                                time: midi.time,
+                                param_id,
+                                value: moved.value,
+                                note_id: -1,
+                                port_index: -1,
+                                channel: -1,
+                                key: -1,
+                            },
+                        ));
                     }
                 }
                 other => {
@@ -226,7 +258,12 @@ impl ActiveProcessor for RackProcessor {
         Ok(ProcessStatus::Continue)
     }
 
-    fn flush_params(&mut self, context: ParamFlushContext<'_>) -> PluginResult<()> {
+    fn flush_params(&mut self, mut context: ParamFlushContext<'_>) -> PluginResult<()> {
+        self.automation.send(
+            &self.shared.automation,
+            self.shared.spec.macro_ids,
+            &mut context.events.output,
+        );
         for change in context.events.input.parameter_values() {
             if let Some(index) = host_param(&self.shared, change.param_id, change.value) {
                 self.shared.macros[index]
@@ -239,19 +276,38 @@ impl ActiveProcessor for RackProcessor {
 }
 
 /// The rack while inactive: parameter flushes only.
-pub(crate) struct InactiveRack(pub(crate) Arc<Shared>);
+pub(crate) struct InactiveRack {
+    shared: Arc<Shared>,
+    automation: AutomationSender,
+}
+
+impl InactiveRack {
+    pub(crate) fn new(shared: Arc<Shared>) -> Self {
+        Self {
+            shared,
+            automation: AutomationSender::default(),
+        }
+    }
+}
 
 impl InactiveProcessor for InactiveRack {
     fn into_any(self: Box<Self>) -> Box<dyn Any + Send> {
         self
     }
 
-    fn flush_params(&mut self, context: ParamFlushContext<'_>) -> PluginResult<()> {
+    fn flush_params(&mut self, mut context: ParamFlushContext<'_>) -> PluginResult<()> {
+        self.automation.send(
+            &self.shared.automation,
+            self.shared.spec.macro_ids,
+            &mut context.events.output,
+        );
         let (mut macros, mut bypass) = (false, false);
         for change in context.events.input.parameter_values() {
-            match host_param(&self.0, change.param_id, change.value) {
+            match host_param(&self.shared, change.param_id, change.value) {
                 Some(index) => {
-                    self.0.macros[index].pending.store(true, Ordering::Release);
+                    self.shared.macros[index]
+                        .pending
+                        .store(true, Ordering::Release);
                     macros = true;
                 }
                 None => bypass = true,
@@ -261,12 +317,15 @@ impl InactiveProcessor for InactiveRack {
         // bypass, and the macros when the main side is busy, wait for the next callback.
         let applied = macros
             && self
-                .0
+                .shared
                 .with_main(|main, shared| main.apply_macros_inactive(shared))
                 .is_some();
         if bypass || (macros && !applied) {
-            self.0.request_callback();
+            self.shared.request_callback();
         }
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

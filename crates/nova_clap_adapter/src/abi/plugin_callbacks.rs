@@ -243,6 +243,7 @@ pub(super) unsafe extern "C" fn plugin_activate(
             log::warn!("plugin.activate: missing plugin instance");
             return false;
         };
+        let _log = instance.forward_log();
         let activated = activate(instance, sample_rate, min_frames_count, max_frames_count);
         instance.request_missed_main_thread_callback();
         activated
@@ -282,6 +283,7 @@ fn activate(
         log::warn!("plugin.activate: inactive processor is unavailable");
         return false;
     };
+    instance.transport_context.clear();
 
     let processor = match core.activate(
         ActivateContext {
@@ -351,6 +353,7 @@ pub(super) unsafe extern "C" fn plugin_deactivate(plugin: *const clap_plugin) {
             log::warn!("plugin.deactivate: missing plugin instance");
             return;
         };
+        let _log = instance.forward_log();
         deactivate(instance);
         instance.request_missed_main_thread_callback();
     });
@@ -374,9 +377,7 @@ pub(super) fn deactivate(instance: &PluginInstanceState) {
     };
     // A stop the processor was too busy to take is made before it goes.
     if instance.stop_pending.swap(false, Ordering::AcqRel) {
-        let _ = instance
-            .processor_fault
-            .run("plugin.stop_processing", || processor.stop_processing());
+        let _ = instance.run_processor("plugin.stop_processing", || processor.stop_processing());
     }
     let mut core = instance.call_core();
     let Some(core) = core.as_mut() else {
@@ -421,8 +422,7 @@ pub(super) unsafe extern "C" fn plugin_stop_processing(plugin: *const clap_plugi
                 // Not made after a panic, and a panic here silences `process` from then
                 // on, as one in `process` does.
                 let _ = instance
-                    .processor_fault
-                    .run("plugin.stop_processing", || processor.stop_processing());
+                    .run_processor("plugin.stop_processing", || processor.stop_processing());
             }
         });
         if ran.is_none() {
@@ -448,9 +448,7 @@ pub(super) unsafe extern "C" fn plugin_reset(plugin: *const clap_plugin) {
             if let Some(processor) = processor {
                 // A panic here leaves the DSP half reset: the latch silences `process`
                 // from then on, as a panic in `process` does.
-                let _ = instance
-                    .processor_fault
-                    .run("plugin.reset", || processor.reset());
+                let _ = instance.run_processor("plugin.reset", || processor.reset());
             } else {
                 nova_log::rtdebug!("plugin.reset: no processor is available");
             }
@@ -527,7 +525,7 @@ pub(super) unsafe extern "C" fn plugin_process(
                     return CLAP_PROCESS_SLEEP;
                 };
 
-                let processed = instance.processor_fault.run("plugin.process", || {
+                let processed = instance.run_processor("plugin.process", || {
                     // Loads first: a swap's read-modify-write only when a call waits.
                     if instance.stop_pending.load(Ordering::Relaxed)
                         && instance.stop_pending.swap(false, Ordering::AcqRel)
@@ -545,6 +543,7 @@ pub(super) unsafe extern "C" fn plugin_process(
                         // -1 when the host has no steady clock.
                         transport.steady_time =
                             (process.steady_time >= 0).then_some(process.steady_time);
+                        instance.transport_context.apply(&mut transport);
                         transport
                     });
                     let context =
@@ -671,6 +670,8 @@ pub(super) unsafe extern "C" fn plugin_on_main_thread(plugin: *const clap_plugin
             log::warn!("plugin.on_main_thread: missing plugin instance");
             return;
         };
+        let _log = instance.forward_log();
+        instance.report_fault();
         // Tried, not awaited: a host that answers `request_callback` synchronously, from
         // inside a call into the core, arrives here with the core already locked. The
         // callback is remembered and asked for again once that call has returned.

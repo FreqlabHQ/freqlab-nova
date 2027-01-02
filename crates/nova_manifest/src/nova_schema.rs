@@ -41,7 +41,7 @@
 //!
 //! [audio]                    # main bus layouts the host may pick; the first is the default
 //! layouts = ["stereo", "mono"]   # also lcr, lcrs, quad, 5.0, 5.1, 6.0, 6.1, 7.0, 7.1,
-//!                                # 5.1.2, 7.0.2, 7.1.2, 5.1.4, 7.0.4, 7.1.4, 7.1.6,
+//!                                # 5.1.2, 7.0.2, 7.1.2, 5.1.4, 7.0.4, 7.1.4, 7.1.6, 9.1.6,
 //!                                # ambisonic-1 .. ambisonic-7, discrete-1 .. discrete-64
 //! bus_configs = [                # optional: extra-bus sets a CLAP host may pick from
 //!   { name = "Main + Dry", outputs = 1 },   # first is the default; omitted = every bus
@@ -60,7 +60,7 @@
 //!
 //! [[midi_map]]               # a controller that moves a parameter
 //! param = "cutoff"
-//! controller = "cc74"        # or "pitch-bend", "channel-pressure"
+//! controller = "cc74"        # or "pitch-bend", "channel-pressure", "registered-0-5"
 //! channel = 0                # every channel when absent
 //! ```
 
@@ -70,6 +70,7 @@ use std::path::Path;
 use serde::Deserialize;
 
 pub use audio::{AudioSection, BusConfigDecl, BusDecl, BusDirection, IoConfigDecl, IoConfigSpec};
+pub use midi_map::{MidiControllerDecl, MidiMapDecl};
 pub use remote_pages::{
     PAGE_SIZE, PresetsSection, RemoteControlDecl, RemoteControlTable, RemotePageDecl,
     ResolvedControl, ResolvedPage,
@@ -153,7 +154,8 @@ pub const PARAM_SHORT_NAME_MAX: usize = 31;
 pub const KEYSWITCH_SHORT_NAME_MAX: usize = 8;
 
 /// An articulation the instrument switches to when a key (or a key in a range) is played,
-/// for hosts' expression maps (`[[keyswitch]]`, VST3 `IKeyswitchController`).
+/// for hosts' expression maps (`[[keyswitch]]`, VST3 `IKeyswitchController`) and, as
+/// note names, CLAP hosts' piano rolls.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KeyswitchDecl {
@@ -168,48 +170,6 @@ pub struct KeyswitchDecl {
     /// The range's last key when a range of keys selects it (a key-range switch).
     #[serde(default)]
     pub key_max: Option<u8>,
-}
-
-/// A MIDI controller that moves a parameter (`[[midi_map]]`). Inside the plugin for CLAP
-/// and AU hosts' MIDI; VST3 hosts are told the mapping (`IMidiMapping`) and send the
-/// parameter instead.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MidiMapDecl {
-    /// The parameter's key.
-    pub param: String,
-    /// `"cc0"` .. `"cc127"`, `"pitch-bend"` or `"channel-pressure"`.
-    pub controller: String,
-    /// 0..=15; every channel when absent.
-    #[serde(default)]
-    pub channel: Option<u8>,
-}
-
-/// A controller a `[[midi_map]]` names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum MidiControllerDecl {
-    /// `"cc0"` .. `"cc127"`: a control change, by controller number (0..=127).
-    Cc(u8),
-    /// `"pitch-bend"`: the channel's pitch wheel.
-    PitchBend,
-    /// `"channel-pressure"`: channel (mono) aftertouch.
-    ChannelPressure,
-}
-
-impl MidiControllerDecl {
-    /// Reads a `[[midi_map]] controller` value. `None` for anything but `cc0` .. `cc127`,
-    /// `pitch-bend` or `channel-pressure`.
-    pub fn parse(text: &str) -> Option<Self> {
-        match text {
-            "pitch-bend" => Some(Self::PitchBend),
-            "channel-pressure" => Some(Self::ChannelPressure),
-            cc => cc
-                .strip_prefix("cc")
-                .and_then(|number| number.parse::<u8>().ok())
-                .filter(|number| *number < 128)
-                .map(Self::Cc),
-        }
-    }
 }
 
 /// A name the host shows for one key, e.g. a drum map entry (CLAP note-name).
@@ -271,6 +231,9 @@ pub struct NovaManifest {
     /// How `nova build` makes each format.
     #[serde(default)]
     pub build: BuildSection,
+    /// `[lv2]`: which layouts the LV2 build makes plugins of.
+    #[serde(default)]
+    pub lv2: crate::lv2::Lv2Section,
     /// Pages of eight controls for hardware controllers, macros and NKS.
     #[serde(default, rename = "remote_page")]
     pub remote_pages: Vec<RemotePageDecl>,
@@ -301,8 +264,9 @@ pub struct NovaManifest {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BuildSection {
-    /// The backend of each format: `backends = { vst3 = "native", au = "native",
-    /// standalone = "native", aax = "native" }`; `auv3` is always `"native"`.
+    /// The backend of each format: `backends = { vst3 = "wrapper", au = "wrapper",
+    /// standalone = "wrapper", aax = "native" }`. VST3, AU and standalone default to
+    /// `"native"`, AAX to `"wrapper"`; `auv3` is always `"native"`.
     #[serde(default)]
     pub backends: crate::Backends,
     /// The C runtime Windows builds link: `"static"` (the default) or `"dll"`.
@@ -317,6 +281,10 @@ pub struct BuildSection {
     /// Entitlements added to the standalone app's signature on macOS.
     #[serde(default)]
     pub macos_entitlements: Vec<String>,
+    /// The LV2 bundle's and binary's file name without extension. Absent: the plugin's
+    /// name as a slug (`Nova Gain` → `nova-gain`).
+    #[serde(default)]
+    pub lv2_bundle: Option<String>,
 }
 
 /// plugin.toml `[plugin]`: what the plugin is and how hosts list it.
@@ -335,8 +303,8 @@ pub struct PluginSection {
     pub vendor: String,
     /// `kind`: `"effect"`, `"instrument"` or `"note-effect"`.
     pub kind: PluginKind,
-    /// `formats`: the formats `nova build` makes. Default `["clap", "vst3", "au"]`; `"aax"`
-    /// also needs the AAX `[ids]`.
+    /// `formats`: the formats `nova build` makes. Default `["clap", "vst3", "au", "lv2"]`;
+    /// `"aax"` also needs the AAX `[ids]`.
     #[serde(default = "default_formats")]
     pub formats: Vec<PluginFormat>,
     /// `description`: one line for host descriptors and bundle metadata. Empty: the name is
@@ -374,6 +342,16 @@ pub struct PluginSection {
     /// copied into the AAX bundle's Resources folder.
     #[serde(default)]
     pub aax_page_table: Option<String>,
+    /// Keep Pro Tools processing the plugin's track while its input is silent (AAX
+    /// `Constraint_AlwaysProcess`), so a reverb or delay tail isn't cut off. Costs CPU for
+    /// the whole chain. Default: on for effects in the `reverb` or `delay` category or with
+    /// that CLAP feature, off otherwise.
+    #[serde(default)]
+    pub aax_always_process: Option<bool>,
+    /// The latency, in samples, the plugin reports when created, which AAX hosts are told
+    /// when they scan it (`LatencyContribution`). The plugin's own reports still apply.
+    #[serde(default)]
+    pub aax_latency: Option<u32>,
     /// A picture of the editor for hosts' plugin browsers (Cubase and Nuendo's plug-in
     /// manager): a PNG next to plugin.toml, at the editor's size. A file of the same name
     /// with `@2x` before `.png`, at twice the size, is used for Retina screens when present.
@@ -396,7 +374,12 @@ pub struct PluginSection {
 }
 
 fn default_formats() -> Vec<PluginFormat> {
-    vec![PluginFormat::Clap, PluginFormat::Vst3, PluginFormat::Au]
+    vec![
+        PluginFormat::Clap,
+        PluginFormat::Vst3,
+        PluginFormat::Au,
+        PluginFormat::Lv2,
+    ]
 }
 
 /// plugin.toml `[ids]`: format-specific IDs. Changing any of them after release makes hosts
@@ -427,6 +410,9 @@ pub struct IdsSection {
     /// AAX plugin IDs per stem layout: `{ mono = "SpDM", stereo = "SpDS" }`.
     #[serde(default)]
     pub aax_plugin_ids: std::collections::BTreeMap<String, String>,
+    /// `lv2_uri`: the LV2 plugin URI, an absolute URI without a fragment. Absent: derived
+    /// from `[plugin] id` (`crate::lv2::derived_uri`), which builds warn about.
+    pub lv2_uri: Option<String>,
 }
 
 /// plugin.toml `[state]`: versioning of what hosts save.
@@ -629,9 +615,10 @@ pub struct ParamDecl {
     /// reordered or inserted later and old sessions still load the same choice.
     #[serde(default)]
     pub choice_keys: Vec<String>,
-    /// What an AAX host meter shows for this read-only output: `input`, `output`,
-    /// `gain-reduction` and the others in [`crate::aax::METER_KINDS`]. Pro Tools draws it
-    /// on the plugin's track meters; other formats ignore it.
+    /// What a host meter shows for this read-only output: `input`, `output`,
+    /// `gain-reduction` and the others in [`nova_params::MeterKind`]. Pro Tools draws it on
+    /// the plugin's track meters; CLAP hosts show a gain-reduction meter in dB as the
+    /// plugin's gain adjustment.
     #[serde(default)]
     pub meter: Option<String>,
     /// Text for exact values, e.g. `labels = { "-60" = "-inf" }`.
@@ -835,6 +822,8 @@ pub struct ResolvedParam {
     pub vst3_old_ids: Vec<u32>,
     /// `(plain value, text)`, sorted by value.
     pub labels: Vec<(f64, String)>,
+    /// The `meter` a host draws for this read-only parameter; `None` when unset.
+    pub meter: Option<nova_params::MeterKind>,
 }
 
 /// A parameter's host ID, the runtime's own (`nova_params`).
@@ -990,6 +979,7 @@ impl NovaManifest {
 }
 
 mod audio;
+mod midi_map;
 mod plugin_manifest;
 mod remote_pages;
 mod resolve;

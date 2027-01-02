@@ -1,7 +1,7 @@
 //! MIDI ports for Nova's standalone app: CoreMIDI on macOS (MIDI 1.0 and Universal MIDI
-//! Packets), WinMM on Windows, the ALSA sequencer on Linux. Each lists its ports with a
-//! stable ID, opens inputs that call a handler with timestamped messages, opens outputs, and
-//! reports ports coming and going.
+//! Packets), WinMM on Windows, the ALSA sequencer on Linux (with packets where the system
+//! carries them). Each lists its ports with a stable ID, opens inputs that call a handler
+//! with timestamped messages, opens outputs, and reports ports coming and going.
 //!
 //! Timestamps are nanoseconds on the host clock (`nova_format_runtime::clock`), the one
 //! `nova_audio_device` stamps audio blocks on, so the standalone can place each message at
@@ -36,7 +36,8 @@ pub enum MidiApi {
     CoreMidi,
     /// WinMM's `midiIn`/`midiOut` (Windows), MIDI 1.0 only.
     WinMm,
-    /// The ALSA sequencer (Linux), MIDI 1.0 only.
+    /// The ALSA sequencer (Linux): UMP where alsa-lib and the kernel carry it, else MIDI
+    /// 1.0.
     AlsaSeq,
 }
 
@@ -218,6 +219,13 @@ pub type MidiEventSink = Arc<dyn Fn(MidiDeviceEvent) + Send + Sync>;
 pub trait MidiBackend: Send {
     /// The API this backend drives.
     fn api(&self) -> MidiApi;
+
+    /// Whether its outputs send MIDI 2.0 packets ([`MidiOutputMessage::Ump`]) as MIDI 2.0.
+    /// False where they go out in their MIDI 1.0 form (WinMM, the ALSA sequencer without
+    /// UMP).
+    fn sends_ump(&self) -> bool {
+        false
+    }
 
     /// The ports messages can be received from.
     ///

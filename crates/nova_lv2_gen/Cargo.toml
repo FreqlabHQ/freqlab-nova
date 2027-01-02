@@ -1,0 +1,19 @@
+[package]
+name = "nova_lv2_gen"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Freqlab Nova's LV2 bundle description: the Turtle files of a plugin built as LV2, written from its plugin.toml and params.lock"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+# The parameter order hosts store automation by (params.lock).
+nova_codegen = { workspace = true }
+# The port indices, shared with the binary that runs the plugin.
+nova_lv2_sys = { workspace = true }
+nova_manifest = { workspace = true }
+
+[lints]
+workspace = true

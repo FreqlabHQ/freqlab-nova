@@ -34,6 +34,29 @@ export type MidiPort = {
 
 export type MicrophoneStatus = "granted" | "denied" | "undetermined" | "not-needed";
 
+/** A main-port layout, by channel count. */
+export type MainLayout = { input: number; output: number; ambisonic: boolean };
+
+/** Where a port's channels go: after the port before it's, nowhere, or from a device
+ * channel (0-based). */
+export type PortRoute = "auto" | "off" | { from: number };
+
+/** What choosing a port menu's item does, sent back as it came (`standalone_choose_port`). */
+export type PortChoice =
+  | { kind: "bus-config"; id: number }
+  | { kind: "main-layout"; layout: MainLayout }
+  | { kind: "route"; isInput: boolean; port: number; route: PortRoute };
+
+export type PortOption = { title: string; checked: boolean; choice: PortChoice };
+
+/** One of the Audio menu's port menus, with the same items in the same order: one group, or
+ * a group per port for routing (titled by the port). */
+export type PortMenu = {
+  id: "bus-config" | "channel-layout" | "input-routing" | "output-routing";
+  title: string;
+  groups: { title: string | null; options: PortOption[] }[];
+};
+
 export type StandaloneState = {
   pluginName: string;
   audio: {
@@ -57,6 +80,8 @@ export type StandaloneState = {
     error: string | null;
     stream: AudioStream | null;
     xruns: number;
+    /** The plugin's latency in frames, as it reported it at activation. */
+    pluginLatency: number;
   };
   midi: {
     available: boolean;
@@ -70,6 +95,8 @@ export type StandaloneState = {
     playing: boolean;
   };
   microphone: MicrophoneStatus;
+  /** The port menus the plugin has (none for a plugin with one fixed layout). */
+  ports: PortMenu[];
 };
 
 /** `standalone_set_audio`: only the fields present change; `null` chooses no device. */

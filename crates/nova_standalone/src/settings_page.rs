@@ -4,10 +4,13 @@
 //! command answers with the whole state, which the page also polls every second.
 
 use nova_audio_device::{DeviceInfo, ShareMode};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::app::App;
+use crate::audio_layout::MainLayout;
+use crate::menu::{AppMenu, MenuAction, MenuEntry, MenuOutcome};
+use crate::routing::PortRoute;
 use crate::settings_view::{
     AudioRequest, Microphone, MidiRequest, PortView, SettingsView, TransportRequest,
 };
@@ -40,6 +43,113 @@ fn ports_json(ports: &[PortView]) -> Vec<Value> {
                 "open": port.open,
                 "wanted": port.wanted,
             })
+        })
+        .collect()
+}
+
+/// A choice of the Audio menu's port menus, as the page sends it back
+/// (`standalone_choose_port`): the menu items' actions the page may take.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+enum PortChoice {
+    BusConfig {
+        id: u32,
+    },
+    MainLayout {
+        layout: MainLayout,
+    },
+    #[serde(rename_all = "camelCase")]
+    Route {
+        is_input: bool,
+        port: usize,
+        route: PortRoute,
+    },
+}
+
+impl PortChoice {
+    fn of(action: &MenuAction) -> Option<Self> {
+        match *action {
+            MenuAction::BusConfig(id) => Some(Self::BusConfig { id }),
+            MenuAction::MainLayout(layout) => Some(Self::MainLayout { layout }),
+            MenuAction::Route {
+                is_input,
+                port,
+                route,
+            } => Some(Self::Route {
+                is_input,
+                port,
+                route,
+            }),
+            _ => None,
+        }
+    }
+
+    fn action(self) -> MenuAction {
+        match self {
+            Self::BusConfig { id } => MenuAction::BusConfig(id),
+            Self::MainLayout { layout } => MenuAction::MainLayout(layout),
+            Self::Route {
+                is_input,
+                port,
+                route,
+            } => MenuAction::Route {
+                is_input,
+                port,
+                route,
+            },
+        }
+    }
+}
+
+/// The page's name for a port menu.
+fn port_menu_id(menu: AppMenu) -> &'static str {
+    match menu {
+        AppMenu::BusConfig => "bus-config",
+        AppMenu::MainLayout => "channel-layout",
+        AppMenu::InputRouting => "input-routing",
+        AppMenu::OutputRouting => "output-routing",
+        AppMenu::Presets => "presets",
+        AppMenu::Plugin => "plugin",
+    }
+}
+
+/// A menu's choosable items, in order: separators and notes left out.
+fn options_json(entries: &[MenuEntry]) -> Vec<Value> {
+    entries
+        .iter()
+        .filter_map(|entry| match entry {
+            MenuEntry::Item {
+                title,
+                checked,
+                action: Some(action),
+            } => PortChoice::of(action)
+                .map(|choice| json!({ "title": title, "checked": checked, "choice": choice })),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The Audio menu's port menus as the page shows them, items and order as in the menus:
+/// each menu one group, a routing menu a group per port (its submenus).
+fn port_menus_json(menus: &[(AppMenu, Vec<MenuEntry>)]) -> Vec<Value> {
+    menus
+        .iter()
+        .map(|(menu, entries)| {
+            let ports: Vec<Value> = entries
+                .iter()
+                .filter_map(|entry| match entry {
+                    MenuEntry::Submenu { title, entries } => {
+                        Some(json!({ "title": title, "options": options_json(entries) }))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let groups = if ports.is_empty() {
+                vec![json!({ "title": null, "options": options_json(entries) })]
+            } else {
+                ports
+            };
+            json!({ "id": port_menu_id(*menu), "title": menu.title(), "groups": groups })
         })
         .collect()
 }
@@ -118,7 +228,24 @@ fn microphone_name(microphone: Microphone) -> &'static str {
 impl App {
     fn settings_state(&mut self) -> Value {
         let view = self.settings_view();
-        state_json(&view, self.descriptor.name)
+        let mut state = state_json(&view, self.descriptor.name);
+        let menus: Vec<(AppMenu, Vec<MenuEntry>)> = self
+            .app_menus()
+            .into_iter()
+            .filter(|menu| AppMenu::AUDIO.contains(menu))
+            .map(|menu| (menu, self.menu_entries(menu)))
+            .collect();
+        state["ports"] = Value::from(port_menus_json(&menus));
+        state["audio"]["pluginLatency"] = Value::from(self.plugin_latency);
+        state
+    }
+
+    /// `standalone_choose_port`: does what the menu item does.
+    fn choose_port(&mut self, choice: PortChoice) -> Result<(), String> {
+        match self.perform_menu_action(choice.action()) {
+            MenuOutcome::Failed(title, text) => Err(format!("{title}: {text}")),
+            MenuOutcome::Done | MenuOutcome::ChoosePresetFile(_) => Ok(()),
+        }
     }
 }
 
@@ -186,6 +313,28 @@ pub(crate) fn register_commands(handler: &std::rc::Rc<wxp::WxpCommandHandler>, a
         })
         .ok_or_else(busy)
     });
+    handler.register_sync("standalone_choose_port", move |ctx| {
+        // No default: a choice that can't be read must not change the ports.
+        let choice: PortChoice = ctx
+            .args_json()
+            .get("request")
+            .ok_or_else(|| "standalone_choose_port needs a request".to_string())
+            .and_then(|value| {
+                serde_json::from_value(value.clone()).map_err(|error| error.to_string())
+            })?;
+        let mut choice = Some(choice);
+        let mut failed = None;
+        let state = app(&mut |app| {
+            if let Some(choice) = choice.take()
+                && let Err(error) = app.choose_port(choice)
+            {
+                failed = Some(error);
+            }
+            app.settings_state()
+        })
+        .ok_or_else(busy)?;
+        failed.map_or(Ok(state), Err)
+    });
     handler.register_sync("standalone_request_microphone", move |_ctx| {
         crate::platform::request_microphone();
         app(&mut |app| app.settings_state()).ok_or_else(busy)
@@ -199,6 +348,97 @@ mod tests {
     use super::*;
     use crate::settings_view::MidiView;
     use crate::settings_view::tests::device;
+
+    #[test]
+    fn port_menus_keep_the_menus_items_and_order() {
+        let layout = |output| MainLayout {
+            input: 0,
+            output,
+            ambisonic: false,
+        };
+        let route = |port, route| MenuAction::Route {
+            is_input: false,
+            port,
+            route,
+        };
+        let menus = vec![
+            (
+                AppMenu::MainLayout,
+                vec![
+                    MenuEntry::item("Mono", false, MenuAction::MainLayout(layout(1))),
+                    MenuEntry::item("Stereo", true, MenuAction::MainLayout(layout(2))),
+                ],
+            ),
+            (
+                AppMenu::OutputRouting,
+                vec![MenuEntry::Submenu {
+                    title: "Main Out".into(),
+                    entries: vec![
+                        MenuEntry::item("Automatic (1–2)", true, route(0, PortRoute::Auto)),
+                        MenuEntry::item("Off", false, route(0, PortRoute::Off)),
+                        MenuEntry::Separator,
+                        MenuEntry::item("3–4", false, route(0, PortRoute::From(2))),
+                    ],
+                }],
+            ),
+        ];
+        let json = port_menus_json(&menus);
+        assert_eq!(json[0]["id"], "channel-layout");
+        assert_eq!(json[0]["title"], "Channel Layout");
+        assert_eq!(json[0]["groups"][0]["title"], Value::Null);
+        assert_eq!(json[0]["groups"][0]["options"][1]["title"], "Stereo");
+        assert_eq!(json[0]["groups"][0]["options"][1]["checked"], true);
+        assert_eq!(json[1]["id"], "output-routing");
+        assert_eq!(json[1]["groups"][0]["title"], "Main Out");
+        let titles: Vec<&str> = json[1]["groups"][0]["options"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|option| option["title"].as_str())
+            .collect();
+        assert_eq!(titles, ["Automatic (1–2)", "Off", "3–4"]);
+    }
+
+    #[test]
+    fn a_choice_the_page_sends_back_is_the_menu_items_action() {
+        let actions = [
+            MenuAction::BusConfig(3),
+            MenuAction::MainLayout(MainLayout {
+                input: 1,
+                output: 2,
+                ambisonic: false,
+            }),
+            MenuAction::Route {
+                is_input: true,
+                port: 1,
+                route: PortRoute::From(4),
+            },
+            MenuAction::Route {
+                is_input: false,
+                port: 0,
+                route: PortRoute::Off,
+            },
+        ];
+        for action in actions {
+            let choice = PortChoice::of(&action).map(|choice| json!(choice));
+            let back: Option<PortChoice> =
+                choice.and_then(|json| serde_json::from_value(json).ok());
+            assert_eq!(back.map(PortChoice::action), Some(action));
+        }
+        // What the page sends for a route, as `state.ts` types it.
+        let sent = json!({ "kind": "route", "isInput": false, "port": 2, "route": { "from": 6 } });
+        assert_eq!(
+            serde_json::from_value::<PortChoice>(sent).ok(),
+            Some(PortChoice::Route {
+                is_input: false,
+                port: 2,
+                route: PortRoute::From(6),
+            })
+        );
+        // Only the port menus' actions are taken from the page.
+        assert_eq!(PortChoice::of(&MenuAction::SavePreset), None);
+        assert!(serde_json::from_value::<PortChoice>(json!({ "kind": "save-preset" })).is_err());
+    }
 
     #[test]
     fn the_state_has_every_field_the_page_reads() {

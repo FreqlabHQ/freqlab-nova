@@ -7,8 +7,8 @@ use crate::error::{HostError, accepted};
 use crate::instance::ClapInstance;
 use crate::strings::text;
 
-/// An item of a plugin's own context menu (CLAP context-menu, plugin side).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// An item of a context menu: a plugin's own, or the host's for a plugin to show.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub enum MenuItem {
     /// A plain item that runs an action.
@@ -49,6 +49,35 @@ pub enum MenuItem {
         /// Whether it's shown enabled.
         enabled: bool,
     },
+}
+
+/// A context menu a plugin asked the host to show
+/// ([`HostRequest::ContextMenu`](crate::HostRequest::ContextMenu)): the host's items and
+/// the plugin's own, which the host shows together (its own first, as hosts do).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PopupMenu {
+    /// What the menu is for.
+    pub target: crate::ContextMenuTarget,
+    /// The host's items (see [`HostedPlugin::set_context_menu_items`]).
+    ///
+    /// [`HostedPlugin::set_context_menu_items`]: crate::HostedPlugin::set_context_menu_items
+    pub host: Vec<MenuItem>,
+    /// The plugin's own items.
+    pub plugin: Vec<MenuItem>,
+}
+
+/// What the user did with a [`PopupMenu`]. Actions are the items' as the menu gives them
+/// (a format may number a menu's items its own way); a host item then comes back from
+/// `poll` with the host's own action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[non_exhaustive]
+pub enum MenuChoice {
+    /// Picked one of the host's items: its action.
+    Host(u32),
+    /// Picked one of the plugin's items: its action.
+    Plugin(u32),
+    /// Closed the menu without picking anything.
+    Dismissed,
 }
 
 /// Builds the menu tree as the plugin adds items: one list per open submenu.
@@ -237,6 +266,24 @@ impl ClapInstance {
             .menu
             .lock()
             .unwrap_or_else(|poison| poison.into_inner()) = items;
+    }
+
+    /// The host's own items, as last set.
+    pub(crate) fn host_menu_items(&self) -> Vec<MenuItem> {
+        self.handle
+            .shared
+            .menu
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone()
+    }
+
+    /// A host item was picked from a menu the host showed: it comes back from
+    /// [`poll`](Self::poll) as when the plugin's own menu runs it.
+    pub(crate) fn host_menu_action(&self, target: crate::ContextMenuTarget, action: u32) {
+        self.handle
+            .shared
+            .request(crate::HostRequest::ContextMenuAction { target, action });
     }
 
     /// Runs the action of one of the plugin's menu items (from

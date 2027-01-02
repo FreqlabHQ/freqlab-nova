@@ -34,6 +34,8 @@ for (const size of SIZES) {
       expect(box?.y).toBe(36);
       expect(box?.width).toBe(size.width);
       await noSidewaysScroll(page);
+      // An effect rack's browser opens on effects: the instrument shows with the filter off.
+      await drawer.getByRole("button", { name: "Effects" }).click();
       await drawer.getByRole("searchbox").fill("surge");
       const rows = drawer.getByRole("listbox").getByRole("option");
       await expect(rows).toHaveCount(1);

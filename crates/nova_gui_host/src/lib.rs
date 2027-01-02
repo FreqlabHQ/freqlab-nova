@@ -21,6 +21,8 @@ mod quirks;
 mod runtime;
 mod units;
 mod window;
+#[cfg(target_os = "linux")]
+pub mod x11_trap;
 
 pub use controller::{GuiController, GuiResizeHandle, GuiSizeLimits};
 pub use dpi::{LogicalSize, PhysicalSize, Size};

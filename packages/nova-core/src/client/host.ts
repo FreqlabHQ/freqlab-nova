@@ -5,7 +5,10 @@ import type { FrontendRuntime } from "@freqlab/nova-frontend-runtime";
 import type { CpuLoad, SignalStats } from "../types";
 import type { NovaClient } from "./types";
 
-export type HostServices = Pick<NovaClient, "openFile" | "saveFile" | "openUrl" | "cpuLoad" | "signalStats" | "reload">;
+export type HostServices = Pick<
+  NovaClient,
+  "openFile" | "saveFile" | "openUrl" | "revealPath" | "dragFiles" | "cpuLoad" | "signalStats" | "reload"
+>;
 
 export function createHostServices(runtime: FrontendRuntime): HostServices {
   return {
@@ -19,6 +22,12 @@ export function createHostServices(runtime: FrontendRuntime): HostServices {
     },
     async openUrl(url) {
       await runtime.invoke("nova.openUrl", { url });
+    },
+    async revealPath(path) {
+      await runtime.invoke("nova.revealPath", { path });
+    },
+    async dragFiles(paths) {
+      await runtime.invoke("nova.dragFiles", { paths: [...paths] });
     },
     async reload() {
       try {

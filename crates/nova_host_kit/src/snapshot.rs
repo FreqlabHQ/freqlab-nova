@@ -22,8 +22,12 @@ use serde::{Deserialize, Serialize};
 use crate::binding::Bound;
 use crate::macros::{MAX_REMEMBERED, MAX_REMEMBERED_MAPPINGS, MacroMapping, RememberedMapping};
 use crate::matrix::ChannelMatrix;
-use crate::plugin::Isolation;
+use crate::plugin::{EditorWindow, Isolation};
 use crate::slot::LatencyMode;
+
+mod rack;
+
+pub use rack::{RackSettings, RackSnapshot, SlotSettings};
 
 const MAGIC: &[u8; 8] = b"NOVAHOST";
 const VERSION: u32 = 1;
@@ -108,6 +112,8 @@ pub struct HostSettings {
     pub plugin: Option<PluginIdentity>,
     /// Where it runs.
     pub isolation: Isolation,
+    /// Where its editor shows when it can't be embedded.
+    pub editor_window: EditorWindow,
     /// The user's input matrix; `None` for the default mix.
     pub input_matrix: Option<ChannelMatrix>,
     /// The user's output matrix; `None` for the default mix.
@@ -360,6 +366,7 @@ impl HostSnapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::slot_graph::SlotId;
 
     fn snapshot() -> HostSnapshot {
         HostSnapshot {
@@ -374,8 +381,10 @@ mod tests {
                     source: "Installed".into(),
                 }),
                 isolation: Isolation::InProcess,
+                editor_window: EditorWindow::Separate,
                 input_matrix: Some(ChannelMatrix::adapt(2, 1).unwrap()),
                 macros: vec![MacroMapping {
+                    slot: SlotId::FIRST,
                     index: 3,
                     param_id: 7,
                     name: "Mix".into(),
@@ -386,6 +395,7 @@ mod tests {
                 remembered: vec![RememberedMapping {
                     key: "clap:com.acme.other".into(),
                     mappings: vec![MacroMapping {
+                        slot: SlotId::FIRST,
                         index: 0,
                         param_id: 2,
                         name: "Room".into(),
@@ -422,11 +432,20 @@ mod tests {
     }
 
     #[test]
+    fn settings_saved_before_the_editor_window_choice_read_back_attached() {
+        let saved: HostSettings =
+            serde_json::from_str(r#"{ "isolation": "out-of-process", "pinned": true }"#).unwrap();
+        assert_eq!(saved.editor_window, EditorWindow::Attached);
+        assert!(saved.pinned);
+    }
+
+    #[test]
     fn oversized_settings_are_cut_to_the_limits() {
         let mut state = snapshot();
         state.settings.latency = LatencyMode::Fixed { samples: u32::MAX };
         state.settings.macros = (0..5000)
             .map(|index| MacroMapping {
+                slot: SlotId::FIRST,
                 index,
                 param_id: 1,
                 name: "x".repeat(5000),
@@ -475,6 +494,7 @@ mod tests {
     #[test]
     fn a_remembered_mapping_that_is_dropped_takes_its_value_with_it() {
         let mapping = |index| MacroMapping {
+            slot: SlotId::FIRST,
             index,
             param_id: index as u32,
             name: String::new(),
@@ -504,6 +524,7 @@ mod tests {
     fn remembered_mappings_give_way_so_a_saved_state_always_reads_back() {
         let mut state = snapshot();
         let long = MacroMapping {
+            slot: SlotId::FIRST,
             index: 0,
             param_id: 1,
             name: "n".repeat(MAX_TEXT),
@@ -596,6 +617,7 @@ mod tests {
         state.settings.extra = serde_json::Value::Null;
         state.settings.macros = (0..MAX_MACROS)
             .map(|index| MacroMapping {
+                slot: SlotId::FIRST,
                 index,
                 param_id: 1,
                 name: "\u{1}".repeat(MAX_TEXT),

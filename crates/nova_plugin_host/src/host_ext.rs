@@ -519,8 +519,8 @@ static THREAD_POOL: clap_host_thread_pool = clap_host_thread_pool {
     request_exec: Some(thread_pool_exec),
 };
 
-/// Runs the plugin's tasks one after another on the calling (audio) thread: allowed by
-/// CLAP, and the only choice that never blocks or allocates.
+/// Runs the plugin's tasks across the host's thread pool and the calling (audio) thread,
+/// returning once all have.
 unsafe extern "C" fn thread_pool_exec(host: *const clap_host, tasks: u32) -> bool {
     check(host, Callback::ThreadPoolExec);
     let Some(shared) = shared(host) else {
@@ -542,23 +542,18 @@ unsafe extern "C" fn thread_pool_exec(host: *const clap_host, tasks: u32) -> boo
     let Some(exec) = (unsafe { pool.as_ref() }).and_then(|pool| pool.exec) else {
         return false;
     };
-    // Only from process, as CLAP asks (the plugin then runs the tasks itself); and a task
-    // that asks for more tasks would recurse without end on this one thread.
-    if !crate::host::IN_AUDIO.with(std::cell::Cell::get)
-        || shared
-            .in_exec
-            .swap(true, std::sync::atomic::Ordering::Acquire)
-    {
+    // Only from process or one of its tasks, as CLAP asks (the plugin then runs the tasks
+    // itself).
+    if !crate::host::IN_AUDIO.with(std::cell::Cell::get) {
         return false;
     }
-    for task in 0..tasks {
-        // SAFETY: inside the plugin's process call, as request_exec requires.
-        unsafe { exec(plugin, task) };
+    #[cfg(any(unix, windows))]
+    return crate::thread_pool::run(plugin, exec, tasks);
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (exec, tasks);
+        false
     }
-    shared
-        .in_exec
-        .store(false, std::sync::atomic::Ordering::Release);
-    true
 }
 
 static POSIX_FD: clap_sys::ext::posix_fd_support::clap_host_posix_fd_support =

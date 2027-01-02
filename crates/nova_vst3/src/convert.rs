@@ -332,13 +332,14 @@ mod tests {
     use super::*;
     use nova_plugin_api::layout::speaker;
     use vst3::Steinberg::Vst::SpeakerArr::{
-        k50, k51, k70Cine, k71Cine, kAmbi1stOrderACN, kAmbi2cdOrderACN, kAmbi3rdOrderACN,
+        k50, k51, k70Cine, k71Cine, k91_6_W, kAmbi1stOrderACN, kAmbi2cdOrderACN, kAmbi3rdOrderACN,
         kAmbi4thOrderACN, kAmbi5thOrderACN, kAmbi6thOrderACN, kAmbi7thOrderACN,
     };
     use vst3::Steinberg::Vst::{
-        kSpeakerC, kSpeakerCs, kSpeakerL, kSpeakerLc, kSpeakerLfe, kSpeakerLs, kSpeakerR,
-        kSpeakerRc, kSpeakerRs, kSpeakerSl, kSpeakerSr, kSpeakerTc, kSpeakerTfc, kSpeakerTfl,
-        kSpeakerTfr, kSpeakerTrc, kSpeakerTrl, kSpeakerTrr, kSpeakerTsl, kSpeakerTsr,
+        kSpeakerC, kSpeakerCs, kSpeakerL, kSpeakerLc, kSpeakerLfe, kSpeakerLs, kSpeakerLw,
+        kSpeakerR, kSpeakerRc, kSpeakerRs, kSpeakerRw, kSpeakerSl, kSpeakerSr, kSpeakerTc,
+        kSpeakerTfc, kSpeakerTfl, kSpeakerTfr, kSpeakerTrc, kSpeakerTrl, kSpeakerTrr, kSpeakerTsl,
+        kSpeakerTsr,
     };
 
     /// The shared table (nova_speakers) holds the SDK's own values.
@@ -365,6 +366,8 @@ mod tests {
             (speaker::TOP_BACK_RIGHT, kSpeakerTrr),
             (speaker::TOP_SIDE_LEFT, kSpeakerTsl),
             (speaker::TOP_SIDE_RIGHT, kSpeakerTsr),
+            (speaker::WIDE_LEFT, kSpeakerLw),
+            (speaker::WIDE_RIGHT, kSpeakerRw),
         ];
         for (position, vst3) in speakers {
             assert_eq!(arrangement_from_map(&[position]), Some(vst3), "{position}");
@@ -399,6 +402,14 @@ mod tests {
         assert_eq!(nova_speakers::vst3::STEREO, kStereo);
         assert!(is_ambisonic(kAmbi1stOrderACN) && !is_ambisonic(kStereo));
         assert_eq!(channel_map(k51).map(|map| map.len()), Some(6));
+        // Dolby 9.1.6: the wide pair is its last two channels.
+        let nine_one_six = channel_map(k91_6_W).expect("every speaker has a position");
+        assert_eq!(nine_one_six.len(), 16);
+        assert_eq!(
+            nine_one_six[14..],
+            [speaker::WIDE_LEFT, speaker::WIDE_RIGHT]
+        );
+        assert_eq!(arrangement_from_map(&nine_one_six), Some(k91_6_W));
     }
 
     #[test]

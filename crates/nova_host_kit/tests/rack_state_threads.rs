@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use nova_host_kit::plugin::Isolation;
 use nova_host_kit::rack::{RackAudio, RackEntry, RackKind, RackNetwork, RackSpec, UiSource};
 use nova_host_kit::slot::LatencyMode;
-use nova_host_kit::snapshot::HostSnapshot;
+use nova_host_kit::snapshot::{HostSnapshot, RackSnapshot};
 use nova_plugin_api::testing::NativeTestHost;
 use nova_plugin_api::{
     InputEvent, LoadedFormat, LogConfig, ParamValueEvent, PluginDescriptor, PluginFeature, State,
@@ -39,6 +39,7 @@ static DESCRIPTORS: [PluginDescriptor; 1] = [PluginDescriptor {
     features: &[PluginFeature::AudioEffect],
     auv2: None,
     vst3: None,
+    lv2: None,
     aax: None,
 }];
 
@@ -50,6 +51,7 @@ static SPECS: [RackSpec; 1] = [RackSpec {
     macro_ids: &MACROS,
     bypass_id: BYPASS,
     ui: UiSource::DevServer("http://127.0.0.1:1"),
+    editor_helper: &[],
     product: "Nova Rack State Threads Test",
     setup: None,
     network: RackNetwork {
@@ -119,7 +121,9 @@ fn values_set_before_an_off_thread_save_are_in_it_and_an_off_thread_restore_sets
     let bytes = thread::spawn(move || saver.save_state().expect("save").state.bytes)
         .join()
         .unwrap();
-    let saved = HostSnapshot::decode(&bytes).expect("a rack state");
+    let saved = RackSnapshot::decode(&bytes)
+        .expect("a rack state")
+        .into_single();
     assert_eq!(
         saved.settings.macro_values[1], 0.9,
         "the value set after the last main-thread save"

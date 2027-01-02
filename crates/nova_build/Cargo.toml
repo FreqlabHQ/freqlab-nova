@@ -15,6 +15,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 nova_codegen = { workspace = true }
+# The LV2 port symbols the descriptors carry, as the build's Turtle names the ports.
+nova_lv2_gen = { workspace = true }
 nova_manifest = { workspace = true }
 # Build time only. Deflate through flate2's miniz_oxide backend: no zopfli or zlib-rs.
 zip = { version = "9.4.0", default-features = false, features = ["deflate-flate2"] }

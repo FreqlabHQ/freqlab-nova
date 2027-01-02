@@ -103,8 +103,13 @@ impl PluginParamsQuery for RackParams {
             .macro_index(param_id)
             .ok_or(PluginError::InvalidParameter)?;
         let cell = &self.0.macros[index];
-        // A mapped macro reads the hosted parameter's own units ("440 Hz", "440"); an
-        // unmapped one a percentage.
+        // A mapped macro reads the hosted parameter's text as its plugin does ("440 Hz",
+        // "Saw"), else as a number in its units ("440"); an unmapped one a percentage.
+        if let Some(normalized) =
+            hosted_value(&self.0, index, text).and_then(|plain| cell.normalized_at(plain))
+        {
+            return Ok(normalized);
+        }
         let number = leading_number(text).ok_or(PluginError::InvalidParameter)?;
         match cell.normalized_at(number) {
             Some(normalized) => Ok(normalized),
@@ -113,21 +118,37 @@ impl PluginParamsQuery for RackParams {
     }
 }
 
+/// The plain value `text` names for the hosted parameter macro `index` drives, read by its
+/// plugin on the main thread; `None` unmapped, elsewhere, or when the plugin can't read it.
+fn hosted_value(shared: &Shared, index: usize, text: &str) -> Option<f64> {
+    let target = shared.macros[index].plain()?;
+    shared
+        .with_main(|main, _| {
+            main.graph
+                .slot(target.to.slot())
+                .and_then(crate::slot::Slot::plugin)
+                .and_then(|plugin| plugin.text_to_param(target.param_id, text))
+        })
+        .flatten()
+        .filter(|plain| plain.is_finite())
+}
+
 /// A macro's value as the host shows it: the hosted parameter's own text for it ("440 Hz",
 /// "Saw") when mapped, asked of the plugin on the main thread; elsewhere the plain value,
 /// since the plugin may only be asked there. An unmapped macro shows a percentage.
 fn macro_text(shared: &Shared, index: usize, normalized: f64) -> String {
-    let Some((param_id, plain)) = shared.macros[index].plain_at(normalized) else {
+    let Some(plain) = shared.macros[index].plain_at(normalized) else {
         return format!("{:.1} %", normalized * 100.0);
     };
     shared
         .with_main(|main, _| {
-            main.slot
-                .plugin()
-                .and_then(|plugin| plugin.param_to_text(param_id, plain))
+            main.graph
+                .slot(plain.to.slot())
+                .and_then(crate::slot::Slot::plugin)
+                .and_then(|plugin| plugin.param_to_text(plain.param_id, plain.value))
         })
         .flatten()
-        .unwrap_or_else(|| plain_text(plain))
+        .unwrap_or_else(|| plain_text(plain.value))
 }
 
 /// A plain value with as many decimals as its size wants.

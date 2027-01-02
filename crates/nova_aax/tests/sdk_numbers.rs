@@ -27,6 +27,7 @@ const STEM_FORMATS: &[(&str, AAX_EStemFormat)] = &[
     ("AAX_eStemFormat_7_0_4", AAX_eStemFormat_7_0_4),
     ("AAX_eStemFormat_7_1_4", AAX_eStemFormat_7_1_4),
     ("AAX_eStemFormat_7_1_6", AAX_eStemFormat_7_1_6),
+    ("AAX_eStemFormat_9_1_6", AAX_eStemFormat_9_1_6),
     ("AAX_eStemFormat_Ambi_1_ACN", AAX_eStemFormat_Ambi_1_ACN),
     ("AAX_eStemFormat_Ambi_2_ACN", AAX_eStemFormat_Ambi_2_ACN),
     ("AAX_eStemFormat_Ambi_3_ACN", AAX_eStemFormat_Ambi_3_ACN),

@@ -67,6 +67,12 @@ pub struct GraphProcessor {
     chunk_events: EventBuffer,
     /// Prepared for a different format than the graph's: outputs silence.
     mismatched: bool,
+    /// A dip sequence waiting for the output to fade out; the commands after it wait too.
+    pending: Option<Box<RenderSequence>>,
+    /// The output's level: below 1 only around a dip.
+    level: f32,
+    /// How much `level` moves a sample.
+    level_step: f32,
 }
 
 impl fmt::Debug for GraphProcessor {
@@ -96,6 +102,9 @@ impl GraphProcessor {
             shared,
             chunk_events: EventBuffer::with_capacity(events.0, events.1),
             mismatched: false,
+            pending: None,
+            level: 1.0,
+            level_step: 1.0,
         }
     }
 
@@ -103,7 +112,7 @@ impl GraphProcessor {
     /// back (so nothing is ever freed here). Returns whether any were applied.
     pub(crate) fn apply_commands(&mut self) -> bool {
         let mut applied = false;
-        while self.garbage.free_slots() > 0 {
+        while self.pending.is_none() && self.garbage.free_slots() > 0 {
             let Some(command) = self.commands.pop() else {
                 break;
             };
@@ -123,12 +132,15 @@ impl GraphProcessor {
                     .get_mut(slot)
                     .and_then(Option::take)
                     .map(|node| Garbage::Removed(id, node)),
-                Command::Sequence(mut sequence) => {
-                    if let Some(old) = self.sequence.as_mut() {
-                        sequence.adopt(old);
+                Command::Sequence(sequence) => match sequence.dip {
+                    // The output fades out first (see `process`); then it is installed.
+                    Some(step) if self.sequence.is_some() && !self.mismatched => {
+                        self.level_step = step;
+                        self.pending = Some(sequence);
+                        None
                     }
-                    self.sequence.replace(sequence).map(Garbage::Sequence)
-                }
+                    _ => self.install(sequence),
+                },
                 Command::Grow(mut table) => {
                     for (to, from) in table.iter_mut().zip(self.nodes.iter_mut()) {
                         *to = from.take();
@@ -149,6 +161,64 @@ impl GraphProcessor {
             }
         }
         applied
+    }
+
+    /// Runs `sequence` from now on; returns the one it replaces.
+    fn install(&mut self, mut sequence: Box<RenderSequence>) -> Option<Garbage> {
+        if let Some(old) = self.sequence.as_mut() {
+            sequence.adopt(old);
+        }
+        if sequence.dip.is_some() {
+            sequence.skip_connection_fades();
+        }
+        self.sequence.replace(sequence).map(Garbage::Sequence)
+    }
+
+    /// Moves the output's level towards silence while a dip sequence waits, or back up
+    /// after it was installed, over the block's `frames` samples.
+    fn ramp_output(&mut self, outputs: &mut [Vec<f32>], frames: usize) {
+        let target = if self.pending.is_some() { 0.0 } else { 1.0 };
+        if self.level == target {
+            return;
+        }
+        let (start, step) = (self.level, self.level_step);
+        let next = |level: f32| {
+            if target > level {
+                (level + step).min(target)
+            } else {
+                (level - step).max(target)
+            }
+        };
+        let mut level = start;
+        for output in outputs.iter_mut() {
+            level = start;
+            let end = frames.min(output.len());
+            for sample in &mut output[..end] {
+                level = next(level);
+                *sample *= level;
+            }
+        }
+        if outputs.is_empty() {
+            for _ in 0..frames {
+                level = next(level);
+            }
+        }
+        self.level = level;
+    }
+
+    /// Installs a waiting dip sequence once the output has faded out (at the end of a
+    /// block, so the next one starts on it), as long as the old one can be handed back.
+    fn finish_dip(&mut self) {
+        if self.level > 0.0 || self.garbage.free_slots() == 0 {
+            return;
+        }
+        if let Some(sequence) = self.pending.take()
+            && let Some(garbage) = self.install(sequence)
+            && let Err(garbage) = self.garbage.push(garbage)
+        {
+            // Unreachable: room was checked above. Leak rather than free here.
+            std::mem::forget(garbage);
+        }
     }
 
     /// After [`Graph::prepare`](crate::Graph::prepare) re-prepared every node.
@@ -202,6 +272,11 @@ impl Node for GraphProcessor {
         };
         let (Some(sequence), false) = (self.sequence.as_mut(), self.mismatched) else {
             silence(context);
+            // Silent already: a waiting dip has nothing to fade.
+            if self.pending.is_some() {
+                self.level = 0.0;
+                self.finish_dip();
+            }
             return;
         };
         let split = frames > sequence.max_block.max(1);
@@ -228,6 +303,10 @@ impl Node for GraphProcessor {
             self.shared
                 .settled
                 .store(sequence.generation, Ordering::Release);
+        }
+        self.ramp_output(context.outputs, frames);
+        if self.pending.is_some() {
+            self.finish_dip();
         }
     }
 }

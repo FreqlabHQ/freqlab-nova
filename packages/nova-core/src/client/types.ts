@@ -4,11 +4,13 @@ import type { StoreApi } from "zustand/vanilla";
 import type { ParamSpec } from "../params";
 import type { SignalBuffer, SignalRegistry } from "../signals";
 import type {
+  BusConfigState,
   CpuLoad,
   GeneratedBindings,
   HelloResponse,
   KeyboardMode,
   ParamIndication,
+  ParamMenuItem,
   PresetDecl,
   ProcessorFault,
   SignalStats,
@@ -54,7 +56,7 @@ export type NovaState = {
   runtime: HelloResponse["runtime"] | undefined;
   /** Every parameter's value, text and position, by key; defaults until the plugin answers. */
   params: Record<string, ParamState>;
-  /** Editor state saved with the session (`setEditorState`). */
+  /** Editor state saved with the session (`setEditorState`), such as the open view. */
   editorState: Record<string, unknown>;
   /** Plugin data: non-parameter state the DSP also sees (`Dsp::prepare_data`). */
   data: Record<string, unknown>;
@@ -69,6 +71,9 @@ export type NovaState = {
    * the host restarts it (`reload`); `null` while it runs. `FaultBanner` in nova-react
    * shows it. */
   fault: ProcessorFault | null;
+  /** plugin.toml's `[audio] bus_configs`: the set in use and every set's name
+   * (`requestBusConfig`). */
+  busConfig: BusConfigState;
   /** How the editor shares the keyboard with the host (`setKeyboardMode`). */
   keyboardMode: KeyboardMode;
   /** The host takes some clicks on a parameter's control for itself (Pro Tools'
@@ -188,7 +193,9 @@ export type NovaClient<B extends GeneratedBindings = GeneratedBindings> = {
   /** Hands a click on a parameter's control to the host (`controlClicks`); the host reads
    * the modifier keys itself. Resolves true when it took the click. */
   controlClick(key: ParamKey<B>, secondary: boolean): Promise<boolean>;
-  /** Saved with the session; merged into the current editor state. */
+  /** Merged into the current editor state and saved with the session. It doesn't mark the
+   * session changed, so a host won't ask to save for a view switch: keep what the user
+   * would mind losing in plugin data (`setData`). */
   setEditorState(patch: Record<string, unknown>): void;
   /**
    * Plugin data: saved with the session and passed to the DSP's `prepare_data`. Merged into
@@ -240,6 +247,26 @@ export type NovaClient<B extends GeneratedBindings = GeneratedBindings> = {
    * The bytes are the listener's to keep. */
   onBytes(name: string, listener: (bytes: Uint8Array) => void): () => void;
   /**
+   * Calls the plugin's main-thread side (`MainThread::call` in Rust) with `args` (any
+   * JSON) and resolves with its answer: work that mustn't run on the audio thread, such
+   * as activating a licence key or reading a file. Rejects with the plugin's error, when
+   * the plugin has no main-thread side, and in the browser preview.
+   */
+  callMain<T = unknown>(name: string, args?: unknown): Promise<T>;
+  /**
+   * Calls `listener` with each drop of files from another app (a sample onto a pad): their
+   * paths, and where the page's own `drop` event says they landed. Files can be dropped while
+   * anyone listens, only those with the `extensions` given (any file without). The page's
+   * usual drag events (dragenter, dragover, drop) show where a drag is; the paths count as
+   * chosen by the user, as in `openFile`. Returns the unsubscribe function. The browser
+   * preview never calls it.
+   */
+  onFileDrop(listener: (drop: FileDrop) => void, options?: FileDropOptions): () => void;
+  /** Calls `listener` with each `name` event the plugin's main-thread side emits
+   * (`MainContext::emit`): a result that took a while, such as a licence check. Returns
+   * the unsubscribe function. */
+  onEvent<T = unknown>(name: string, listener: (value: T) => void): () => void;
+  /**
    * After the processor stopped (`fault`), asks the host to restart the plugin, which
    * builds a new processor: `fault` clears when it has. Resolves true when the plugin
    * asked; false while the processor runs, in the browser mode, or when the call failed.
@@ -260,12 +287,41 @@ export type NovaClient<B extends GeneratedBindings = GeneratedBindings> = {
   saveFile(options?: FileDialogOptions): Promise<string | undefined>;
   /** Opens an http(s) or mailto link in the default browser or mail app. */
   openUrl(url: string): Promise<void>;
+  /** Shows a folder, or a file selected in its folder, in the system's file manager: a path
+   * the user chose in `openFile` or `saveFile` (an exported file), or one in the plugin's own
+   * folders (the user preset folder from `listUserPresets`, its data and log folders).
+   * Rejects for any other path, one that doesn't exist, and in the browser preview. */
+  revealPath(path: string): Promise<void>;
   /**
-   * Shows the host's own menu for a parameter (automation, MIDI learn...) at a point in
-   * the editor (CSS pixels, e.g. a contextmenu event's clientX/Y). Resolves false when the
-   * host has none: show your own menu then.
+   * Drags the files at `paths` out of the editor to other apps (a rendered sample onto a DAW's
+   * track). Call it while the mouse button is held: from a `pointermove` after the press
+   * (the system's drag takes over from it), or a `dragstart` (prevent its default first). The paths are ones `revealPath` may show: files the
+   * user chose or dropped, or the plugin's own (written into its data folder). Rejects for
+   * others, without a held button, and in the browser preview.
    */
-  showParamMenu(key: ParamKey<B>, x: number, y: number): Promise<boolean>;
+  dragFiles(paths: readonly string[]): Promise<void>;
+  /**
+   * Shows a parameter's menu at a point in the editor (CSS pixels, e.g. a contextmenu
+   * event's clientX/Y): the host's own where it has one (automation, MIDI learn...), and
+   * Nova's own otherwise (AU and LV2 hosts, the standalone), drawn in the page with the
+   * same items in every format: Enter Value…, Reset to Default, MIDI learn and the
+   * plugin's own items (`MainThread::context_menu`). Resolves true once a menu shows.
+   * With `{ own: false }` Nova's menu isn't drawn: resolves false when the host has none,
+   * for an editor that draws `paramMenu` itself.
+   */
+  showParamMenu(key: ParamKey<B>, x: number, y: number, options?: { own?: boolean }): Promise<boolean>;
+  /** The items of Nova's own menu for a parameter, for an editor that draws it itself. */
+  paramMenu(key: ParamKey<B>): Promise<ParamMenuItem[]>;
+  /** Performs a numeric `action` of a `paramMenu` item; resolves false for one the menu
+   * doesn't have. */
+  performParamMenuAction(key: ParamKey<B>, action: number): Promise<boolean>;
+  /**
+   * Asks for plugin.toml's `[audio] bus_configs` entry `index`, as
+   * `MainContext::request_bus_config` does: the plugin changes its own buses (the host
+   * may restart it first). Resolves false for an index out of range. `busConfig` in the
+   * store follows once the host has taken it.
+   */
+  requestBusConfig(index: number): Promise<boolean>;
   /** The factory presets from the generated bindings. */
   readonly presets: readonly PresetDecl[];
   /**
@@ -382,6 +438,23 @@ export type EditHistory = {
 };
 
 /** What `openFile` and `saveFile` show. */
+/** Files dropped on the editor from another app (`onFileDrop`). */
+export type FileDrop = {
+  /** The files' paths, those with an extension the listener takes. */
+  paths: string[];
+  /** Where they were dropped, in CSS pixels from the viewport's top-left corner. */
+  x: number;
+  y: number;
+  /** The element they were dropped on. */
+  target: Element | null;
+};
+
+/** Which dropped files `onFileDrop` takes. */
+export type FileDropOptions = {
+  /** File extensions without the dot (`["wav", "aif"]`, any case); any file when left out. */
+  extensions?: readonly string[];
+};
+
 export type FileDialogOptions = {
   title?: string;
   /** File types to offer: `[{ name: "Audio", extensions: ["wav", "aif"] }]`. */
@@ -421,7 +494,8 @@ export type MidiMap = {
     key: string;
     /** 0..15, or `null` for every channel. */
     channel: number | null;
-    /** `"cc74"`, `"pitch-bend"` or `"channel-pressure"`. */
+    /** `"cc74"`, `"pitch-bend"`, `"channel-pressure"`, or a MIDI 2.0 controller,
+     * `"registered-0-5"` or `"assignable-1-20"` (bank, then index). */
     controller: string;
   }[];
 };

@@ -44,7 +44,13 @@ pub(crate) struct Param {
     pub(crate) info: Option<ParamInfo>,
     /// The normalized value AAX last set or was told, as `f64` bits.
     value: AtomicU64,
+    /// A default the host set for this instance (`SetParameterDefaultNormalizedValue`),
+    /// normalized, as `f64` bits; [`NO_DEFAULT`] for the plug-in's own.
+    default: AtomicU64,
 }
+
+/// No default set: not the bits of any value in 0..=1.
+const NO_DEFAULT: u64 = u64::MAX;
 
 impl Param {
     pub(crate) fn normalized(&self) -> f64 {
@@ -89,16 +95,28 @@ impl Param {
             None => 2,
             Some(info) if info.flags.is_stepped => {
                 let steps = info.max_value.floor() - info.min_value.ceil() + 1.0;
-                steps.clamp(1.0, f64::from(i32::MAX)) as i32
+                steps.clamp(1.0, f64::from(crate::quirks::MAX_STEPS)) as i32
             }
-            Some(_) => crate::quirks::CONTINUOUS_STEPS,
+            Some(_) => crate::quirks::MAX_STEPS,
         }
     }
 
+    /// The default: one the host set for this instance, else the plug-in's.
     pub(crate) fn default_normalized(&self) -> f64 {
+        let set = self.default.load(Ordering::Acquire);
+        if set != NO_DEFAULT {
+            return f64::from_bits(set);
+        }
         self.info
             .as_ref()
             .map_or(0.0, |info| to_normalized(info, info.default_value))
+    }
+
+    /// Makes `normalized` this instance's default, kept in range and snapped to a step as
+    /// the SDK's parameters keep theirs (through the value it stands for).
+    pub(crate) fn set_default_normalized(&self, normalized: f64) {
+        let kept = self.to_normalized(self.to_plain(normalized.clamp(0.0, 1.0)));
+        self.default.store(kept.to_bits(), Ordering::Release);
     }
 
     /// The parameter's name for a control `max_chars` long: the plug-in's own short names
@@ -162,6 +180,7 @@ impl ParamTable {
                     core_id: Some(info.id),
                     aax_id: format!("{:08x}", info.id),
                     value: AtomicU64::new(to_normalized(&info, value).to_bits()),
+                    default: AtomicU64::new(NO_DEFAULT),
                     info: Some(info),
                 }
             })
@@ -177,6 +196,7 @@ impl ParamTable {
                     aax_id: cDefaultMasterBypassID.to_string(),
                     info: None,
                     value: AtomicU64::new(0.0f64.to_bits()),
+                    default: AtomicU64::new(NO_DEFAULT),
                 });
                 table.len() - 1
             }
@@ -313,7 +333,7 @@ mod tests {
         let gain = table.by_aax_id("1234abcd").unwrap();
         assert!((gain.to_plain(0.5) - -24.0).abs() < 1e-9);
         assert!((gain.to_normalized(12.0) - 1.0).abs() < 1e-12);
-        assert_eq!(gain.steps(), crate::quirks::CONTINUOUS_STEPS);
+        assert_eq!(gain.steps(), crate::quirks::MAX_STEPS);
         let mode = table.by_core_id(7).unwrap();
         assert_eq!(mode.steps(), 4);
         assert_eq!(mode.to_plain(0.4), 1.0);
@@ -321,6 +341,25 @@ mod tests {
         assert!(table.by_core_id(9).is_none());
         assert_eq!(table.bypass().aax_id, cDefaultMasterBypassID);
         assert_eq!(table.bypass().name(&params, 4), "Byp");
+    }
+
+    #[test]
+    fn a_stepped_range_reports_at_most_the_validators_limit() {
+        let stepped = ParamFlags {
+            is_automatable: true,
+            is_stepped: true,
+            ..ParamFlags::default()
+        };
+        let params = Params(vec![
+            info(1, "Wide", stepped, (0.0, 10_000.0)),
+            info(2, "Edge", stepped, (1.0, 2048.0)),
+            info(3, "Over", stepped, (0.0, 2048.0)),
+        ]);
+        let table = ParamTable::build(&params, &[]);
+        let steps = |id| table.by_core_id(id).unwrap().steps();
+        assert_eq!(steps(1), crate::quirks::MAX_STEPS);
+        assert_eq!(steps(2), 2048);
+        assert_eq!(steps(3), 2048, "2049 steps fail the Validator");
     }
 
     #[test]
@@ -367,5 +406,37 @@ mod tests {
         let param = table.by_core_id(1).unwrap();
         assert_eq!(param.name(&params, 31), "Threshold");
         assert_eq!(param.name(&params, 4), "Thre");
+    }
+
+    #[test]
+    fn a_default_the_host_sets_is_this_instances_kept_in_range_and_on_a_step() {
+        let stepped = ParamFlags {
+            is_automatable: true,
+            is_stepped: true,
+            ..ParamFlags::default()
+        };
+        let params = Params(vec![
+            info(1, "Gain", ParamFlags::default(), (-60.0, 12.0)),
+            info(2, "Mode", stepped, (0.0, 3.0)),
+        ]);
+        let table = ParamTable::build(&params, &[]);
+        let gain = table.by_core_id(1).unwrap();
+        assert_eq!(gain.default_normalized(), 0.0, "the plug-in's");
+        gain.set_default_normalized(0.5);
+        assert!((gain.default_normalized() - 0.5).abs() < 1e-12);
+        gain.set_default_normalized(1.5);
+        assert!((gain.default_normalized() - 1.0).abs() < 1e-12);
+        let mode = table.by_core_id(2).unwrap();
+        mode.set_default_normalized(0.4);
+        assert!(
+            (mode.default_normalized() - 1.0 / 3.0).abs() < 1e-12,
+            "step 1"
+        );
+        let other = ParamTable::build(&params, &[]);
+        assert_eq!(
+            other.by_core_id(1).unwrap().default_normalized(),
+            0.0,
+            "one instance's"
+        );
     }
 }

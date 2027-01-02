@@ -27,8 +27,11 @@ use vst3::Steinberg::{
 use vst3::{Class, ComPtr, ComWrapper};
 
 use crate::Vst3Entry;
-use crate::controller::{ControllerObject, Plain};
+use crate::controller::ControllerObject;
 use crate::processor::Processor;
+
+mod hosts;
+mod plugin_requests;
 
 const FRAMES: usize = 64;
 /// What the host's output buffers hold before a block: neither silence nor the plugin's
@@ -51,19 +54,25 @@ fn running_processor() -> (Processor, Arc<Faults>) {
 /// Initialises `processor`, sets it up for 32-bit blocks of [`FRAMES`], and activates it
 /// and starts its processing.
 fn start(processor: &Processor) {
+    // SAFETY: a null host context is allowed (`quirks::host_application`).
+    unsafe { assert_eq!(processor.initialize(std::ptr::null_mut()), kResultOk) };
+    activate(processor);
+    // SAFETY: the call a host makes after activating.
+    unsafe { assert_eq!(processor.setProcessing(1), kResultOk) };
+}
+
+/// Sets an initialised `processor` up for 32-bit blocks of [`FRAMES`] and activates it.
+fn activate(processor: &Processor) {
     let mut setup = ProcessSetup {
         processMode: kRealtime as int32,
         symbolicSampleSize: kSample32 as int32,
         maxSamplesPerBlock: FRAMES as int32,
         sampleRate: 48_000.0,
     };
-    // SAFETY: the calls a host makes, in its order, with a live setup; a null host
-    // context is allowed (`quirks::host_application`).
+    // SAFETY: the calls a host makes, in its order, with a live setup.
     unsafe {
-        assert_eq!(processor.initialize(std::ptr::null_mut()), kResultOk);
         assert_eq!(processor.setupProcessing(&mut setup), kResultOk);
         assert_eq!(processor.setActive(1), kResultOk);
-        assert_eq!(processor.setProcessing(1), kResultOk);
     }
 }
 
@@ -547,7 +556,7 @@ fn a_host_that_restores_only_through_the_controller_has_every_load_restored() {
 fn connected(
     processor_entry: &'static Vst3Entry,
     controller_entry: &'static Vst3Entry,
-) -> (ComWrapper<Processor>, ComWrapper<ControllerObject<Plain>>) {
+) -> (ComWrapper<Processor>, ComWrapper<ControllerObject<0>>) {
     let processor = ComWrapper::new(Processor::new(processor_entry, 0));
     let controller = ComWrapper::new(ControllerObject::for_test(controller_entry, 0));
     let processor_point = processor.to_com_ptr::<IConnectionPoint>().unwrap();
@@ -849,7 +858,7 @@ fn every_com_method_is_guarded() {
     let mut methods = 0;
     for file in files {
         // Tests implement host interfaces, which the host side need not guard.
-        if file.ends_with("tests.rs") {
+        if file.ends_with("tests.rs") || file.parent().is_some_and(|dir| dir.ends_with("tests")) {
             continue;
         }
         let text = std::fs::read_to_string(&file).unwrap();
@@ -932,25 +941,24 @@ fn a_panic_reaches_the_plugins_fault_record_and_the_hosts_restart_clears_it() {
 fn each_controller_shape_has_a_class_with_exactly_its_optional_interfaces() {
     use vst3::Steinberg::Vst::{IMidiMapping, IParameterFunctionName, IRemapParamID};
 
-    use crate::instance::ControllerShape;
+    use crate::controller::ControllerShape;
+    use crate::sdk::{IGainReductionInfo, IMidiMapping2};
 
     let (entry, _) = entry();
-    for bits in 0..8 {
-        let shape = ControllerShape {
-            midi_mapping: bits & 1 != 0,
-            function_names: bits & 2 != 0,
-            remap: bits & 4 != 0,
-        };
+    for bits in 0..=ControllerShape::ALL {
+        let shape = ControllerShape::from_bits(bits);
         let controller = crate::controller::create(entry, 0, shape, None)
             .unwrap_or_else(|| panic!("no class for {shape:?}"));
-        let answers = (
-            controller.cast::<IMidiMapping>().is_some(),
-            controller.cast::<IParameterFunctionName>().is_some(),
-            controller.cast::<IRemapParamID>().is_some(),
-        );
+        let answers = ControllerShape {
+            midi_mapping: controller.cast::<IMidiMapping>().is_some(),
+            function_names: controller.cast::<IParameterFunctionName>().is_some(),
+            remap: controller.cast::<IRemapParamID>().is_some(),
+            gain_reduction: controller.cast::<IGainReductionInfo>().is_some(),
+        };
+        assert_eq!(answers, shape);
         assert_eq!(
-            answers,
-            (shape.midi_mapping, shape.function_names, shape.remap),
+            controller.cast::<IMidiMapping2>().is_some(),
+            shape.midi_mapping,
             "{shape:?}"
         );
     }

@@ -136,7 +136,7 @@ enum NovaCommand {
         #[arg(long)]
         no_installer: bool,
         /// Also export DAW files into the bundle's `presets/` folder (as `nova export`:
-        /// vst3, au, reaper, ableton, nks or all, comma-separated).
+        /// vst3, au, reaper, ableton, nks, lv2 or all, comma-separated).
         #[arg(long, value_name = "KINDS", value_delimiter = ',')]
         export: Vec<String>,
         /// Also keep the release binaries' debug symbols for crash reports (.dSYM, .debug or
@@ -145,10 +145,10 @@ enum NovaCommand {
         symbols: bool,
     },
     /// DAW files from plugin.toml's pages and the factory presets: .vstpreset (MediaBay),
-    /// .aupreset, REAPER FX chains, Ableton Racks (from Live-saved templates) and an
-    /// NKS-ready bundle.
+    /// .aupreset, REAPER FX chains, Ableton Racks (from Live-saved templates), an
+    /// NKS-ready bundle and an LV2 preset bundle.
     Export {
-        /// vst3, au, reaper, ableton, nks or all (repeat, or separate with commas).
+        /// vst3, au, reaper, ableton, nks, lv2 or all (repeat, or separate with commas).
         #[arg(required = true, value_name = "KIND")]
         kinds: Vec<String>,
         #[command(flatten)]

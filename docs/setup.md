@@ -6,8 +6,9 @@
   `wasm32-unknown-unknown` target that `nova web` uses.
 - Node 22.12 or newer, and pnpm 10.
 - CMake 3.21 or newer and a C++ toolchain: Xcode or its Command Line Tools on macOS,
-  Visual Studio 2022 with the C++ build tools on Windows, GCC or Clang on Linux. CLAP
-  builds don't need them.
+  Visual Studio 2022 with the C++ build tools on Windows, GCC or Clang on Linux. Only
+  clap-wrapper builds (AAX, or a format set to `"wrapper"`) and the VST3 validator need
+  them.
 - On Linux (beta), the development packages for GTK 3, WebKitGTK 4.1, X11 and the audio
   APIs. On Debian or Ubuntu:
 
@@ -106,6 +107,8 @@ the VST3 validator, auval and pluginval. Run it before you share a build.
   build. See [cli.md](cli.md#dsp-hot-reload).
 - Debug builds write logs to `.log/` in the project. `.log/<plugin name> Latest.log` is
   always the newest one, so you can `tail -f` it.
+- In a CLAP host, warnings and errors the plugin logs while the host calls it also go to
+  the host's log, and so does a panic in the DSP.
 - `nova record` captures what a running plugin sends its editor, and `nova replay` plays
   it back in the browser.
 
@@ -115,6 +118,13 @@ The Windows standalone app uses WASAPI. Set `NOVA_STANDALONE_ASIO=1` when you bu
 ASIO. ASIO is licensed by Steinberg, so shipping a standalone with it means signing
 Steinberg's ASIO licence agreement or releasing under GPLv3. The plugin formats never
 include ASIO.
+
+## The standalone app on Linux
+
+The Linux standalone app opens an X11 window (Xwayland on a Wayland desktop) with the same
+menus as on Windows, drawn by the app. Its file dialogs are the desktop's `zenity` or
+`kdialog`: install one to load and save states and presets. Without a display it runs
+without a window, with its audio and MIDI, until Ctrl+C.
 
 ## Next steps
 

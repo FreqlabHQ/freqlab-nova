@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 use nova_graph::{EventBuffer, Node, NodeLayout, ProcessContext, block_chunks};
 
 use super::block::Block;
-use crate::ipc;
 
 /// What the main thread and the audio thread share about one activation.
 pub(super) struct AudioLink {
@@ -19,6 +18,8 @@ pub(super) struct AudioLink {
     pub(super) offline: AtomicBool,
     pub(super) hang_timeout: Duration,
     pub(super) deadline: f64,
+    /// The block's time shared with the graph's other remote plugins.
+    pub(super) budget: Option<Arc<super::BlockBudget>>,
     /// Blocks the helper didn't answer in time.
     pub(super) late: AtomicU32,
     /// Blocks skipped while it caught up or was down.
@@ -76,8 +77,12 @@ impl RemoteProcessor {
         }
         // A wait no `Duration` holds is as good as the hang timeout: the main thread
         // stops the helper by then.
-        Duration::try_from_secs_f64(frames as f64 / self.sample_rate * link.deadline)
-            .unwrap_or(link.hang_timeout)
+        let own = Duration::try_from_secs_f64(frames as f64 / self.sample_rate * link.deadline)
+            .unwrap_or(link.hang_timeout);
+        match link.budget.as_ref().and_then(|budget| budget.remaining()) {
+            Some(left) => own.min(left),
+            None => own,
+        }
     }
 
     /// Hands the helper the frames `window` of the block and waits for its answer.
@@ -121,7 +126,7 @@ impl RemoteProcessor {
         }
         control.request.store(request, Ordering::SeqCst);
         if control.child_sleeping.load(Ordering::SeqCst) != 0 {
-            ipc::wake(&control.request);
+            link.block.signals().request.wake(&control.request);
         }
         let deadline = self.deadline(window.len());
         let started = Instant::now();
@@ -134,6 +139,7 @@ impl RemoteProcessor {
             let elapsed = started.elapsed();
             if elapsed >= deadline || control.ready.load(Ordering::Acquire) == 0 {
                 self.last = Some(request);
+                spend(link, elapsed);
                 return Err(Unanswered::Late);
             }
             if spins < SPINS {
@@ -143,14 +149,25 @@ impl RemoteProcessor {
             }
             control.host_sleeping.store(1, Ordering::SeqCst);
             if control.done.load(Ordering::SeqCst) == done {
-                ipc::wait(&control.done, done, deadline - elapsed);
+                link.block
+                    .signals()
+                    .done
+                    .wait(&control.done, done, deadline - elapsed);
             }
             control.host_sleeping.store(0, Ordering::SeqCst);
         }
+        spend(link, started.elapsed());
         let parts = context.parts();
         link.block
             .read_reply(window, parts.outputs, parts.events_out);
         Ok(())
+    }
+}
+
+/// Takes a wait on the helper off the graph's shared block time, if it has one.
+fn spend(link: &AudioLink, waited: Duration) {
+    if let Some(budget) = &link.budget {
+        budget.spend(waited);
     }
 }
 

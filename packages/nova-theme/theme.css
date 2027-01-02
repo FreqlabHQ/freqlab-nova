@@ -461,7 +461,8 @@ select {
 .nova-presets button,
 .nova-presets select,
 .nova-presets input,
-.nova-choice-select select {
+.nova-choice-select select,
+.nova-zoom {
   font: 500 12px/1 var(--nova-ui);
   color: var(--nova-text);
   background: var(--nova-elevated);

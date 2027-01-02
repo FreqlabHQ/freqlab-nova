@@ -89,7 +89,7 @@ default = 0.0
 unit = "dB"
 precision = 1
 readonly = true
-# Pro Tools draws it as the plugin's gain-reduction meter (AAX; other formats ignore it).
+# Pro Tools draws it as the plugin's gain-reduction meter; CLAP hosts show it in their mixers.
 meter = "gain-reduction"
 labels = { "0" = "none" }
 # VST3 hosts can find it as the compressor gain reduction and draw their own meter.

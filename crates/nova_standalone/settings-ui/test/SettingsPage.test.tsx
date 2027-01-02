@@ -41,6 +41,116 @@ describe("SettingsPage", () => {
     expect(audio.textContent).toContain("Dropouts (xruns): 3");
   });
 
+  it("shows the plugin's latency with the stream", async () => {
+    await setup(
+      fixtureState((state) => {
+        state.audio.pluginLatency = 96;
+      }),
+    );
+    expect(section("Audio").textContent).toContain("Plugin latency: 96 frames (2.0 ms)");
+  });
+
+  it("has no ports section for a plugin with one fixed layout", async () => {
+    await setup();
+    expect(screen.queryByRole("region", { name: "Ports" })).toBeNull();
+  });
+
+  it("offers the port menus' items in their order and sends the chosen one", async () => {
+    const stereo = { input: 2, output: 2, ambisonic: false };
+    const client = await setup(
+      fixtureState((state) => {
+        state.ports = [
+          {
+            id: "channel-layout",
+            title: "Channel Layout",
+            groups: [
+              {
+                title: null,
+                options: [
+                  {
+                    title: "Mono",
+                    checked: false,
+                    choice: { kind: "main-layout", layout: { input: 1, output: 1, ambisonic: false } },
+                  },
+                  { title: "Stereo", checked: true, choice: { kind: "main-layout", layout: stereo } },
+                ],
+              },
+            ],
+          },
+          {
+            id: "input-routing",
+            title: "Input Routing",
+            groups: [
+              {
+                title: "Sidechain",
+                options: [
+                  {
+                    title: "Automatic (3–4)",
+                    checked: true,
+                    choice: { kind: "route", isInput: true, port: 1, route: "auto" },
+                  },
+                  { title: "Off", checked: false, choice: { kind: "route", isInput: true, port: 1, route: "off" } },
+                  {
+                    title: "1–2",
+                    checked: false,
+                    choice: { kind: "route", isInput: true, port: 1, route: { from: 0 } },
+                  },
+                ],
+              },
+            ],
+          },
+        ];
+      }),
+    );
+    const ports = section("Ports");
+    const layout = within(ports).getByLabelText<HTMLSelectElement>("Channel Layout");
+    expect(layout.value).toBe("1");
+    expect(
+      within(layout)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["Mono", "Stereo"]);
+    const routing = within(ports).getByRole("group", { name: "Input Routing" });
+    const sidechain = within(routing).getByLabelText<HTMLSelectElement>("Sidechain");
+    expect(
+      within(sidechain)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["Automatic (3–4)", "Off", "1–2"]);
+    fireEvent.change(sidechain, { target: { value: "2" } });
+    await wait(0);
+    expect(client.choosePort).toHaveBeenCalledWith({ kind: "route", isInput: true, port: 1, route: { from: 0 } });
+  });
+
+  it("shows a placeholder where no item of a port menu is ticked", async () => {
+    const client = await setup(
+      fixtureState((state) => {
+        state.ports = [
+          {
+            id: "bus-config",
+            title: "Bus Configuration",
+            groups: [
+              {
+                title: null,
+                options: [
+                  { title: "Stereo", checked: false, choice: { kind: "bus-config", id: 1 } },
+                  { title: "Stereo + Sidechain", checked: false, choice: { kind: "bus-config", id: 2 } },
+                ],
+              },
+            ],
+          },
+        ];
+      }),
+    );
+    const select = screen.getByLabelText<HTMLSelectElement>("Bus Configuration");
+    expect(select.value).toBe("");
+    fireEvent.change(select, { target: { value: "" } });
+    fireEvent.change(select, { target: { value: "1" } });
+    await wait(0);
+    expect(client.choosePort).toHaveBeenCalledTimes(1);
+    expect(client.choosePort).toHaveBeenCalledWith({ kind: "bus-config", id: 2 });
+  });
+
   it("shows the buffer's latency beside the buffer size", async () => {
     await setup(
       fixtureState((state) => {

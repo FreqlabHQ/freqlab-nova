@@ -688,6 +688,24 @@ class WrapAsAUV2 : public ausdk::AUBase,
                        const clap_plugin_note_ports_t *noteports)
       override final;  // called from initialize() to allow the setup of MIDI ports
   void setupParameters(const clap_plugin_t *plugin, const clap_plugin_params_t *params) override final;
+  void applyNovaReleaseOrder(const clap_plugin_params_t *params);  // [Freqlab Nova]
+
+  // [Freqlab Nova] properties answered from Nova's plugin extensions (nova_properties.asinclude.cpp);
+  // each returns false for a property it doesn't answer, else sets `status`.
+  bool novaGetPropertyInfo(AudioUnitPropertyID inID, UInt32 &outDataSize, bool &outWritable,
+                           OSStatus &status);
+  bool novaGetProperty(AudioUnitPropertyID inID, void *outData, OSStatus &status);
+  bool novaSetProperty(AudioUnitPropertyID inID, const void *inData, UInt32 inDataSize, OSStatus &status);
+  OSStatus loadNovaUserPreset(CFStringRef fileName);
+  // AUBase answers kAudioUnitProperty_ContextName itself, so the change is observed
+  static void novaContextNameChanged(void *inRefCon, AudioUnit, AudioUnitPropertyID, AudioUnitScope,
+                                     AudioUnitElement);
+  void setupNovaRenderContextObserver();
+  void releaseNovaRenderContextObserver();
+  struct NovaWorkgroupTarget;
+  std::shared_ptr<NovaWorkgroupTarget> _novaWorkgroupTarget;
+  AURenderContextObserver _novaRenderContextObserver = nullptr;
+  size_t _novaMappingCount = 0;  // the mapping count the host was last given the size of
 
   void param_rescan(clap_param_rescan_flags flags) override;
 
@@ -827,10 +845,8 @@ class WrapAsAUV2 : public ausdk::AUBase,
     return _hostname.c_str();
   }
 
-  bool track_info_get(clap_track_info_t *info) override
-  {
-    return false;
-  }
+  bool track_info_get(clap_track_info_t *info) override;  // [Freqlab Nova] nova_properties.asinclude.cpp
+  void nova_midi_mapping_changed() override;             // [Freqlab Nova] nova_properties.asinclude.cpp
 
   // --------------- IAutomation
   void onBeginEdit(clap_id id) override;

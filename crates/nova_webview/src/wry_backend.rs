@@ -101,9 +101,13 @@ impl WebViewBackend for WryBackend {
         commands: Rc<CommandHandler>,
     ) -> WebViewResult<Box<dyn WebView>> {
         let ipc_origin = config.source.ipc_origin();
+        #[cfg(windows)]
+        let files_origin = ipc_origin.clone();
         load_webkit()?;
         let mut context = WebContext::new(config.data_directory);
         let events = config.events;
+        #[cfg(any(target_os = "macos", windows))]
+        let drops = events.clone();
         let mut builder = WxpWebViewBuilder::new(&mut context)
             .with_ipc_origins(vec![ipc_origin])
             .with_command_handler(commands)
@@ -112,8 +116,9 @@ impl WebViewBackend for WryBackend {
             .with_bounds(rect(config.bounds))
             .with_keyboard_routing(config.keyboard_routing)
             .with_new_windows_blocked()
-            // A dropped file or link would navigate the editor away; the page's own drag and
-            // drop is unaffected. Nova's editors take files through `nova.dialog.openFile`.
+            // Refused until the page takes dropped files (`set_file_drops`); the page's own
+            // drag and drop is unaffected. A dropped link can't navigate the editor away
+            // either way: the navigation policy refuses it.
             .with_external_drops(false)
             // macOS: WebKit keeps web storage per host app, shared by every plugin's WebView.
             // Nova's editors keep their state in the plugin, so nothing is lost in memory.
@@ -136,6 +141,34 @@ impl WebViewBackend for WryBackend {
             .with_browser_accelerator_keys(config.devtools);
         if let Some((r, g, b)) = config.background {
             builder = builder.with_background_color((r, g, b, 255));
+        }
+        // Windows: the page posts a drop's files to the host, which reads their paths;
+        // only the editor's own page may.
+        #[cfg(windows)]
+        {
+            builder = builder.with_message_files_handler(move |source, paths| {
+                // The origin exactly: the next character starts the path, query or fragment.
+                let origin = files_origin.trim_end_matches('/');
+                let same_origin = source
+                    .strip_prefix(origin)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#']));
+                if same_origin {
+                    drops.report(WebViewEvent::FilesDropped(paths));
+                }
+            });
+        }
+        // macOS: the paths of files dropped while drops are on; WebKit then gives the page
+        // its own drag events for them.
+        #[cfg(target_os = "macos")]
+        {
+            builder = builder.with_drag_drop_handler(move |event| {
+                if let wry::DragDropEvent::Drop { paths, .. } = event
+                    && !paths.is_empty()
+                {
+                    drops.report(WebViewEvent::FilesDropped(paths));
+                }
+                false
+            });
         }
         for script in crate::page_init_scripts(config.context_menu, config.init_scripts) {
             builder = builder.with_initialization_script(script);
@@ -196,6 +229,26 @@ impl WebView for WryWebView {
             .dispatch()
             .post_set_visible(visible)
             .map_err(|e| WebViewError::Operation(e.to_string()))
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    fn start_file_drag(&self, paths: &[std::path::PathBuf]) -> WebViewResult<()> {
+        self.webview
+            .start_file_drag(paths)
+            .map_err(|e| WebViewError::Operation(e.to_string()))
+    }
+
+    fn set_file_drops(&self, on: bool) -> WebViewResult<()> {
+        #[cfg(any(target_os = "macos", windows))]
+        return self
+            .webview
+            .set_external_drops(on)
+            .map_err(|e| WebViewError::Operation(e.to_string()));
+        #[cfg(not(any(target_os = "macos", windows)))]
+        {
+            let _ = on;
+            Ok(())
+        }
     }
 
     fn dispatch(&self) -> Box<dyn WebViewDispatch> {

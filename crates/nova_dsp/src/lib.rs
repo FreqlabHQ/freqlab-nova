@@ -51,8 +51,11 @@
 //! | [`wavetable`] | Mip-mapped, band-limited wavetable oscillator from a single cycle |
 //! | [`env`](mod@env) | ADSR envelope (per sample or applied to a buffer), peak/RMS envelope follower |
 //! | [`dynamics`] | Compressor gain computer, noise gate, lookahead limiter, soft clipping |
+//! | [`formant`] | Vowel formant filter morphing between A, E, I, O and U |
+//! | [`granular`] | Granular synthesis from live input (granular delay, freeze) or a loaded sample, with position, pitch and pan spreads |
 //! | [`modulation`] | Chorus/flanger and phaser |
-//! | [`reverb`] | Freeverb-style algorithmic reverb |
+//! | [`modmatrix`] | A modulation matrix: sources to destinations by an amount, optionally scaled by another source |
+//! | [`reverb`] | Freeverb-style algorithmic reverb, and a feedback delay network reverb set by decay time |
 //! | [`oversample`] | 2×, 4×, 8× and 16× oversampling: linear-phase FIR (windowed sinc or equiripple) or low-latency IIR halfbands, per-stage quality presets, integer latency, custom stages |
 //! | [`convolution`] | Non-uniformly partitioned FFT convolution (reverbs, cabinets), IR helpers, IR loading off the audio thread with a crossfaded swap |
 //! | [`mixer`] | Dry/wet mixer with latency compensation |
@@ -67,7 +70,7 @@
 //! | [`simd`] | Portable SIMD lane types, vectorized dot product, peak, min/max and sum of squares, four-channel biquad and state-variable filters |
 //! | [`fast`] | Lookup tables and fast tanh/sin/cos/tan/exp/exp2/ln_1p/sinh/cosh approximations with stated error bounds |
 //! | [`level`] | Decibels to gain and back, with a chosen floor that reads as silence |
-//! | [`pitch`] | MIDI notes to hertz and back; log-spaced frequencies for response curves |
+//! | [`pitch`] | MIDI notes to hertz and back; log-spaced frequencies for response curves; pitch detection (YIN); pitch shifting, exact (phase vocoder) or cheap and low-latency (delay line) |
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
@@ -84,12 +87,15 @@ pub mod fast;
 pub mod fft;
 pub mod filter;
 pub mod fir;
+pub mod formant;
+pub mod granular;
 pub mod interpolate;
 pub mod level;
 mod limits;
 pub mod load;
 pub mod math;
 pub mod mixer;
+pub mod modmatrix;
 pub mod modulation;
 pub mod osc;
 pub mod oversample;
@@ -118,19 +124,22 @@ pub use filter::{
     OnePole, Svf, SvfMode,
 };
 pub use fir::{Fir, FirLength};
+pub use formant::FormantFilter;
+pub use granular::Granulator;
 pub use interpolate::{Interpolation, Loop, SamplePlayer, Sinc};
 pub use limits::clamp;
 pub use load::LoadMeasurer;
 pub use mixer::{DryWetMixer, MixCurve};
+pub use modmatrix::{ModMatrix, Route};
 pub use modulation::{Chorus, Phaser};
 pub use osc::{FnOscillator, Lfo, LfoShape, Noise, Oscillator, Phase, Waveform};
 pub use oversample::{
     HalfBand, Oversampler, OversamplerOptions, OversamplingFilter, OversamplingQuality, StageDesign,
 };
 pub use pan::{PanRule, Panner};
-pub use pitch::log_frequencies;
+pub use pitch::{Pitch, PitchDetector, PitchShifter, SpectralPitchShifter, log_frequencies};
 pub use resample::{FixedRate, Interpolator, Resampler};
-pub use reverb::Reverb;
+pub use reverb::{FdnReverb, Reverb};
 pub use simd::{Biquad4, Svf4};
 pub use wavetable::{Wavetable, WavetableOscillator};
 pub use window::Window;

@@ -11,7 +11,8 @@ mod common;
 use std::time::Duration;
 
 use nova_plugin_host::{
-    Category, CrashInfo, InProcessScanner, KnownPluginList, ScanError, Scanner, find_plugins,
+    Category, CrashInfo, InProcessScanner, KnownPluginList, ScanControl, ScanError, Scanner,
+    find_plugins,
 };
 
 #[test]
@@ -184,6 +185,68 @@ fn a_parallel_scan_runs_several_children_and_lists_what_a_serial_one_does() {
     let report = list.scan_parallel(&scanner, std::slice::from_ref(&dir), 4, |_, _, _| {});
     assert!(report.scanned.is_empty(), "{report:?}");
     assert_eq!(report.skipped.len(), 6);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Scans `dir` with `control`, calling `act` once `file` is being scanned. The scan's time
+/// limit is a minute, so a scan that ends sooner was ended by `act`.
+fn scan_and_act_while_scanning(
+    dir: &std::path::Path,
+    file: &std::path::Path,
+    control: &ScanControl,
+    act: impl FnOnce() + Send,
+) -> (KnownPluginList, Duration) {
+    let scanner = common::scanner().with_timeout(Duration::from_secs(60));
+    let mut list = KnownPluginList::new();
+    let started = std::time::Instant::now();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let name = file.file_name();
+            while !control
+                .scanning()
+                .iter()
+                .any(|(path, _)| path.file_name() == name)
+            {
+                assert!(
+                    started.elapsed() < Duration::from_secs(20),
+                    "the file was never scanned"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            act();
+        });
+        list.scan_parallel_with(&scanner, &[dir.to_path_buf()], 2, control, |_, _, _| {});
+    });
+    (list, started.elapsed())
+}
+
+#[test]
+fn a_plugin_skipped_while_it_hangs_is_killed_at_once_and_blocked() {
+    let dir = common::scratch("scan-skip");
+    let hang = common::bad_plugin(&dir, "hang");
+    let control = ScanControl::new();
+    let (list, elapsed) =
+        scan_and_act_while_scanning(&dir, &hang, &control, || control.skip(&hang));
+    assert!(elapsed < Duration::from_secs(20), "{elapsed:?}");
+    assert!(list.is_blocked(&hang));
+    assert_eq!(
+        list.failures().get(&hang).map(|failure| &failure.error),
+        Some(&ScanError::Skipped)
+    );
+    assert!(control.scanning().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_stopped_scan_gives_up_the_files_it_was_scanning_without_blocking_them() {
+    let dir = common::scratch("scan-stop");
+    let hang = common::bad_plugin(&dir, "hang");
+    let control = ScanControl::new();
+    let (list, elapsed) = scan_and_act_while_scanning(&dir, &hang, &control, || control.stop());
+    assert!(elapsed < Duration::from_secs(20), "{elapsed:?}");
+    assert!(!list.is_blocked(&hang));
+    assert!(list.failures().get(&hang).is_none());
+    assert!(list.needs_scan(&hang), "scanned again next time");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

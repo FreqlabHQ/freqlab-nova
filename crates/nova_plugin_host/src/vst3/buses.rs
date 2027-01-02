@@ -54,6 +54,30 @@ impl Vst3Instance {
         self.bus_list(0, input)
     }
 
+    /// The event buses each way and their note dialects: VST3's notes are CLAP's (note
+    /// IDs and per-note expressions), and MIDI 1.0 reaches it too (controllers through
+    /// `IMidiMapping`). MIDI 2.0 is the host's to translate.
+    pub fn note_ports(&self) -> crate::NotePorts {
+        use clap_sys::ext::note_ports::{CLAP_NOTE_DIALECT_CLAP, CLAP_NOTE_DIALECT_MIDI};
+        let dialects = |buses: u32| {
+            if buses > 0 {
+                CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI
+            } else {
+                0
+            }
+        };
+        let (inputs, outputs) = (
+            self.event_buses(true).len() as u32,
+            self.event_buses(false).len() as u32,
+        );
+        crate::NotePorts {
+            inputs,
+            outputs,
+            dialects_in: dialects(inputs),
+            dialects_out: dialects(outputs),
+        }
+    }
+
     /// Event (MIDI) buses on one side.
     pub fn event_buses(&self, input: bool) -> Vec<Vst3Bus> {
         self.bus_list(1, input)

@@ -5,7 +5,7 @@
 //! opened and closed 100 times faster than its WebView is built, then in full cycles; it
 //! recovers from a killed WebContent process; six editors are open at once. Then come its
 //! VST3 build's IPlugView and its AU build's Cocoa view (when `nova build` made them), and
-//! a VST3 program change, which the wrapper loads on its main-thread timer.
+//! a VST3 program change, which loads on the main thread.
 //!
 //! After that, Nova Native Gain's own AppKit editor (`[ui] option = "native"`), its C++
 //! twin and Nova Egui Gain's egui editor go through CLAP, VST3 and AU. The egui editor
@@ -297,10 +297,21 @@ fn main() {
             "the VST3 editor is inside the parent"
         );
         assert_eq!(gain.gui_size(), Some((width, height)));
+        // A size asked for is the one its constraints give (its own, for a fixed view),
+        // and sizing it takes that.
+        let adjusted = gain
+            .adjust_gui_size(width + 40, height + 20)
+            .expect("a view is open");
         if gain.can_resize_gui() {
             gain.set_gui_size(width + 40, height + 20)
                 .expect("IPlugView::onSize");
+            assert_eq!(gain.gui_size(), Some(adjusted), "within its constraints");
+        } else {
+            assert_eq!(adjusted, (width, height), "a fixed view keeps its size");
         }
+        // A display scale reaches the view, or is kept for the next one; a bad one isn't.
+        let _ = gain.set_gui_scale(1.5);
+        assert!(!gain.set_gui_scale(0.0));
         gain.poll();
         gain.destroy_gui();
         pump(0.2);
@@ -311,8 +322,8 @@ fn main() {
         );
         println!("test a_vst3_editor_embeds_in_an_offscreen_window ... ok");
 
-        // A program change loads its preset on the wrapper's main-thread timer, which
-        // runs here (the main thread's run loop).
+        // A program change loads its preset later on the main thread, which runs here
+        // (its run loop and `poll`).
         if let Some(path) = common::wrapped_bundle("synth", "Nova Synth", "vst3") {
             let mut synth = Vst3Instance::load(&path, None).unwrap();
             let mut processor = synth.activate(48_000.0, 256).unwrap();

@@ -750,12 +750,14 @@ describe("the DSP and the editor talking (through an engine, as the web build do
 });
 
 describe("host-facing editor commands", () => {
-  it("renames a parameter and opens the host's parameter menu with its ID", async () => {
+  it("renames a parameter and asks for the host's parameter menu with its ID", async () => {
     const client = connectBrowser(bindings, { signals: [] });
     await client.ready;
     const calls = spy(client);
     await client.renameParam("gain", "Drive");
-    expect(await client.showParamMenu("gain", 10, 20)).toBe(false);
+    // No host in a browser: Nova's own menu shows instead.
+    expect(await client.showParamMenu("gain", 10, 20)).toBe(true);
+    document.body.replaceChildren();
     expect(calls.find((call) => call.command === "nova.param.rename")?.args).toMatchObject({
       id: gain.id,
       name: "Drive",
@@ -1085,6 +1087,114 @@ describe("binary messages and requests", () => {
     await expect(client.request("anything")).rejects.toThrow(/no DSP/);
     expect(await client.sendBytes("anything", [1])).toBe(false);
     expect(await client.cpuLoad()).toEqual({ load: 0, overruns: 0, active: false });
+    client.dispose();
+  });
+});
+
+describe("calls to the main-thread side", () => {
+  it("resolve with the plugin's answer, reject with its error, and hear its events", async () => {
+    const browser = createBrowserTransport(bindings, { onBatch: () => {} });
+    let channel: { onmessage?: (message: unknown) => void } | undefined;
+    const calls: Record<string, unknown>[] = [];
+    const transport = {
+      ...browser,
+      async invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+        if (command === "nova.main.call") {
+          calls.push(args ?? {});
+          if (args?.name !== "activate") throw new Error(`no call ${String(args?.name)}`);
+          return { result: { accepted: true } } as T;
+        }
+        const result = await browser.invoke<T>(command, args);
+        if (command === "nova.params.subscribe") channel = args?.channel as typeof channel;
+        return result;
+      },
+    };
+    const client = connectNova(bindings, { signals: [], transport });
+    await client.ready;
+    expect(await client.callMain("activate", { key: "ABC" })).toEqual({ accepted: true });
+    await expect(client.callMain("refund")).rejects.toThrow(/no call refund/);
+    expect(calls).toEqual([
+      { name: "activate", args: { key: "ABC" } },
+      { name: "refund", args: null },
+    ]);
+
+    const heard: unknown[] = [];
+    const stop = client.onEvent("licence", (value) => heard.push(value));
+    channel?.onmessage?.({
+      type: "events",
+      events: [
+        ["licence", { licensed: true }],
+        ["other", 1],
+      ],
+    });
+    stop();
+    channel?.onmessage?.({ type: "events", events: [["licence", { licensed: false }]] });
+    expect(heard).toEqual([{ licensed: true }]);
+    client.dispose();
+  });
+
+  it("fail in the browser preview, which has no main-thread side", async () => {
+    const client = connectBrowser(bindings, { signals: [] });
+    await client.ready;
+    await expect(client.callMain("activate")).rejects.toThrow(/no main-thread side/);
+    await expect(client.revealPath("/Users")).rejects.toThrow(/no file manager/);
+    await expect(client.dragFiles(["/Users/take.wav"])).rejects.toThrow(/no dragging files out/);
+    client.dispose();
+  });
+});
+
+describe("files dropped from other apps", () => {
+  /** A drop event as a WebView fires one for files from another app. */
+  function fileDrop(target: Element, x: number, y: number) {
+    const event = new Event("drop", { bubbles: true, cancelable: true });
+    Object.assign(event, { clientX: x, clientY: y });
+    Object.defineProperty(event, "dataTransfer", { value: { types: ["Files"], files: { length: 1 } } });
+    target.dispatchEvent(event);
+    return event;
+  }
+
+  it("turn drops on, pair the page's drop with the plugin's paths in either order, and turn them off", async () => {
+    const browser = createBrowserTransport(bindings, { onBatch: () => {} });
+    let channel: { onmessage?: (message: unknown) => void } | undefined;
+    const accepted: unknown[] = [];
+    const transport = {
+      ...browser,
+      async invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+        if (command === "nova.fileDrop.accept") {
+          accepted.push(args?.extensions);
+          return { ok: true } as T;
+        }
+        const result = await browser.invoke<T>(command, args);
+        if (command === "nova.params.subscribe") channel = args?.channel as typeof channel;
+        return result;
+      },
+    };
+    const client = connectNova(bindings, { signals: [], transport });
+    await client.ready;
+    const pad = document.createElement("div");
+    document.body.append(pad);
+    const drops: { paths: string[]; x: number; target: Element | null }[] = [];
+    const stop = client.onFileDrop((drop) => drops.push(drop), { extensions: ["wav"] });
+    expect(accepted).toEqual([["wav"]]);
+
+    // The page's drop first, then the paths; it isn't left to navigate the editor.
+    expect(fileDrop(pad, 40, 12).defaultPrevented).toBe(true);
+    channel?.onmessage?.({ type: "fileDrop", paths: ["/samples/Kick.wav"] });
+    // The paths first, then the page's drop.
+    channel?.onmessage?.({ type: "fileDrop", paths: ["/samples/Snare.wav"] });
+    fileDrop(pad, 80, 12);
+    // Files the plugin didn't take: nothing is delivered.
+    fileDrop(pad, 0, 0);
+    channel?.onmessage?.({ type: "fileDrop", paths: [] });
+    expect(drops.map(({ paths, x, target }) => [paths, x, target === pad])).toEqual([
+      [["/samples/Kick.wav"], 40, true],
+      [["/samples/Snare.wav"], 80, true],
+    ]);
+
+    stop();
+    expect(accepted).toEqual([["wav"], null]);
+    expect(fileDrop(pad, 1, 1).defaultPrevented).toBe(false);
+    pad.remove();
     client.dispose();
   });
 });

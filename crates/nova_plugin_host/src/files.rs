@@ -29,7 +29,7 @@ pub(crate) fn ends_of_text(path: &Path, limit: usize) -> String {
 }
 
 /// The size past which [`trim_own_stderr`] empties the file.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) const STDERR_FILE_LIMIT: u64 = 1024 * 1024;
 
 /// Empties this process's stderr when it is a file longer than [`STDERR_FILE_LIMIT`]: a
@@ -39,6 +39,55 @@ pub(crate) const STDERR_FILE_LIMIT: u64 = 1024 * 1024;
 #[cfg(unix)]
 pub(crate) fn trim_own_stderr() {
     trim_log(libc::STDERR_FILENO, STDERR_FILE_LIMIT);
+}
+
+/// As on Unix.
+#[cfg(windows)]
+pub(crate) fn trim_own_stderr() {
+    use std::os::windows::io::AsRawHandle;
+    trim_log(std::io::stderr().as_raw_handle(), STDERR_FILE_LIMIT);
+}
+
+/// The handle the host passed appends only, which can't shorten the file, so the file is
+/// opened again to write for that.
+#[cfg(windows)]
+fn trim_log(handle: std::os::windows::io::RawHandle, limit: u64) {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_GENERIC_WRITE, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TYPE_DISK,
+        GetFileType, ReOpenFile,
+    };
+
+    // SAFETY: a handle this process holds, or null; a null or closed one isn't a disk file.
+    if handle.is_null() || unsafe { GetFileType(handle) } != FILE_TYPE_DISK {
+        return;
+    }
+    // SAFETY: a disk file's handle, borrowed for its size only: never closed here.
+    let file = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_handle(handle) });
+    if file
+        .metadata()
+        .is_ok_and(|metadata| metadata.len() <= limit)
+    {
+        return;
+    }
+    // SAFETY: the same file again, shared as the host opened it; checked before it is owned.
+    let writer = unsafe {
+        ReOpenFile(
+            handle,
+            FILE_GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            0,
+        )
+    };
+    if writer.is_null() || writer == INVALID_HANDLE_VALUE {
+        return;
+    }
+    // SAFETY: just opened, owned here.
+    let writer = std::fs::File::from(unsafe { OwnedHandle::from_raw_handle(writer) });
+    // The appending handle goes on writing at the new end.
+    let _ = writer.set_len(0);
 }
 
 #[cfg(unix)]
@@ -81,11 +130,18 @@ mod tests {
         assert_eq!(text.len(), 2000 + "\n[...]\n".len());
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn a_log_file_past_its_limit_is_emptied_and_written_on_from_the_start() {
         use std::io::Write;
-        use std::os::fd::AsRawFd;
+        #[cfg(unix)]
+        use std::os::fd::AsRawFd as _;
+        #[cfg(windows)]
+        use std::os::windows::io::AsRawHandle as _;
+        #[cfg(unix)]
+        let raw = |log: &std::fs::File| log.as_raw_fd();
+        #[cfg(windows)]
+        let raw = |log: &std::fs::File| log.as_raw_handle();
         let dir = PrivateTempDir::new("nova-trim").unwrap();
         let path = dir.path().join("stderr.txt");
         let mut log = std::fs::OpenOptions::new()
@@ -94,10 +150,10 @@ mod tests {
             .open(&path)
             .unwrap();
         log.write_all(&[b'x'; 100]).unwrap();
-        trim_log(log.as_raw_fd(), 100);
+        trim_log(raw(&log), 100);
         assert_eq!(std::fs::metadata(&path).unwrap().len(), 100, "at the limit");
         log.write_all(b"y").unwrap();
-        trim_log(log.as_raw_fd(), 100);
+        trim_log(raw(&log), 100);
         log.write_all(b"after").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"after");
     }

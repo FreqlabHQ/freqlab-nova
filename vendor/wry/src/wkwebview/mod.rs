@@ -5,6 +5,9 @@
 mod download;
 #[cfg(target_os = "macos")]
 mod drag_drop;
+// [Freqlab Nova] Dragging files out to other apps.
+#[cfg(target_os = "macos")]
+pub(crate) mod drag_out;
 #[cfg(target_os = "macos")]
 mod keyboard_routing;
 mod navigation;
@@ -317,7 +320,7 @@ impl InnerWebView {
         #[cfg(target_os = "macos")]
         accept_first_mouse: Bool::new(attributes.accept_first_mouse),
         #[cfg(target_os = "macos")]
-        refuse_external_drops: !pl_attrs.allow_external_drop,
+        refuse_external_drops: std::cell::Cell::new(!pl_attrs.allow_external_drop),
         #[cfg(target_os = "macos")]
         keyboard_event_routing: Default::default(),
         #[cfg(target_os = "ios")]

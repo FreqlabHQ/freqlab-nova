@@ -11,7 +11,7 @@ use serde::Serialize;
 use crate::errors::{CliError, CliResult, ErrorCode};
 
 /// The kinds `all` stands for, and what `nova export` accepts.
-pub const KINDS_HELP: &str = "vst3, au, reaper, ableton, nks or all";
+pub const KINDS_HELP: &str = "vst3, au, reaper, ableton, nks, lv2 or all";
 
 /// The kinds named on the command line. `all` is every kind, with Ableton only when the
 /// plugin has a Live-saved template (an explicit `ableton` without one is an error).

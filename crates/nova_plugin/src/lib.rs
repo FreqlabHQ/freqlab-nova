@@ -126,6 +126,11 @@ mod midi_map;
 pub mod native_editor;
 mod note_buffer;
 pub mod offline;
+#[cfg(all(
+    any(feature = "editor", feature = "native-editor"),
+    not(target_family = "wasm")
+))]
+pub mod param_menu;
 #[cfg(not(target_family = "wasm"))]
 pub mod paths;
 mod payload;
@@ -138,6 +143,8 @@ mod sample;
 #[cfg(not(target_family = "wasm"))]
 mod shared;
 mod shared_resource;
+#[cfg(not(target_family = "wasm"))]
+pub mod threads;
 #[cfg(not(target_family = "wasm"))]
 mod user_presets;
 pub mod voices;
@@ -159,8 +166,8 @@ pub use nova_plugin_api::{ContextMenuItem, ContextMenuTarget};
 pub use payload::{MAX_PAYLOAD_BYTES, Reply};
 pub use plugin_dsp::{
     Block, ChoiceParam, Chord, CurveKind, DEFAULT_EVENT_CAPACITY, Dsp, DspContext, FrameRate,
-    Message, NoteEnd, NoteModifier, PitchSet, PluginFormat, SYSEX_POOL_BYTES, Tail, Timecode,
-    Transport, message_tag,
+    KeyName, Message, NoteEnd, NoteModifier, ParamState, PitchSet, PluginFormat, RemotePage,
+    SYSEX_POOL_BYTES, Tail, Timecode, Transport, message_tag,
 };
 
 #[cfg(not(target_family = "wasm"))]
@@ -460,11 +467,14 @@ pub mod __private {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub use nova_auv3;
     pub use nova_clap_adapter;
+    #[cfg(not(target_family = "wasm"))]
+    pub use nova_lv2;
     pub use nova_plugin_api;
+    pub use nova_plugin_api::layout::{ChannelLayout, IoConfig, LayoutKind};
     pub use nova_plugin_api::{
         AaxAuxOutput, AaxChannelMaps, AaxDescriptor, AaxMeterConfig, AaxStemConfig, Auv2Descriptor,
-        Keyswitch, NoteName, PluginDescriptor, PluginFeature, PresetDescriptor, RemoteControlsPage,
-        Vst3Descriptor,
+        Keyswitch, Lv2Descriptor, Lv2Variant, NoteName, PluginDescriptor, PluginFeature,
+        PresetDescriptor, RemoteControlsPage, Vst3Descriptor,
     };
     #[cfg(all(not(target_family = "wasm"), feature = "standalone"))]
     pub use nova_standalone;
@@ -505,7 +515,8 @@ macro_rules! include_descriptors {
         mod $module {
             use $crate::__private::{
                 AaxAuxOutput, AaxChannelMaps, AaxDescriptor, AaxMeterConfig, AaxStemConfig,
-                Auv2Descriptor, PluginDescriptor, PluginFeature, Vst3Descriptor,
+                Auv2Descriptor, ChannelLayout, IoConfig, LayoutKind, Lv2Descriptor, Lv2Variant,
+                PluginDescriptor, PluginFeature, Vst3Descriptor,
             };
             include!(concat!(env!("OUT_DIR"), "/nova_plugin_descriptors.rs"));
         }
@@ -703,10 +714,10 @@ macro_rules! export_plugins {
 }
 
 /// Exports `entry` (a `&'static dyn PluginEntry`) for the format this build is for: CLAP
-/// (which the clap-wrapper formats link too), the native VST3, AU or AAX, the AUv3 app
-/// extension's `fn main`, or the native standalone app's, when `nova build` builds that
-/// (`--cfg nova_format_vst3`, `nova_format_au`, `nova_format_auv3`, `nova_format_aax`,
-/// `nova_format_standalone`). [`export_plugin!`] and [`export_plugins!`] call it; a plugin
+/// (which the clap-wrapper formats link too), the native VST3, AU, AAX or LV2, the AUv3
+/// app extension's `fn main`, or the native standalone app's, when `nova build` builds
+/// that (`--cfg nova_format_vst3`, `nova_format_au`, `nova_format_auv3`,
+/// `nova_format_aax`, `nova_format_lv2`, `nova_format_standalone`). [`export_plugin!`] and [`export_plugins!`] call it; a plugin
 /// with an entry of its own (a rack built on nova_host_kit) calls it once at the crate root:
 ///
 /// ```ignore
@@ -720,6 +731,7 @@ macro_rules! export_entry {
             nova_format_au,
             nova_format_auv3,
             nova_format_aax,
+            nova_format_lv2,
             nova_format_standalone
         )))]
         $crate::__private::nova_clap_adapter::export_clap_entry! {
@@ -742,6 +754,10 @@ macro_rules! export_entry {
         }
         #[cfg(nova_format_vst3)]
         $crate::__private::nova_vst3::export_vst3_entry! {
+            entry: $entry,
+        }
+        #[cfg(nova_format_lv2)]
+        $crate::__private::nova_lv2::export_lv2_entry! {
             entry: $entry,
         }
         #[cfg(all(target_os = "macos", nova_format_au))]

@@ -12,6 +12,10 @@
 //! parameter's macro stays reserved, inactive, in case it comes back. A
 //! [`MappingMemory`] keeps each hosted plugin's mapping, so swapping A → B → A gives A its
 //! own mapping back.
+//!
+//! With several hosted plugins ([`crate::slot_graph`]), each target names its slot: the
+//! operations about one plugin (mapping, rebinding, following it) take the slot and touch
+//! only its macros, and one bank serves them all.
 
 use std::collections::HashSet;
 
@@ -19,6 +23,7 @@ use nova_plugin_host::ParamInfo;
 use serde::{Deserialize, Serialize};
 
 use crate::rematch::{Ambiguity, MappingHint, Matched, ParamShape, carry, rematch};
+use crate::slot_graph::SlotId;
 
 /// Why a macro needs the user's attention after a rebind.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -56,6 +61,8 @@ pub struct Candidate {
 /// The hosted parameter a macro drives.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MacroTarget {
+    /// Whose plugin it is.
+    pub slot: SlotId,
     /// The parameter as last matched (its ID, name, range and type).
     pub shape: ParamShape,
     /// False while the hosted plugin has no parameter like it (removed, or ambiguous): the
@@ -66,9 +73,10 @@ pub struct MacroTarget {
 }
 
 impl MacroTarget {
-    /// A present, unflagged target for `info`.
-    pub fn from_param(info: &ParamInfo) -> Self {
+    /// A present, unflagged target for `info`, of `slot`'s plugin.
+    pub fn from_param(slot: SlotId, info: &ParamInfo) -> Self {
         Self {
+            slot,
             shape: ParamShape::of(info),
             present: true,
             flag: None,
@@ -104,6 +112,10 @@ pub struct MacroSlot {
 pub struct MacroMapping {
     /// The macro's position in the bank.
     pub index: usize,
+    /// Whose plugin's parameter it is; the one slot in states from before there were
+    /// several.
+    #[serde(default = "SlotId::first")]
+    pub slot: SlotId,
     /// The hosted parameter's ID.
     pub param_id: u32,
     /// The hosted parameter's name.
@@ -237,9 +249,31 @@ impl MacroBank {
 
     /// The name hosts show: `"3: Cutoff"` when mapped, `"Macro 3"` when not.
     pub fn name(&self, index: usize) -> String {
-        match self.slots.get(index).and_then(|slot| slot.target.as_ref()) {
-            Some(target) if target.present => format!("{}: {}", index + 1, target.name()),
-            _ => format!("Macro {}", index + 1),
+        self.name_with(index, |_| None)
+    }
+
+    /// [`name`](Self::name), with whose plugin it is when the macros drive the parameters
+    /// of more than one slot: `"3: Cutoff (Serum)"`. `label` names a slot.
+    pub fn name_with(&self, index: usize, label: impl Fn(SlotId) -> Option<String>) -> String {
+        let Some(target) = self
+            .slots
+            .get(index)
+            .and_then(|slot| slot.target.as_ref())
+            .filter(|target| target.present)
+        else {
+            return format!("Macro {}", index + 1);
+        };
+        let mut slots = self
+            .slots
+            .iter()
+            .filter_map(|slot| slot.target.as_ref())
+            .filter(|target| target.present)
+            .map(|target| target.slot);
+        let first = slots.next();
+        let several = slots.any(|slot| Some(slot) != first);
+        match label(target.slot).filter(|_| several) {
+            Some(label) => format!("{}: {} ({label})", index + 1, target.name()),
+            None => format!("{}: {}", index + 1, target.name()),
         }
     }
 
@@ -251,23 +285,45 @@ impl MacroBank {
         })
     }
 
-    /// Sets a macro's value (from the host); returns the hosted parameter and its plain
-    /// value to send, if the macro is mapped to a present parameter. A value that isn't a
-    /// number is ignored.
-    pub fn set_value(&mut self, index: usize, normalized: f64) -> Option<(u32, f64)> {
+    /// Sets a macro's value (from the host); returns the slot, the hosted parameter and its
+    /// plain value to send, if the macro is mapped to a present parameter. A value that
+    /// isn't a number is ignored.
+    pub fn set_value(&mut self, index: usize, normalized: f64) -> Option<(SlotId, u32, f64)> {
         let slot = self.slots.get_mut(index)?;
         if !normalized.is_finite() {
             return None;
         }
         slot.value = normalized.clamp(0.0, 1.0);
         let target = slot.target.as_ref().filter(|target| target.present)?;
-        Some((target.param_id(), target.shape.to_plain(slot.value)))
+        Some((
+            target.slot,
+            target.param_id(),
+            target.shape.to_plain(slot.value),
+        ))
     }
 
-    /// The hosted parameter changed by itself (its editor, a preset): the macros mapped to
-    /// it follow. Returns their indices and new values, for the host to be told. A value
-    /// that isn't a number (a plugin under development may send one) moves nothing.
-    pub fn follow_hosted(&mut self, param_id: u32, plain: f64) -> Vec<(usize, f64)> {
+    /// The macros mapped to `param_id` of `slot_id`'s plugin, while it has that parameter.
+    pub fn following(&self, slot_id: SlotId, param_id: u32) -> impl Iterator<Item = usize> + '_ {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter_map(move |(index, slot)| {
+                slot.target
+                    .as_ref()
+                    .is_some_and(|t| t.present && t.slot == slot_id && t.param_id() == param_id)
+                    .then_some(index)
+            })
+    }
+
+    /// `slot`'s plugin changed a parameter by itself (its editor, a preset): the macros
+    /// mapped to it follow. Returns their indices and new values, for the host to be told.
+    /// A value that isn't a number (a plugin under development may send one) moves nothing.
+    pub fn follow_hosted(
+        &mut self,
+        slot_id: SlotId,
+        param_id: u32,
+        plain: f64,
+    ) -> Vec<(usize, f64)> {
         let mut changed = Vec::new();
         if !plain.is_finite() {
             return changed;
@@ -276,7 +332,7 @@ impl MacroBank {
             if let Some(target) = slot
                 .target
                 .as_ref()
-                .filter(|t| t.present && t.param_id() == param_id)
+                .filter(|t| t.present && t.slot == slot_id && t.param_id() == param_id)
             {
                 let value = target.shape.to_normalized(plain);
                 if value != slot.value {
@@ -288,13 +344,19 @@ impl MacroBank {
         changed
     }
 
-    /// Maps macro `index` to `param`, taking the parameter's current value so nothing
-    /// jumps. False for an index outside the bank.
-    pub fn map(&mut self, index: usize, param: &ParamInfo, current: Option<f64>) -> bool {
+    /// Maps macro `index` to `param` of `slot_id`'s plugin, taking the parameter's current
+    /// value so nothing jumps. False for an index outside the bank.
+    pub fn map(
+        &mut self,
+        index: usize,
+        slot_id: SlotId,
+        param: &ParamInfo,
+        current: Option<f64>,
+    ) -> bool {
         let Some(slot) = self.slots.get_mut(index) else {
             return false;
         };
-        let target = MacroTarget::from_param(param);
+        let target = MacroTarget::from_param(slot_id, param);
         if let Some(plain) = current.filter(|plain| plain.is_finite()) {
             slot.value = target.shape.to_normalized(plain);
         }
@@ -316,17 +378,33 @@ impl MacroBank {
         }
     }
 
-    /// Maps every macro, in order, to the hosted plugin's mappable parameters (the first
-    /// `len()` of them), replacing any mapping. `current` reads a parameter's value.
-    pub fn auto_map(&mut self, params: &[ParamInfo], current: impl Fn(u32) -> Option<f64>) {
-        self.clear();
-        for (index, param) in params
-            .iter()
-            .filter(|p| is_mappable(p))
-            .take(self.len())
-            .enumerate()
+    /// Unmaps the macros mapped to `slot_id`'s plugin (it left), keeping their values.
+    pub fn clear_slot(&mut self, slot_id: SlotId) {
+        for slot in &mut self.slots {
+            if slot.target.as_ref().is_some_and(|t| t.slot == slot_id) {
+                slot.target = None;
+            }
+        }
+    }
+
+    /// Maps `slot_id`'s plugin's mappable parameters, in order, to the free macros, in
+    /// order, replacing that plugin's own mappings (other plugins' stay). `current` reads a
+    /// parameter's value.
+    pub fn auto_map(
+        &mut self,
+        slot_id: SlotId,
+        params: &[ParamInfo],
+        current: impl Fn(u32) -> Option<f64>,
+    ) {
+        self.clear_slot(slot_id);
+        let free: Vec<usize> = (0..self.slots.len())
+            .filter(|&index| self.slots[index].target.is_none())
+            .collect();
+        for (index, param) in free
+            .into_iter()
+            .zip(params.iter().filter(|p| is_mappable(p)))
         {
-            self.map(index, param, current(param.id));
+            self.map(index, slot_id, param, current(param.id));
         }
     }
 
@@ -336,10 +414,22 @@ impl MacroBank {
     /// value carried in plain units (clamped and flagged when it doesn't fit); an
     /// undecided one stays mapped to the old parameter, inactive and flagged; a missing one
     /// stays mapped, inactive, and comes back if the parameter does.
-    pub fn rebind(&mut self, params: &[ParamInfo], hint: Option<&MappingHint>) -> RebindReport {
+    ///
+    /// Only the macros of `slot_id`'s plugin, whose parameters `params` are.
+    pub fn rebind(
+        &mut self,
+        slot_id: SlotId,
+        params: &[ParamInfo],
+        hint: Option<&MappingHint>,
+    ) -> RebindReport {
         let new: Vec<ParamShape> = params.iter().map(ParamShape::of).collect();
         let mut old: Vec<ParamShape> = Vec::new();
-        for target in self.slots.iter().filter_map(|slot| slot.target.as_ref()) {
+        for target in self
+            .slots
+            .iter()
+            .filter_map(|slot| slot.target.as_ref())
+            .filter(|target| target.slot == slot_id)
+        {
             if !old
                 .iter()
                 .any(|o| o.id == target.shape.id && o.name == target.shape.name)
@@ -350,7 +440,7 @@ impl MacroBank {
         let matches = rematch(&old, &new, hint);
         let mut report = RebindReport::default();
         for slot in &mut self.slots {
-            let Some(target) = slot.target.as_mut() else {
+            let Some(target) = slot.target.as_mut().filter(|t| t.slot == slot_id) else {
                 continue;
             };
             let Some(at) = old
@@ -408,12 +498,13 @@ impl MacroBank {
         report
     }
 
-    /// Gives the parameters a new build added the free macros, in order: those mappable
-    /// parameters that none of `previous` (the last build's parameters) matches, and no
-    /// macro drives or is asked about. Returns the macros mapped. Macros reserved for
-    /// removed parameters are never reused.
+    /// Gives the parameters a new build of `slot_id`'s plugin added the free macros, in
+    /// order: those mappable parameters that none of `previous` (the last build's
+    /// parameters) matches, and no macro drives or is asked about. Returns the macros
+    /// mapped. Macros reserved for removed parameters are never reused.
     pub fn adopt_new(
         &mut self,
+        slot_id: SlotId,
         params: &[ParamInfo],
         previous: &[ParamShape],
         hint: Option<&MappingHint>,
@@ -427,7 +518,12 @@ impl MacroBank {
                 decided => known.extend(decided.id()),
             }
         }
-        for target in self.slots.iter().filter_map(|slot| slot.target.as_ref()) {
+        for target in self
+            .slots
+            .iter()
+            .filter_map(|slot| slot.target.as_ref())
+            .filter(|target| target.slot == slot_id)
+        {
             // A removed parameter's macro doesn't claim its old ID: a new parameter may
             // reuse it.
             if target.present {
@@ -447,7 +543,7 @@ impl MacroBank {
         free.into_iter()
             .zip(added)
             .map(|(index, param)| {
-                self.map(index, param, current(param.id));
+                self.map(index, slot_id, param, current(param.id));
                 index
             })
             .collect()
@@ -455,7 +551,7 @@ impl MacroBank {
 
     /// Settles a flagged macro the way the matcher suggested: an ambiguous one is mapped
     /// to its first candidate (the value carried from the old parameter), a clamped one
-    /// loses its flag.
+    /// loses its flag. `params` are the macro's slot's plugin's.
     ///
     /// # Errors
     ///
@@ -504,6 +600,7 @@ impl MacroBank {
                 let shape = &target.shape;
                 Some(MacroMapping {
                     index,
+                    slot: target.slot,
                     param_id: shape.id,
                     name: shape.name.clone(),
                     range: (shape.min.is_finite() && shape.max.is_finite())
@@ -533,6 +630,31 @@ impl MacroBank {
         for mapping in mappings {
             if let Some(slot) = self.slots.get_mut(mapping.index) {
                 slot.target = Some(MacroTarget {
+                    slot: mapping.slot,
+                    shape: mapping.shape(),
+                    present: false,
+                    flag: None,
+                });
+            }
+        }
+    }
+
+    /// Restores one plugin's saved mappings (with each one's value) as `slot_id`'s,
+    /// replacing its own; a macro another plugin holds now keeps its mapping. Targets start
+    /// inactive until [`rebind`](Self::rebind).
+    pub fn restore_slot(&mut self, slot_id: SlotId, mappings: &[MacroMapping], values: &[f64]) {
+        self.clear_slot(slot_id);
+        for (mapping, value) in mappings.iter().zip(values) {
+            if let Some(slot) = self
+                .slots
+                .get_mut(mapping.index)
+                .filter(|slot| slot.target.is_none())
+            {
+                if value.is_finite() {
+                    slot.value = value.clamp(0.0, 1.0);
+                }
+                slot.target = Some(MacroTarget {
+                    slot: slot_id,
                     shape: mapping.shape(),
                     present: false,
                     flag: None,
@@ -586,10 +708,15 @@ impl MappingMemory {
         &self.entries
     }
 
-    /// Keeps `bank`'s mapping as `key`'s (nothing when it maps nothing).
-    pub fn remember(&mut self, key: &str, bank: &MacroBank) {
+    /// Keeps `bank`'s mapping of `slot_id`'s plugin as `key`'s (nothing when it maps
+    /// nothing).
+    pub fn remember(&mut self, key: &str, slot_id: SlotId, bank: &MacroBank) {
         self.entries.retain(|entry| entry.key != key);
-        let mappings = bank.mappings();
+        let mappings: Vec<_> = bank
+            .mappings()
+            .into_iter()
+            .filter(|mapping| mapping.slot == slot_id)
+            .collect();
         if mappings.is_empty() {
             return;
         }
@@ -605,20 +732,14 @@ impl MappingMemory {
         self.trim();
     }
 
-    /// Restores `key`'s mapping into `bank` (inactive until rebound); false when none is
-    /// remembered.
-    pub fn recall(&mut self, key: &str, bank: &mut MacroBank) -> bool {
+    /// Restores `key`'s mapping into `bank` as `slot_id`'s plugin's (inactive until
+    /// rebound), where no other plugin holds the macro now; false when none is remembered.
+    pub fn recall(&mut self, key: &str, slot_id: SlotId, bank: &mut MacroBank) -> bool {
         let Some(at) = self.entries.iter().position(|entry| entry.key == key) else {
             return false;
         };
         let entry = self.entries.remove(at);
-        let mut values = bank.values();
-        for (mapping, value) in entry.mappings.iter().zip(&entry.values) {
-            if let Some(slot) = values.get_mut(mapping.index) {
-                *slot = *value;
-            }
-        }
-        bank.restore(&entry.mappings, &values);
+        bank.restore_slot(slot_id, &entry.mappings, &entry.values);
         self.entries.push(entry);
         true
     }
@@ -634,322 +755,4 @@ impl MappingMemory {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::rematch::Rename;
-
-    const STEPPED: u32 = 1 << 0; // CLAP_PARAM_IS_STEPPED
-    const HIDDEN: u32 = 1 << 2; // CLAP_PARAM_IS_HIDDEN
-    const READONLY: u32 = 1 << 3; // CLAP_PARAM_IS_READONLY
-
-    fn param(id: u32, name: &str, min: f64, max: f64, flags: u32) -> ParamInfo {
-        ParamInfo {
-            id,
-            name: name.into(),
-            module: String::new(),
-            min,
-            max,
-            default: min,
-            flags,
-        }
-    }
-
-    fn synth() -> Vec<ParamInfo> {
-        vec![
-            param(10, "Cutoff", 20.0, 20_000.0, 0),
-            param(11, "Meter", 0.0, 1.0, READONLY),
-            param(12, "Secret", 0.0, 1.0, HIDDEN),
-            param(13, "Voices", 1.0, 16.0, STEPPED),
-            param(14, "Resonance", 0.0, 1.0, 0),
-        ]
-    }
-
-    fn shapes(params: &[ParamInfo]) -> Vec<ParamShape> {
-        params.iter().map(ParamShape::of).collect()
-    }
-
-    #[test]
-    fn host_ids_are_fixed_and_names_follow_the_mapping() {
-        let mut bank = MacroBank::new(&[100, 101, 102]);
-        assert_eq!(bank.index_of(101), Some(1));
-        assert_eq!(bank.name(0), "Macro 1");
-        bank.auto_map(&synth(), |_| None);
-        assert_eq!(bank.name(0), "1: Cutoff");
-        // The meter and the hidden parameter are skipped.
-        assert_eq!(bank.name(1), "2: Voices");
-        assert_eq!(bank.name(2), "3: Resonance");
-        assert_eq!(bank.slot(2).unwrap().host_id, 102);
-    }
-
-    #[test]
-    fn values_scale_over_the_target_range_and_steps_round() {
-        let mut bank = MacroBank::new(&[1, 2]);
-        let params = synth();
-        bank.map(0, &params[0], None);
-        bank.map(1, &params[3], None);
-        assert_eq!(bank.set_value(0, 0.5), Some((10, 10_010.0)));
-        assert_eq!(bank.set_value(1, 0.5), Some((13, 9.0)));
-        assert_eq!(bank.set_value(1, 7.0), Some((13, 16.0)));
-        // A hosted change moves the macro, without a jump back.
-        assert_eq!(bank.follow_hosted(10, 20.0), vec![(0, 0.0)]);
-        assert!(bank.follow_hosted(10, 20.0).is_empty());
-    }
-
-    #[test]
-    fn a_value_that_is_not_a_number_never_reaches_a_macro() {
-        let mut bank = MacroBank::new(&[1]);
-        let params = synth();
-        bank.map(0, &params[0], Some(15_005.0));
-        let before = bank.values();
-        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            assert!(bank.follow_hosted(10, bad).is_empty());
-            assert_eq!(bank.set_value(0, bad), None);
-            bank.map(0, &params[0], Some(bad));
-            assert_eq!(bank.values(), before);
-        }
-        let shape = ParamShape::of(&params[0]);
-        assert_eq!(shape.to_normalized(f64::NAN), 0.0);
-        assert_eq!(shape.to_plain(f64::NAN), shape.min);
-    }
-
-    #[test]
-    fn mapping_takes_the_current_value() {
-        let mut bank = MacroBank::new(&[1]);
-        bank.map(0, &synth()[0], Some(15_005.0));
-        assert!((bank.slot(0).unwrap().value - 0.75).abs() < 1e-9);
-    }
-
-    #[test]
-    fn a_rebuild_is_rematched_and_missing_parameters_keep_their_macro() {
-        let mut bank = MacroBank::new(&[1, 2, 3]);
-        let params = synth();
-        bank.map(0, &params[0], None);
-        bank.map(1, &params[4], None);
-        bank.map(2, &params[3], None);
-        bank.set_value(0, 0.25);
-        // Cutoff kept its ID with a narrower range, Resonance was renumbered, Voices is gone.
-        let rebuilt = vec![
-            param(10, "Cutoff", 20.0, 10_000.0, 0),
-            param(40, "Resonance", 0.0, 2.0, 0),
-        ];
-        let report = bank.rebind(&rebuilt, None);
-        assert_eq!(
-            report,
-            RebindReport {
-                kept: 1,
-                renumbered: 1,
-                missing: 1,
-                ..RebindReport::default()
-            }
-        );
-        // 0.25 of the old range is 5015 Hz, carried in hertz.
-        let (_, cutoff) = bank.set_value(0, bank.slot(0).unwrap().value).unwrap();
-        assert!((cutoff - 5015.0).abs() < 1e-6, "{cutoff}");
-        assert_eq!(bank.set_value(1, 1.0), Some((40, 2.0)));
-        assert_eq!(bank.set_value(2, 1.0), None);
-        assert_eq!(bank.name(2), "Macro 3");
-        // It comes back with the parameter.
-        bank.rebind(&synth(), None);
-        assert_eq!(bank.name(2), "3: Voices");
-    }
-
-    #[test]
-    fn an_undecided_match_keeps_the_mapping_inactive_until_accepted() {
-        let mut bank = MacroBank::new(&[1]);
-        bank.map(0, &param(13, "Voices", 1.0, 16.0, STEPPED), None);
-        bank.set_value(0, 1.0);
-        // The same ID, renamed, with another step count: a rename or a reused ID.
-        let rebuilt = vec![param(13, "Polyphony", 1.0, 32.0, STEPPED)];
-        assert_eq!(bank.rebind(&rebuilt, None).ambiguous, 1);
-        assert_eq!(bank.set_value(0, 1.0), None, "it drives nothing meanwhile");
-        assert_eq!(bank.name(0), "Macro 1");
-        let flags: Vec<_> = bank.flagged().collect();
-        assert_eq!(
-            flags,
-            [(
-                0,
-                &MacroFlag::Ambiguous {
-                    why: Ambiguity::ShapeChanged,
-                    candidates: vec![Candidate {
-                        param_id: 13,
-                        name: "Polyphony".into()
-                    }]
-                }
-            )]
-        );
-        bank.accept(0, &rebuilt).unwrap();
-        assert_eq!(bank.name(0), "1: Polyphony");
-        // 16 voices carried in plain units onto the wider range.
-        assert_eq!(
-            bank.set_value(0, bank.slot(0).unwrap().value),
-            Some((13, 16.0))
-        );
-        assert_eq!(bank.flagged().count(), 0);
-    }
-
-    #[test]
-    fn a_value_outside_a_new_range_is_clamped_and_flagged() {
-        let mut bank = MacroBank::new(&[1]);
-        bank.map(0, &synth()[0], Some(15_000.0));
-        let report = bank.rebind(&[param(10, "Cutoff", 20.0, 10_000.0, 0)], None);
-        assert_eq!(report.clamped, 1);
-        assert_eq!(
-            bank.set_value(0, bank.slot(0).unwrap().value),
-            Some((10, 10_000.0))
-        );
-        assert!(matches!(
-            bank.flagged().next(),
-            Some((0, MacroFlag::Clamped { .. }))
-        ));
-        bank.accept(0, &[]).unwrap();
-        assert_eq!(bank.flagged().count(), 0);
-    }
-
-    #[test]
-    fn added_parameters_take_free_macros_and_removed_ones_stay_reserved() {
-        let mut bank = MacroBank::new(&[1, 2, 3, 4]);
-        let first = vec![
-            param(0, "Drive", 0.0, 1.0, 0),
-            param(1, "Tone", 0.0, 1.0, 0),
-        ];
-        bank.auto_map(&first, |_| None);
-        // Index-numbered: "Mix" inserted first renumbers the others, and "Tone" is gone.
-        let second = vec![
-            param(0, "Mix", 0.0, 1.0, 0),
-            param(1, "Drive", 0.0, 1.0, 0),
-            param(2, "Air", 0.0, 1.0, 0),
-        ];
-        bank.rebind(&second, None);
-        let added = bank.adopt_new(&second, &shapes(&first), None, |_| None);
-        assert_eq!(added, [2, 3]);
-        assert_eq!(
-            (0..4).map(|i| bank.name(i)).collect::<Vec<_>>(),
-            ["1: Drive", "Macro 2", "3: Mix", "4: Air"]
-        );
-        // Tone's macro is reserved: no free macro is left for another addition, and Tone
-        // comes back to it.
-        let third = vec![
-            param(0, "Mix", 0.0, 1.0, 0),
-            param(1, "Drive", 0.0, 1.0, 0),
-            param(2, "Air", 0.0, 1.0, 0),
-            param(3, "Tone", 0.0, 1.0, 0),
-            param(4, "Width", 0.0, 1.0, 0),
-        ];
-        bank.rebind(&third, None);
-        assert!(
-            bank.adopt_new(&third, &shapes(&second), None, |_| None)
-                .is_empty()
-        );
-        assert_eq!(bank.name(1), "2: Tone");
-    }
-
-    #[test]
-    fn a_hint_renames_without_asking() {
-        let mut bank = MacroBank::new(&[1]);
-        bank.map(0, &param(3, "Res", 0.0, 1.0, 0), None);
-        let rebuilt = vec![param(8, "Resonance", 0.0, 4.0, 0)];
-        let hint = MappingHint {
-            renames: vec![Rename {
-                from: "Res".into(),
-                to: "Resonance".into(),
-            }],
-            ..MappingHint::default()
-        };
-        assert_eq!(bank.rebind(&rebuilt, Some(&hint)).kept, 1);
-        assert_eq!(bank.name(0), "1: Resonance");
-    }
-
-    #[test]
-    fn mappings_round_trip_through_the_state() {
-        let mut bank = MacroBank::new(&[1, 2, 3]);
-        bank.auto_map(&synth(), |_| None);
-        bank.set_value(2, 0.25);
-        let (mappings, values) = (bank.mappings(), bank.values());
-        let mut restored = MacroBank::new(&[1, 2, 3]);
-        restored.restore(&mappings, &values);
-        // Inactive until the hosted plugin is there.
-        assert_eq!(restored.set_value(0, 0.5), None);
-        restored.rebind(&synth(), None);
-        restored.set_value(2, 0.25);
-        assert_eq!(restored, bank);
-        // Out-of-range indices and NaN values are dropped, not trusted.
-        let mut short = MacroBank::new(&[1]);
-        short.restore(
-            &[MacroMapping {
-                index: 5,
-                param_id: 1,
-                name: "x".into(),
-                range: None,
-                stepped: false,
-                enumerated: false,
-            }],
-            &[f64::NAN],
-        );
-        assert_eq!(short.mappings(), vec![]);
-        assert_eq!(short.values(), vec![0.5]);
-    }
-
-    #[test]
-    fn a_mapping_without_a_saved_range_never_confirms_a_rename() {
-        let mut bank = MacroBank::new(&[1]);
-        bank.restore(
-            &[MacroMapping {
-                index: 0,
-                param_id: 4,
-                name: "Mix".into(),
-                range: None,
-                stepped: false,
-                enumerated: false,
-            }],
-            &[0.3],
-        );
-        assert_eq!(
-            bank.rebind(&[param(4, "Drive", 0.0, 1.0, 0)], None)
-                .ambiguous,
-            1
-        );
-        let mut kept = bank.clone();
-        kept.restore(&bank.mappings(), &[0.3]);
-        kept.rebind(&[param(4, "Mix", 0.0, 1.0, 0)], None);
-        assert_eq!(kept.slot(0).unwrap().value, 0.3, "carried as it was");
-    }
-
-    #[test]
-    fn a_swap_back_recalls_the_plugins_own_mapping() {
-        let mut memory = MappingMemory::default();
-        let mut bank = MacroBank::new(&[1, 2]);
-        let a = synth();
-        bank.map(1, &a[0], None);
-        bank.set_value(1, 0.8);
-        memory.remember("clap:a", &bank);
-        // B maps afresh.
-        bank.auto_map(&[param(1, "Room", 0.0, 1.0, 0)], |_| None);
-        memory.remember("clap:b", &bank);
-        assert!(memory.recall("clap:a", &mut bank));
-        bank.rebind(&a, None);
-        assert_eq!(bank.name(0), "Macro 1");
-        assert_eq!(bank.name(1), "2: Cutoff");
-        assert!((bank.slot(1).unwrap().value - 0.8).abs() < 1e-12);
-        assert!(!memory.recall("clap:c", &mut bank));
-    }
-
-    #[test]
-    fn the_memory_keeps_the_most_recent_within_its_limits() {
-        let mut memory = MappingMemory::default();
-        let mut bank = MacroBank::new(&(0..200).collect::<Vec<_>>());
-        let many: Vec<ParamInfo> = (0..200)
-            .map(|id| param(id, &format!("P{id}"), 0.0, 1.0, 0))
-            .collect();
-        bank.auto_map(&many, |_| None);
-        for n in 0..40 {
-            memory.remember(&format!("plugin {n}"), &bank);
-        }
-        let total: usize = memory.entries().iter().map(|e| e.mappings.len()).sum();
-        assert!(memory.entries().len() <= MAX_REMEMBERED);
-        assert!(total <= MAX_REMEMBERED_MAPPINGS);
-        assert_eq!(memory.entries().last().unwrap().key, "plugin 39");
-        // An empty bank forgets the plugin rather than remembering nothing.
-        memory.remember("plugin 39", &MacroBank::new(&[1]));
-        assert!(memory.entries().iter().all(|e| e.key != "plugin 39"));
-    }
-}
+mod tests;

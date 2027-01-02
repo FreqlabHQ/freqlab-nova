@@ -1,9 +1,26 @@
 //! Factory presets, by number in the plugin's order, offered only when the plugin can load
-//! them.
+//! them, and the plugin's own user presets, which AU hosts know by a negative number.
 
-use nova_plugin_api::PresetDescriptor;
+use nova_plugin_api::{PresetDescriptor, UserPreset};
 
 use super::Engine;
+
+/// The number AU hosts know one of the plugin's user presets by: negative, as user
+/// presets' are, the same for the same file whatever else the folder holds, and far from
+/// the small numbers hosts give the presets they save themselves.
+pub fn user_preset_number(preset: &UserPreset) -> isize {
+    // FNV-1a over the file name.
+    let name = preset.path.file_name().map(|name| name.as_encoded_bytes());
+    let hash = name
+        .unwrap_or_default()
+        .iter()
+        .fold(0x811c_9dc5_u32, |hash, &byte| {
+            (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+        });
+    -(0x4000_0000 + (hash & 0x3fff_ffff) as isize)
+}
+
+pub use nova_format_runtime::user_presets::user_preset_by_file;
 
 impl<R> Engine<R> {
     /// Whether the unit offers factory presets: it has some and can load them.
@@ -30,5 +47,56 @@ impl<R> Engine<R> {
         self.presets
             .iter()
             .position(|preset| preset.load_key.to_bytes() == load_key.as_bytes())
+    }
+
+    /// The plugin's own user presets, when it can load presets. `[main-thread]`
+    pub fn user_presets(&self) -> Vec<UserPreset> {
+        self.caps
+            .preset_load
+            .as_ref()
+            .map(|loader| loader.user_presets())
+            .unwrap_or_default()
+    }
+
+    /// Loads one of the plugin's user presets; false (logged) when it refused.
+    /// `[main-thread]`
+    pub fn load_user_preset(&self, preset: &UserPreset) -> bool {
+        let Some(loader) = self.caps.preset_load.as_ref() else {
+            return false;
+        };
+        let Some(path) = preset.path.to_str() else {
+            log::warn!(
+                "{}: {:?} isn't a path the plugin takes",
+                self.label,
+                preset.path
+            );
+            return false;
+        };
+        loader
+            .load_preset(Some(path), "")
+            .inspect_err(|error| log::warn!("{}: {path} not loaded: {error}", self.label))
+            .is_ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    fn preset(file: &str) -> UserPreset {
+        UserPreset {
+            name: file.trim_end_matches(".novapreset").to_owned(),
+            path: Path::new("/Users/me/Library/Audio/Presets/Acme/Gain").join(file),
+        }
+    }
+
+    #[test]
+    fn a_user_preset_keeps_its_negative_number_whatever_else_is_listed() {
+        let warm = user_preset_number(&preset("Warm.novapreset"));
+        assert!(warm < -0x3fff_ffff);
+        assert_eq!(warm, user_preset_number(&preset("Warm.novapreset")));
+        assert_ne!(warm, user_preset_number(&preset("Bright.novapreset")));
     }
 }

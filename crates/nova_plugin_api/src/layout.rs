@@ -1,8 +1,8 @@
 //! Channel layouts: speaker positions, ambisonic formats, the layouts a plugin declares
 //! (generated from plugin.toml) and the rule that matches them to a host's request.
 //!
-//! Positions are numbered 0..=19 in the order CLAP's `CLAP_SURROUND_*` and the first 18
-//! bits of WAVEFORMATEXTENSIBLE use. A surround port lists one position per channel, in
+//! Positions 0..=19 are numbered in the order CLAP's `CLAP_SURROUND_*` and the first 18
+//! bits of WAVEFORMATEXTENSIBLE use; 20 and 21 are the wide pair, which CLAP doesn't number. A surround port lists one position per channel, in
 //! channel order; backends translate them to VST3 `SpeakerArrangement` bits and AU
 //! `AudioChannelLayoutTag`s through `nova_speakers`.
 
@@ -136,7 +136,8 @@ pub enum LayoutKind {
 pub enum ChannelType {
     /// The single channel of a mono layout.
     Mono,
-    /// A speaker at a CLAP surround position (`CLAP_SURROUND_*`, 0..=19).
+    /// A speaker at a position ([`speaker`]): CLAP's `CLAP_SURROUND_*` (0..=19) or the wide
+    /// pair (20, 21).
     Speaker(u8),
     /// Ambisonic component by ACN index.
     Ambisonic(u32),
@@ -144,9 +145,9 @@ pub enum ChannelType {
     Discrete(u32),
 }
 
-/// Abbreviation and name for each CLAP surround position. Nova reads BL/BR as the
-/// surround pair (Ls/Rs, as in 5.1, WAVE and VST3) and SL/SR as the side pair of 7.x.
-const SPEAKERS: [(&str, &str); 20] = [
+/// Abbreviation and name for each speaker position. Nova reads BL/BR as the surround pair
+/// (Ls/Rs, as in 5.1, WAVE and VST3) and SL/SR as the side pair of 7.x.
+const SPEAKERS: [(&str, &str); speaker::LAST as usize + 1] = [
     ("L", "Left"),
     ("R", "Right"),
     ("C", "Centre"),
@@ -167,6 +168,8 @@ const SPEAKERS: [(&str, &str); 20] = [
     ("Trr", "Top Rear Right"),
     ("Tsl", "Top Side Left"),
     ("Tsr", "Top Side Right"),
+    ("Lw", "Left Wide"),
+    ("Rw", "Right Wide"),
 ];
 
 impl ChannelType {
@@ -223,11 +226,11 @@ impl ChannelLayout {
         }
     }
 
-    /// `CLAP_SURROUND_*` bits of this layout (0 for ambisonic).
+    /// Speaker-position bits of this layout (0 for ambisonic).
     ///
     /// # Panics
     ///
-    /// In debug builds, when a surround position is 64 or more (CLAP's end at 19).
+    /// In debug builds, when a surround position is 64 or more (Nova's end at 21).
     pub fn channel_mask(&self) -> u64 {
         match self.kind {
             LayoutKind::Mono => 1 << 2,
@@ -372,6 +375,19 @@ mod tests {
         );
         // A count alone: the first listed.
         assert_eq!(pick(request(&[])), Some("discrete-6"));
+    }
+
+    #[test]
+    fn every_position_has_a_name() {
+        use super::ChannelType;
+        for position in 0..=speaker::LAST {
+            assert_ne!(ChannelType::Speaker(position).name(), "Unknown");
+        }
+        assert_eq!(
+            ChannelType::Speaker(speaker::WIDE_LEFT).abbreviation(),
+            "Lw"
+        );
+        assert_eq!(ChannelType::Speaker(speaker::LAST + 1).abbreviation(), "?");
     }
 
     #[test]

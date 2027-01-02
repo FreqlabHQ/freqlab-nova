@@ -1,0 +1,15 @@
+@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
+@prefix pset: <http://lv2plug.in/ns/ext/presets#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<https://nova-tests.com/plugins/export#preset-01-acid>
+    a pset:Preset ;
+    lv2:appliesTo <https://nova-tests.com/plugins/export> , <https://nova-tests.com/plugins/export#mono> ;
+    rdfs:label "Acid & Squelch" ;
+    rdfs:seeAlso <presets.ttl> .
+
+<https://nova-tests.com/plugins/export#preset-02-dark>
+    a pset:Preset ;
+    lv2:appliesTo <https://nova-tests.com/plugins/export> , <https://nova-tests.com/plugins/export#mono> ;
+    rdfs:label "Dark" ;
+    rdfs:seeAlso <presets.ttl> .
