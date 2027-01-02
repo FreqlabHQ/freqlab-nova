@@ -78,13 +78,18 @@ pub(crate) struct Editor {
     bridged: AtomicBool,
     /// Bridge messages `run` read, for the main thread.
     requests: SpscRing<Message>,
-    /// Bridge messages from the main thread, for `run` to send.
+    /// Bridge messages from the main thread, for `run` to send. Pushed with
+    /// `push_waiting`: the answers and the plugin's own size requests can meet.
     notices: SpscRing<Message>,
     session: Mutex<Session>,
     /// The inactive processor's flush, for edits made while the host isn't running it.
     idle: Mutex<(EventBuffer, WriteBack)>,
     /// The core asked for a parameter flush.
     flush: AtomicBool,
+    /// Held while one thread serves the main-thread work ([`serve`](Self::serve)): the
+    /// queues above have one consumer each, and the bridge's requests are answered in the
+    /// order they came.
+    serving: Mutex<()>,
     pump: Mutex<Option<Pump>>,
     pub(crate) urids: bridge::Urids,
 }
@@ -109,6 +114,7 @@ impl Editor {
                 WriteBack::new(),
             )),
             flush: AtomicBool::new(false),
+            serving: Mutex::new(()),
             pump: Mutex::new(None),
             urids: bridge::Urids::new(map),
         }
@@ -248,7 +254,7 @@ impl Editor {
         }
         if self.bridged.load(Ordering::Acquire) {
             drop(session);
-            if !self.notices.push(Message::Size(size)) {
+            if !self.notices.push_waiting(Message::Size(size)) {
                 return Err(PluginError::InvalidState);
             }
         } else {
@@ -275,7 +281,15 @@ impl Editor {
 
     /// The main thread's editor work: the bridge's requests, a flush while inactive, and
     /// the UI when the tick runs on its thread. `[main-thread]`
+    ///
+    /// One thread serves at a time: a call that finds another thread serving (anything
+    /// reaching the instance's main-thread work besides the backend's own tick) leaves the
+    /// work to it, so no request is answered out of order and no answer is pushed beside
+    /// another.
     pub(crate) fn serve(&self, instance: &Instance) {
+        let Some(_serving) = self.serving.try_lock() else {
+            return;
+        };
         while let Some(message) = self.requests.pop() {
             self.answer(message);
         }
@@ -320,7 +334,7 @@ impl Editor {
                     self.session.lock().view = Some(open.window);
                 }
                 if let Some(size) = size {
-                    self.notices.push(Message::Size(size));
+                    self.notices.push_waiting(Message::Size(size));
                 }
             }
             Message::Close => self.close(),
@@ -328,7 +342,7 @@ impl Editor {
                 if let Some(taken) = self.resize(size)
                     && taken != size
                 {
-                    self.notices.push(Message::Size(taken));
+                    self.notices.push_waiting(Message::Size(taken));
                 }
             }
             Message::Scale(scale) => {
