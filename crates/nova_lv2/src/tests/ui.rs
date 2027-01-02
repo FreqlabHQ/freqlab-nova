@@ -12,8 +12,8 @@ use nova_format_runtime::testing::{EDITED, EditorCall, FakeEditor, Faults};
 use nova_lv2_sys::ffi::{Feature, OptionsOption, UridMap};
 use nova_lv2_sys::ports::{CONTROL, FIRST_PARAM, NOTIFY};
 use nova_lv2_sys::ui::{
-    IDLE_INTERFACE, IdleInterface, OPTIONS_INTERFACE, OPTIONS_SUCCESS, OptionsInterface,
-    RESIZE_INTERFACE, Resize, Touch, UiDescriptor, UiHandle,
+    IDLE_INTERFACE, IdleInterface, OPTIONS_ERR_BAD_VALUE, OPTIONS_INTERFACE, OPTIONS_SUCCESS,
+    OptionsInterface, RESIZE_INTERFACE, Resize, Touch, UiDescriptor, UiHandle,
 };
 use nova_lv2_sys::uris;
 use nova_plugin_api::{GuiSize, OutputEvent, ParamGestureEvent, ParamValueEvent};
@@ -350,9 +350,14 @@ fn with_the_instance_the_editor_opens_in_the_window_the_ui_made_and_sizes_both_w
     assert_eq!(window.sizes.lock().last(), Some(&wanted));
     assert_eq!(editor.calls().last(), Some(&EditorCall::SetSize(wanted)));
 
-    // A scale the host sets later reaches the editor (refused on macOS, where sizes are
-    // points; the UI still takes the option).
-    assert_eq!(ui.set_scale(1.5), OPTIONS_SUCCESS);
+    // A scale the host sets later reaches the editor; macOS sizes are points, so there
+    // it is refused.
+    let expected = if nova_format_runtime::host_scale_is_refused() {
+        OPTIONS_ERR_BAD_VALUE
+    } else {
+        OPTIONS_SUCCESS
+    };
+    assert_eq!(ui.set_scale(1.5), expected);
 
     drop(ui);
     assert_eq!(editor.calls().last(), Some(&EditorCall::Destroy));

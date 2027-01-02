@@ -9,6 +9,17 @@ use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::NSView;
 use objc2_foundation::{NSPoint, NSRect, NSSize};
+use parking_lot::Mutex;
+
+/// The addresses of the views the UIs in this process made and still hold: a view a
+/// bridge message names is only used as one when it is among them.
+static LIVE: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+/// Whether `raw` is a view a UI in this process made and still holds. `[main-thread]`:
+/// views are made and dropped there too, so the answer holds for the caller's turn.
+pub(crate) fn is_live(raw: u64) -> bool {
+    LIVE.lock().contains(&(raw as usize))
+}
 
 pub(crate) struct Container {
     view: Retained<NSView>,
@@ -31,6 +42,7 @@ impl Container {
         let parent = unsafe { parent.cast::<NSView>().as_ref() }?;
         let view = NSView::initWithFrame(NSView::alloc(mtm), frame(size));
         parent.addSubview(&view);
+        LIVE.lock().push(Retained::as_ptr(&view) as usize);
         Some(Self {
             view,
             size: Cell::new(size),
@@ -74,6 +86,8 @@ impl Container {
 
 impl Drop for Container {
     fn drop(&mut self) {
+        let address = Retained::as_ptr(&self.view) as usize;
+        LIVE.lock().retain(|live| *live != address);
         self.view.removeFromSuperview();
     }
 }

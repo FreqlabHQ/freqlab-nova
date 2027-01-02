@@ -24,9 +24,11 @@ mod win32;
 mod x11;
 
 #[cfg(all(target_os = "macos", not(test)))]
-pub(crate) use cocoa::Container;
+pub(crate) use cocoa::{Container, is_live};
 #[cfg(test)]
 pub(crate) use fake::Container;
+#[cfg(all(target_os = "macos", test))]
+pub(crate) use fake::is_live;
 #[cfg(all(unix, not(target_os = "macos"), test))]
 pub(crate) use fake::{any_open, tick};
 #[cfg(all(windows, not(test)))]

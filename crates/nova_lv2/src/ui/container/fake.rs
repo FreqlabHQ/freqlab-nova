@@ -27,6 +27,15 @@ pub(crate) fn last() -> Option<Arc<Window>> {
     LAST.with(|last| last.borrow().clone())
 }
 
+/// The windows made and not yet dropped, by address.
+static LIVE: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+/// Whether `raw` is a window a UI made and still holds.
+#[cfg(target_os = "macos")]
+pub(crate) fn is_live(raw: u64) -> bool {
+    LIVE.lock().contains(&(raw as usize))
+}
+
 pub(crate) struct Container(Arc<Window>);
 
 impl Container {
@@ -34,6 +43,7 @@ impl Container {
         let window = Arc::new(Window::default());
         window.sizes.lock().push(size);
         LAST.with(|last| *last.borrow_mut() = Some(window.clone()));
+        LIVE.lock().push(Arc::as_ptr(&window) as usize);
         Some(Self(window))
     }
 
@@ -65,6 +75,8 @@ impl Container {
 impl Drop for Container {
     fn drop(&mut self) {
         *self.0.closed.lock() = true;
+        let address = Arc::as_ptr(&self.0) as usize;
+        LIVE.lock().retain(|live| *live != address);
     }
 }
 

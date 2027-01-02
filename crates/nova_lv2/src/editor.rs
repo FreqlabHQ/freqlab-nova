@@ -373,15 +373,19 @@ impl Editor {
 }
 
 /// The window a bridged UI made, as this process can use it: an X11 window or an `HWND`
-/// from any process on the display, an `NSView *` only from this one. `None` when the
-/// editor needs a window of its own.
+/// from any process on the display (the window system checks the ID), an `NSView *` only
+/// when it is one a UI in this process made and still holds (a message's address is
+/// never read through otherwise). `None` when the editor needs a window of its own.
+/// `[main-thread]`
 fn bridged_window(window: u64, process: u32) -> Option<HostWindow> {
+    #[cfg(target_os = "macos")]
+    if process == std::process::id() && crate::ui::container::is_live(window) {
+        return HostWindow::cocoa(window as usize as *mut std::ffi::c_void);
+    }
+    let _ = process;
     match PLATFORM_GUI_API {
         GuiApi::X11 => HostWindow::x11(window),
         GuiApi::Win32 => HostWindow::win32(window as usize as *mut std::ffi::c_void),
-        GuiApi::Cocoa if process == std::process::id() => {
-            HostWindow::cocoa(window as usize as *mut std::ffi::c_void)
-        }
         _ => None,
     }
 }

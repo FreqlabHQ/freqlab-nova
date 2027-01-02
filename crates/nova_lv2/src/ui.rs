@@ -27,9 +27,9 @@ use std::sync::{Arc, Mutex};
 use nova_lv2_sys::ffi::OptionsOption;
 use nova_lv2_sys::ports::{CONTROL, NOTIFY};
 use nova_lv2_sys::ui::{
-    Controller, IDLE_INTERFACE, IdleInterface, OPTIONS_ERR_BAD_KEY, OPTIONS_INTERFACE,
-    OPTIONS_SUCCESS, OptionsInterface, OptionsStatus, RESIZE_INTERFACE, Resize, UiDescriptor,
-    UiHandle, WriteFunction,
+    Controller, IDLE_INTERFACE, IdleInterface, OPTIONS_ERR_BAD_KEY, OPTIONS_ERR_BAD_VALUE,
+    OPTIONS_INTERFACE, OPTIONS_SUCCESS, OptionsInterface, OptionsStatus, RESIZE_INTERFACE, Resize,
+    UiDescriptor, UiHandle, WriteFunction,
 };
 use nova_lv2_sys::uris;
 use nova_plugin_api::GuiSize;
@@ -551,9 +551,8 @@ unsafe extern "C" fn options_set(
                 }
             };
             match scale {
-                Some(scale) => {
-                    ui.set_scale(scale);
-                }
+                Some(scale) if ui.set_scale(scale) => {}
+                Some(_) => status |= OPTIONS_ERR_BAD_VALUE,
                 None => status |= OPTIONS_ERR_BAD_KEY,
             }
         }
