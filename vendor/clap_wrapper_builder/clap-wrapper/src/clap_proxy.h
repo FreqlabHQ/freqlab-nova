@@ -140,6 +140,15 @@ class IHost
   {
     return false;
   }
+  // [Freqlab Nova] com.freqlab.nova.host-midi-mapping/1: the plugin's MIDI mapping changed.
+  // [main-thread]
+  virtual void nova_midi_mapping_changed()
+  {
+  }
+  // [Freqlab Nova] clap.note-name, host side: the plugin's key names changed. [main-thread]
+  virtual void nova_note_names_changed()
+  {
+  }
 
 #if LIN
   virtual bool register_fd(int fd, clap_posix_fd_flags_t flags) = 0;
@@ -191,6 +200,18 @@ struct ClapPluginExtensions
   const nova_plugin_param_info_t *_nova_param_info = nullptr;
   const nova_plugin_response_curve_t *_nova_response_curve = nullptr;
   const nova_plugin_param_at_point_t *_nova_param_at_point = nullptr;
+  const nova_plugin_param_release_order_t *_nova_param_release_order = nullptr;
+  const nova_plugin_au_param_unit_t *_nova_au_param_unit = nullptr;
+  const nova_plugin_midi_mapping_t *_nova_midi_mapping = nullptr;
+  const nova_plugin_midi_learn_t *_nova_midi_learn = nullptr;
+  const nova_plugin_keyswitches_t *_nova_keyswitches = nullptr;
+  const nova_plugin_midnam_t *_nova_midnam = nullptr;
+  const nova_plugin_user_preset_file_t *_nova_user_preset_file = nullptr;
+  const nova_plugin_audio_workgroup_t *_nova_audio_workgroup = nullptr;
+  const nova_plugin_transport_context_t *_nova_transport_context = nullptr;
+  // [Freqlab Nova] for the VST3 XML representation (remote pages) and pitch names
+  const clap_plugin_remote_controls_t *_remote_controls = nullptr;
+  const clap_plugin_note_name_t *_note_name = nullptr;
 #if LIN
   const clap_plugin_posix_fd_support *_posixfd = nullptr;
 #endif
@@ -375,6 +396,14 @@ class Plugin
   bool nova_param_control_click(clap_id param_id, uint32_t flags)
   {
     return _parentHost->nova_param_control_click(param_id, flags);
+  }
+  void nova_midi_mapping_changed()
+  {
+    _parentHost->nova_midi_mapping_changed();
+  }
+  void nova_note_names_changed()
+  {
+    _parentHost->nova_note_names_changed();
   }
 
   // clap_timer support

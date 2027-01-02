@@ -58,6 +58,26 @@ class Parameter
   {
     return _unit;
   }
+  // [Freqlab Nova] the unit, display curve and custom unit name from
+  // NOVA_PLUGIN_AU_PARAM_UNIT, as Nova's own AU backend reports them; read on the main thread
+  void setUnit(AudioUnitParameterUnit unit, AudioUnitParameterOptions displayFlags, const char *unitName);
+  // a +1 reference for the host (kAudioUnitParameterFlag_CFNameRelease), or null
+  CFStringRef CopyUnitName() const
+  {
+    if (_unitName) CFRetain(_unitName);
+    return _unitName;
+  }
+  // [Freqlab Nova] a placeholder keeping the place of a parameter the plugin no longer has
+  // (NOVA_PLUGIN_PARAM_RELEASE_ORDER): listed, hidden, and never sent to the plugin
+  static clap_param_info_t retiredInfo(clap_id id);
+  bool isRetired() const
+  {
+    return _retired;
+  }
+  void setRetired(bool retired)
+  {
+    _retired = retired;
+  }
 
   void updateInfo(const clap_plugin_t *plugin, const clap_plugin_params_t *clap_param_ext,
                   const clap_param_info_t &i);
@@ -67,6 +87,8 @@ class Parameter
   CFStringRef _cfstring = nullptr;
   AudioUnitParameterOptions _flags;
   AudioUnitParameterUnit _unit = kAudioUnitParameterUnit_Generic;
+  CFStringRef _unitName = nullptr;  // [Freqlab Nova]
+  bool _retired = false;            // [Freqlab Nova]
 };
 
 }  // namespace Clap::AUv2

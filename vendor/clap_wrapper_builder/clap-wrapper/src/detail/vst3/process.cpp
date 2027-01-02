@@ -361,6 +361,7 @@ void ProcessAdapter::process(Steinberg::Vst::ProcessData &data)
   _events.clear();
   _eventindices.clear();
 
+  novaTransportFromContext();  // [Freqlab Nova] before the events, whose chord and scale win
   processInputEvents(_vstdata->inputEvents);
 
   if (_vstdata->inputParameterChanges)
@@ -574,6 +575,9 @@ void ProcessAdapter::process(Steinberg::Vst::ProcessData &data)
         copyAliasedInputs(&PortChannels::pointers64, &PortChannels::scratch64, frames);
       else
         copyAliasedInputs(&PortChannels::pointers32, &PortChannels::scratch32, frames);
+      // [Freqlab Nova] \see setNovaTransportContext()
+      if (_novaTransportContextExt && _novaTransportContextExt->set)
+        _novaTransportContextExt->set(_plugin, &_novaTransportContext);
       _plugin->process(_plugin, &_processData);
     }
     else
@@ -689,6 +693,9 @@ void ProcessAdapter::processInputEvents(Steinberg::Vst::IEventList *eventlist)
     {
       if (eventlist->getEvent(i, vstevent) == kResultOk)
       {
+        // [Freqlab Nova] \see setNovaTransportContext()
+        if (vstevent.type == Vst::Event::kChordEvent || vstevent.type == Vst::Event::kScaleEvent)
+          novaTransportFromEvent(vstevent);
         if (vstevent.type == Vst::Event::kNoteOnEvent)
         {
           clap_multi_event_t n;
@@ -1287,6 +1294,67 @@ bool ProcessAdapter::enqueueNoteExpressionOutputEvent(const clap_event_note_expr
   }
   if (_vstdata && _vstdata->outputEvents) _vstdata->outputEvents->addEvent(oe);
   return true;
+}
+
+// [Freqlab Nova] The process context's system time, timecode, chord and MIDI clock, in the
+// form Nova's own VST3 backend gives its plugins. Chord and scale stay with the plugin until the
+// host names others; the rest describes this block only.
+void ProcessAdapter::novaTransportFromContext()
+{
+  auto &out = _novaTransportContext;
+  out.flags = 0;
+  const auto *context = _vstdata ? _vstdata->processContext : nullptr;
+  if (!context) return;
+  const auto has = [context](uint32_t flag) { return (context->state & flag) != 0; };
+  if (has(Vst::ProcessContext::kSystemTimeValid) && context->systemTime >= 0)
+  {
+    out.flags |= NOVA_TRANSPORT_HAS_SYSTEM_TIME;
+    out.system_time_ns = uint64_t(context->systemTime);
+  }
+  if (has(Vst::ProcessContext::kSmpteValid) && context->frameRate.framesPerSecond > 0)
+  {
+    out.flags |= NOVA_TRANSPORT_HAS_TIMECODE;
+    out.frames_per_second = context->frameRate.framesPerSecond;
+    out.smpte_offset_subframes = context->smpteOffsetSubframes;
+    if (context->frameRate.flags & Vst::FrameRate::kPullDownRate) out.flags |= NOVA_TIMECODE_PULL_DOWN;
+    if (context->frameRate.flags & Vst::FrameRate::kDropRate) out.flags |= NOVA_TIMECODE_DROP_FRAME;
+  }
+  if (has(Vst::ProcessContext::kClockValid) && context->samplesToNextClock >= 0)
+  {
+    out.flags |= NOVA_TRANSPORT_HAS_CLOCK;
+    out.samples_to_next_clock = uint32_t(context->samplesToNextClock);
+  }
+  if (has(Vst::ProcessContext::kChordValid))
+  {
+    // no bit for the key note in VST3's mask; bit 0 is the root in Nova's
+    const uint8_t root = context->chord.keyNote % 12;
+    const uint8_t bass = context->chord.rootNote % 12;
+    out.flags |= NOVA_TRANSPORT_HAS_CHORD;
+    out.chord_root = root;
+    out.chord_mask = uint16_t(1 | ((uint16_t(context->chord.chordMask) & 0x07FF) << 1));
+    out.chord_bass = bass != root ? int8_t(bass) : int8_t(-1);
+  }
+}
+
+void ProcessAdapter::novaTransportFromEvent(const Vst::Event &event)
+{
+  const auto pitchClass = [](int16 note) { return uint8_t(((note % 12) + 12) % 12); };
+  auto &out = _novaTransportContext;
+  if (event.type == Vst::Event::kChordEvent)
+  {
+    const auto root = pitchClass(event.chord.root);
+    const auto bass = pitchClass(event.chord.bassNote);
+    out.flags |= NOVA_TRANSPORT_HAS_CHORD;
+    out.chord_root = root;
+    out.chord_mask = uint16_t(event.chord.mask) & 0x0FFF;
+    out.chord_bass = bass != root ? int8_t(bass) : int8_t(-1);
+  }
+  else
+  {
+    out.flags |= NOVA_TRANSPORT_HAS_SCALE;
+    out.scale_root = pitchClass(event.scale.root);
+    out.scale_mask = uint16_t(event.scale.mask) & 0x0FFF;
+  }
 }
 
 }  // namespace Clap

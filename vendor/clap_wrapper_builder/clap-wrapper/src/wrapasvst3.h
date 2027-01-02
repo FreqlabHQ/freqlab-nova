@@ -30,6 +30,8 @@
 #include <pluginterfaces/vst/ivstautomationstate.h>
 #include <pluginterfaces/vst/ivstparameterfunctionname.h>
 #include <pluginterfaces/vst/ivstremapparamid.h>
+#include <pluginterfaces/vst/ivstmidilearn.h>
+#include <pluginterfaces/vst/ivstrepresentation.h>
 #include <public.sdk/source/vst/vstsinglecomponenteffect.h>
 #include <public.sdk/source/vst/vstnoteexpressiontypes.h>
 
@@ -50,6 +52,7 @@
 #include <mutex>
 #include <thread>
 #include <atomic>
+#include <map>
 
 using namespace Steinberg;
 
@@ -131,6 +134,9 @@ class ClapAsVst3 : public Steinberg::Vst::SingleComponentEffect,
                    public Steinberg::Vst::IParameterFunctionName,  // [Freqlab Nova]
                    public Steinberg::Vst::IAutomationState,        // [Freqlab Nova]
                    public Steinberg::Vst::IRemapParamID,           // [Freqlab Nova]
+                   public Steinberg::Vst::IMidiLearn,              // [Freqlab Nova]
+                   public Steinberg::Vst::IKeyswitchController,    // [Freqlab Nova]
+                   public Steinberg::Vst::IXmlRepresentationController,  // [Freqlab Nova]
                    public ARA::IPlugInEntryPoint,
                    public ARA::IPlugInEntryPoint2,
                    public Presonus::IGainReductionInfo,
@@ -277,6 +283,27 @@ class ClapAsVst3 : public Steinberg::Vst::SingleComponentEffect,
   //----from Presonus::GainReduction---------------------------
   double PLUGIN_API getGainReductionValueInDb() override;
 
+  //---[Freqlab Nova] answered from Nova's plugin extensions (detail/vst3/nova_controller.cpp)
+  tresult PLUGIN_API onLiveMIDIControllerInput(int32 busIndex, int16 channel,
+                                               Vst::CtrlNumber midiCC) override;
+  int32 PLUGIN_API getKeyswitchCount(int32 busIndex, int16 channel) override;
+  tresult PLUGIN_API getKeyswitchInfo(int32 busIndex, int16 channel, int32 keySwitchIndex,
+                                      Vst::KeyswitchInfo &info /*out*/) override;
+  tresult PLUGIN_API getXmlRepresentationStream(Vst::RepresentationInfo &info /*in*/,
+                                                IBStream *stream /*inout*/) override;
+  tresult PLUGIN_API hasProgramPitchNames(Vst::ProgramListID listId, int32 programIndex) override;
+  tresult PLUGIN_API getProgramPitchName(Vst::ProgramListID listId, int32 programIndex, int16 midiPitch,
+                                         Vst::String128 name /*out*/) override;
+  // the plugin's own controller map (NOVA_PLUGIN_MIDI_MAPPING), before the MIDI proxies
+  bool novaMidiControllerAssignment(int32 busIndex, int16 channel, Vst::CtrlNumber number,
+                                    Vst::ParamID &id);
+  void nova_midi_mapping_changed() override;
+  void nova_note_names_changed() override;
+  // this class's ID, for the XML representation; set at creation
+  TUID _novaClassId = {};
+  // the MIDI channel of each program-change list, for its pitch names
+  std::map<Vst::ProgramListID, int16> _novaProgramListChannel;
+
   //---Interface--------------------------------------------------------------------------
   OBJ_METHODS(ClapAsVst3, SingleComponentEffect)
   DEFINE_INTERFACES
@@ -284,7 +311,8 @@ class ClapAsVst3 : public Steinberg::Vst::SingleComponentEffect,
   if (::Steinberg::FUnknownPrivate::iidEqual(iid, IMidiMapping::iid))
   {
     // when queried for the IMididMapping interface, check if the CLAP supports MIDI dialect on the MIDI Input busses and only return IMidiMapping then
-    if (_useIMidiMapping)
+    // [Freqlab Nova] or when the plugin maps controllers itself
+    if (_useIMidiMapping || (_plugin && _plugin->_ext._nova_midi_mapping))
     {
       DEF_INTERFACE(IMidiMapping)
     }
@@ -349,6 +377,27 @@ class ClapAsVst3 : public Steinberg::Vst::SingleComponentEffect,
     }
   }
   DEF_INTERFACE(Steinberg::Vst::IAutomationState)
+  if (::Steinberg::FUnknownPrivate::iidEqual(iid, Steinberg::Vst::IMidiLearn::iid))
+  {
+    if (_plugin && _plugin->_ext._nova_midi_learn)
+    {
+      DEF_INTERFACE(Steinberg::Vst::IMidiLearn);
+    }
+  }
+  if (::Steinberg::FUnknownPrivate::iidEqual(iid, Steinberg::Vst::IKeyswitchController::iid))
+  {
+    if (_plugin && _plugin->_ext._nova_keyswitches)
+    {
+      DEF_INTERFACE(Steinberg::Vst::IKeyswitchController);
+    }
+  }
+  if (::Steinberg::FUnknownPrivate::iidEqual(iid, Steinberg::Vst::IXmlRepresentationController::iid))
+  {
+    if (_plugin && _plugin->_ext._remote_controls)
+    {
+      DEF_INTERFACE(Steinberg::Vst::IXmlRepresentationController);
+    }
+  }
 
   // add any other interfaces here:
   //if (::Steinberg::FUnknownPrivate::iidEqual(iid, IExampleSomething::iid))

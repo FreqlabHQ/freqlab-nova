@@ -541,6 +541,7 @@ FUnknown *ClapAsVst3::createInstance(void *context)
     {
       // MessageBoxA(NULL, "create ClapAsVst3", "create", MB_OK);
       auto *wrapper = new ClapAsVst3(ctx->lib, ctx->index, context);
+      memcpy(wrapper->_novaClassId, ctx->classinfo.cid, sizeof(TUID));  // [Freqlab Nova]
       // The main thread is attached where the plugin object is created.
       // The CLAP plugin instance itself still belongs to initialize()/terminate().
       wrapper->_mainThreadAttachment.attach(ctx->lib);

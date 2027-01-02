@@ -38,6 +38,20 @@ void Wrapped_AAX_GUI::CreateViewContents()
   // this is what the actual CLAP is doing
 }
 
+#ifdef WIN32
+// [Freqlab Nova] The DPI scale of `window` (an HWND), or 0 when Windows can't say
+// (GetDpiForWindow is Windows 10 1607 and later).
+static float novaWindowScale(void *window)
+{
+  using GetDpiForWindowFn = UINT(WINAPI *)(HWND);
+  auto *user32 = GetModuleHandleW(L"user32.dll");
+  auto getDpi = user32 ? reinterpret_cast<GetDpiForWindowFn>(GetProcAddress(user32, "GetDpiForWindow"))
+                       : nullptr;
+  const UINT dpi = (getDpi && window) ? getDpi(static_cast<HWND>(window)) : 0;
+  return dpi ? float(dpi) / 96.f : 0.f;
+}
+#endif
+
 void Wrapped_AAX_GUI::CreateEffectView(void *inSystemWindow)
 {
 #ifdef WIN32
@@ -65,10 +79,13 @@ void Wrapped_AAX_GUI::CreateEffectView(void *inSystemWindow)
     if (_gui->create(_plugin, _platformwindow.api, false))
     {
       _created = true;
+#ifdef WIN32
+      // [Freqlab Nova] AAX passes no content scale: the editor takes the DPI of the window
+      // Pro Tools gives it (2026.11 scales plug-in windows on Windows). A plugin that works
+      // out its scale itself refuses the call. macOS sizes are in points and need none.
+      if (const float scale = novaWindowScale(inSystemWindow); scale > 0.f) _gui->set_scale(_plugin, scale);
+#endif
       _gui->set_parent(_plugin, &_platformwindow);
-      // _gui->set_scale(_plugin, 1.0);
-      // Protools on Windows does not support hidpi today:
-      // https://kb.avid.com/pkb/articles/en_US/Knowledge/Pro-Tools-and-4K-Resolution-Monitors-on-Windows
     }
   }
 }

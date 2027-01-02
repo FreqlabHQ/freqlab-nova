@@ -1,8 +1,6 @@
 //! Factory presets, by number in the plugin's order, offered only when the plugin can load
 //! them, and the plugin's own user presets, which AU hosts know by a negative number.
 
-use std::path::Path;
-
 use nova_plugin_api::{PresetDescriptor, UserPreset};
 
 use super::Engine;
@@ -22,16 +20,7 @@ pub fn user_preset_number(preset: &UserPreset) -> isize {
     -(0x4000_0000 + (hash & 0x3fff_ffff) as isize)
 }
 
-/// The user preset of `presets` whose file is called `file`: a bare file name, never a
-/// path, as a state dictionary may come from anywhere.
-pub fn user_preset_by_file<'a>(presets: &'a [UserPreset], file: &str) -> Option<&'a UserPreset> {
-    if Path::new(file).file_name().and_then(|name| name.to_str()) != Some(file) {
-        return None;
-    }
-    presets
-        .iter()
-        .find(|preset| preset.path.file_name().is_some_and(|name| name == file))
-}
+pub use nova_format_runtime::user_presets::user_preset_by_file;
 
 impl<R> Engine<R> {
     /// Whether the unit offers factory presets: it has some and can load them.
@@ -92,6 +81,8 @@ impl<R> Engine<R> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     fn preset(file: &str) -> UserPreset {
@@ -107,18 +98,5 @@ mod tests {
         assert!(warm < -0x3fff_ffff);
         assert_eq!(warm, user_preset_number(&preset("Warm.novapreset")));
         assert_ne!(warm, user_preset_number(&preset("Bright.novapreset")));
-    }
-
-    #[test]
-    fn a_user_preset_is_found_by_its_file_name_only() {
-        let presets = [preset("Warm.novapreset"), preset("Bright.novapreset")];
-        assert_eq!(
-            user_preset_by_file(&presets, "Bright.novapreset").map(|preset| &preset.name[..]),
-            Some("Bright")
-        );
-        assert!(user_preset_by_file(&presets, "Dull.novapreset").is_none());
-        assert!(user_preset_by_file(&presets, "../Gain/Warm.novapreset").is_none());
-        assert!(user_preset_by_file(&presets, "/Users/me/Warm.novapreset").is_none());
-        assert!(user_preset_by_file(&presets, "").is_none());
     }
 }

@@ -45,6 +45,7 @@ mod note_names;
 mod process;
 mod state_context;
 mod surround;
+mod wrapper_extensions;
 
 /// The plugin's own `clap_plugin`, as the host holds it.
 fn handle(instance: &Hosted) -> *const clap_plugin {

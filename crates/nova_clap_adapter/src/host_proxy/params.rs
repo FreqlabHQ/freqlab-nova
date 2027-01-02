@@ -7,6 +7,7 @@ use clap_sys::ext::remote_controls::{
 
 use super::{ClapHostExtension, Holdback, HostExtension, HostGate, HostPtr};
 use crate::convert::{PARAM_CLEAR_FLAGS, PARAM_RESCAN_FLAGS};
+use crate::nova_h::{HOST_MIDI_MAPPING, NovaHostMidiMapping};
 use nova_plugin_api::{HostParams, ParamClearFlags, ParamRescanFlags};
 
 // SAFETY: `clap.params` is published as a `clap_host_params`.
@@ -21,9 +22,17 @@ unsafe impl ClapHostExtension for clap_host_remote_controls {
         &[CLAP_EXT_REMOTE_CONTROLS, CLAP_EXT_REMOTE_CONTROLS_COMPAT];
 }
 
+// SAFETY: clap-wrapper publishes this ID as a `nova_host_midi_mapping_t`, which the struct
+// mirrors (`crate::nova_h`).
+unsafe impl ClapHostExtension for NovaHostMidiMapping {
+    const IDS: &'static [&'static std::ffi::CStr] = &[HOST_MIDI_MAPPING];
+}
+
 pub(crate) struct HostParamsProxy {
     params: HostExtension<clap_host_params>,
     remote_controls: HostExtension<clap_host_remote_controls>,
+    /// The VST3 and AU wrappers' news of a changed MIDI mapping.
+    midi_mapping: HostExtension<NovaHostMidiMapping>,
     /// Rescans held while a preset loads.
     held_rescans: Holdback,
 }
@@ -32,7 +41,8 @@ impl HostParamsProxy {
     pub(crate) fn new(host: HostPtr, gate: Arc<HostGate>) -> Self {
         Self {
             params: HostExtension::new(host, gate.clone()),
-            remote_controls: HostExtension::new(host, gate),
+            remote_controls: HostExtension::new(host, gate.clone()),
+            midi_mapping: HostExtension::new(host, gate),
             held_rescans: Holdback::new(),
         }
     }
@@ -88,6 +98,13 @@ impl HostParams for HostParamsProxy {
         if let Some(changed) = self.remote_controls.callback("changed", |r| r.changed) {
             // SAFETY: `[main-thread]`, as `HostParams::remote_controls_changed` requires.
             unsafe { changed(self.remote_controls.host()) };
+        }
+    }
+
+    fn midi_mappings_changed(&self) {
+        if let Some(changed) = self.midi_mapping.callback("changed", |m| m.changed) {
+            // SAFETY: `[main-thread]`, as `HostParams::midi_mappings_changed` requires.
+            unsafe { changed(self.midi_mapping.host()) };
         }
     }
 
@@ -239,5 +256,55 @@ mod tests {
         gate.open();
         proxy.remote_controls_changed();
         assert_eq!(PAGES_CHANGED.load(Ordering::SeqCst), 1);
+    }
+
+    static MAPPINGS_CHANGED: AtomicU32 = AtomicU32::new(0);
+
+    unsafe extern "C" fn mappings_changed(_host: *const clap_host) {
+        MAPPINGS_CHANGED.fetch_add(1, Ordering::SeqCst);
+    }
+
+    static HOST_MIDI_MAPPING_EXT: NovaHostMidiMapping = NovaHostMidiMapping {
+        changed: Some(mappings_changed),
+    };
+
+    unsafe extern "C" fn get_midi_mapping(
+        _host: *const clap_host,
+        id: *const c_char,
+    ) -> *const c_void {
+        // SAFETY: the proxy passes a NUL-terminated extension ID.
+        if unsafe { CStr::from_ptr(id) } == HOST_MIDI_MAPPING {
+            (&raw const HOST_MIDI_MAPPING_EXT).cast()
+        } else {
+            std::ptr::null()
+        }
+    }
+
+    #[test]
+    fn a_changed_midi_mapping_reaches_a_wrapper_that_offers_the_notice() {
+        let host = clap_host {
+            clap_version: CLAP_VERSION,
+            host_data: std::ptr::null_mut(),
+            name: c"Test Host".as_ptr(),
+            vendor: c"".as_ptr(),
+            url: c"".as_ptr(),
+            version: c"".as_ptr(),
+            get_extension: Some(get_midi_mapping),
+            request_restart: None,
+            request_process: None,
+            request_callback: None,
+        };
+        let gate = HostGate::new();
+        // SAFETY: `host` outlives the proxy.
+        let proxy = HostParamsProxy::new(unsafe { HostPtr::new(&raw const host) }, gate.clone());
+        proxy.midi_mappings_changed();
+        assert_eq!(
+            MAPPINGS_CHANGED.load(Ordering::SeqCst),
+            0,
+            "inert before plugin.init"
+        );
+        gate.open();
+        proxy.midi_mappings_changed();
+        assert_eq!(MAPPINGS_CHANGED.load(Ordering::SeqCst), 1);
     }
 }

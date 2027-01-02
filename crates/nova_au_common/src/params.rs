@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use nova_format_runtime::au_param;
 use nova_plugin_api::{
     CurrentRemoteControlsPage, DisplayCurve, MeterKind, ParamInfo, PluginParamsQuery,
 };
@@ -112,7 +113,7 @@ impl Param {
     /// The unit's name for hosts to show, for a unit AU has no type for
     /// ([`AudioUnitParameterUnit::CustomUnit`]).
     pub fn unit_name(&self) -> Option<&str> {
-        (self.unit == AudioUnitParameterUnit::CustomUnit).then(|| self.info.unit.trim())
+        au_param::unit_name(&self.info)
     }
 
     /// Whether the value is one of a list of named steps.
@@ -349,85 +350,32 @@ fn flags(info: &ParamInfo, has_text: bool) -> AudioUnitParameterOptions {
     flags
 }
 
-/// The unit and display flag a parameter is reported with. A meter in dB is shown in dB; a
-/// meter without a unit and with no negative values is a linear gain, which hosts draw on a
-/// logarithmic scale as they draw their own level meters. Any other meter, and every other
-/// parameter, takes its unit text's unit and the plugin's curve.
+/// The unit and display flag a parameter is reported with
+/// (`nova_format_runtime::au_param::unit_and_display`, shared with the wrapper build).
 fn unit_and_display(
     info: &ParamInfo,
     meter: Option<MeterKind>,
     curve: DisplayCurve,
 ) -> (AudioUnitParameterUnit, AudioUnitParameterOptions) {
-    let unit = unit(info);
-    let is_linear_gain = meter.is_some()
-        && unit == AudioUnitParameterUnit::Generic
-        && !info.flags.is_stepped
-        && info.min_value >= 0.0;
-    if is_linear_gain {
-        (
-            AudioUnitParameterUnit::LinearGain,
-            AudioUnitParameterOptions::Flag_DisplayLogarithmic,
-        )
-    } else {
-        (unit, display_flag(curve))
-    }
+    let (unit, display) = au_param::unit_and_display(info, meter.is_some(), curve);
+    (
+        AudioUnitParameterUnit(unit),
+        AudioUnitParameterOptions(display),
+    )
 }
 
-/// AU's flag for the curve a host's own control follows. AU names what the host does to the
-/// value to get the travel: a value that grows with the travel squared is shown through its
-/// square root.
+/// AU's flag for the curve a host's own control follows (`nova_format_runtime::au_param`,
+/// shared with the wrapper build).
+#[cfg(test)]
 fn display_flag(curve: DisplayCurve) -> AudioUnitParameterOptions {
-    match curve {
-        DisplayCurve::Linear => AudioUnitParameterOptions(0),
-        DisplayCurve::Logarithmic => AudioUnitParameterOptions::Flag_DisplayLogarithmic,
-        DisplayCurve::Squared => AudioUnitParameterOptions::Flag_DisplaySquareRoot,
-        DisplayCurve::Cubed => AudioUnitParameterOptions::Flag_DisplayCubeRoot,
-        DisplayCurve::SquareRoot => AudioUnitParameterOptions::Flag_DisplaySquared,
-        DisplayCurve::CubeRoot => AudioUnitParameterOptions::Flag_DisplayCubed,
-    }
+    AudioUnitParameterOptions(au_param::display_flags(curve))
 }
 
-/// Stepped parameters are indexed (named values) or boolean, as in the wrapper builds; the
-/// rest take the AU unit their unit text names, so hosts label and scale them (the wrapper
-/// builds reported every one as generic).
-///
-/// A stepped number whose range doesn't start at 0 (voices 1 to 16) is generic: an
-/// indexed parameter's value strings run from its minimum, and hosts disagree on whether
-/// the first names the minimum or 0, which would label every step one off. Hosts show its
-/// value through `ParameterStringFromValue` instead.
+/// The AU unit hosts label and scale the parameter with (`nova_format_runtime::au_param`,
+/// shared with the wrapper build).
+#[cfg(test)]
 fn unit(info: &ParamInfo) -> AudioUnitParameterUnit {
-    if info.flags.is_stepped {
-        return if info.min_value == 0.0 && info.max_value == 1.0 && !info.flags.is_enum {
-            AudioUnitParameterUnit::Boolean
-        } else if info.min_value == 0.0 || info.flags.is_enum {
-            AudioUnitParameterUnit::Indexed
-        } else {
-            unit_from_text(&info.unit)
-        };
-    }
-    unit_from_text(&info.unit)
-}
-
-/// The AU unit a plugin's unit text names ("dB", "Hz", "ms", ...); a custom unit, which
-/// hosts label with the text itself ([`Param::unit_name`]), for any other; generic for none.
-fn unit_from_text(text: &str) -> AudioUnitParameterUnit {
-    match text.trim() {
-        "dB" | "db" | "dBFS" => AudioUnitParameterUnit::Decibels,
-        "Hz" | "hz" => AudioUnitParameterUnit::Hertz,
-        "ms" => AudioUnitParameterUnit::Milliseconds,
-        "s" | "sec" | "seconds" => AudioUnitParameterUnit::Seconds,
-        "%" => AudioUnitParameterUnit::Percent,
-        "ct" | "cents" => AudioUnitParameterUnit::Cents,
-        "st" | "semitones" => AudioUnitParameterUnit::RelativeSemiTones,
-        "°" | "deg" | "degrees" => AudioUnitParameterUnit::Degrees,
-        "BPM" | "bpm" => AudioUnitParameterUnit::BPM,
-        "oct" | "octaves" => AudioUnitParameterUnit::Octaves,
-        "samples" | "smp" => AudioUnitParameterUnit::SampleFrames,
-        "beats" => AudioUnitParameterUnit::Beats,
-        ":1" | "ratio" => AudioUnitParameterUnit::Ratio,
-        "" => AudioUnitParameterUnit::Generic,
-        _ => AudioUnitParameterUnit::CustomUnit,
-    }
+    AudioUnitParameterUnit(au_param::unit_of(info))
 }
 
 #[cfg(test)]
@@ -819,5 +767,40 @@ mod tests {
         assert_eq!(clumps.name(2).as_deref(), Some("Filter"));
         assert_eq!(clumps.name(0), None);
         assert_eq!(clumps.name(3), None);
+    }
+
+    /// The numbers the wrapper build gets through `au_param` are the SDK's.
+    #[test]
+    fn the_shared_unit_and_curve_numbers_are_the_sdks() {
+        use AudioUnitParameterOptions as Flag;
+        use AudioUnitParameterUnit as Unit;
+        use au_param::{display, unit};
+        let units = [
+            (unit::GENERIC, Unit::Generic),
+            (unit::INDEXED, Unit::Indexed),
+            (unit::BOOLEAN, Unit::Boolean),
+            (unit::PERCENT, Unit::Percent),
+            (unit::SECONDS, Unit::Seconds),
+            (unit::SAMPLE_FRAMES, Unit::SampleFrames),
+            (unit::HERTZ, Unit::Hertz),
+            (unit::CENTS, Unit::Cents),
+            (unit::RELATIVE_SEMITONES, Unit::RelativeSemiTones),
+            (unit::DECIBELS, Unit::Decibels),
+            (unit::DEGREES, Unit::Degrees),
+            (unit::OCTAVES, Unit::Octaves),
+            (unit::BPM, Unit::BPM),
+            (unit::BEATS, Unit::Beats),
+            (unit::MILLISECONDS, Unit::Milliseconds),
+            (unit::RATIO, Unit::Ratio),
+            (unit::CUSTOM_UNIT, Unit::CustomUnit),
+        ];
+        for (shared, sdk) in units {
+            assert_eq!(shared, sdk.0);
+        }
+        assert_eq!(display::SQUARE_ROOT, Flag::Flag_DisplaySquareRoot.0);
+        assert_eq!(display::SQUARED, Flag::Flag_DisplaySquared.0);
+        assert_eq!(display::CUBED, Flag::Flag_DisplayCubed.0);
+        assert_eq!(display::CUBE_ROOT, Flag::Flag_DisplayCubeRoot.0);
+        assert_eq!(display::LOGARITHMIC, Flag::Flag_DisplayLogarithmic.0);
     }
 }

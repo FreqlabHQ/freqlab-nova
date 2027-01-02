@@ -1,7 +1,7 @@
 #pragma once
 
 // [Freqlab Nova] Plugin extensions Freqlab Nova plugins answer through
-// clap_plugin.get_extension, for what the VST3 and AAX formats ask of a plugin and CLAP
+// clap_plugin.get_extension, for what the VST3, AU and AAX formats ask of a plugin and CLAP
 // cannot carry. Every one is optional: without it the wrappers behave as upstream
 // clap-wrapper does. The Rust side lives in crates/nova_clap_adapter.
 
@@ -10,6 +10,7 @@
 
 #include <clap/id.h>
 #include <clap/private/macros.h>
+#include <clap/string-sizes.h>
 
 #ifndef CLAP_ABI
 #define CLAP_ABI
@@ -163,6 +164,190 @@ extern "C"
     // the plugin then ignores it, and its drag and release. [main-thread]
     bool(CLAP_ABI *mouse_down)(const struct clap_host *host, clap_id param_id, uint32_t flags);
   } nova_host_param_control_click_t;
+
+  // The order hosts that store automation by a parameter's position list parameters in (AU
+  // in Logic and GarageBand): the order each was first released, with the IDs of parameters
+  // the plugin no longer has, for which the host keeps a placeholder. Parameters the order
+  // doesn't name come after it, by ID.
+  static const CLAP_CONSTEXPR char NOVA_PLUGIN_PARAM_RELEASE_ORDER[] =
+      "com.freqlab.nova.param-release-order/1";
+
+  typedef struct nova_plugin_param_release_order
+  {
+    // Writes up to `capacity` IDs into `ids` and returns how many the order has; a caller
+    // with too little room asks again with more. [main-thread]
+    uint32_t(CLAP_ABI *get)(const struct clap_plugin *plugin, clap_id *ids, uint32_t capacity);
+  } nova_plugin_param_release_order_t;
+
+  // A parameter's AU unit and the curve hosts draw its control with, as Nova's own AU
+  // backend reports them.
+  static const CLAP_CONSTEXPR char NOVA_PLUGIN_AU_PARAM_UNIT[] = "com.freqlab.nova.au-param-unit/1";
+
+  typedef struct nova_plugin_au_param_unit
+  {
+    // Writes the AudioUnitParameterUnit into `unit`, the kAudioUnitParameterFlag_Display*
+    // bits into `display_flags`, and for kAudioUnitParameterUnit_CustomUnit the unit's text
+    // into `unit_name` (NUL-terminated UTF-8 of at most `unit_name_capacity` bytes; empty for
+    // any other unit). Returns false for an unknown parameter. [main-thread]
+    bool(CLAP_ABI *get)(const struct clap_plugin *plugin, clap_id param_id, uint32_t *unit,
+                        uint32_t *display_flags, char *unit_name, uint32_t unit_name_capacity);
+  } nova_plugin_au_param_unit_t;
+
+  // MIDI controllers the plugin maps to its own parameters (VST3 IMidiMapping, AU
+  // kAudioUnitProperty_AllParameterMIDIMappings).
+  static const CLAP_CONSTEXPR char NOVA_PLUGIN_MIDI_MAPPING[] = "com.freqlab.nova.midi-mapping/1";
+
+  // Controller kinds.
+  enum
+  {
+    NOVA_MIDI_CONTROLLER_CC = 0,  // control change `number` (0..127)
+    NOVA_MIDI_CONTROLLER_CHANNEL_PRESSURE = 1,
+    NOVA_MIDI_CONTROLLER_PITCH_BEND = 2,
+    NOVA_MIDI_CONTROLLER_PROGRAM_CHANGE = 3,
+    NOVA_MIDI_CONTROLLER_POLY_PRESSURE = 4,
+  };
+
+  typedef struct nova_midi_mapping
+  {
+    int16_t channel;  // 0..15, or -1 for every channel
+    uint16_t kind;    // NOVA_MIDI_CONTROLLER_*
+    uint16_t number;  // the CC number; 0 for the other kinds
+    clap_id param_id;
+  } nova_midi_mapping_t;
+
+  typedef struct nova_plugin_midi_mapping
+  {
+    // Writes the parameter the controller on `channel` (0..15) of note port `port` moves into
+    // `param_id`. Returns false when it moves none. [main-thread]
+    bool(CLAP_ABI *get)(const struct clap_plugin *plugin, uint16_t port, uint8_t channel, uint16_t kind,
+                        uint16_t number, clap_id *param_id);
+    // Writes up to `capacity` mappings of the first note port into `mappings` and returns how
+    // many there are. [main-thread]
+    uint32_t(CLAP_ABI *list)(const struct clap_plugin *plugin, nova_midi_mapping_t *mappings,
+                             uint32_t capacity);
+  } nova_plugin_midi_mapping_t;
+
+  // The plugin's MIDI learn. A learn that changes the mapping is announced through
+  // NOVA_HOST_MIDI_MAPPING.
+  static const CLAP_CONSTEXPR char NOVA_PLUGIN_MIDI_LEARN[] = "com.freqlab.nova.midi-learn/1";
+
+  typedef struct nova_plugin_midi_learn
+  {
+    // The user moved a controller (VST3 IMidiLearn). True when the plugin took it.
+    // [main-thread]
+    bool(CLAP_ABI *live_controller)(const struct clap_plugin *plugin, uint16_t port, uint8_t channel,
+                                    uint16_t kind, uint16_t number);
+    // The host adds (`assign` true) or removes a mapping (AU Add/RemoveParameterMIDIMapping).
+    // False when the plugin refuses. [main-thread]
+    bool(CLAP_ABI *set)(const struct clap_plugin *plugin, const nova_midi_mapping_t *mapping,
+                        bool assign);
+    // The next controller moves `param_id`; CLAP_INVALID_ID stops waiting (AU
+    // HotMapParameterMIDIMapping). False when the plugin refuses. [main-thread]
+    bool(CLAP_ABI *learn)(const struct clap_plugin *plugin, clap_id param_id);
+    // Writes the parameter waiting for a controller into `param_id`; false when none is.
+    // [main-thread]
+    bool(CLAP_ABI *learning)(const struct clap_plugin *plugin, clap_id *param_id);
+  } nova_plugin_midi_learn_t;
+
+  // Host side: the plugin's MIDI mapping changed, and a host that read it reads it again
+  // (VST3 kMidiCCAssignmentChanged, AU's AllParameterMIDIMappings listeners).
+  static const CLAP_CONSTEXPR char NOVA_HOST_MIDI_MAPPING[] = "com.freqlab.nova.host-midi-mapping/1";
+
+  typedef struct nova_host_midi_mapping
+  {
+    // [main-thread]
+    void(CLAP_ABI *changed)(const struct clap_host *host);
+  } nova_host_midi_mapping_t;
+
+  // An instrument's articulation key switches (VST3 IKeyswitchController).
+  static const CLAP_CONSTEXPR char NOVA_PLUGIN_KEYSWITCHES[] = "com.freqlab.nova.keyswitches/1";
+
+  typedef struct nova_keyswitch
+  {
+    char name[CLAP_NAME_SIZE];  // "Staccato"
+    char short_name[16];        // at most 8 characters
+    uint8_t key_min;            // the lowest key that selects it
+    uint8_t key_max;            // the highest
+  } nova_keyswitch_t;
+
+  typedef struct nova_plugin_keyswitches
+  {
+    // [main-thread]
+    uint32_t(CLAP_ABI *count)(const struct clap_plugin *plugin);
+    // [main-thread]
+    bool(CLAP_ABI *get)(const struct clap_plugin *plugin, uint32_t index, nova_keyswitch_t *keyswitch);
+  } nova_plugin_keyswitches_t;
+
+  // The plugin's key names as a MIDNAM file (AU kMusicDeviceProperty_MIDIXMLNames).
+  static const CLAP_CONSTEXPR char NOVA_PLUGIN_MIDNAM[] = "com.freqlab.nova.midnam/1";
+
+  typedef struct nova_plugin_midnam
+  {
+    // Writes the file (if it isn't there yet) and its path into `path`, NUL-terminated UTF-8
+    // of at most `path_capacity` bytes. False when it wasn't written. [main-thread]
+    bool(CLAP_ABI *write)(const struct clap_plugin *plugin, char *path, uint32_t path_capacity);
+  } nova_plugin_midnam_t;
+
+  // The plugin's own user presets, which AU hosts list as .aupreset files that name the
+  // preset's file (the key "nova-preset") rather than hold its state.
+  static const CLAP_CONSTEXPR char NOVA_PLUGIN_USER_PRESET_FILE[] =
+      "com.freqlab.nova.user-preset-file/1";
+
+  typedef struct nova_plugin_user_preset_file
+  {
+    // Loads the user preset whose file is called `file_name` (a bare name, not a path).
+    // False when the plugin has no such preset or refused it. [main-thread]
+    bool(CLAP_ABI *load)(const struct clap_plugin *plugin, const char *file_name);
+  } nova_plugin_user_preset_file_t;
+
+  // The audio device's workgroup, for a plugin with render threads of its own to join
+  // (AU kAudioUnitProperty_RenderContextObserver; macOS).
+  static const CLAP_CONSTEXPR char NOVA_PLUGIN_AUDIO_WORKGROUP[] = "com.freqlab.nova.audio-workgroup/1";
+
+  typedef struct nova_plugin_audio_workgroup
+  {
+    // The workgroup from now on: an os_workgroup_t, or null for none. The plugin retains what
+    // it keeps. [audio-thread]
+    void(CLAP_ABI *changed)(const struct clap_plugin *plugin, void *workgroup);
+  } nova_plugin_audio_workgroup_t;
+
+  // What a VST3 host says of the transport and CLAP's transport has no field for. The wrapper
+  // passes it before each process call; it describes that block.
+  static const CLAP_CONSTEXPR char NOVA_PLUGIN_TRANSPORT_CONTEXT[] =
+      "com.freqlab.nova.transport-context/1";
+
+  // Which fields of nova_transport_context_t are filled.
+  enum
+  {
+    NOVA_TRANSPORT_HAS_SYSTEM_TIME = 1 << 0,
+    NOVA_TRANSPORT_HAS_TIMECODE = 1 << 1,
+    NOVA_TRANSPORT_HAS_CHORD = 1 << 2,
+    NOVA_TRANSPORT_HAS_SCALE = 1 << 3,
+    NOVA_TRANSPORT_HAS_CLOCK = 1 << 4,
+    NOVA_TIMECODE_PULL_DOWN = 1 << 5,   // 0.1 % slower (29.97 for 30)
+    NOVA_TIMECODE_DROP_FRAME = 1 << 6,  // drop-frame counting
+  };
+
+  typedef struct nova_transport_context
+  {
+    uint64_t system_time_ns;          // the host's system time at the block's start
+    uint32_t flags;                   // NOVA_TRANSPORT_HAS_* and NOVA_TIMECODE_*
+    uint32_t frames_per_second;       // the project's frame rate, whole frames
+    int32_t smpte_offset_subframes;   // the song start on the SMPTE clock, 80 per frame
+    uint32_t samples_to_next_clock;   // to the next MIDI clock (24 per quarter note)
+    uint16_t chord_mask;              // the chord's notes, bit n n semitones above the root
+    uint16_t scale_mask;              // the scale's notes from its root, as chord_mask
+    uint8_t chord_root;               // pitch class 0 (C) .. 11
+    int8_t chord_bass;                // the bass note's pitch class, -1 for the root
+    uint8_t scale_root;               // pitch class 0 .. 11
+    uint8_t reserved;                 // zero
+  } nova_transport_context_t;
+
+  typedef struct nova_plugin_transport_context
+  {
+    // [audio-thread]
+    void(CLAP_ABI *set)(const struct clap_plugin *plugin, const nova_transport_context_t *context);
+  } nova_plugin_transport_context_t;
 
 #ifdef __cplusplus
 }

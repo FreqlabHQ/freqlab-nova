@@ -119,7 +119,9 @@ Vst3Parameter *Vst3Parameter::create(
             ((info->flags & CLAP_PARAM_IS_BYPASS) ? Vst::ParameterInfo::kIsBypass : 0) |
             (automatable ? Vst::ParameterInfo::kCanAutomate : 0) |
             ((info->flags & CLAP_PARAM_IS_READONLY) ? Vst::ParameterInfo::kIsReadOnly : 0) |
-            ((info->flags & CLAP_PARAM_IS_ENUM) ? Vst::ParameterInfo::kIsList : 0)
+            ((info->flags & CLAP_PARAM_IS_ENUM) ? Vst::ParameterInfo::kIsList : 0) |
+            // [Freqlab Nova] a periodic parameter wraps around
+            ((info->flags & CLAP_PARAM_IS_PERIODIC) ? Vst::ParameterInfo::kIsWrapAround : 0)
 
       // | ((info->flags & CLAP_PARAM_IS_READONLY) ? Vst::ParameterInfo::kIsReadOnly : 0)
       ;

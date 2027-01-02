@@ -536,6 +536,21 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
 - `aax_always_process` in plugin.toml keeps Pro Tools processing a plugin through
   silence, so Dynamic Plug-In Processing doesn't cut its tail; on by default for reverb
   and delay effects. `aax_latency` tells AAX hosts the plugin's latency when they scan it.
+- The clap-wrapper AU build reports what the native AU does: parameter units, display
+  curves and custom unit names, short names, typed-in values, the parameter MIDI mappings
+  and MIDI learn, key names, the track name, the render context's workgroup, the release
+  order with placeholders for retired parameters, and `.aupreset` files that name a user
+  preset.
+- The clap-wrapper VST3 build gives hosts the plugin's own MIDI map and MIDI learn, key
+  switches, key names, wrap-around parameters, the chord, scale, timecode, system time and
+  MIDI clock of the transport, remote pages as Cubase Quick Controls, and a gain
+  reduction of 0 dB or below.
+- The clap-wrapper AAX build applies Pro Tools automation with the block it was written
+  for, caps every parameter at 2048 steps, reads fractional, delay-compensated beat
+  positions with bars and loops in the time signature's beat unit, renders offline for
+  bounces and AudioSuite passes, learns the track name, takes SysEx in, clamps MIDI
+  timestamps into the block, follows `aax_always_process` and `aax_latency`, and on
+  Windows passes the window's DPI scale to the editor.
 
 [Unreleased]: https://github.com/FreqlabHQ/freqlab-nova/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/FreqlabHQ/freqlab-nova/releases/tag/v0.1.0
