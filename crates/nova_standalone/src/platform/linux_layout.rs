@@ -55,6 +55,18 @@ pub(crate) fn content_size(width: i32, height: i32, bar_height: i32) -> GuiSize 
     }
 }
 
+/// The editor's size to ask the window for when the window manager made it `size` and the
+/// editor took `taken`; `None` when they agree, or when the window manager kept the window
+/// at `size` already once after being asked (`refused`): asked again, a tiling window
+/// manager and the window would go back and forth.
+pub(crate) fn snap_to(
+    size: GuiSize,
+    taken: Option<GuiSize>,
+    refused: Option<GuiSize>,
+) -> Option<GuiSize> {
+    taken.filter(|&taken| taken != size && refused != Some(size))
+}
+
 /// Keysyms (`X11/keysymdef.h`).
 mod keysym {
     pub(super) const ESCAPE: u64 = 0xff1b;
@@ -170,6 +182,22 @@ mod tests {
                 height: 1
             }
         );
+    }
+
+    #[test]
+    fn the_window_snaps_to_the_editor_once_per_size_the_window_manager_keeps() {
+        let size = |width, height| GuiSize { width, height };
+        let (kept, editor) = (size(300, 200), size(640, 400));
+        assert_eq!(snap_to(kept, Some(editor), None), Some(editor));
+        // The window manager kept it there after the window asked: left alone.
+        assert_eq!(snap_to(kept, Some(editor), Some(kept)), None);
+        // Another size the user makes is snapped again.
+        assert_eq!(
+            snap_to(size(500, 300), Some(editor), Some(kept)),
+            Some(editor)
+        );
+        assert_eq!(snap_to(editor, Some(editor), None), None);
+        assert_eq!(snap_to(kept, None, None), None);
     }
 
     #[test]

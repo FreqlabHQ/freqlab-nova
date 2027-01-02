@@ -142,6 +142,13 @@ impl Connection {
         }
     }
 
+    /// Sends what is queued and waits until the server has done it, so another process
+    /// (the editor's helper) finds the windows made.
+    pub(super) fn sync(&self) {
+        // SAFETY: the open connection.
+        unsafe { (self.xlib.XSync)(self.display, xlib::False) };
+    }
+
     /// Sends what is queued.
     pub(super) fn flush(&self) {
         // SAFETY: the open connection.

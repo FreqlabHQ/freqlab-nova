@@ -23,7 +23,7 @@ use x11_dl::xlib;
 
 use super::linux_layout::{
     content_size, desktop_scale, menu_key, opens_menus, restored_position, shortcut,
-    shortcut_keysym,
+    shortcut_keysym, snap_to,
 };
 use super::{STATE_EXTENSION, StateNotice};
 use crate::app::{App, EMPTY_SIZE, TICK};
@@ -90,6 +90,10 @@ struct Session {
     bar: BarLayout,
     /// The editor's size as last given to it, under the bar.
     content: GuiSize,
+    /// A size the window manager kept the window at after the window asked for the
+    /// editor's: not asked again, or a tiling window manager and the window would go back
+    /// and forth.
+    refused: Option<GuiSize>,
     resizable: bool,
     menus: Option<OpenMenus>,
     dialog: Option<(OpenDialog, Purpose)>,
@@ -122,6 +126,8 @@ impl Session {
         for (shortcut, ..) in SHORTCUTS {
             x.grab_shortcut(window.frame, shortcut_keysym(shortcut), shortcut.shift);
         }
+        // The helper embeds the editor in a window it must find on the server.
+        x.sync();
         let content = HostWindow::x11(window_id(window.editor))
             .and_then(|parent| app.open_editor(parent))
             .unwrap_or(EMPTY_SIZE);
@@ -144,6 +150,7 @@ impl Session {
             bar_menus,
             bar,
             content,
+            refused: None,
             resizable,
             menus: None,
             dialog: None,
@@ -262,9 +269,9 @@ impl Session {
             return;
         }
         self.content = size;
-        if let Some(taken) = self.app.editor_resized(size)
-            && taken != size
-        {
+        let taken = self.app.editor_resized(size);
+        if let Some(taken) = snap_to(size, taken, self.refused) {
+            self.refused = Some(size);
             self.set_content(taken);
         }
         self.draw_bar();
@@ -687,8 +694,7 @@ mod tests {
     impl Session {
         /// Handles what the server has sent, after it has answered everything asked.
         fn settle(&mut self) {
-            // SAFETY: the session's open connection.
-            unsafe { (self.x.xlib.XSync)(self.x.display, xlib::False) };
+            self.x.sync();
             while let Some(event) = self.x.next_event() {
                 self.event(&event);
             }
