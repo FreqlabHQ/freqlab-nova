@@ -95,6 +95,9 @@ nova_host_context = { path = "crates/nova_host_context" }
 nova_host_kit = { path = "crates/nova_host_kit" }
 nova_ipc = { path = "crates/nova_ipc" }
 nova_log = { path = "crates/nova_log" }
+nova_lv2 = { path = "crates/nova_lv2" }
+nova_lv2_gen = { path = "crates/nova_lv2_gen" }
+nova_lv2_sys = { path = "crates/nova_lv2_sys" }
 nova_manifest = { path = "crates/nova_manifest" }
 nova_midi = { path = "crates/nova_midi" }
 nova_midi_device = { path = "crates/nova_midi_device" }

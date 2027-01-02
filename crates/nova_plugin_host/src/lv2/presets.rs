@@ -16,7 +16,7 @@ use super::ffi::STATE_POD_PORTABLE;
 use super::paths::is_local;
 use super::state::Property;
 use super::store::{Node, Store, file_uri_to_path};
-use super::uris::{applies, lv2, pset, rdf, rdfs, rdfs_label};
+use super::uris::{lv2, pset, rdf, rdfs};
 use super::world::inside;
 use crate::plugin_presets::{PluginPreset, PresetRef};
 
@@ -84,7 +84,7 @@ fn in_bundle(plugin: &str, bundle: &Path, factory: bool) -> Vec<Lv2Preset> {
     let mut found = Vec::new();
     for preset in candidates {
         // A manifest that says whose preset it is saves reading another plugin's.
-        let applies: Vec<&Node> = store.objects(&preset, applies::APPLIES_TO).collect();
+        let applies: Vec<&Node> = store.objects(&preset, lv2::APPLIES_TO).collect();
         if !applies.is_empty() && !applies.contains(&&target) {
             continue;
         }
@@ -96,14 +96,14 @@ fn in_bundle(plugin: &str, bundle: &Path, factory: bool) -> Vec<Lv2Preset> {
         for file in files {
             store.read(&file);
         }
-        if !store.says(&preset, applies::APPLIES_TO, &target) {
+        if !store.says(&preset, lv2::APPLIES_TO, &target) {
             continue;
         }
         let Some(uri) = preset.uri() else {
             continue;
         };
         let name = store
-            .object(&preset, rdfs_label::LABEL)
+            .object(&preset, rdfs::LABEL)
             .and_then(Node::literal)
             .map_or_else(
                 || uri.rsplit(['/', '#']).next().unwrap_or(uri).to_owned(),

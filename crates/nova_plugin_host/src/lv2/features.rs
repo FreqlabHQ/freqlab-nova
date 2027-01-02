@@ -11,24 +11,24 @@ use std::sync::Arc;
 use super::ffi::{Feature, OptionsOption, UridMap, UridUnmap};
 use super::logging::Log;
 use super::paths::Paths;
+use super::uris;
 
-pub(crate) const URID_MAP: &str = "http://lv2plug.in/ns/ext/urid#map";
-pub(crate) const URID_UNMAP: &str = "http://lv2plug.in/ns/ext/urid#unmap";
-pub(crate) const OPTIONS: &str = "http://lv2plug.in/ns/ext/options#options";
-pub(crate) const BOUNDED_BLOCK_LENGTH: &str =
-    "http://lv2plug.in/ns/ext/buf-size#boundedBlockLength";
+pub(crate) const URID_MAP: &str = uris::urid::MAP;
+pub(crate) const URID_UNMAP: &str = uris::urid::UNMAP;
+pub(crate) const OPTIONS: &str = uris::options::OPTIONS;
+pub(crate) const BOUNDED_BLOCK_LENGTH: &str = uris::buf_size::BOUNDED_BLOCK_LENGTH;
 /// The host runs plugins live (in time with audio hardware).
-const IS_LIVE: &str = "http://lv2plug.in/ns/lv2core#isLive";
+const IS_LIVE: &str = uris::lv2::IS_LIVE;
 /// A plugin that can't take the same buffer in and out: this host never gives it one.
-const IN_PLACE_BROKEN: &str = "http://lv2plug.in/ns/lv2core#inPlaceBroken";
+const IN_PLACE_BROKEN: &str = uris::lv2::IN_PLACE_BROKEN;
 
-const SAMPLE_RATE: &str = "http://lv2plug.in/ns/ext/parameters#sampleRate";
-const MIN_BLOCK: &str = "http://lv2plug.in/ns/ext/buf-size#minBlockLength";
-const MAX_BLOCK: &str = "http://lv2plug.in/ns/ext/buf-size#maxBlockLength";
-const NOMINAL_BLOCK: &str = "http://lv2plug.in/ns/ext/buf-size#nominalBlockLength";
-const SEQUENCE_SIZE: &str = "http://lv2plug.in/ns/ext/buf-size#sequenceSize";
-const ATOM_FLOAT: &str = "http://lv2plug.in/ns/ext/atom#Float";
-const ATOM_INT: &str = "http://lv2plug.in/ns/ext/atom#Int";
+const SAMPLE_RATE: &str = uris::param::SAMPLE_RATE;
+const MIN_BLOCK: &str = uris::buf_size::MIN_BLOCK_LENGTH;
+const MAX_BLOCK: &str = uris::buf_size::MAX_BLOCK_LENGTH;
+const NOMINAL_BLOCK: &str = uris::buf_size::NOMINAL_BLOCK_LENGTH;
+const SEQUENCE_SIZE: &str = uris::buf_size::SEQUENCE_SIZE;
+const ATOM_FLOAT: &str = uris::atom::FLOAT;
+const ATOM_INT: &str = uris::atom::INT;
 
 /// The bytes of an atom sequence buffer the host gives a plugin (events in or out), unless
 /// a port asks for more.

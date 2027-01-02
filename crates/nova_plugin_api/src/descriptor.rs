@@ -28,6 +28,8 @@ pub struct PluginDescriptor {
     pub auv2: Option<Auv2Descriptor>,
     /// The VST3 identity; `None` when the plugin isn't built as one.
     pub vst3: Option<Vst3Descriptor>,
+    /// The LV2 identity; `None` when the plugin isn't built as one.
+    pub lv2: Option<Lv2Descriptor>,
     /// The AAX identity; `None` when the plugin isn't built as one.
     pub aax: Option<AaxDescriptor>,
 }
@@ -128,6 +130,14 @@ pub struct Auv2Descriptor {
     pub plugin_type: [u8; 4],
     /// The plugin's own four-character code, unique within the manufacturer.
     pub plugin_subtype: [u8; 4],
+}
+
+/// An LV2 plugin's identity.
+#[derive(Debug, Clone, Copy)]
+pub struct Lv2Descriptor {
+    /// The plugin's URI (plugin.toml `[ids] lv2_uri`, or the one derived from its ID), which
+    /// hosts save sessions and presets under: never change it after release.
+    pub uri: &'static str,
 }
 
 /// A VST3 plugin's classes.

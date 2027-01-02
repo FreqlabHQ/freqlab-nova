@@ -10,12 +10,13 @@ kind = "note-effect"
 description = "Freqlab Nova example: arpeggiator"
 url = "https://github.com/FreqlabHQ/freqlab-nova"
 copyright = "Copyright 2026 Freqlab"
-formats = ["clap", "vst3", "au"]
+formats = ["clap", "vst3", "au", "lv2"]
 
 [ids]
 au_manufacturer = "Frql"
 au_subtype = "NvAr"
 vst3_component = "7a085fd6-d76b-40d4-8b19-b8183bbd6633"
+lv2_uri = "https://freqlab.com/plugins/nova-arp"
 
 [state]
 version = 1

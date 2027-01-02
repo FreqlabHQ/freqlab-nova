@@ -529,6 +529,7 @@ mod tests {
             features: &[PluginFeature::AudioEffect],
             auv2: None,
             vst3: None,
+            lv2: None,
             aax: None,
         };
         let host = super::host_info(&SPEC, &descriptor);

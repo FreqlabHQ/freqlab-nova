@@ -332,6 +332,11 @@ pub fn bundle_package(
     if ctx.platform == Platform::Macos {
         candidates.push((PluginFormat::Au, ctx.au_bundle(BuildProfile::Release)));
     }
+    if ctx.metadata.publicly_distributes_format(PluginFormat::Lv2) {
+        crate::console::print_warning(
+            "LV2 isn't packaged in installers yet; the bundle leaves it out",
+        );
+    }
     let mut staged = Vec::new();
     // The release builds staged, whose symbols are beside them.
     let mut sources = Vec::new();

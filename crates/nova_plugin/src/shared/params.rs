@@ -297,6 +297,20 @@ impl PluginParamsQuery for ParamsExtension {
         })
     }
 
+    fn plain_value(&self, param_id: u32, value: f64) -> f64 {
+        self.0
+            .params
+            .spec(param_id)
+            .map_or(value, |spec| spec.from_host(value))
+    }
+
+    fn host_value(&self, param_id: u32, plain: f64) -> f64 {
+        self.0
+            .params
+            .spec(param_id)
+            .map_or(plain, |spec| spec.to_host(plain))
+    }
+
     fn release_order(&self) -> Vec<u32> {
         self.0.info.param_order.to_vec()
     }

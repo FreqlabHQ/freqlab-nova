@@ -85,7 +85,7 @@ flags, which are the same as `cargo xtask`'s:
 | --- | --- | --- |
 | `-p, --package` | all | The plugin package. Defaults to the workspace's only one |
 | `-a, --all` | all but `launch` | Every plugin package in the workspace |
-| `-t, --target` | build, validate, install, uninstall | Formats, comma-separated: `clap`, `vst3`, `au`, `aax`. `build` also takes `standalone` and `auv3`. Only clap-wrapper builds need CMake |
+| `-t, --target` | build, validate, install, uninstall | Formats, comma-separated: `clap`, `vst3`, `au`, `aax`, `lv2`. `build` also takes `standalone` and `auv3`. Only clap-wrapper builds need CMake |
 | `--release` | build, validate, install, launch | An optimized, stripped build with the editor embedded. Debug builds load the editor from `nova dev` |
 | `--symbols` | build | With `--release`, also write debug symbols beside each bundle for crash reports (`.dSYM`, `.debug` or the PDB) |
 | `--backend fmt=native\|wrapper,...` | build, validate, install, launch | Override [`[build] backends`](plugin-toml.md#build) for `vst3`, `au`, `standalone` or `aax` |
@@ -108,6 +108,13 @@ builds don't need CMake. Their bundles go to `nova/plugins/<profile>/native/`, n
 wrapper builds. `-t auv3` builds the AUv3 app extension inside its container
 app. It's never built by default and needs `"au"` in `formats`.
 
+LV2 has only Nova's own backend. `-t lv2` builds `nova/plugins/<profile>/<slug>.lv2`: the
+plugin's binary and the Turtle files describing it, written from plugin.toml and
+params.lock. Each parameter is a control port in its own units, at an index that never
+moves, so hosts keep automation across releases (see [`[ids] lv2_uri`](plugin-toml.md#ids)
+and [`[build] lv2_bundle`](plugin-toml.md#build)). `validate` runs no LV2 validator yet,
+and `bundle` leaves LV2 out of installers for now.
+
 ### Install folders
 
 `install` puts each format in your own plug-in folders by default, and AAX in the system's,
@@ -122,6 +129,11 @@ Run it from a terminal opened as administrator to reach every host, or pass
 Logic and GarageBand cache an AU's buses and parameters by its version. `install` warns
 when they changed since the last install but the version didn't: bump it, or use Logic's
 Plug-in Manager › Reset & Rescan Selection.
+
+LV2 installs to `~/.lv2` on Linux (`/usr/lib/lv2` system-wide), `~/Library/Audio/Plug-Ins/LV2`
+on macOS (`/Library/Audio/Plug-Ins/LV2`), and `%APPDATA%\LV2` on Windows
+(`%COMMONPROGRAMFILES%\LV2`), the folders LV2 hosts search. Hosts list a new plugin after
+their next scan.
 
 `validate` explains the auval failures it recognises. "a Meta Param Flag is NOT set"
 means a parameter changes others: mark it `meta = true` (see
@@ -223,7 +235,7 @@ pass `--out`.
 
 These are read from the environment. The project's `.env` file is only read for
 `NOVA_AAX_SDK`, `AAX_SDK_ROOT`, `AAX_VALIDATOR_DSH_ARCHIVE`,
-`AAX_VALIDATOR_TIMEOUT_SECS` and the four install folders.
+`AAX_VALIDATOR_TIMEOUT_SECS` and the five install folders.
 
 | Variable | Meaning |
 | --- | --- |
@@ -234,7 +246,7 @@ These are read from the environment. The project's `.env` file is only read for
 | `NOVA_AAX_SDK`, `AAX_SDK_ROOT` | The AAX SDK |
 | `AAX_VALIDATOR_DSH_ARCHIVE` | The AAX Validator, for `validate` |
 | `AAX_VALIDATOR_TIMEOUT_SECS` | How long `validate` waits for the AAX Validator |
-| `NOVA_CLAP_DIR`, `NOVA_VST3_DIR`, `NOVA_AU_DIR`, `NOVA_AAX_DIR` | Where `install` puts that format when `--scope` isn't given, in place of the system's plug-in folder; `uninstall` looks there too. A relative path is from the project root |
+| `NOVA_CLAP_DIR`, `NOVA_VST3_DIR`, `NOVA_AU_DIR`, `NOVA_AAX_DIR`, `NOVA_LV2_DIR` | Where `install` puts that format when `--scope` isn't given, in place of the system's plug-in folder; `uninstall` looks there too. A relative path is from the project root |
 | `NOVA_STANDALONE_ASIO` | `1` adds ASIO to the Windows standalone app |
 | `NOVA_HOT_RELOAD` | `0` turns off DSP hot reload |
 | `NOVA_WEBVIEW2_BOOTSTRAPPER` | For `bundle` on Windows with a web editor: the path to a local copy of the WebView2 bootstrapper, or `skip` to leave it out. By default it's downloaded |

@@ -145,7 +145,7 @@ export type HelloResponse = {
   /** How signal batches reach the page: "number-array", "base64" or "fetch". */
   encoding: string;
   /** `pluginFormat`: what the plugin runs in, `PluginFormat::as_str` in Rust: "clap", "vst3",
-   * "au", "aax", "standalone", "web" (or "browser" for the preview without a DSP). */
+   * "au", "aax", "lv2", "standalone", "web" (or "browser" for the preview without a DSP). */
   runtime: { os: string; pluginFormat: string; hostName: string; debug: boolean };
 };
 

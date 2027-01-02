@@ -193,13 +193,13 @@ impl Ports {
         // SAFETY: the caller's contract.
         unsafe {
             match self.format {
-                SampleFormat::F32 => copy_aliased(
+                SampleFormat::F32 => nova_format_runtime::copy_aliased_inputs(
                     &mut self.pointers32,
                     &mut self.scratch32,
                     &outputs.pointers32,
                     frames,
                 ),
-                SampleFormat::F64 => copy_aliased(
+                SampleFormat::F64 => nova_format_runtime::copy_aliased_inputs(
                     &mut self.pointers64,
                     &mut self.scratch64,
                     &outputs.pointers64,
@@ -340,52 +340,6 @@ fn all_channels_from(from: usize, to: usize) -> u64 {
     super::all_channels(to) & !super::all_channels(from)
 }
 
-/// [`Ports::copy_aliased_inputs`] for one sample type: `inputs` and `scratch` are the input
-/// ports' pointers and scratch (one scratch channel per input channel, in port order),
-/// `outputs` the output ports' pointers.
-///
-/// # Safety
-///
-/// Every pointer is bound to `frames` readable samples, which no other thread writes.
-unsafe fn copy_aliased<T: Copy>(
-    inputs: &mut [Vec<*mut T>],
-    scratch: &mut [Vec<T>],
-    outputs: &[Vec<*mut T>],
-    frames: usize,
-) -> bool {
-    let bytes = frames * size_of::<T>();
-    let overlaps = |a: *mut T, b: *mut T| {
-        let (a, b) = (a as usize, b as usize);
-        a < b + bytes && b < a + bytes
-    };
-    let mut moved = false;
-    let mut scratch_at = 0;
-    for (port, channels) in inputs.iter_mut().enumerate() {
-        for (channel, pointer) in channels.iter_mut().enumerate() {
-            let own = &mut scratch[scratch_at + channel];
-            if frames == 0 || *pointer == own.as_mut_ptr() {
-                continue;
-            }
-            let aliased = outputs.iter().enumerate().any(|(out_port, out_channels)| {
-                out_channels.iter().enumerate().any(|(out_channel, &out)| {
-                    let partner = out_port == port && out_channel == channel && out == *pointer;
-                    !partner && overlaps(*pointer, out)
-                })
-            });
-            if aliased {
-                // SAFETY: the pointer holds `frames` samples (the caller's contract) and the
-                // scratch channel at least as many (`Ports::new` sizes it for the largest
-                // block); they don't overlap, the scratch being this port's own memory.
-                unsafe { ptr::copy_nonoverlapping(*pointer, own.as_mut_ptr(), frames) };
-                *pointer = own.as_mut_ptr();
-                moved = true;
-            }
-        }
-        scratch_at += channels.len();
-    }
-    moved
-}
-
 /// The first `count` of a host bus's channel pointers; none for a bus the host didn't hand
 /// over or whose array is null.
 ///
@@ -438,35 +392,4 @@ unsafe fn bind_channels<T: Copy + Default>(
         *pointer = data;
     }
     on_scratch
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_input_on_another_busses_output_memory_is_copied_and_an_in_place_partner_is_not() {
-        const FRAMES: usize = 8;
-        let mut host = [[1.0_f32; FRAMES], [2.0; FRAMES]];
-        let [main, shifted] = host.each_mut().map(|channel| channel.as_mut_ptr());
-        // A host rendering in one buffer, the second input bus landing on the main output's
-        // second channel.
-        let mut inputs = vec![vec![main], vec![shifted]];
-        let mut scratch = vec![vec![0.0_f32; FRAMES]; 2];
-        let outputs = vec![vec![main, shifted]];
-
-        // SAFETY: every pointer holds `FRAMES` samples of `host`.
-        assert!(unsafe { copy_aliased(&mut inputs, &mut scratch, &outputs, FRAMES) });
-        assert_eq!(inputs[0][0], main, "the main input stays in place");
-        assert_eq!(
-            inputs[1][0],
-            scratch[1].as_mut_ptr(),
-            "the shifted one moves"
-        );
-        assert_eq!(scratch[1], [2.0; FRAMES], "with the host's samples");
-
-        // SAFETY: as above.
-        let again = unsafe { copy_aliased(&mut inputs, &mut scratch, &outputs, FRAMES) };
-        assert!(!again, "a channel already on scratch stays");
-    }
 }

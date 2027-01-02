@@ -281,7 +281,7 @@ pub(crate) fn delete(folder: &Path, plugin_uri: &str, uri: &str) -> Result<(), H
     let names_a_plugin = store.subjects(rdf::TYPE, &plugin_type).next().is_some();
     let applies = store.says(
         &preset,
-        super::uris::applies::APPLIES_TO,
+        super::uris::lv2::APPLIES_TO,
         &Node::Uri(plugin_uri.to_owned()),
     );
     if presets != [&preset] || names_a_plugin || !applies {

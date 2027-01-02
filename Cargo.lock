@@ -2989,6 +2989,7 @@ dependencies = [
  "nova_codegen",
  "nova_files",
  "nova_log",
+ "nova_lv2_gen",
  "nova_manifest",
  "nova_workflow",
  "plist",
@@ -3227,9 +3228,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "nova_lv2"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "log",
+ "nova_format_runtime",
+ "nova_log",
+ "nova_lv2_sys",
+ "nova_midi",
+ "nova_plugin_api",
+ "parking_lot",
+]
+
+[[package]]
+name = "nova_lv2_gen"
+version = "0.1.0"
+dependencies = [
+ "nova_codegen",
+ "nova_lv2_sys",
+ "nova_manifest",
+]
+
+[[package]]
+name = "nova_lv2_sys"
+version = "0.1.0"
+
+[[package]]
 name = "nova_manifest"
 version = "0.1.0"
 dependencies = [
+ "nova_lv2_sys",
  "nova_params",
  "serde",
  "toml",
@@ -3327,6 +3356,7 @@ dependencies = [
  "nova_graph",
  "nova_gui_host",
  "nova_log",
+ "nova_lv2",
  "nova_midi",
  "nova_osc",
  "nova_params",
@@ -3376,6 +3406,8 @@ dependencies = [
  "nova_files",
  "nova_graph",
  "nova_ipc",
+ "nova_lv2_gen",
+ "nova_lv2_sys",
  "nova_midi",
  "nova_speakers",
  "nova_sync",
@@ -3510,7 +3542,6 @@ dependencies = [
  "nova_sync",
  "parking_lot",
  "vst3",
- "windows-sys 0.59.0",
 ]
 
 [[package]]

@@ -196,7 +196,8 @@ fn installer_script(
             PluginFormat::Clap => "{commoncf64}\\CLAP",
             PluginFormat::Vst3 => "{commoncf64}\\VST3",
             PluginFormat::Aax => "{commoncf64}\\Avid\\Audio\\Plug-Ins",
-            PluginFormat::Au => continue,
+            // LV2 isn't staged for installers yet (`bundle_package`).
+            PluginFormat::Au | PluginFormat::Lv2 => continue,
         };
         let source = inno_text("a bundle path", &bundle.path.display().to_string())?;
         if bundle.path.is_dir() {

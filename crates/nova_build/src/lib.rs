@@ -236,6 +236,10 @@ fn write_plugin_products(
             replaces.join(", ")
         ));
         rust.push_str("        }),\n");
+        rust.push_str(&format!(
+            "        lv2: Some(Lv2Descriptor {{ uri: {:?} }}),\n",
+            plugin.lv2_uri
+        ));
         if uses_aax {
             let aax_metadata = plugin_aax_metadata(plugin)?;
             rust.push_str("        aax: Some(AaxDescriptor {\n");
@@ -645,12 +649,14 @@ fn plugin_build() -> Result<(), String> {
         .map(PathBuf::from)
         .ok_or("CARGO_MANIFEST_DIR is not set: call this from a build script")?;
     // `nova build` passes `--cfg nova_format_vst3`, `nova_format_au`, `nova_format_auv3`,
-    // `nova_format_aax` or `nova_format_standalone` to the plugin crate for its native VST3,
-    // AU v2, AUv3, AAX or standalone build; the export macros read them.
+    // `nova_format_aax`, `nova_format_lv2` or `nova_format_standalone` to the plugin crate
+    // for its native VST3, AU v2, AUv3, AAX, LV2 or standalone build; the export macros
+    // read them.
     println!("cargo::rustc-check-cfg=cfg(nova_format_vst3)");
     println!("cargo::rustc-check-cfg=cfg(nova_format_au)");
     println!("cargo::rustc-check-cfg=cfg(nova_format_auv3)");
     println!("cargo::rustc-check-cfg=cfg(nova_format_aax)");
+    println!("cargo::rustc-check-cfg=cfg(nova_format_lv2)");
     println!("cargo::rustc-check-cfg=cfg(nova_format_standalone)");
     if env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "macos") {
         // Frameworks the plugin names no symbol of stay out of its load commands. WebKit
@@ -950,6 +956,7 @@ mod tests {
             auv2_manufacturer_code: "YrCo".into(),
             aax_manufacturer_id: None,
             bundle_name: "Example Gain".into(),
+            lv2_bundle_name: "example-gain".into(),
             bundle_identifier: "com.your-company.example-gain".into(),
             homepage_url: "https://example.com/example-gain".into(),
             manual_url: "https://example.com/example-gain/manual".into(),
@@ -968,6 +975,8 @@ mod tests {
             plugins: vec![nova_manifest::PluginProduct {
                 plugin_id: "com.your-company.example-gain".into(),
                 plugin_name: "Example Gain".into(),
+                lv2_uri: "https://your-company.com/plugins/example-gain".into(),
+                lv2_uri_derived: true,
                 clap_features: vec!["audio-effect".into(), "utility".into(), "stereo".into()],
                 vst3_subcategories: "Fx|Tools".into(),
                 vst3_component_id: "822011ca-37ec-5cef-92d7-ec7e67207195".into(),

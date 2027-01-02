@@ -111,6 +111,18 @@ pub fn build_native_vst3(ctx: &BuildContext, profile: BuildProfile) -> Result<()
     build_step(build::build_native_vst3(ctx, profile))
 }
 
+/// Builds the plugin crate for LV2 and packages the LV2 bundle with its Turtle description.
+///
+/// # Errors
+///
+/// Every failure is typed [`ErrorKind::Build`]:
+/// - cargo fails, or the library is missing or doesn't export `lv2_descriptor`.
+/// - plugin.toml or params.lock can't be described.
+/// - Writing, stripping or signing the bundle fails.
+pub fn build_native_lv2(ctx: &BuildContext, profile: BuildProfile) -> Result<()> {
+    build_step(build::build_native_lv2(ctx, profile))
+}
+
 /// Builds the plugin crate for AU and packages the native AU bundle, warning first about
 /// what plugin.toml declares that Logic handles differently.
 ///
@@ -306,6 +318,7 @@ pub fn print_build_outputs(
             Target::Vst3 => vec![ctx.vst3_bundle(profile)],
             Target::Aax => vec![ctx.aax_bundle(profile)],
             Target::Au => vec![ctx.au_bundle(profile)],
+            Target::Lv2 => vec![ctx.lv2_bundle(profile)],
             Target::Auv3 => vec![ctx.auv3_app(profile)],
             Target::Standalone => standalone_products(ctx, standalone_plugin_id)?
                 .into_iter()

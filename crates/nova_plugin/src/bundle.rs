@@ -182,6 +182,7 @@ mod tests {
             features: &[],
             auv2: None,
             vst3: None,
+            lv2: None,
             aax: None,
         }
     }

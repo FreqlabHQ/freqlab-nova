@@ -156,6 +156,7 @@ const DESCRIPTOR: PluginDescriptor = PluginDescriptor {
     features: &[],
     auv2: None,
     vst3: None,
+    lv2: None,
     aax: None,
 };
 

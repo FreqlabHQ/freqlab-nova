@@ -84,6 +84,8 @@ impl PluginManifest {
         let mut auv2_ids = HashSet::new();
         let mut vst3_ids = HashSet::new();
         let mut aax_ids = HashSet::new();
+        let mut lv2_uris = HashSet::new();
+        crate::lv2::check_bundle_name("build.lv2_bundle", &self.lv2_bundle_name)?;
         for plugin in &self.plugins {
             plugin.validate(supports_aax)?;
             // One factory lists every plugin of a bundle, so what identifies a plugin to a
@@ -111,6 +113,10 @@ impl PluginManifest {
             }
             if !vst3_ids.insert(vst3_component_id_bytes(&plugin.vst3_component_id)?) {
                 return Err(shared("ids.vst3_component", &plugin.vst3_component_id));
+            }
+            crate::lv2::check_uri("ids.lv2_uri", &plugin.lv2_uri)?;
+            if !lv2_uris.insert(plugin.lv2_uri.as_str()) {
+                return Err(shared("ids.lv2_uri", &plugin.lv2_uri));
             }
             // Pro Tools tells AAX plugins apart by manufacturer, product and plugin ID, and
             // the manufacturer is the bundle's.

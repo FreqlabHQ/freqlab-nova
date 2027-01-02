@@ -388,6 +388,7 @@ impl CrateManifest {
         let (_, mut combined) =
             combined.ok_or_else(|| invalid("[bundle] plugins", "must list at least one plugin"))?;
         combined.bundle_name = bundle.name.clone();
+        combined.lv2_bundle_name = crate::lv2::slug(&bundle.name);
         combined.bundle_identifier = bundle.id.clone();
         combined.description = if bundle.description.is_empty() {
             bundle.name.clone()

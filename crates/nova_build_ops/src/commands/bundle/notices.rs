@@ -96,7 +96,7 @@ fn bundled_sdks(wrapped: &[PluginFormat]) -> Vec<&'static Sdk> {
             PluginFormat::Vst3 => &[&CLAP_WRAPPER, &CLAP, &VST3_SDK],
             PluginFormat::Au => &[&CLAP_WRAPPER, &CLAP, &AU_SDK],
             PluginFormat::Aax => &[&CLAP_WRAPPER, &CLAP],
-            PluginFormat::Clap => &[],
+            PluginFormat::Clap | PluginFormat::Lv2 => &[],
         };
         for sdk in used {
             if !sdks.iter().any(|seen| seen.name == sdk.name) {
@@ -117,7 +117,7 @@ fn wrapped_formats(ctx: &BuildContext, formats: &[PluginFormat]) -> Vec<PluginFo
             PluginFormat::Vst3 => ctx.vst3_backend == wrapper,
             PluginFormat::Au => ctx.au_backend == wrapper,
             PluginFormat::Aax => ctx.aax_backend == wrapper,
-            PluginFormat::Clap => false,
+            PluginFormat::Clap | PluginFormat::Lv2 => false,
         })
         .collect()
 }

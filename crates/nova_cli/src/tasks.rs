@@ -19,10 +19,11 @@ use nova_build_ops::{
     BuildConfig, BuildContext, BuildProfile, ExternalValidatorConfig, InstallScope,
     RustPluginBuild, UninstallScope, Uninstalled, WrapperBuild, WrapperTarget, build_editor_helper,
     build_gui, build_host_helper, build_native_aax, build_native_au, build_native_auv3,
-    build_native_standalone, build_native_vst3, build_rust_plugin, build_wrapper_target,
-    check_install_dir, clean, configure_wrapper, install_plugin_target, launch, package_clap,
-    package_task_id, print_build_outputs, resolve_build_targets_from_metadata,
-    resolve_plugin_targets_from_metadata, select_packages, select_single_package,
+    build_native_lv2, build_native_standalone, build_native_vst3, build_rust_plugin,
+    build_wrapper_target, check_install_dir, clean, configure_wrapper, install_plugin_target,
+    launch, package_clap, package_task_id, print_build_outputs,
+    resolve_build_targets_from_metadata, resolve_plugin_targets_from_metadata, select_packages,
+    select_single_package,
     targets::{Auv3Platform, PluginTarget, Target},
     uninstall_plugin_target, validate_plugin_target,
 };
@@ -407,6 +408,7 @@ enum TaskKind {
     BuildVst3Native,
     BuildAuNative,
     BuildAaxNative,
+    BuildLv2Native,
     BuildAuv3Native,
     BuildStandaloneNative {
         plugin_id: Option<String>,
@@ -465,6 +467,7 @@ impl TaskKind {
             Self::BuildVst3Native => "build native VST3 bundle".to_string(),
             Self::BuildAuNative => "build native AU bundle".to_string(),
             Self::BuildAaxNative => "build native AAX bundle".to_string(),
+            Self::BuildLv2Native => "build LV2 bundle".to_string(),
             Self::BuildAuv3Native => "build AUv3 app extension and container app".to_string(),
             Self::BuildStandaloneNative { plugin_id } => match plugin_id {
                 Some(id) => format!("build native standalone app for {id}"),
@@ -554,6 +557,7 @@ fn run_task(ctx: &BuildContext, profile: BuildProfile, kind: &TaskKind) -> Resul
         TaskKind::BuildVst3Native => completed(build_native_vst3(ctx, profile)),
         TaskKind::BuildAuNative => completed(build_native_au(ctx, profile)),
         TaskKind::BuildAaxNative => completed(build_native_aax(ctx, profile)),
+        TaskKind::BuildLv2Native => completed(build_native_lv2(ctx, profile)),
         TaskKind::BuildAuv3Native => completed(build_native_auv3(ctx, profile)),
         TaskKind::BuildStandaloneNative { plugin_id } => {
             completed(build_native_standalone(ctx, profile, plugin_id.as_deref()))

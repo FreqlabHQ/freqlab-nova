@@ -103,6 +103,20 @@ pub trait PluginParamsQuery: Send + Sync + 'static {
         Vec::new()
     }
 
+    /// `value` (in host units) as the parameter's plain value, the one its unit names
+    /// ("12 dB"), for formats whose parameters carry plain values (LV2 control ports). The
+    /// default is `value`: host units that are already plain.
+    /// `[realtime-safe & thread-safe]`
+    fn plain_value(&self, _param_id: u32, value: f64) -> f64 {
+        value
+    }
+
+    /// The inverse of [`plain_value`](Self::plain_value): a plain value in host units, clamped to
+    /// the range. `[realtime-safe & thread-safe]`
+    fn host_value(&self, _param_id: u32, plain: f64) -> f64 {
+        plain
+    }
+
     /// How a control's travel maps to the value, for hosts that draw their own controls
     /// (AU's `Display*` parameter flags).
     fn display_curve(&self, _param_id: u32) -> DisplayCurve {

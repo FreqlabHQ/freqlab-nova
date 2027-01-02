@@ -49,6 +49,9 @@ nova_files = { workspace = true }
 # The native VST3 backend, exported instead of CLAP when the crate is built for VST3
 # (`--cfg nova_format_vst3`, set by `nova build`).
 nova_vst3 = { workspace = true }
+# The native LV2 backend, exported instead of CLAP when the crate is built for LV2
+# (`--cfg nova_format_lv2`, set by `nova build`).
+nova_lv2 = { workspace = true }
 # The user's folders for `nova_plugin::paths`.
 dirs = { workspace = true }
 # The editor host every editor runs in, and the native editor's API types (its parent

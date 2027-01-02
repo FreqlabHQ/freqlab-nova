@@ -106,6 +106,8 @@ pub enum LoadedFormat {
     Aax,
     /// The standalone application.
     Standalone,
+    /// LV2: the native backend.
+    Lv2,
 }
 
 impl LoadedFormat {

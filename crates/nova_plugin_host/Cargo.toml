@@ -40,6 +40,8 @@ libloading = { workspace = true }
 log = { workspace = true }
 nova_files = { workspace = true }
 nova_graph = { workspace = true }
+# The LV2 C interface, URIs, atoms and time positions, shared with the LV2 plugin backend.
+nova_lv2_sys = { workspace = true }
 # MIDI conversions for the VST3 and AU processors: with `vst3`, and always on macOS.
 nova_midi = { workspace = true }
 # How VST3 speaker arrangements and AU channel layouts spell a port's speakers: the same
@@ -78,6 +80,8 @@ cc = { workspace = true }
 [dev-dependencies]
 nova_alloc_check = { workspace = true }
 nova_export = { workspace = true }
+# The Turtle the build writes for an example built as LV2 (`tests/lv2_backend.rs`).
+nova_lv2_gen = { workspace = true }
 
 # The Linux editor test's parent window and its look at the X server.
 [target.'cfg(target_os = "linux")'.dev-dependencies]

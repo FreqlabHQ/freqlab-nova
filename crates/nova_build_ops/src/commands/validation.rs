@@ -88,6 +88,13 @@ pub fn validate_plugin_target(
         PluginTarget::Vst3 => vst3::validate_vst3(ctx, profile, config),
         PluginTarget::Au => au::validate_au(ctx, profile, config),
         PluginTarget::Aax => aax::validate_aax(ctx, profile, &config.aax),
+        PluginTarget::Lv2 => {
+            crate::console::print_warning(
+                "LV2: no validator runs yet; load the bundle in an LV2 host (jalv, Ardour) or \
+                 check it with lv2lint",
+            );
+            Ok(())
+        }
     }
 }
 
