@@ -181,7 +181,7 @@ impl Node for Lv2Node {
             }
         }
         core.run(frames as u32);
-        let listening = self.shared.editor_open.load(Ordering::Acquire);
+        let listening = self.shared.listening.load(Ordering::Acquire);
         for (port, direction, midi) in &self.atoms {
             if *direction != Direction::Output {
                 continue;
@@ -193,9 +193,9 @@ impl Node for Lv2Node {
                 sequence.read_output(parts.events_out, frames as u32, types);
             }
             if listening {
-                // What doesn't fit is dropped: an editor catches up at the next message.
+                // What doesn't fit is dropped: the host catches up at the next message.
                 sequence.each_output(frames as u32, types, |_, kind, body| {
-                    self.shared.to_editor.push((*port, kind), body);
+                    self.shared.from_plugin.push((*port, kind), body);
                 });
             }
         }

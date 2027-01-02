@@ -17,6 +17,7 @@ use super::atom::Sequence;
 use super::features::{Features, SEQUENCE_BYTES, supported};
 use super::ffi::{DESCRIPTOR_SYMBOL, Descriptor, DescriptorFunction, Handle};
 use super::node::Lv2Node;
+use super::patch::{self, Patch};
 use super::presets;
 use super::state::{self, Property};
 use super::ui;
@@ -136,10 +137,12 @@ pub(crate) struct Shared {
     pub(crate) running: AtomicBool,
     /// Atoms its editor sent an input port (port index and type), for the next block.
     pub(crate) to_plugin: FrameRing<(u32, u32)>,
-    /// Atoms its output ports sent (port index and type), for its editor.
-    pub(crate) to_editor: FrameRing<(u32, u32)>,
-    /// An editor is open: what the plugin sends goes to `to_editor`.
-    pub(crate) editor_open: AtomicBool,
+    /// Atoms its output ports sent (port index and type), for its editor and its patch
+    /// parameters.
+    pub(crate) from_plugin: FrameRing<(u32, u32)>,
+    /// The host reads what the plugin sends (an editor is open, or it has patch
+    /// parameters): the node queues it in `from_plugin`.
+    pub(crate) listening: AtomicBool,
 }
 
 impl Shared {
@@ -175,6 +178,8 @@ pub struct Lv2Instance {
     editor_parent: Option<raw_window_handle::RawWindowHandle>,
     /// The display scale the host gave for the user interface.
     editor_scale: f32,
+    /// Its patch parameters.
+    patch: Patch,
     /// Requests for the next poll made outside it.
     pending: Vec<HostRequest>,
 }
@@ -230,10 +235,12 @@ impl Lv2Instance {
             changes: SpscRing::new(CHANGES),
             running: AtomicBool::new(false),
             to_plugin: FrameRing::new(MESSAGES, MESSAGE_BYTES),
-            to_editor: FrameRing::new(MESSAGES, MESSAGE_BYTES),
-            editor_open: AtomicBool::new(false),
+            from_plugin: FrameRing::new(MESSAGES, MESSAGE_BYTES),
+            listening: AtomicBool::new(false),
         });
+        let patch = Patch::new(&plugin);
         let mut instance = Self {
+            patch,
             plugin,
             library,
             descriptor,
@@ -247,6 +254,7 @@ impl Lv2Instance {
             pending: Vec::new(),
         };
         instance.write_controls();
+        instance.listen();
         Ok(instance)
     }
 
@@ -288,11 +296,15 @@ impl Lv2Instance {
                     flags,
                 }
             })
+            .chain(self.patch.infos())
             .collect()
     }
 
     /// A parameter's value (`None` for a port that isn't one).
     pub fn param_value(&self, id: u32) -> Option<f64> {
+        if self.patch.has(id) {
+            return self.patch.value(id);
+        }
         self.parameter(id)?;
         self.shared.value(id).map(f64::from)
     }
@@ -313,6 +325,13 @@ impl Lv2Instance {
     pub fn set_param(&mut self, id: u32, value: f64) -> Result<(), HostError> {
         if !value.is_finite() {
             return Err(HostError::InvalidArgument(format!("{value} for port {id}")));
+        }
+        if self.patch.has(id) {
+            let message = self
+                .patch
+                .set(id, value)
+                .ok_or(HostError::Refused("a parameter the plugin only reports"))?;
+            return self.send(message);
         }
         let port = self
             .parameter(id)
@@ -385,6 +404,7 @@ impl Lv2Instance {
             core.worker.clear();
             state::restore_properties(core.descriptor(), core.handle, &state.properties);
         }
+        self.ask_patch_values();
         Ok(())
     }
 
@@ -432,6 +452,7 @@ impl Lv2Instance {
                 self.set_param(port, f64::from(value))?;
             }
         }
+        self.ask_patch_values();
         Ok(())
     }
 
@@ -463,7 +484,7 @@ impl Lv2Instance {
             // the new one.
             let carried = self.save_state()?;
             let parent = self.editor.take().and(self.editor_parent);
-            self.shared.editor_open.store(false, Ordering::Release);
+            self.listen();
             let core = make_core(
                 &self.plugin,
                 &self.library,
@@ -488,6 +509,7 @@ impl Lv2Instance {
         while self.shared.changes.pop().is_some() {}
         self.shared.running.store(true, Ordering::Release);
         self.reported_latency = Some(self.latency());
+        self.ask_patch_values();
         Ok(Lv2Node::new(self.shared.clone(), &self.plugin, max_block))
     }
 
@@ -512,8 +534,54 @@ impl Lv2Instance {
             self.reported_latency = Some(latency);
             requests.push(HostRequest::LatencyChanged);
         }
+        self.read_messages(&mut requests);
         self.poll_editor(&mut requests);
         requests
+    }
+
+    /// Queues an atom for the plugin's next block.
+    fn send(&self, (port, kind, body): patch::Message) -> Result<(), HostError> {
+        if self.shared.to_plugin.push((port, kind), &body) {
+            Ok(())
+        } else {
+            Err(HostError::Refused("the plugin's message queue is full"))
+        }
+    }
+
+    /// Asks the plugin for its patch parameters' values, which it reports when it runs.
+    fn ask_patch_values(&self) {
+        if let Some(get) = self.patch.get_all() {
+            // A full queue has asked already.
+            let _ = self.send(get);
+        }
+    }
+
+    /// Has the node queue what the plugin sends while the host reads it.
+    fn listen(&self) {
+        let listening = self.editor.is_some() || !self.patch.is_empty();
+        self.shared.listening.store(listening, Ordering::Release);
+    }
+
+    /// What the plugin sent since the last poll (at most what the queue holds): values of
+    /// patch parameters, as changes, and whatever its editor is to be sent.
+    fn read_messages(&mut self, requests: &mut Vec<HostRequest>) {
+        let mut body = Vec::with_capacity(MESSAGE_BYTES);
+        for _ in 0..MESSAGES {
+            body.clear();
+            let Some(frame) = self.shared.from_plugin.pop_into(&mut body) else {
+                break;
+            };
+            if !frame.copied {
+                continue;
+            }
+            let (port, kind) = frame.header;
+            for (id, value) in self.patch.heard(port, kind, &body) {
+                requests.push(HostRequest::ParamChanged { id, value });
+            }
+            if let Some((editor, _)) = &mut self.editor {
+                editor.deliver(port, kind, &body);
+            }
+        }
     }
 
     fn values(&self) -> Vec<f32> {
@@ -530,18 +598,6 @@ impl Lv2Instance {
             return;
         };
         editor.send(&values);
-        // What the plugin sent its UI since the last poll, at most what the queue holds.
-        let mut body = Vec::with_capacity(MESSAGE_BYTES);
-        for _ in 0..MESSAGES {
-            body.clear();
-            let Some(frame) = self.shared.to_editor.pop_into(&mut body) else {
-                break;
-            };
-            if frame.copied {
-                let (port, kind) = frame.header;
-                editor.deliver(port, kind, &body);
-            }
-        }
         let out = editor.idle();
         let size = editor.size();
         if size != *reported
@@ -631,13 +687,16 @@ impl Lv2Instance {
                 title: &self.plugin.name,
             },
         )?;
-        // It shows the values as they are from the start, and hears what the plugin sends.
+        // It shows the values as they are from the start, and hears what the plugin sends
+        // from now on (what it sent before is read first).
         editor.send(&self.values());
-        self.shared.to_editor.clear();
-        self.shared.editor_open.store(true, Ordering::Release);
+        let mut earlier = Vec::new();
+        self.read_messages(&mut earlier);
+        self.pending.extend(earlier);
         let size = editor.size();
         self.editor = Some((editor, size));
         self.editor_parent = Some(parent);
+        self.listen();
         Ok(size.unwrap_or(DEFAULT))
     }
 
@@ -667,10 +726,9 @@ impl Lv2Instance {
 
     /// Closes the UI, if open.
     pub fn close_editor(&mut self) {
-        self.shared.editor_open.store(false, Ordering::Release);
         self.editor = None;
         self.editor_parent = None;
-        self.shared.to_editor.clear();
+        self.listen();
     }
 
     /// The audio ports as buses: the main ones (every port not marked a sidechain), then

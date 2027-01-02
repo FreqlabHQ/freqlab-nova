@@ -19,6 +19,8 @@ use nova_plugin_host::{HostRequest, PluginFormat, create_instance, scan_file};
 const BLOCK: usize = 64;
 const GAIN: u32 = 2;
 const DELAY: u32 = 3;
+/// The patch parameter `#trim`.
+const TRIM: u32 = 0x4000_0000;
 
 /// One block of `input` through `node`; the output.
 fn run(node: &mut dyn Node, input: &[f32]) -> Vec<f32> {
@@ -67,7 +69,7 @@ fn an_lv2_plugin_is_scanned_loaded_and_run_with_its_latency() {
     let mut plugin = create_instance(description, &Default::default()).unwrap();
     let params = plugin.params();
     let names: Vec<_> = params.iter().map(|p| (p.id, p.name.as_str())).collect();
-    assert_eq!(names, [(GAIN, "Gain"), (DELAY, "Delay")]);
+    assert_eq!(names, [(GAIN, "Gain"), (DELAY, "Delay"), (TRIM, "Trim")]);
     assert_eq!(plugin.param_value(GAIN), Some(1.0));
     assert!(params[1].is_stepped(), "an integer port steps");
     plugin.set_param(GAIN, 0.5).unwrap();
@@ -88,6 +90,22 @@ fn an_lv2_plugin_is_scanned_loaded_and_run_with_its_latency() {
     assert_eq!(node.latency(), 10);
     assert_eq!(plugin.poll(), [HostRequest::LatencyChanged]);
     assert!(plugin.poll().is_empty(), "once");
+    // A patch parameter goes to the plugin as a message; the plugin's report comes back.
+    assert_eq!(plugin.param_value(TRIM), Some(1.0));
+    plugin.set_param(TRIM, 0.5).unwrap();
+    let out = run(node.as_mut(), &impulse());
+    assert_eq!(out[10], 0.25, "trimmed: {out:?}");
+    assert_eq!(
+        plugin.poll(),
+        [HostRequest::ParamChanged {
+            id: TRIM,
+            value: 0.5
+        }]
+    );
+    assert_eq!(plugin.param_value(TRIM), Some(0.5));
+    plugin.set_param(TRIM, 1.0).unwrap();
+    run(node.as_mut(), &impulse());
+    plugin.poll();
     let state = plugin.save_state().unwrap();
     drop(node);
     assert!(!plugin.is_active());
@@ -102,10 +120,10 @@ fn an_lv2_plugin_is_scanned_loaded_and_run_with_its_latency() {
     let rate: libloading::Symbol<unsafe extern "C" fn() -> f32> =
         unsafe { library.get(b"nova_fixture_option_rate\0") }.unwrap();
     assert_eq!(unsafe { rate() }, 44_100.0);
-    // The plugin's own state came too: it had run two blocks when saved.
+    // The plugin's own state came too: it had run four blocks when saved.
     let restored: libloading::Symbol<unsafe extern "C" fn() -> i32> =
         unsafe { library.get(b"nova_fixture_restored_runs\0") }.unwrap();
-    assert_eq!(unsafe { restored() }, 2);
+    assert_eq!(unsafe { restored() }, 4);
     let out = run(node.as_mut(), &impulse());
     assert_eq!(out[10], 0.5, "the state's delay and gain");
     assert!(other.load_state(b"not a state").is_err());

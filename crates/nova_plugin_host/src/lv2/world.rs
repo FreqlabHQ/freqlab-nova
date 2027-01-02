@@ -4,7 +4,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use super::store::{Node, Store, file_uri_to_path};
-use super::uris::{atom, doap, foaf, lv2, midi, props, rdf, rdfs, ui};
+use super::uris::{atom, doap, foaf, lv2, midi, patch, props, rdf, rdfs, rdfs_label, ui};
 
 /// Which way a port goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +61,21 @@ pub(crate) struct Ui {
     pub(crate) required_features: Vec<String>,
 }
 
+/// A parameter a plugin takes and reports as patch messages on its atom ports
+/// (`patch:writable`, `patch:readable`), not as a port.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Parameter {
+    pub(crate) uri: String,
+    pub(crate) name: String,
+    /// Its value's atom type (`rdfs:range`), as a URI.
+    pub(crate) range: String,
+    pub(crate) default: Option<f64>,
+    pub(crate) minimum: Option<f64>,
+    pub(crate) maximum: Option<f64>,
+    /// The host may set it (else it only reads it).
+    pub(crate) writable: bool,
+}
+
 /// A plugin as its bundle describes it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Plugin {
@@ -74,6 +89,8 @@ pub(crate) struct Plugin {
     pub(crate) ports: Vec<Port>,
     pub(crate) required_features: Vec<String>,
     pub(crate) uis: Vec<Ui>,
+    /// Parameters it takes and reports as patch messages rather than ports.
+    pub(crate) parameters: Vec<Parameter>,
     /// `lv2:minorVersion` and `lv2:microVersion` (0 when absent).
     pub(crate) version: (u32, u32),
 }
@@ -210,8 +227,48 @@ fn describe(store: &Store, subject: &Node, bundle: &Path) -> Option<Plugin> {
         ports,
         required_features: uris(lv2::REQUIRED_FEATURE),
         uis,
+        parameters: parameters(store, subject),
         version: (version(lv2::MINOR_VERSION), version(lv2::MICRO_VERSION)),
     })
+}
+
+/// The plugin's patch parameters: the ones it lets the host set, then the ones it only
+/// reports.
+fn parameters(store: &Store, plugin: &Node) -> Vec<Parameter> {
+    let mut found: Vec<Parameter> = Vec::new();
+    for (predicate, writable) in [(patch::WRITABLE, true), (patch::READABLE, false)] {
+        for node in store.objects(plugin, predicate) {
+            let Some(uri) = node.uri() else {
+                continue;
+            };
+            if found.iter().any(|known| known.uri == uri) {
+                continue;
+            }
+            let number = |predicate| store.object(node, predicate).and_then(Node::number);
+            let name = store
+                .object(node, rdfs_label::LABEL)
+                .or_else(|| store.object(node, lv2::NAME))
+                .and_then(Node::literal)
+                .map_or_else(
+                    || uri.rsplit(['#', '/']).next().unwrap_or(uri).to_owned(),
+                    str::to_owned,
+                );
+            found.push(Parameter {
+                uri: uri.to_owned(),
+                name,
+                range: store
+                    .object(node, patch::RANGE)
+                    .and_then(Node::uri)
+                    .unwrap_or_default()
+                    .to_owned(),
+                default: number(lv2::DEFAULT),
+                minimum: number(lv2::MINIMUM),
+                maximum: number(lv2::MAXIMUM),
+                writable,
+            });
+        }
+    }
+    found
 }
 
 fn describe_port(store: &Store, port: &Node) -> Option<Port> {

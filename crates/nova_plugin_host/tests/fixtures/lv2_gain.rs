@@ -4,7 +4,8 @@
 //!
 //! Ports: 0 audio in, 1 audio out, 2 control `gain` (a factor), 3 control `delay`
 //! (frames), 4 control out `latency`, 5 atom in `control`, 6 atom out `notify` (every
-//! event in `control` comes back out of `notify`). Its state interface stores how many blocks it ran,
+//! event in `control` comes back out of `notify`). A patch parameter, `#trim`, scales the
+//! output; a `patch:Set` of it on `control` sets it. Its state interface stores how many blocks it ran,
 //! and its first block schedules work whose answer a test hook reports.
 
 #![allow(clippy::missing_safety_doc)]
@@ -53,6 +54,9 @@ const MAX_DELAY: usize = 4096;
 struct Gain {
     ports: [*mut f32; 7],
     sequence: u32,
+    trim: f32,
+    /// `atom:Object`, `patch:Set`, `patch:property`, `patch:value`, `atom:Float`, `#trim`.
+    patch: [u32; 6],
     line: Vec<f32>,
     write: usize,
     runs: i32,
@@ -183,6 +187,16 @@ unsafe extern "C" fn instantiate(
     Box::into_raw(Box::new(Gain {
         ports: [std::ptr::null_mut(); 7],
         sequence: ((*map).map)((*map).handle, c"http://lv2plug.in/ns/ext/atom#Sequence".as_ptr()),
+        trim: 1.0,
+        patch: [
+            c"http://lv2plug.in/ns/ext/atom#Object",
+            c"http://lv2plug.in/ns/ext/patch#Set",
+            c"http://lv2plug.in/ns/ext/patch#property",
+            c"http://lv2plug.in/ns/ext/patch#value",
+            c"http://lv2plug.in/ns/ext/atom#Float",
+            c"urn:nova:test:lv2-gain#trim",
+        ]
+        .map(|uri| ((*map).map)((*map).handle, uri.as_ptr())),
         line: vec![0.0; MAX_DELAY],
         write: 0,
         runs: 0,
@@ -211,6 +225,9 @@ unsafe extern "C" fn run(handle: *mut c_void, frames: u32) {
         return;
     }
     if !control.is_null() && !notify.is_null() {
+        if let Some(trim) = set_trim(&gain.patch, control.cast()) {
+            gain.trim = trim;
+        }
         echo(gain.sequence, control.cast(), notify.cast());
     }
     gain.runs += 1;
@@ -225,9 +242,43 @@ unsafe extern "C" fn run(handle: *mut c_void, frames: u32) {
     for frame in 0..frames as usize {
         gain.line[gain.write] = *input.add(frame);
         let read = (gain.write + MAX_DELAY - delay) % MAX_DELAY;
-        *output.add(frame) = gain.line[read] * *factor;
+        *output.add(frame) = gain.line[read] * *factor * gain.trim;
         gain.write = (gain.write + 1) % MAX_DELAY;
     }
+}
+
+/// The last `#trim` a `patch:Set` in the sequence at `input` sets.
+unsafe fn set_trim(urids: &[u32; 6], input: *const u8) -> Option<f32> {
+    let [object, set, property, value, float, trim] = *urids;
+    let word = |at: *const u8| (at as *const u32).read_unaligned();
+    let end = 8 + word(input) as usize;
+    let mut at = 16;
+    let mut found = None;
+    while at + 16 <= end {
+        let size = word(input.add(at + 8)) as usize;
+        let event = input.add(at + 16);
+        if word(input.add(at + 12)) == object && size >= 8 && word(event.add(4)) == set {
+            let (mut key, mut number) = (0, None);
+            let mut property_at = 8;
+            while property_at + 16 <= size {
+                let name = word(event.add(property_at));
+                let length = word(event.add(property_at + 8)) as usize;
+                let kind = word(event.add(property_at + 12));
+                let bytes = event.add(property_at + 16);
+                if name == property {
+                    key = word(bytes);
+                } else if name == value && kind == float {
+                    number = Some((bytes as *const f32).read_unaligned());
+                }
+                property_at = (property_at + 16 + length + 7) & !7;
+            }
+            if key == trim {
+                found = number.or(found);
+            }
+        }
+        at = (at + 16 + size + 7) & !7;
+    }
+    found
 }
 
 /// Copies the events of the sequence at `input` into the one at `output`, as they fit.

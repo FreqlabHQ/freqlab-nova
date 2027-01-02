@@ -80,6 +80,12 @@ pub(crate) mod pset {
     pub(crate) const VALUE: &str = "http://lv2plug.in/ns/ext/presets#value";
 }
 
+pub(crate) mod patch {
+    pub(crate) const WRITABLE: &str = "http://lv2plug.in/ns/ext/patch#writable";
+    pub(crate) const READABLE: &str = "http://lv2plug.in/ns/ext/patch#readable";
+    pub(crate) const RANGE: &str = "http://www.w3.org/2000/01/rdf-schema#range";
+}
+
 pub(crate) mod rdfs_label {
     pub(crate) const LABEL: &str = "http://www.w3.org/2000/01/rdf-schema#label";
 }

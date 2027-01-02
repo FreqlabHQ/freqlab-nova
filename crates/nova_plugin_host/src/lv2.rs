@@ -9,6 +9,7 @@ mod features;
 mod ffi;
 mod instance;
 mod node;
+mod patch;
 mod presets;
 mod state;
 mod store;

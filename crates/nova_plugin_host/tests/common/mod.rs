@@ -278,7 +278,12 @@ pub(crate) fn lv2_gain_with_ui(
 @prefix ui: <http://lv2plug.in/ns/extensions/ui#> .
 @prefix atom: <http://lv2plug.in/ns/ext/atom#> .
 @prefix kx: <http://kxstudio.sf.net/ns/lv2ext/external-ui#> .
+@prefix patch: <http://lv2plug.in/ns/ext/patch#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+<urn:nova:test:lv2-gain#trim> a lv2:Parameter ; rdfs:label "Trim" ; rdfs:range atom:Float ;
+    lv2:default 1.0 ; lv2:minimum 0.0 ; lv2:maximum 1.0 .
 <urn:nova:test:lv2-gain> a lv2:Plugin, lv2:AmplifierPlugin ;
+    patch:writable <urn:nova:test:lv2-gain#trim> ;
     doap:name "LV2 Gain" ;
     ui:ui <urn:nova:test:lv2-gain#{fragment}> ;
     lv2:requiredFeature <http://lv2plug.in/ns/ext/urid#map> ;
