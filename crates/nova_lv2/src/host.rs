@@ -89,6 +89,12 @@ impl HostState for HostProxy {
     fn mark_dirty(&self) {
         self.requests.state_changed.store(true, Ordering::Release);
     }
+
+    /// The main thread mirrors the user's presets as an LV2 preset bundle.
+    fn presets_changed(&self) {
+        self.requests.user_presets.store(true, Ordering::Release);
+        crate::main_thread::wake();
+    }
 }
 
 impl HostAudioPorts for HostProxy {}
@@ -96,6 +102,11 @@ impl HostAudioPorts for HostProxy {}
 impl HostNotePorts for HostProxy {
     fn supported_dialects(&self) -> NoteDialects {
         NoteDialects::MIDI
+    }
+
+    /// The next `run` tells a host that reads key names (`midnam#update`).
+    fn note_names_changed(&self) {
+        self.requests.note_names.store(true, Ordering::Release);
     }
 }
 

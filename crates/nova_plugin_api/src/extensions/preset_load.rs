@@ -51,6 +51,13 @@ pub trait PluginPresetLoadExtension: Send + Sync + 'static {
         Vec::new()
     }
 
+    /// The parameter values a user preset file holds, plain, by parameter ID: for hosts
+    /// that list the preset with its values (LV2 presets). Empty when there are none or
+    /// the file can't be read. `[main-thread]`
+    fn user_preset_values(&self, _path: &std::path::Path) -> Vec<(u32, f64)> {
+        Vec::new()
+    }
+
     /// The folder [`user_presets`](Self::user_presets) lists; `None` when the plugin keeps
     /// no user presets. `[main-thread]`
     fn user_preset_folder(&self) -> Option<std::path::PathBuf> {

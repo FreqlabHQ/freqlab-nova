@@ -408,6 +408,7 @@ impl Instance {
     pub(crate) unsafe fn run(&self, frames: u32) {
         self.ports
             .write_control(LATENCY, self.latency.load(Ordering::Acquire) as f32);
+        self.midnam_changed();
         let Some(mut proc) = self.proc.try_lock() else {
             // SAFETY: the caller's contract.
             unsafe { self.silence(frames) };

@@ -5,6 +5,9 @@
 //! The host saves the control ports itself as well. Whichever order a host applies the
 //! two in, the restored state stands: each parameter the state changed takes the host's
 //! port value at the next `run` without passing it to the plugin (`controls`).
+//!
+//! A mirrored user preset (`user_presets`) holds no state, only its file's name
+//! (`<plugin URI>#user-preset`): restoring it has the plugin load the file.
 
 use std::ffi::c_void;
 
@@ -81,6 +84,70 @@ unsafe extern "C" fn save(
     })
 }
 
+/// Restores a mirrored user preset by loading the file it names; nothing for a state that
+/// names none (a preset of port values only).
+///
+/// # Safety
+///
+/// `retrieve` and `retrieve_handle` are the host's, valid for the restore.
+unsafe fn restore_user_preset(
+    instance: &Instance,
+    retrieve: RetrieveFunction,
+    retrieve_handle: *mut c_void,
+) -> StateStatus {
+    let (mut size, mut kind, mut flags) = (0usize, 0u32, 0u32);
+    // SAFETY: the caller's contract; the out-parameters are live locals.
+    let value = unsafe {
+        retrieve(
+            retrieve_handle,
+            instance.urids.user_preset_key,
+            &mut size,
+            &mut kind,
+            &mut flags,
+        )
+    };
+    if value.is_null() {
+        return STATE_SUCCESS;
+    }
+    if kind != instance.urids.string {
+        log::warn!("lv2: the user preset property isn't a string; ignored");
+        return STATE_ERR_BAD_TYPE;
+    }
+    // SAFETY: the host's value of `size` bytes, valid until the restore returns.
+    let bytes = unsafe { std::slice::from_raw_parts(value.cast::<u8>(), size) };
+    let name = bytes.split(|byte| *byte == 0).next().unwrap_or_default();
+    let Some(loader) = &instance.caps.preset_load else {
+        return STATE_ERR_UNKNOWN;
+    };
+    let presets = loader.user_presets();
+    let Some(preset) = std::str::from_utf8(name)
+        .ok()
+        .and_then(|name| nova_format_runtime::user_presets::user_preset_by_file(&presets, name))
+    else {
+        log::warn!(
+            "lv2: no user preset {:?} to load",
+            String::from_utf8_lossy(name)
+        );
+        return STATE_ERR_UNKNOWN;
+    };
+    let Some(path) = preset.path.to_str() else {
+        return STATE_ERR_UNKNOWN;
+    };
+    let params = instance.caps.params.as_ref();
+    let before = Values::of(params, &instance.map);
+    match loader.load_preset(Some(path), "") {
+        Ok(()) => {
+            let after = Values::of(params, &instance.map);
+            instance.lock_proc().controls.restored(&before, &after);
+            STATE_SUCCESS
+        }
+        Err(error) => {
+            log::warn!("lv2: {path} wasn't loaded: {error}");
+            STATE_ERR_UNKNOWN
+        }
+    }
+}
+
 unsafe extern "C" fn restore(
     handle: Handle,
     retrieve: RetrieveFunction,
@@ -109,8 +176,8 @@ unsafe extern "C" fn restore(
             )
         };
         if value.is_null() {
-            // Not a state of Nova's (a preset of port values only): nothing to restore.
-            return STATE_SUCCESS;
+            // SAFETY: the host's retrieve function and handle, as above.
+            return unsafe { restore_user_preset(instance, retrieve, retrieve_handle) };
         }
         if kind != instance.urids.chunk {
             log::warn!("lv2: the state property isn't a chunk; ignored");

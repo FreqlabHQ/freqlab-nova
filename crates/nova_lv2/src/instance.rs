@@ -18,19 +18,23 @@ use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use nova_format_runtime::{FaultLatch, lock_beside_render};
-use nova_lv2_sys::ffi::{Feature, OptionsOption, UridMap};
+use nova_lv2_sys::ffi::{Feature, MidnamUpdate, OptionsOption, UridMap};
 use nova_lv2_sys::uris;
+use nova_plugin_api::layout::IoConfig;
 use nova_plugin_api::{
-    ActivateContext, ActiveProcessor, HostContext, InactiveProcessor, LoadedFormat,
-    PluginAudioPortsExtension, PluginInstance, PluginInstanceContext, PluginLatencyExtension,
-    PluginParamsQuery, PluginPosixFdSupportExtension, PluginRenderExtension, PluginRenderMode,
-    PluginStateExtension, PluginTimerSupportExtension, PosixFdFlags, ProcessMode, SampleFormat,
+    ActivateContext, ActiveProcessor, HostContext, InactiveProcessor, Keyswitch, LoadedFormat,
+    PluginAudioPortsExtension, PluginDescriptor, PluginInstance, PluginInstanceContext,
+    PluginLatencyExtension, PluginNoteNameExtension, PluginParamsQuery,
+    PluginPosixFdSupportExtension, PluginPresetLoadExtension, PluginRenderExtension,
+    PluginRenderMode, PluginStateExtension, PluginTimerSupportExtension, PosixFdFlags, ProcessMode,
+    SampleFormat,
 };
 use parking_lot::{Mutex, ReentrantMutex};
 
 use crate::controls::Controls;
 use crate::entry::Lv2Entry;
 use crate::host::HostProxy;
+use crate::midnam::HostMidnam;
 use crate::ports::{Connections, PortMap};
 use crate::run::Block;
 
@@ -45,6 +49,8 @@ pub(crate) struct Features {
         unsafe extern "C" fn(*mut c_void, *const c_char) -> u32,
     )>,
     options: Vec<OptionsOption>,
+    /// The host's `midnam#update`, when it reads key names.
+    pub(crate) midnam: Option<MidnamUpdate>,
 }
 
 impl Features {
@@ -58,6 +64,7 @@ impl Features {
         let mut found = Self {
             map: None,
             options: Vec::new(),
+            midnam: None,
         };
         if features.is_null() {
             return found;
@@ -75,6 +82,10 @@ impl Features {
                 // SAFETY: `urid:map`'s data is an `LV2_URID_Map`.
                 let map = unsafe { &*feature.data.cast::<UridMap>() };
                 found.map = Some((map.handle, map.map));
+            } else if uri == uris::midnam::UPDATE.as_bytes() && !feature.data.is_null() {
+                // SAFETY: `midnam#update`'s data is an `LV2_Midnam`.
+                let update = unsafe { *feature.data.cast::<MidnamUpdate>() };
+                found.midnam = update.update.is_some().then_some(update);
             } else if uri == uris::options::OPTIONS.as_bytes() && !feature.data.is_null() {
                 let mut option = feature.data.cast::<OptionsOption>().cast_const();
                 // SAFETY: `opts:options`' data is an array ending with an all-zero option.
@@ -127,8 +138,12 @@ pub(crate) struct Urids {
     pub(crate) object: u32,
     pub(crate) midi: u32,
     pub(crate) state_changed: u32,
+    pub(crate) string: u32,
     /// The property the state is stored under (`<plugin URI>#state`).
     pub(crate) state_key: u32,
+    /// The property a mirrored user preset names its file by
+    /// (`<plugin URI>#user-preset`, `user_presets`).
+    pub(crate) user_preset_key: u32,
     pub(crate) time: nova_lv2_sys::time::Urids,
 }
 
@@ -148,6 +163,9 @@ pub(crate) struct Caps {
         )
     )]
     pub(crate) posix_fd_support: Option<Arc<dyn PluginPosixFdSupportExtension>>,
+    pub(crate) note_name: Option<Arc<dyn PluginNoteNameExtension>>,
+    pub(crate) keyswitches: &'static [Keyswitch],
+    pub(crate) preset_load: Option<Arc<dyn PluginPresetLoadExtension>>,
 }
 
 impl Caps {
@@ -160,6 +178,11 @@ impl Caps {
             render: core.render(),
             timer_support: core.timer_support(),
             posix_fd_support: core.posix_fd_support(),
+            note_name: core.note_name(),
+            keyswitches: core
+                .keyswitches()
+                .map_or(&[], |keyswitches| keyswitches.keyswitches()),
+            preset_load: core.preset_load(),
         }
     }
 }
@@ -184,6 +207,10 @@ pub(crate) struct Requests {
     pub(crate) render_mode: AtomicU8,
     /// The plugin's state changed: the next `run` sends `state:StateChanged`.
     pub(crate) state_changed: AtomicBool,
+    /// The plugin's key names changed: the next `run` tells the host (`midnam#update`).
+    pub(crate) note_names: AtomicBool,
+    /// The user's presets changed: the main thread mirrors them (`user_presets`).
+    pub(crate) user_presets: AtomicBool,
 }
 
 /// The processing side; `run` only ever `try_lock`s it.
@@ -206,6 +233,12 @@ struct Timer {
 pub(crate) struct Instance {
     pub(crate) entry: &'static Lv2Entry,
     pub(crate) token: u64,
+    /// The plugin this is an instance of (of any of its layout variants).
+    pub(crate) descriptor: PluginDescriptor,
+    /// The plugin's URI, which its state and presets are named under in every variant.
+    pub(crate) uri: String,
+    /// The host's `midnam#update`, when it reads key names.
+    pub(crate) midnam: Option<HostMidnam>,
     core: ReentrantMutex<RefCell<Option<Box<dyn PluginInstance>>>>,
     pub(crate) caps: Caps,
     pub(crate) map: PortMap,
@@ -237,11 +270,13 @@ pub(crate) struct Instance {
 static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
 
 impl Instance {
-    /// Creates the plugin instance: `None` when the host can't map URIs or the plugin
-    /// can't be made. `[instantiation]`
+    /// Creates the plugin instance, with the main-bus configuration `config` for a layout
+    /// variant: `None` when the host can't map URIs or the plugin can't be made (or can't
+    /// take the configuration). `[instantiation]`
     pub(crate) fn create(
         entry: &'static Lv2Entry,
         plugin_index: usize,
+        config: Option<IoConfig>,
         sample_rate: f64,
         features: &Features,
     ) -> Option<Arc<Self>> {
@@ -263,7 +298,9 @@ impl Instance {
             object: features.map(uris::atom::OBJECT),
             midi: features.map(uris::midi::MIDI_EVENT),
             state_changed: features.map(uris::state::STATE_CHANGED),
+            string: features.map(uris::atom::STRING),
             state_key: features.map(&format!("{uri}#state")),
+            user_preset_key: features.map(&crate::user_presets::property(&uri)),
             time: nova_lv2_sys::time::Urids::new(|uri| features.map(uri)),
         };
         let numbers = urids.time.numbers;
@@ -310,6 +347,20 @@ impl Instance {
             return None;
         };
         let caps = Caps::of(core.as_ref());
+        if let Some(config) = config
+            && !crate::ports::configure(core.as_ref(), config)
+        {
+            log::warn!(
+                "lv2: {} doesn't take the layout {} in, {} out",
+                descriptor.id,
+                config.input.map_or("none", |layout| layout.name),
+                config.output.name
+            );
+            core.destroy();
+            drop(core);
+            entry.release_instance();
+            return None;
+        }
         let inactive = match core.initialize_processor() {
             Ok(inactive) => inactive,
             Err(error) => {
@@ -325,6 +376,9 @@ impl Instance {
         let instance = Arc::new(Self {
             entry,
             token: NEXT_TOKEN.fetch_add(1, Ordering::Relaxed),
+            descriptor,
+            uri: uri.clone(),
+            midnam: features.midnam.map(HostMidnam),
             core: ReentrantMutex::new(RefCell::new(Some(core))),
             caps,
             ports: Connections::new(map.count),
@@ -357,6 +411,7 @@ impl Instance {
         // thread that owns its run loop.
         instance.on_main_thread(|instance| {
             instance.with_core(|core| core.host_extensions_ready());
+            crate::user_presets::mirror(instance);
         });
         log::info!("lv2: created {} ({uri})", descriptor.id);
         Some(instance)
@@ -518,6 +573,9 @@ impl Instance {
         }
         if self.requests.restart.swap(false, Ordering::AcqRel) {
             self.restart();
+        }
+        if self.requests.user_presets.swap(false, Ordering::AcqRel) {
+            crate::user_presets::mirror(self);
         }
         let mode = self
             .requests

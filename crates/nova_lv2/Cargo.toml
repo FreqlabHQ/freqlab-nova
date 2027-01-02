@@ -10,6 +10,8 @@ publish = false
 
 [dependencies]
 log = { workspace = true }
+# Writes the mirrored user presets whole or not at all.
+nova_files = { workspace = true }
 nova_format_runtime = { workspace = true }
 # The LV2 C interface, URIs, atoms, time positions and port indices, shared with Nova's
 # LV2 host and the build's Turtle.

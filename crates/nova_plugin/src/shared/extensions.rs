@@ -57,6 +57,19 @@ impl PluginPresetLoadExtension for PresetLoadExtension {
             .collect()
     }
 
+    fn user_preset_values(&self, path: &std::path::Path) -> Vec<(u32, f64)> {
+        let Ok((_, state)) = crate::user_presets::read(self.0.info, path) else {
+            return Vec::new();
+        };
+        let saved = &state["params"];
+        self.0
+            .info
+            .params
+            .iter()
+            .filter_map(|spec| Some((spec.id, saved.get(spec.key)?.as_f64()?)))
+            .collect()
+    }
+
     fn user_preset_folder(&self) -> Option<std::path::PathBuf> {
         crate::user_presets::dir(self.0.info)
     }
