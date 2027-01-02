@@ -951,3 +951,48 @@ fn polling_a_helper_busy_on_its_main_thread_costs_the_host_nothing() {
         again.elapsed()
     );
 }
+
+/// Two helpers that never answer a block, in series in one graph's block: with a shared
+/// budget the audio thread waits on both for no more than it, where each alone would wait
+/// for its own (much longer) deadline.
+#[test]
+fn out_of_process_plugins_in_one_block_share_its_time() {
+    let (bundle, mut options) = misbehaving("shared-budget");
+    // Each would wait twenty blocks' time on its own.
+    options.deadline = 20.0;
+    let budget = std::sync::Arc::new(nova_plugin_host::BlockBudget::new());
+    options.budget = Some(budget.clone());
+    let load = || {
+        RemotePlugin::load(
+            &description(&bundle, &common::misbehave_id("hang-process")),
+            &HostInfo::default(),
+            options.clone(),
+        )
+        .unwrap()
+    };
+    let (mut first, mut second) = (load(), load());
+    let mut nodes = [
+        first.activate(48_000.0, BLOCK as u32).unwrap(),
+        second.activate(48_000.0, BLOCK as u32).unwrap(),
+    ];
+    let silence = vec![vec![0.0_f32; BLOCK]; 2];
+    let mut outputs = vec![vec![0.0_f32; BLOCK]; 2];
+    let (events_in, mut events_out) = (EventBuffer::default(), EventBuffer::default());
+    budget.start(Duration::from_millis(5));
+    let started = Instant::now();
+    for node in &mut nodes {
+        let mut context = ProcessContext::new(
+            BLOCK,
+            &silence,
+            &mut outputs,
+            &events_in,
+            &mut events_out,
+            None,
+        );
+        node.process(&mut context);
+    }
+    let waited = started.elapsed();
+    println!("two hung helpers, one 5 ms budget: waited {waited:?}");
+    // Twenty blocks of 256 frames at 48 kHz is over 100 ms each.
+    assert!(waited < Duration::from_millis(30), "waited {waited:?}");
+}

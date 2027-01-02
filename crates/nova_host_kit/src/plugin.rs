@@ -69,6 +69,10 @@ pub struct LoadOptions {
     /// module cache), so a rebuild at the same path would load as the old code. A folder
     /// shared with other processes should be a [`ProcessFolder`](crate::copies::ProcessFolder).
     pub shadow_dir: Option<PathBuf>,
+    /// Out of process: a block's time shared with other out-of-process plugins of the same
+    /// graph ([`nova_plugin_host::BlockBudget`]); a slot graph gives its slots its own.
+    #[cfg(any(unix, windows))]
+    pub budget: Option<std::sync::Arc<nova_plugin_host::BlockBudget>>,
 }
 
 impl Default for LoadOptions {
@@ -80,6 +84,8 @@ impl Default for LoadOptions {
             helper: crate::helper::locate_helper(),
             restarts_after_crash: 0,
             shadow_dir: None,
+            #[cfg(any(unix, windows))]
+            budget: None,
         }
     }
 }
@@ -138,6 +144,7 @@ fn remote_options(
             child.to_env_text().into(),
         ));
     }
+    remote_options.budget = options.budget.clone();
     remote_options.on_crash = match options.restarts_after_crash {
         0 => nova_plugin_host::OnCrash::Silence,
         max_restarts => nova_plugin_host::OnCrash::Restart { max_restarts },

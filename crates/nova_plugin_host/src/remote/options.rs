@@ -51,6 +51,11 @@ pub struct RemoteOptions {
     /// (offline rendering waits up to `hang_timeout`). Loading refuses a value that isn't
     /// a positive number.
     pub deadline: f64,
+    /// A block's time shared with the other out-of-process plugins of the same graph: the
+    /// audio thread waits no longer than what is left of it (see [`BlockBudget`]).
+    ///
+    /// [`BlockBudget`]: super::BlockBudget
+    pub budget: Option<std::sync::Arc<super::BlockBudget>>,
 }
 
 impl RemoteOptions {
@@ -65,6 +70,7 @@ impl RemoteOptions {
             call_timeout: Duration::from_secs(10),
             hang_timeout: Duration::from_secs(2),
             deadline: 1.0,
+            budget: None,
         }
     }
 

@@ -27,6 +27,7 @@
 //!   it embeds in the host's X11 window ([`RemotePlugin::embed_editor`]).
 
 pub(crate) mod block;
+mod budget;
 mod cache;
 pub(crate) mod child;
 mod editor;
@@ -44,6 +45,7 @@ use std::time::{Duration, Instant};
 use nova_graph::{EventBuffer, Node};
 
 use self::block::{Block, Layout};
+pub use self::budget::BlockBudget;
 pub use self::options::{OnCrash, RemoteOptions};
 use self::process::{Process, io_error};
 use self::processor::AudioLink;
@@ -965,6 +967,7 @@ impl Inner {
             offline: AtomicBool::new(self.offline),
             hang_timeout: self.options.hang_timeout,
             deadline: self.options.deadline,
+            budget: self.options.budget.clone(),
             late: AtomicU32::new(0),
             skipped: AtomicU32::new(0),
             automated: AtomicBool::new(false),

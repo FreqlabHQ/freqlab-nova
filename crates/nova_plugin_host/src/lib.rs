@@ -113,7 +113,7 @@ pub use plugin_presets::{
 pub use presets::{DeclaredLocation, Preset, PresetDiscovery, PresetLocation};
 pub use processor::{ClapProcessor, ProcessStatus};
 #[cfg(any(unix, windows))]
-pub use remote::{OnCrash, REMOTE_ARG, RemoteOptions, RemotePlugin, RemoteProcessor};
+pub use remote::{BlockBudget, OnCrash, REMOTE_ARG, RemoteOptions, RemotePlugin, RemoteProcessor};
 pub use scan::{
     DEFAULT_SCAN_TIMEOUT, InProcessScanner, OutOfProcessScanner, SCAN_ARG, ScanControl, Scanner,
     helper_main, helper_main_from, scan_file,

@@ -18,6 +18,8 @@ pub(super) struct AudioLink {
     pub(super) offline: AtomicBool,
     pub(super) hang_timeout: Duration,
     pub(super) deadline: f64,
+    /// The block's time shared with the graph's other remote plugins.
+    pub(super) budget: Option<Arc<super::BlockBudget>>,
     /// Blocks the helper didn't answer in time.
     pub(super) late: AtomicU32,
     /// Blocks skipped while it caught up or was down.
@@ -75,8 +77,12 @@ impl RemoteProcessor {
         }
         // A wait no `Duration` holds is as good as the hang timeout: the main thread
         // stops the helper by then.
-        Duration::try_from_secs_f64(frames as f64 / self.sample_rate * link.deadline)
-            .unwrap_or(link.hang_timeout)
+        let own = Duration::try_from_secs_f64(frames as f64 / self.sample_rate * link.deadline)
+            .unwrap_or(link.hang_timeout);
+        match link.budget.as_ref().and_then(|budget| budget.remaining()) {
+            Some(left) => own.min(left),
+            None => own,
+        }
     }
 
     /// Hands the helper the frames `window` of the block and waits for its answer.

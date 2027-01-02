@@ -517,6 +517,9 @@ impl Main {
             helper: catalog_config.helper.clone(),
             restarts_after_crash: 0,
             shadow_dir: copies.as_ref().map(|folder| folder.path().to_path_buf()),
+            // The graph gives each slot its own.
+            #[cfg(any(unix, windows))]
+            budget: None,
         };
         let layout = RackLayout::declared(spec.kind, &spec.audio);
         let crossfade = Duration::from_millis(30);

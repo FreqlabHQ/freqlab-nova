@@ -275,7 +275,15 @@ pub struct SlotGraph {
     offline: bool,
     /// The slot whose poll took longest at the last [`poll`](Self::poll), and how long.
     slowest_poll: Option<(SlotId, std::time::Duration)>,
+    /// Each block's time, shared by the out-of-process slots (see [`BUDGET`]).
+    #[cfg(any(unix, windows))]
+    budget: Arc<nova_plugin_host::BlockBudget>,
 }
+
+/// The share of a block's time the graph's out-of-process slots wait for their helpers
+/// in all, however many there are: the rest is the in-process slots' and the host's.
+#[cfg(any(unix, windows))]
+const BUDGET: f64 = 0.75;
 
 impl fmt::Debug for SlotGraph {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -301,6 +309,8 @@ impl SlotGraph {
             pending: Vec::new(),
             offline: false,
             slowest_poll: None,
+            #[cfg(any(unix, windows))]
+            budget: Arc::new(nova_plugin_host::BlockBudget::new()),
         }
     }
 
@@ -347,6 +357,10 @@ impl SlotGraph {
         self.next_id = self.next_id.max(id.0.saturating_add(1));
         let mut slot = slot;
         slot.set_offline(self.offline);
+        #[cfg(any(unix, windows))]
+        {
+            slot.options_mut().budget = Some(self.budget.clone());
+        }
         let mut entry = Entry {
             slot,
             lane,
@@ -563,6 +577,8 @@ impl SlotGraph {
             SlotGraphProcessor {
                 graph: processor,
                 lanes: self.lanes.clone(),
+                #[cfg(any(unix, windows))]
+                budget: (self.budget.clone(), sample_rate),
             },
             reported,
         )
@@ -769,6 +785,9 @@ fn channels(buses: &[PortShape]) -> u32 {
 pub struct SlotGraphProcessor {
     graph: GraphProcessor,
     lanes: Arc<[Lane]>,
+    /// The out-of-process slots' shared time, started each block, and the sample rate.
+    #[cfg(any(unix, windows))]
+    budget: (Arc<nova_plugin_host::BlockBudget>, f64),
 }
 
 impl fmt::Debug for SlotGraphProcessor {
@@ -809,6 +828,12 @@ impl SlotGraphProcessor {
         events: (&EventBuffer, &mut EventBuffer),
         transport: Option<&Transport>,
     ) {
+        #[cfg(any(unix, windows))]
+        {
+            let (budget, sample_rate) = &self.budget;
+            let block = frames as f64 / sample_rate * BUDGET;
+            budget.start(std::time::Duration::from_secs_f64(block.max(0.0)));
+        }
         self.graph
             .process_block(frames, inputs, outputs, events, transport);
     }
