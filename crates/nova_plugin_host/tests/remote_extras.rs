@@ -114,4 +114,6 @@ fn a_remote_lv2_plugins_tail_is_the_default_estimate() {
     assert_eq!(remote.tail(48_000.0), Some(Tail::Samples(96_000)));
     assert_eq!(remote.tail(44_100.0), Some(Tail::Samples(88_200)));
     assert!(remote.tail_is_estimate());
+    // Text becomes a value in the helper as in process.
+    assert_eq!(remote.text_to_param(3, "12"), Some(12.0));
 }

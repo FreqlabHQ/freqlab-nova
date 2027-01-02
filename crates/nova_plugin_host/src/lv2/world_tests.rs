@@ -237,11 +237,35 @@ fn a_port_names_values_and_gives_its_unit() {
     assert_eq!(gain.unit.as_deref(), Some("dB"));
     assert_eq!(gain.scale_points, [(0.0, "Unity".to_owned())]);
     assert_eq!(
-        super::super::units::text(gain, 0.0).as_deref(),
+        super::super::units::text(super::super::units::Values::of_port(gain), 0.0).as_deref(),
         Some("Unity")
     );
     assert_eq!(
-        super::super::units::text(gain, -6.0).as_deref(),
+        super::super::units::text(super::super::units::Values::of_port(gain), -6.0).as_deref(),
         Some("-6.00 dB")
     );
+}
+
+#[test]
+fn a_ports_group_and_whether_it_is_automated_are_read() {
+    let dir = PrivateTempDir::new("nova-lv2-groups").unwrap();
+    let description = amp_ttl(1)
+        .replace(
+            "lv2:portProperty pprops:logarithmic",
+            "lv2:portProperty pprops:logarithmic, pprops:notAutomatic ;
+            <http://lv2plug.in/ns/ext/port-groups#group> <urn:nova:test:amp#input>",
+        )
+        .replace(
+            "<urn:nova:test:amp#ui> a ui:X11UI",
+            "<urn:nova:test:amp#input> a <http://lv2plug.in/ns/ext/port-groups#Group> ;
+                lv2:symbol \"input\" ; lv2:name \"Input Stage\" .
+            <urn:nova:test:amp#ui> a ui:X11UI",
+        );
+    let amp = bundle(dir.path(), "amp.lv2", MANIFEST, &description);
+    let plugins = bundle_plugins(&amp);
+    let gain = &plugins[0].ports[2];
+    assert_eq!(gain.group.as_deref(), Some("Input Stage"));
+    assert!(gain.not_automatic);
+    let out = &plugins[0].ports[1];
+    assert_eq!((out.group.as_deref(), out.not_automatic), (None, false));
 }

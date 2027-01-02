@@ -296,6 +296,9 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   events); NaN or infinite output is silenced, a write past a buffer stops the plugin
   being called and a stalled `run` is reported, as for the other formats; a
   `state:StateChanged` from the plugin marks its state changed (`HostRequest::StateDirty`).
+- LV2 parameters: grouped by their port groups (`pg:group`), automatable unless
+  `pprops:notAutomatic`, patch parameters with the labels and units the plugin gives; typed
+  text becomes a value through those labels and units (`text_to_param`).
 
 [Unreleased]: https://github.com/FreqlabHQ/freqlab-nova/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/FreqlabHQ/freqlab-nova/releases/tag/v0.1.0

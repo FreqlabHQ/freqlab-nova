@@ -670,6 +670,10 @@ fn a_gtk_ui_opens_out_of_process_in_the_hosts_x11_window() {
 }
 
 /// The fixture's test hook `name`, taking `A`, from the library the host loaded.
+#[allow(
+    clippy::unwrap_used,
+    reason = "a test helper fails by panicking, as the tests calling it do"
+)]
 fn hook<A>(binary: &std::path::Path, name: &[u8], argument: A) {
     // SAFETY: the fixture's test hooks, from the library the host already loaded.
     let library = unsafe { libloading::Library::new(binary) }.unwrap();
@@ -767,4 +771,23 @@ fn an_lv2_plugin_has_the_default_tail_as_an_estimate() {
         Some(nova_plugin_host::Tail::Samples(96_000))
     );
     assert!(plugin.tail_is_estimate());
+}
+
+#[test]
+fn typed_text_becomes_a_value_through_the_ports_description() {
+    let dir = common::scratch("lv2-text");
+    let (bundle, _) = common::lv2_gain(&dir, "");
+    let description = scan_file(&bundle, false).unwrap().remove(0);
+    let plugin = create_instance(&description, &Default::default()).unwrap();
+    assert_eq!(plugin.text_to_param(DELAY, " 12 "), Some(12.0));
+    assert_eq!(plugin.text_to_param(GAIN, "0.5"), Some(0.5));
+    assert_eq!(plugin.text_to_param(TRIM, "0.25"), Some(0.25));
+    assert_eq!(plugin.text_to_param(GAIN, "loud"), None);
+    assert_eq!(plugin.text_to_param(4, "1"), None, "the latency output");
+    let gain = plugin
+        .params()
+        .into_iter()
+        .find(|param| param.id == GAIN)
+        .unwrap();
+    assert!(gain.is_automatable());
 }

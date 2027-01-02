@@ -31,9 +31,9 @@ use crate::error::HostError;
 use crate::extensions::PortShapes;
 use crate::fault::{DEFAULT_STALL_TIMEOUT, FaultState};
 use crate::host::HostRequest;
-use crate::params::ParamInfo;
 
 mod editor;
+mod params;
 
 /// The rate and block size an instance is made with before the host activates it.
 const FIRST_RATE: f64 = 48_000.0;
@@ -43,10 +43,6 @@ const CHANGES: usize = 1024;
 /// Atom messages in flight between the plugin and its editor, each way, and their bytes.
 pub(crate) const MESSAGES: usize = 256;
 pub(crate) const MESSAGE_BYTES: usize = 256 * 1024;
-/// `CLAP_PARAM_IS_STEPPED`, `CLAP_PARAM_IS_HIDDEN`, `CLAP_PARAM_IS_ENUM`.
-const STEPPED: u32 = 1 << 0;
-const HIDDEN: u32 = 1 << 2;
-const ENUM: u32 = 1 << 16;
 /// `lv2:freeWheeling`: an input port set to 1 while the host renders offline.
 const FREE_WHEELING: &str = "http://lv2plug.in/ns/lv2core#freeWheeling";
 
@@ -300,94 +296,6 @@ impl Lv2Instance {
     /// The plugin's name.
     pub fn name(&self) -> &str {
         &self.plugin.name
-    }
-
-    /// The control input ports, as parameters (the port index is the ID).
-    pub fn params(&self) -> Vec<ParamInfo> {
-        self.plugin
-            .ports
-            .iter()
-            .filter(|port| is_parameter(port))
-            .map(|port| {
-                let rate = self.made_for.0;
-                let (min, max) = range(port, rate);
-                let mut flags = 0;
-                if stepped(port) {
-                    flags |= STEPPED;
-                }
-                if port.enumeration {
-                    flags |= ENUM;
-                }
-                if port.hidden {
-                    flags |= HIDDEN;
-                }
-                ParamInfo {
-                    id: port.index,
-                    name: port.name.clone(),
-                    module: String::new(),
-                    min: f64::from(min),
-                    max: f64::from(max),
-                    default: f64::from(initial(port, rate)),
-                    flags,
-                }
-            })
-            .chain(self.patch.infos())
-            .collect()
-    }
-
-    /// A parameter's value (`None` for a port that isn't one).
-    pub fn param_value(&self, id: u32) -> Option<f64> {
-        if self.patch.has(id) {
-            return self.patch.value(id);
-        }
-        self.parameter(id)?;
-        self.shared.value(id).map(f64::from)
-    }
-
-    /// A port parameter's value as text: the label of a value the port names, or the
-    /// number with its unit (`None` for a port with neither, or a patch parameter).
-    pub fn param_to_text(&self, id: u32, value: f64) -> Option<String> {
-        super::units::text(self.parameter(id)?, value as f32)
-    }
-
-    fn parameter(&self, id: u32) -> Option<&world::Port> {
-        self.plugin
-            .ports
-            .iter()
-            .find(|port| port.index == id && is_parameter(port))
-    }
-
-    /// Sets a parameter: at the running instance's next block, or at once while inactive.
-    ///
-    /// # Errors
-    ///
-    /// [`HostError::InvalidArgument`] for a port that isn't a parameter or a value that
-    /// isn't a number; [`HostError::Refused`] for a patch parameter the plugin only
-    /// reports, or when the plugin's message queue is full.
-    pub fn set_param(&mut self, id: u32, value: f64) -> Result<(), HostError> {
-        if !value.is_finite() {
-            return Err(HostError::InvalidArgument(format!("{value} for port {id}")));
-        }
-        if self.patch.has(id) {
-            let message = self
-                .patch
-                .set(id, value)
-                .ok_or(HostError::Refused("a parameter the plugin only reports"))?;
-            return self.send(message);
-        }
-        let port = self
-            .parameter(id)
-            .ok_or_else(|| HostError::InvalidArgument(format!("no parameter {id}")))?;
-        let (min, max) = range(port, self.made_for.0);
-        let mut value = (value as f32).clamp(min, max);
-        if stepped(port) {
-            value = value.round();
-        }
-        if let Some(slot) = self.shared.values.get(id as usize) {
-            slot.store(value.to_bits(), Ordering::Release);
-        }
-        self.apply(id, value);
-        Ok(())
     }
 
     /// The control values by symbol and the properties the plugin's state interface stores.

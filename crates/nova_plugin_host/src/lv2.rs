@@ -197,6 +197,9 @@ impl HostedPlugin for Lv2Instance {
     fn param_to_text(&self, id: u32, value: f64) -> Option<String> {
         Lv2Instance::param_to_text(self, id, value)
     }
+    fn text_to_param(&self, id: u32, text: &str) -> Option<f64> {
+        Lv2Instance::text_to_param(self, id, text)
+    }
     fn save_state(&self) -> Result<Vec<u8>, HostError> {
         Lv2Instance::save_state(self)
     }

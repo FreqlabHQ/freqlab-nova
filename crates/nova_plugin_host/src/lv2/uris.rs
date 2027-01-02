@@ -54,6 +54,12 @@ pub(crate) mod lv2 {
 pub(crate) mod props {
     pub(crate) const LOGARITHMIC: &str = "http://lv2plug.in/ns/ext/port-props#logarithmic";
     pub(crate) const NOT_ON_GUI: &str = "http://lv2plug.in/ns/ext/port-props#notOnGUI";
+    pub(crate) const NOT_AUTOMATIC: &str = "http://lv2plug.in/ns/ext/port-props#notAutomatic";
+}
+
+pub(crate) mod pg {
+    /// The group a port (or a parameter) belongs to.
+    pub(crate) const GROUP: &str = "http://lv2plug.in/ns/ext/port-groups#group";
 }
 
 pub(crate) mod atom {

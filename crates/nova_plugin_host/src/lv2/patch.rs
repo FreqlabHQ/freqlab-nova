@@ -7,14 +7,16 @@
 //! and keeps the values the plugin reports.
 
 use super::features::map;
+use super::units::{self, Values};
 use super::world::{Direction, Plugin, PortKind};
 use crate::params::ParamInfo;
 
 /// The first patch parameter's ID.
 pub(crate) const FIRST_ID: u32 = 0x4000_0000;
-/// `CLAP_PARAM_IS_STEPPED`, `CLAP_PARAM_IS_READONLY`.
+/// `CLAP_PARAM_IS_STEPPED`, `CLAP_PARAM_IS_READONLY`, `CLAP_PARAM_IS_AUTOMATABLE`.
 const STEPPED: u32 = 1 << 0;
 const READONLY: u32 = 1 << 3;
+const AUTOMATABLE: u32 = 1 << 5;
 
 const ATOM: &str = "http://lv2plug.in/ns/ext/atom#";
 const PATCH: &str = "http://lv2plug.in/ns/ext/patch#";
@@ -126,9 +128,21 @@ struct Param {
     max: f64,
     default: f64,
     writable: bool,
+    /// Values it names, its unit, and its group's name (empty for none).
+    points: Vec<(f32, String)>,
+    unit: Option<String>,
+    group: String,
 }
 
 impl Param {
+    fn values(&self) -> Values<'_> {
+        Values {
+            points: &self.points,
+            unit: self.unit.as_deref(),
+            stepped: self.kind.stepped(),
+        }
+    }
+
     /// `value` in range, whole for a stepped one.
     fn fit(&self, value: f64) -> f64 {
         let value = value.clamp(self.min, self.max);
@@ -249,6 +263,9 @@ impl Patch {
                     max,
                     default: parameter.default.unwrap_or(min).clamp(min, max),
                     writable: parameter.writable,
+                    points: parameter.scale_points.clone(),
+                    unit: parameter.unit.clone(),
+                    group: parameter.group.clone().unwrap_or_default(),
                 })
             })
             .collect();
@@ -289,13 +306,15 @@ impl Patch {
                 if param.kind.stepped() {
                     flags |= STEPPED;
                 }
-                if !param.writable {
+                if param.writable {
+                    flags |= AUTOMATABLE;
+                } else {
                     flags |= READONLY;
                 }
                 ParamInfo {
                     id: FIRST_ID + index as u32,
                     name: param.name.clone(),
-                    module: String::new(),
+                    module: param.group.clone(),
                     min: param.min,
                     max: param.max,
                     default: param.default,
@@ -336,6 +355,16 @@ impl Patch {
 
     pub(crate) fn value(&self, id: u32) -> Option<f64> {
         self.values.get(self.index(id)?).copied()
+    }
+
+    /// Parameter `id`'s `value` as text, as a port's ([`units::text`]).
+    pub(crate) fn text(&self, id: u32, value: f64) -> Option<String> {
+        units::text(self.params.get(self.index(id)?)?.values(), value as f32)
+    }
+
+    /// The value `text` names for parameter `id`, as a port's ([`units::value`]).
+    pub(crate) fn value_of_text(&self, id: u32, text: &str) -> Option<f64> {
+        units::value(self.params.get(self.index(id)?)?.values(), text).map(f64::from)
     }
 
     /// Takes `value` (clamped, rounded for a stepped one) for parameter `id`; returns
@@ -481,6 +510,8 @@ mod tests {
             minimum_size: None,
             scale_points: Vec::new(),
             unit: None,
+            not_automatic: false,
+            group: None,
         }
     }
 
@@ -493,6 +524,9 @@ mod tests {
             minimum: Some(0.0),
             maximum: Some(10.0),
             writable,
+            scale_points: Vec::new(),
+            unit: Some("dB".into()),
+            group: Some("Output".into()),
         };
         Plugin {
             uri: "urn:nova:test:patch".into(),
@@ -535,10 +569,15 @@ mod tests {
             ],
             "a path isn't a number"
         );
-        assert_eq!(infos[1].flags, STEPPED);
-        assert_eq!(infos[2].flags, READONLY);
+        assert_eq!(infos[1].flags, STEPPED | AUTOMATABLE);
+        assert_eq!(infos[2].flags, READONLY, "reported, not automated");
+        assert_eq!(infos[0].module, "Output", "its group");
         assert_eq!(patch.value(FIRST_ID), Some(0.5));
         assert_eq!(patch.value(3), None);
+        // Its value as text with its unit, and back.
+        assert_eq!(patch.text(FIRST_ID, 0.5).as_deref(), Some("0.500 dB"));
+        assert_eq!(patch.value_of_text(FIRST_ID, "-3 dB"), Some(-3.0));
+        assert_eq!(patch.text(3, 0.5), None);
     }
 
     #[test]
