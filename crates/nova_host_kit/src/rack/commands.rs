@@ -11,11 +11,13 @@
 //! | `rack.catalog.favourite` | `identifier`, `favourite` | `{ ok }` |
 //! | `rack.load` | `identifier`, `source?` | `{ ok }` once it is loading, or an error known at once: out of process it loads in the background, in process once the editor has drawn that it loads; the status's `loading` says so meanwhile, and a later failure lands in its `error` |
 //! | `rack.load.cancel` | | `{ cancelled }`: gives up the plugin loading; the current one stays |
-//! | `rack.presets` | | `{ plugin, user, current, canSave }`: the hosted plugin's presets (its own, then its preset files; each `{ name, category, creator, factory, preset }`), the user's preset names, the one loaded last, and whether user presets can be kept |
+//! | `rack.presets` | | `{ plugin, user, current, canSave, canSaveToPlugin }`: the hosted plugin's presets (its own, then its preset files; each `{ name, category, creator, factory, preset }`), the user's preset names, the one loaded last, whether user presets can be kept, and whether the plugin keeps presets saved through it |
 //! | `rack.presets.load` | `preset` (a `preset` from `rack.presets`) | `{ ok }`: only a preset the list gave |
 //! | `rack.presets.loadUser` | `name` | `{ ok }`: the user's preset into the hosted plugin |
 //! | `rack.presets.save` | `name` | `{ ok }`: the hosted plugin's state as the user's preset `name` |
 //! | `rack.presets.delete` | `name` | `{ ok }` |
+//! | `rack.presets.saveToPlugin` | `name` | `{ ok }`: the hosted plugin's state as its own preset `name`, where it keeps them (`canSaveToPlugin`) |
+//! | `rack.presets.deleteFromPlugin` | `preset` (a user's `preset` from `rack.presets`) | `{ ok }`: only one the list gave that isn't the plugin's factory preset |
 //! | `rack.reload` / `rack.unload` | | `{ ok }` |
 //! | `rack.rollback` | | `{ ok }`: loads the last build that worked again, with its state and mapping |
 //! | `rack.changes` | | what the last new build changed ([`ChangeSummary`](crate::changes::ChangeSummary)), or `null` |
@@ -109,6 +111,8 @@ pub const COMMANDS: &[&str] = &[
     "rack.presets.loadUser",
     "rack.presets.save",
     "rack.presets.delete",
+    "rack.presets.saveToPlugin",
+    "rack.presets.deleteFromPlugin",
     "rack.reload",
     "rack.unload",
     "rack.rollback",
@@ -264,6 +268,8 @@ const LOCAL_USER_ONLY: &[&str] = &[
     // They replace or delete what the user saved.
     "rack.presets.save",
     "rack.presets.delete",
+    "rack.presets.saveToPlugin",
+    "rack.presets.deleteFromPlugin",
 ];
 
 fn allowed(network: &super::RackNetwork, name: &str) -> Result<(), String> {
@@ -405,6 +411,16 @@ fn dispatch(main: &mut Main, shared: &Shared, name: &str, args: &Value) -> Resul
             let name: String = arg(args, "name")?;
             let id = slot_arg(main, args)?;
             main.delete_user_preset(id, &name).map(|()| ok())
+        }
+        "rack.presets.saveToPlugin" => {
+            let name: String = arg(args, "name")?;
+            let id = slot_arg(main, args)?;
+            main.save_plugin_preset(id, &name).map(|()| ok())
+        }
+        "rack.presets.deleteFromPlugin" => {
+            let preset: nova_plugin_host::PresetRef = arg(args, "preset")?;
+            let id = slot_arg(main, args)?;
+            main.delete_plugin_preset(id, &preset).map(|()| ok())
         }
         "rack.reload" => main.reload(shared, slot_arg(main, args)?).map(|()| ok()),
         "rack.rollback" => main.roll_back(shared, slot_arg(main, args)?).map(|()| ok()),

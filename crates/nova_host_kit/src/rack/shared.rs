@@ -46,6 +46,7 @@ mod session;
 mod slots;
 #[cfg(test)]
 mod tests;
+mod track;
 mod watch;
 
 pub(crate) use macro_cell::MacroCell;
@@ -561,6 +562,7 @@ impl Main {
             policy: setup.policy,
             crossfade,
             menu_items: menus::items(spec.macro_ids.len()),
+            track: None,
         };
         let (inputs, outputs) = layout.shapes();
         let mut graph = SlotGraph::new(SlotGraphConfig {

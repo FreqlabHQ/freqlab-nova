@@ -338,6 +338,13 @@ fn hosts_gain(plugins: &Plugins, isolation: Isolation) {
         text.contains("dB"),
         "{isolation:?}: macro 1 shows Gain's text, got {text:?}"
     );
+    // A typed value is read by Gain itself, in its own units.
+    let typed = rack.text_to_param(macro_1, "-6 dB");
+    let shown = typed.and_then(|value| rack.param_to_text(macro_1, value));
+    assert!(
+        shown.as_deref().is_some_and(|text| text.starts_with("-6")),
+        "{isolation:?}: \"-6 dB\" reads as {typed:?}, shown {shown:?}"
+    );
     // Macro 1 at 0 takes Gain to its minimum.
     rack.set_param(macro_1, 0.0).unwrap();
     let out = run_fx(&mut processor, 16, 0.5);

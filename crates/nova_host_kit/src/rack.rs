@@ -62,7 +62,7 @@ use nova_plugin_api::{
     PluginFactory, PluginFeature, PluginGuiExtension, PluginInstance, PluginInstanceContext,
     PluginLatencyExtension, PluginNotePortsExtension, PluginParamsQuery, PluginRenderExtension,
     PluginRenderMode, PluginResult, PluginStateExtension, PluginSurroundExtension,
-    PluginTailExtension, PreparedStateSave, ProcessMode, State,
+    PluginTailExtension, PluginTrackInfoExtension, PreparedStateSave, ProcessMode, State,
 };
 
 pub use commands::COMMANDS;
@@ -318,6 +318,7 @@ struct RackInstance {
 impl RackInstance {
     fn new(spec: &'static RackSpec, host: HostInfo, context: &PluginInstanceContext) -> Self {
         let shared = Arc::new(Shared::new(spec, host, context));
+        shared.with_main(shared::Main::track_changed);
         let idler = start_idler(&shared);
         Self { shared, idler }
     }
@@ -442,6 +443,21 @@ impl PluginInstance for RackInstance {
 
     fn render(&self) -> Option<Arc<dyn PluginRenderExtension>> {
         Some(Arc::new(RackRender(self.shared.clone())))
+    }
+
+    fn track_info(&self) -> Option<Arc<dyn PluginTrackInfoExtension>> {
+        Some(Arc::new(RackTrack(self.shared.clone())))
+    }
+}
+
+/// The host's track changed: the hosted plugins are told.
+struct RackTrack(Arc<Shared>);
+
+impl PluginTrackInfoExtension for RackTrack {
+    fn changed(&self) {
+        if self.0.with_main(shared::Main::track_changed).is_none() {
+            log::debug!("rack: the track change wasn't passed on (main side busy)");
+        }
     }
 }
 

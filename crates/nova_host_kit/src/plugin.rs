@@ -9,8 +9,9 @@ use std::path::PathBuf;
 use nova_graph::Node;
 use nova_plugin_host::nesting::{HostingChain, load_nested};
 use nova_plugin_host::{
-    CrashInfo, HostError, HostInfo, HostRequest, HostedPlugin, InProcessPlugin, ParamInfo,
-    PluginDescription, PluginFormat, PortRequest, PortShapes, Tail,
+    CrashInfo, HostError, HostInfo, HostRequest, HostedPlugin, InProcessPlugin, NotePorts,
+    ParamInfo, PluginDescription, PluginFormat, PluginPreset, PortRequest, PortShapes, PresetRef,
+    Tail, TrackInfo,
 };
 use raw_window_handle::RawWindowHandle;
 use serde::{Deserialize, Serialize};
@@ -164,6 +165,19 @@ fn size((width, height): (u32, u32)) -> Size {
     Size::new(width, height)
 }
 
+/// Whether the helper refused to embed an editor, rather than failing to answer: a refusal
+/// stands (the editor floats from then on), a timeout or crash doesn't.
+#[cfg_attr(
+    not(windows),
+    allow(
+        dead_code,
+        reason = "the helper embeds editors it may refuse on Windows only"
+    )
+)]
+fn refused_embedding<T>(embedded: &Result<T, HostError>) -> bool {
+    matches!(embedded, Err(HostError::Remote(_)))
+}
+
 impl std::fmt::Debug for LoadedPlugin {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LoadedPlugin")
@@ -313,6 +327,23 @@ impl LoadedPlugin {
         self.hosted().param_to_text(id, value)
     }
 
+    /// The value (in the format's own units) `text` names for parameter `id`, as the
+    /// plugin reads it (see [`HostedPlugin::text_to_param`]); `None` when it can't.
+    pub fn text_to_param(&self, id: u32, text: &str) -> Option<f64> {
+        self.hosted().text_to_param(id, text)
+    }
+
+    /// The note ports and their dialects, read from the plugin (see
+    /// [`HostedPlugin::note_ports`]).
+    pub fn note_ports(&self) -> NotePorts {
+        self.hosted().note_ports()
+    }
+
+    /// Tells the plugin about the track it is on; whether it listens.
+    pub fn set_track_info(&mut self, info: &TrackInfo) -> bool {
+        self.hosted_mut().set_track_info(info)
+    }
+
     /// Sets a parameter (in the format's own units); while active it reaches the audio
     /// half at its next block.
     ///
@@ -346,7 +377,7 @@ impl LoadedPlugin {
 
     /// The plugin's own presets, then its preset files in the format's folders, for a
     /// browser. Out of process its own are asked of the helper.
-    pub fn presets(&mut self) -> Vec<nova_plugin_host::PluginPreset> {
+    pub fn presets(&mut self) -> Vec<PluginPreset> {
         let mut presets = self.hosted_mut().presets();
         presets.extend(nova_plugin_host::preset_files(&self.description));
         presets
@@ -358,8 +389,35 @@ impl LoadedPlugin {
     ///
     /// As [`HostedPlugin::load_preset`]; out of process also [`HostError::Crashed`] or
     /// [`HostError::TimedOut`] when the helper is down or doesn't answer.
-    pub fn load_preset(&mut self, preset: &nova_plugin_host::PresetRef) -> Result<(), HostError> {
+    pub fn load_preset(&mut self, preset: &PresetRef) -> Result<(), HostError> {
         self.hosted_mut().load_preset(preset)
+    }
+
+    /// Whether the plugin keeps presets the user saves through it (see
+    /// [`HostedPlugin::can_save_presets`]).
+    pub fn can_save_presets(&self) -> bool {
+        self.hosted().can_save_presets()
+    }
+
+    /// Saves the plugin's state as its own preset `name`, replacing one of the user's of
+    /// that name.
+    ///
+    /// # Errors
+    ///
+    /// As [`HostedPlugin::save_preset`]; out of process also [`HostError::Crashed`] or
+    /// [`HostError::TimedOut`] when the helper is down or doesn't answer.
+    pub fn save_preset(&mut self, name: &str) -> Result<PluginPreset, HostError> {
+        self.hosted_mut().save_preset(name)
+    }
+
+    /// Deletes a preset [`save_preset`](Self::save_preset) made.
+    ///
+    /// # Errors
+    ///
+    /// As [`HostedPlugin::delete_preset`]; out of process also [`HostError::Crashed`] or
+    /// [`HostError::TimedOut`] when the helper is down or doesn't answer.
+    pub fn delete_preset(&mut self, preset: &PresetRef) -> Result<(), HostError> {
+        self.hosted_mut().delete_preset(preset)
     }
 
     /// Asks for audio port layouts, all or none (inactive only); ports not named keep
@@ -430,13 +488,16 @@ impl LoadedPlugin {
         requests
     }
 
-    /// The tail, where the format reports it outside processing.
+    /// The tail at `sample_rate`, in process or out; `None` when the plugin doesn't say
+    /// (see [`HostedPlugin::tail`]).
     pub fn tail(&self, sample_rate: f64) -> Option<Tail> {
-        match &self.instance {
-            Instance::Local(plugin) => plugin.tail(sample_rate),
-            #[cfg(any(unix, windows))]
-            Instance::Remote(_) => None,
-        }
+        self.hosted().tail(sample_rate)
+    }
+
+    /// Whether [`tail`](Self::tail) is the host's estimate rather than the plugin's own
+    /// (a format that can't report one).
+    pub fn tail_is_estimate(&self) -> bool {
+        self.hosted().tail_is_estimate()
     }
 
     /// CLAP thread-rule violations the host caught (in-process CLAP, debug builds).
@@ -500,8 +561,9 @@ impl LoadedPlugin {
 
     /// Whether the editor can be embedded in the host's window: in process, and out of
     /// process where another process's window can be its parent (an X11 window on Linux,
-    /// a cross-process child window on Windows) until the helper refuses. macOS has no
-    /// public way to show another process's view in a window: there it floats.
+    /// a cross-process child window on Windows) until the helper refuses (on Windows, where
+    /// it then floats). macOS has no public way to show another process's view in a
+    /// window: there it floats.
     pub fn can_embed_editor(&self) -> bool {
         match self.isolation() {
             Isolation::InProcess => true,
@@ -522,8 +584,10 @@ impl LoadedPlugin {
     }
 
     /// Embeds the editor in `parent`; returns its size. Out of process the helper's plugin
-    /// takes `parent` (an X11 window, or a window handle on Windows) as its parent; a helper
-    /// that refuses is remembered ([`can_embed_editor`](Self::can_embed_editor)).
+    /// takes `parent` (an X11 window, or a window handle on Windows) as its parent; on
+    /// Windows a helper that refuses ([`HostError::Remote`]) is remembered
+    /// ([`can_embed_editor`](Self::can_embed_editor)), while one that timed out or crashed
+    /// is asked again next time.
     ///
     /// # Errors
     ///
@@ -548,7 +612,7 @@ impl LoadedPlugin {
                 }
                 RawWindowHandle::Win32(window) if cfg!(windows) => {
                     let embedded = plugin.embed_editor(window.hwnd.get() as u64).map(size);
-                    self.embed_refused = embedded.is_err();
+                    self.embed_refused = refused_embedding(&embedded);
                     embedded
                 }
                 _ => Err(HostError::Unsupported(
@@ -590,6 +654,8 @@ impl LoadedPlugin {
                 // Above other windows only while one of the host's is in front.
                 #[cfg(windows)]
                 window.float_with(std::process::id());
+                #[cfg(target_os = "macos")]
+                window.set_hides_on_deactivate(true);
                 window.show(opened.0, opened.1);
                 self.floating = Some(window);
                 self.editor = EditorState::Floating;
@@ -736,8 +802,9 @@ impl LoadedPlugin {
         }
     }
 
-    /// Passes the host's display scale down. macOS editors work in points and read the
-    /// backing scale from their window, so nothing is passed there.
+    /// Passes the host's display scale down, to the helper's editor too. macOS editors
+    /// work in points and read the backing scale from their window, so nothing is passed
+    /// there. Whether the editor took it.
     pub fn set_editor_scale(&mut self, scale: f64) -> bool {
         if cfg!(target_os = "macos") {
             return false;
@@ -745,7 +812,7 @@ impl LoadedPlugin {
         match &mut self.instance {
             Instance::Local(plugin) => plugin.set_editor_scale(scale),
             #[cfg(any(unix, windows))]
-            Instance::Remote(_) => false,
+            Instance::Remote(plugin) => plugin.set_editor_scale(scale),
         }
     }
 
@@ -791,6 +858,26 @@ impl LoadedPlugin {
 impl Drop for LoadedPlugin {
     fn drop(&mut self) {
         self.close_editor();
+    }
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_helpers_refusal_to_embed_stands() {
+        assert!(refused_embedding::<()>(&Err(HostError::Remote(
+            "no embeddable editor".into()
+        ))));
+        assert!(!refused_embedding::<()>(&Err(HostError::Crashed(
+            CrashInfo::default()
+        ))));
+        assert!(!refused_embedding::<()>(&Err(HostError::TimedOut {
+            call: "embed_editor".into(),
+            millis: 10_000,
+        })));
+        assert!(!refused_embedding(&Ok(())));
     }
 }
 
