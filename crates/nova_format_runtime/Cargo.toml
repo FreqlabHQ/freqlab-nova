@@ -28,8 +28,9 @@ libloading = { workspace = true }
 libc = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-# The host clock: the performance counter; `keep_library_loaded`: `GetModuleHandleExW`.
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_Performance"] }
+# The host clock: the performance counter; `keep_library_loaded`: `GetModuleHandleExW`;
+# `MainTick`: a thread timer.
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_Performance", "Win32_UI_WindowsAndMessaging"] }
 
 [features]
 # `testing::FaultEntry`: a plugin that panics on request, for the backends' fault tests.
