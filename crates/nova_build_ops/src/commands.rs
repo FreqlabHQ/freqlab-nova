@@ -111,7 +111,8 @@ pub fn build_native_vst3(ctx: &BuildContext, profile: BuildProfile) -> Result<()
     build_step(build::build_native_vst3(ctx, profile))
 }
 
-/// Builds the plugin crate for AU and packages the native AU bundle.
+/// Builds the plugin crate for AU and packages the native AU bundle, warning first about
+/// what plugin.toml declares that Logic handles differently.
 ///
 /// # Errors
 ///
@@ -120,6 +121,7 @@ pub fn build_native_vst3(ctx: &BuildContext, profile: BuildProfile) -> Result<()
 /// - cargo fails, or the library is missing or doesn't export the AU factory.
 /// - Writing, stripping or signing the bundle fails.
 pub fn build_native_au(ctx: &BuildContext, profile: BuildProfile) -> Result<()> {
+    build::warn_logic_limits(&ctx.metadata);
     build_step(build::build_native_au(ctx, profile))
 }
 
@@ -145,6 +147,7 @@ pub fn build_native_aax(ctx: &BuildContext, profile: BuildProfile) -> Result<()>
 /// - cargo fails or its program is missing afterwards.
 /// - Writing, stripping or signing the app or extension fails.
 pub fn build_native_auv3(ctx: &BuildContext, profile: BuildProfile) -> Result<()> {
+    build::warn_logic_limits(&ctx.metadata);
     build_step(build::build_native_auv3(ctx, profile))
 }
 
@@ -199,6 +202,9 @@ pub fn build_wrapper_target(
     target: WrapperTarget,
     standalone_plugin_id: Option<&str>,
 ) -> Result<()> {
+    if target == WrapperTarget::Au {
+        build::warn_logic_limits(&ctx.metadata);
+    }
     build_step(build::build_wrapper_target(
         ctx,
         profile,
