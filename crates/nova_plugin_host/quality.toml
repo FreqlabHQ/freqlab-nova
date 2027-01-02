@@ -3,3 +3,7 @@
 [[file_length.allow]]
 path = "vst3/shim.cpp"
 reason = "The VST3 shim is one translation unit by design: build.rs compiles a single Nova source against the SDK, the host-side COM classes share file-local helpers and one anonymous namespace, and the C functions over them mirror vst3/ffi.rs in one place. Splitting it means a private header that re-declares those classes and more build wiring, for a file that is read top to bottom beside ffi.rs."
+
+[[file_length.allow]]
+path = "tests/remote.rs"
+reason = "The out-of-process suite drives one helper per test through a shared harness (fixtures, timing helpers, the misbehaving plugins); it reads as one suite of what crossing the process boundary must keep, a few lines past the limit."
