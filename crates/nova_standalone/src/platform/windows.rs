@@ -8,13 +8,14 @@
 //! dispatching the timer, so the app is borrowed with `try_borrow_mut` and a tick that
 //! finds it busy is skipped, as on macOS.
 
+mod app_menus;
 #[cfg(not(feature = "webview-settings"))]
 mod settings_menus;
 #[cfg(feature = "webview-settings")]
 mod settings_window;
 
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use ::windows::Win32::Foundation::{
@@ -37,7 +38,10 @@ use ::windows::Win32::UI::HiDpi::{
 #[cfg(feature = "webview-settings")]
 use ::windows::Win32::UI::Input::KeyboardAndMouse::VK_OEM_COMMA;
 use ::windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
-use ::windows::Win32::UI::Shell::{FileOpenDialog, FileSaveDialog, IFileDialog, SIGDN_FILESYSPATH};
+use ::windows::Win32::UI::Shell::{
+    FileOpenDialog, FileSaveDialog, IFileDialog, IShellItem, SHCreateItemFromParsingName,
+    SIGDN_FILESYSPATH,
+};
 use ::windows::Win32::UI::WindowsAndMessaging::{
     ACCEL, AppendMenuW, CW_USEDEFAULT, CheckMenuItem, CreateAcceleratorTableW, CreateMenu,
     CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyAcceleratorTable, DestroyWindow,
@@ -48,9 +52,9 @@ use ::windows::Win32::UI::WindowsAndMessaging::{
     MF_UNCHECKED, MSG, MessageBoxW, PostQuitMessage, RegisterClassExW, SIZE_MINIMIZED, SW_SHOW,
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
     SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateAcceleratorW, TranslateMessage,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_KEYDOWN,
-    WM_SIZE, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSEXW, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
-    WS_OVERLAPPED, WS_SYSMENU, WS_THICKFRAME,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED,
+    WM_INITMENUPOPUP, WM_KEYDOWN, WM_SIZE, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSEXW, WS_CAPTION,
+    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_THICKFRAME,
 };
 use ::windows::core::{HSTRING, PCWSTR, w};
 
@@ -58,11 +62,11 @@ use nova_plugin_api::{GuiSize, HostWindow};
 
 use super::STATE_EXTENSION;
 use crate::app::{App, EMPTY_SIZE, TICK};
+use crate::menu::{AppMenu, MenuAction, MenuOutcome};
+use crate::presets::PRESET_EXTENSION;
 use crate::settings::WindowFrame;
 #[cfg(not(feature = "webview-settings"))]
 use crate::settings_menu::SettingsMenu;
-#[cfg(not(feature = "webview-settings"))]
-use ::windows::Win32::UI::WindowsAndMessaging::WM_INITMENUPOPUP;
 
 const TIMER_ID: usize = 1;
 
@@ -77,6 +81,8 @@ const MUTE_INPUT: u16 = 6;
 const PLAY_STOP: u16 = 7;
 const REWIND: u16 = 8;
 const ABOUT: u16 = 9;
+const LOOP: u16 = 10;
+const RECORD: u16 = 11;
 
 /// The main window's style: resizable only when the editor is.
 const FIXED_STYLE: WINDOW_STYLE =
@@ -151,7 +157,13 @@ fn attach_parent_console() {
 pub(crate) fn run(mut app: App) -> ExitCode {
     super::install_quit_signals();
     let name = app.descriptor.name;
-    let window = match create_main_window(name, app.settings.mute_input, app.takes_audio_input()) {
+    let menus = app.app_menus();
+    let window = match create_main_window(
+        name,
+        app.settings.mute_input,
+        app.takes_audio_input(),
+        &menus,
+    ) {
         Ok(window) => window,
         Err(error) => {
             crate::console::error(format_args!("the window didn't open: {error}"));
@@ -207,11 +219,16 @@ pub(crate) fn run(mut app: App) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn create_main_window(name: &str, muted: bool, takes_input: bool) -> Result<HWND, String> {
+fn create_main_window(
+    name: &str,
+    muted: bool,
+    takes_input: bool,
+    menus: &[AppMenu],
+) -> Result<HWND, String> {
     let class = w!("NovaStandaloneWindow");
     register_class(class, main_procedure)?;
-    let menu =
-        build_menu(name, muted, takes_input).map_err(|error| format!("the menus: {error}"))?;
+    let menu = build_menu(name, muted, takes_input, menus)
+        .map_err(|error| format!("the menus: {error}"))?;
     // SAFETY: a registered class, a title and a menu the window then owns.
     unsafe {
         CreateWindowExW(
@@ -268,7 +285,12 @@ fn register_class(
     Ok(())
 }
 
-fn build_menu(name: &str, muted: bool, takes_input: bool) -> ::windows::core::Result<HMENU> {
+fn build_menu(
+    name: &str,
+    muted: bool,
+    takes_input: bool,
+    menus: &[AppMenu],
+) -> ::windows::core::Result<HMENU> {
     let item = |menu: HMENU, flags: MENU_ITEM_FLAGS, id: u16, text: &str| {
         // SAFETY: a menu this function made and a null-terminated title.
         unsafe { AppendMenuW(menu, flags, usize::from(id), &HSTRING::from(text)) }
@@ -287,6 +309,9 @@ fn build_menu(name: &str, muted: bool, takes_input: bool) -> ::windows::core::Re
         separator(file)?;
         item(file, MF_STRING, EXIT, "E&xit\tAlt+F4")?;
         AppendMenuW(bar, MF_POPUP, file.0 as usize, w!("&File"))?;
+        for &kind in AppMenu::BAR.iter().filter(|kind| menus.contains(kind)) {
+            app_menus::append(bar, kind)?;
+        }
 
         let audio = CreatePopupMenu()?;
         #[cfg(feature = "webview-settings")]
@@ -297,9 +322,21 @@ fn build_menu(name: &str, muted: bool, takes_input: bool) -> ::windows::core::Re
             let checked = if muted { MF_CHECKED } else { MF_UNCHECKED };
             item(audio, MF_STRING | checked, MUTE_INPUT, "&Mute Input")?;
         }
+        let port_menus: Vec<AppMenu> = AppMenu::AUDIO
+            .into_iter()
+            .filter(|kind| menus.contains(kind))
+            .collect();
+        if !port_menus.is_empty() {
+            separator(audio)?;
+            for kind in port_menus {
+                app_menus::append(audio, kind)?;
+            }
+        }
         separator(audio)?;
         item(audio, MF_STRING, PLAY_STOP, "&Play/Stop")?;
         item(audio, MF_STRING, REWIND, "&Rewind to Start")?;
+        item(audio, MF_STRING, LOOP, "&Loop")?;
+        item(audio, MF_STRING, RECORD, "Re&cord")?;
         #[cfg(not(feature = "webview-settings"))]
         settings_menus::append(audio, &SettingsMenu::TRANSPORT_MENUS)?;
         AppendMenuW(bar, MF_POPUP, audio.0 as usize, w!("&Audio"))?;
@@ -378,14 +415,8 @@ unsafe extern "system" fn main_procedure(
             tick(window);
             LRESULT(0)
         }
-        #[cfg(not(feature = "webview-settings"))]
         WM_INITMENUPOPUP => {
-            let menu = HMENU(wparam.0 as *mut std::ffi::c_void);
-            if let Some(kind) = settings_menus::kind(menu)
-                && let Some(view) = with_app(App::settings_view)
-            {
-                settings_menus::fill(kind, menu, &view);
-            }
+            menu_opening(HMENU(wparam.0 as *mut std::ffi::c_void));
             LRESULT(0)
         }
         WM_SIZE => {
@@ -421,6 +452,79 @@ unsafe extern "system" fn main_procedure(
     }
 }
 
+/// A menu is about to open: a settings menu or one that follows the plugin lists what is
+/// there now, and the Audio menu ticks the switches the plugin can change too.
+fn menu_opening(menu: HMENU) {
+    #[cfg(not(feature = "webview-settings"))]
+    if let Some(kind) = settings_menus::kind(menu) {
+        if let Some(view) = with_app(App::settings_view) {
+            settings_menus::fill(kind, menu, &view);
+        }
+        return;
+    }
+    if let Some(kind) = app_menus::kind(menu) {
+        if let Some(entries) = with_app(|app| app.menu_entries(kind)) {
+            app_menus::fill(kind, menu, entries);
+        }
+        return;
+    }
+    if AUDIO_MENU.with(Cell::get) == Some(menu)
+        && let Some(states) = with_app(|app| {
+            [
+                (LOOP, app.transport.is_looping()),
+                (RECORD, app.transport.is_recording()),
+                (MUTE_INPUT, app.settings.mute_input),
+            ]
+        })
+    {
+        for (id, on) in states {
+            let state = if on { MF_CHECKED } else { MF_UNCHECKED };
+            // SAFETY: the Audio menu; an ID it doesn't hold (Mute Input) changes nothing.
+            unsafe { CheckMenuItem(menu, u32::from(id), (MF_BYCOMMAND | state).0) };
+        }
+    }
+}
+
+/// Does what an item of a menu that follows the plugin, or of a context menu, says.
+fn perform(window: HWND, action: MenuAction) {
+    match with_app(|app| app.perform_menu_action(action)) {
+        Some(MenuOutcome::Done) => {}
+        Some(MenuOutcome::Failed(title, text)) => {
+            message_box(window, title, &text, MB_ICONERROR);
+        }
+        Some(MenuOutcome::ChoosePresetFile(folder)) => save_preset(window, folder.as_deref()),
+        None => message_box(window, "Nothing was done", super::APP_BUSY, MB_ICONERROR),
+    }
+}
+
+/// Presets > Save Preset As: asks for a file, in the plugin's preset folder.
+fn save_preset(window: HWND, folder: Option<&Path>) {
+    if let Some(folder) = folder {
+        // The folder is made for the first preset saved into it.
+        let _ = std::fs::create_dir_all(folder);
+    }
+    let file = FileKind {
+        label: "Preset",
+        extension: PRESET_EXTENSION,
+    };
+    let name = format!("Preset.{PRESET_EXTENSION}");
+    let path = match choose_file(window, file, Some(&name), folder) {
+        Ok(Some(path)) => path,
+        Ok(None) => return,
+        Err(error) => {
+            message_box(window, "The preset wasn't saved", &error, MB_ICONERROR);
+            return;
+        }
+    };
+    let saved = with_app(|app| app.save_user_preset(&path));
+    let error = match saved {
+        Some(Ok(())) => return,
+        Some(Err(error)) => error,
+        None => super::APP_BUSY.to_string(),
+    };
+    message_box(window, "The preset wasn't saved", &error, MB_ICONERROR);
+}
+
 fn tick(window: HWND) {
     if super::quit_requested() || QUIT_PENDING.with(Cell::get) {
         quit(window);
@@ -432,6 +536,11 @@ fn tick(window: HWND) {
     if let Some(size) = outcome.resize {
         set_client_size(window, size);
         with_app(|app| app.editor_resized(size));
+    }
+    if let Some(popup) = outcome.popup
+        && let Some(action) = app_menus::popup(window, popup.entries, popup.x, popup.y)
+    {
+        perform(window, action);
     }
 }
 
@@ -476,6 +585,12 @@ fn command(window: HWND, id: u16) {
         REWIND => {
             with_app(|app| app.transport.rewind());
         }
+        LOOP => {
+            with_app(|app| app.transport.set_looping(!app.transport.is_looping()));
+        }
+        RECORD => {
+            with_app(|app| app.transport.set_recording(!app.transport.is_recording()));
+        }
         ABOUT => {
             let about = with_app(|app| {
                 let descriptor = &app.descriptor;
@@ -491,19 +606,21 @@ fn command(window: HWND, id: u16) {
                 message_box(window, &title, &text, MB_ICONINFORMATION);
             }
         }
-        #[cfg(not(feature = "webview-settings"))]
         _ => {
+            #[cfg(not(feature = "webview-settings"))]
             if let Some(action) = settings_menus::chosen(id) {
                 with_app(|app| app.apply_settings_action(action));
+                return;
+            }
+            if let Some(action) = app_menus::chosen(id) {
+                perform(window, action);
             }
         }
-        #[cfg(feature = "webview-settings")]
-        _ => {}
     }
 }
 
 fn load_state(window: HWND) {
-    let path = match choose_state_file(window, None) {
+    let path = match choose_file(window, STATE_FILE, None, None) {
         Ok(Some(path)) => path,
         Ok(None) => return,
         Err(error) => {
@@ -537,7 +654,12 @@ fn save_state(window: HWND) {
             return;
         }
     };
-    let path = match choose_state_file(window, Some(&format!("{name}.{STATE_EXTENSION}"))) {
+    let path = match choose_file(
+        window,
+        STATE_FILE,
+        Some(&format!("{name}.{STATE_EXTENSION}")),
+        None,
+    ) {
         Ok(Some(path)) => path,
         Ok(None) => return,
         Err(error) => {
@@ -550,16 +672,33 @@ fn save_state(window: HWND) {
     }
 }
 
-/// The common file dialog for state files: an open dialog, or a save dialog suggesting
-/// `save_as`. `None` when cancelled.
-fn choose_state_file(owner: HWND, save_as: Option<&str>) -> Result<Option<PathBuf>, String> {
+/// A kind of file the dialogs offer.
+#[derive(Clone, Copy)]
+struct FileKind {
+    label: &'static str,
+    extension: &'static str,
+}
+
+const STATE_FILE: FileKind = FileKind {
+    label: "Plugin state",
+    extension: STATE_EXTENSION,
+};
+
+/// The common file dialog for `kind` files: an open dialog, or a save dialog suggesting
+/// `save_as`, starting in `folder` when given. `None` when cancelled.
+fn choose_file(
+    owner: HWND,
+    kind: FileKind,
+    save_as: Option<&str>,
+    folder: Option<&Path>,
+) -> Result<Option<PathBuf>, String> {
     let class = if save_as.is_some() {
         &FileSaveDialog
     } else {
         &FileOpenDialog
     };
-    let filter_name = HSTRING::from(format!("Plugin state (*.{STATE_EXTENSION})"));
-    let filter_spec = HSTRING::from(format!("*.{STATE_EXTENSION}"));
+    let filter_name = HSTRING::from(format!("{} (*.{})", kind.label, kind.extension));
+    let filter_spec = HSTRING::from(format!("*.{}", kind.extension));
     let filters = [COMDLG_FILTERSPEC {
         pszName: PCWSTR(filter_name.as_ptr()),
         pszSpec: PCWSTR(filter_spec.as_ptr()),
@@ -573,8 +712,16 @@ fn choose_state_file(owner: HWND, save_as: Option<&str>) -> Result<Option<PathBu
             .SetFileTypes(&filters)
             .map_err(|error| error.to_string())?;
         dialog
-            .SetDefaultExtension(&HSTRING::from(STATE_EXTENSION))
+            .SetDefaultExtension(&HSTRING::from(kind.extension))
             .map_err(|error| error.to_string())?;
+        if let Some(folder) = folder {
+            // A folder the shell can't parse leaves the dialog where it would start.
+            let item: ::windows::core::Result<IShellItem> =
+                SHCreateItemFromParsingName(&HSTRING::from(folder.as_os_str()), None);
+            if let Ok(item) = item {
+                let _ = dialog.SetFolder(&item);
+            }
+        }
         if let Some(name) = save_as {
             dialog
                 .SetFileName(&HSTRING::from(name))

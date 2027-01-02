@@ -12,22 +12,22 @@ use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAlert, NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate,
     NSApplicationTerminateReply, NSBackingStoreType, NSControlStateValueOff, NSControlStateValueOn,
-    NSEventModifierFlags, NSMenu, NSMenuItem, NSModalResponseOK, NSOpenPanel, NSSavePanel,
-    NSWindow, NSWindowDelegate, NSWindowStyleMask,
+    NSEventModifierFlags, NSMenu, NSMenuDelegate, NSMenuItem, NSMenuItemValidation,
+    NSModalResponseOK, NSOpenPanel, NSSavePanel, NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_foundation::{
     NSArray, NSNotification, NSObjectProtocol, NSPoint, NSRect, NSRunLoop, NSRunLoopCommonModes,
-    NSSize, NSString, NSTimer,
+    NSSize, NSString, NSTimer, NSURL,
 };
 
 use nova_plugin_api::{GuiSize, HostWindow};
 
 use crate::app::{App, EMPTY_SIZE, TICK};
+use crate::menu::{AppMenu, MenuOutcome, PopupMenu};
+use crate::presets::PRESET_EXTENSION;
 use crate::settings::WindowFrame;
 #[cfg(not(feature = "webview-settings"))]
 use crate::settings_menu::SettingsMenu;
-#[cfg(not(feature = "webview-settings"))]
-use objc2_app_kit::NSMenuDelegate;
 
 use super::STATE_EXTENSION;
 
@@ -104,17 +104,52 @@ define_class!(
         }
     }
 
-    #[cfg(not(feature = "webview-settings"))]
     unsafe impl NSMenuDelegate for Delegate {
-        /// A settings menu is about to open: list what is there now.
+        /// A settings menu or one that follows the plugin is about to open: list what is
+        /// there now.
         #[unsafe(method(menuNeedsUpdate:))]
         fn menu_needs_update(&self, menu: &NSMenu) {
-            let Some(kind) = super::settings_menus::kind(menu) else {
+            #[cfg(not(feature = "webview-settings"))]
+            if let Some(kind) = super::settings_menus::kind(menu) {
+                if let Some(view) = with_app(App::settings_view) {
+                    super::settings_menus::fill(self.mtm(), kind, menu, self.as_ref(), &view);
+                }
                 return;
-            };
-            if let Some(view) = with_app(App::settings_view) {
-                super::settings_menus::fill(self.mtm(), kind, menu, self.as_ref(), &view);
             }
+            if let Some(kind) = super::app_menus::kind(menu)
+                && let Some(entries) = with_app(|app| app.menu_entries(kind))
+            {
+                super::app_menus::fill(self.mtm(), kind, menu, self.as_ref(), entries);
+            }
+        }
+    }
+
+    unsafe impl NSMenuItemValidation for Delegate {
+        /// Ticks the transport's and the input's switches as they are now: the plugin can
+        /// change the loop and record switches itself.
+        #[unsafe(method(validateMenuItem:))]
+        fn validate_menu_item(&self, item: &NSMenuItem) -> bool {
+            let action = item.action();
+            let state = with_app(|app| {
+                if action == Some(sel!(toggleLoop:)) {
+                    Some(app.transport.is_looping())
+                } else if action == Some(sel!(toggleRecord:)) {
+                    Some(app.transport.is_recording())
+                } else if action == Some(sel!(toggleMuteInput:)) {
+                    Some(app.settings.mute_input)
+                } else {
+                    None
+                }
+            })
+            .flatten();
+            if let Some(on) = state {
+                item.setState(if on {
+                    NSControlStateValueOn
+                } else {
+                    NSControlStateValueOff
+                });
+            }
+            true
         }
     }
 
@@ -165,6 +200,33 @@ define_class!(
                 });
                 with_app(|app| app.editor_resized(size));
             }
+            if let Some(popup) = outcome.popup {
+                self.show_popup(popup);
+            }
+        }
+
+        /// An item of a menu that follows the plugin, or of a context menu.
+        #[unsafe(method(chooseMenuItem:))]
+        fn choose_menu_item(&self, sender: &NSMenuItem) {
+            let Some(action) = super::app_menus::chosen(sender) else {
+                return;
+            };
+            match with_app(|app| app.perform_menu_action(action)) {
+                Some(MenuOutcome::Done) => {}
+                Some(MenuOutcome::Failed(title, text)) => alert(self.mtm(), title, &text),
+                Some(MenuOutcome::ChoosePresetFile(folder)) => self.save_preset(folder),
+                None => alert(self.mtm(), "Nothing was done", super::APP_BUSY),
+            }
+        }
+
+        #[unsafe(method(toggleLoop:))]
+        fn toggle_loop(&self, _sender: Option<&AnyObject>) {
+            with_app(|app| app.transport.set_looping(!app.transport.is_looping()));
+        }
+
+        #[unsafe(method(toggleRecord:))]
+        fn toggle_record(&self, _sender: Option<&AnyObject>) {
+            with_app(|app| app.transport.set_recording(!app.transport.is_recording()));
         }
 
         #[cfg(feature = "webview-settings")]
@@ -268,6 +330,60 @@ impl Delegate {
         // SAFETY: NSObject's designated initialiser.
         unsafe { msg_send![super(this), init] }
     }
+
+    /// The editor's context menu, over the window's content.
+    fn show_popup(&self, popup: PopupMenu) {
+        let Some(view) = WINDOW.with(|window| {
+            window
+                .borrow()
+                .as_ref()
+                .and_then(|window| window.contentView())
+        }) else {
+            return;
+        };
+        super::app_menus::popup(
+            self.mtm(),
+            &view,
+            self.as_ref(),
+            popup.entries,
+            popup.x,
+            popup.y,
+        );
+    }
+
+    /// Presets > Save Preset As: asks for a file, in the plugin's preset folder.
+    fn save_preset(&self, folder: Option<std::path::PathBuf>) {
+        let mtm = self.mtm();
+        let panel = NSSavePanel::savePanel(mtm);
+        if let Some(folder) = folder {
+            // The folder is made for the first preset saved into it.
+            let _ = std::fs::create_dir_all(&folder);
+            let url = NSURL::fileURLWithPath_isDirectory(
+                &NSString::from_str(&folder.to_string_lossy()),
+                true,
+            );
+            panel.setDirectoryURL(Some(&url));
+        }
+        panel.setNameFieldStringValue(&NSString::from_str(&format!("Preset.{PRESET_EXTENSION}")));
+        let types = NSArray::from_retained_slice(&[NSString::from_str(PRESET_EXTENSION)]);
+        #[expect(
+            deprecated,
+            reason = "UTType needs another framework; the file type still works"
+        )]
+        panel.setAllowedFileTypes(Some(&types));
+        if panel.runModal() != NSModalResponseOK {
+            return;
+        }
+        let Some(path) = panel.URL().and_then(|url| url.path()) else {
+            return;
+        };
+        let path = std::path::PathBuf::from(path.to_string());
+        match with_app(|app| app.save_user_preset(&path)) {
+            Some(Ok(())) => {}
+            Some(Err(error)) => alert(mtm, "The preset wasn't saved", &error),
+            None => alert(mtm, "The preset wasn't saved", super::APP_BUSY),
+        }
+    }
 }
 
 fn update_mute_item(muted: bool) {
@@ -351,6 +467,7 @@ fn build_menus(
     name: &str,
     muted: bool,
     takes_input: bool,
+    menus: &[AppMenu],
 ) -> Retained<NSMenu> {
     let command = NSEventModifierFlags::Command;
     let none = NSEventModifierFlags::empty();
@@ -486,6 +603,10 @@ fn build_menus(
             ),
         ],
     );
+    for &kind in AppMenu::BAR.iter().filter(|kind| menus.contains(kind)) {
+        let (holder, _) = super::app_menus::holder(mtm, kind, ProtocolObject::from_ref(delegate));
+        bar.addItem(&holder);
+    }
     let mute = item(
         mtm,
         "Mute Input",
@@ -517,6 +638,16 @@ fn build_menus(
     if takes_input {
         audio.push(mute.clone());
     }
+    let port_menus: Vec<AppMenu> = AppMenu::AUDIO
+        .into_iter()
+        .filter(|kind| menus.contains(kind))
+        .collect();
+    if !port_menus.is_empty() {
+        audio.push(separator());
+        for kind in port_menus {
+            audio.push(super::app_menus::holder(mtm, kind, ProtocolObject::from_ref(delegate)).0);
+        }
+    }
     audio.extend([
         separator(),
         item(
@@ -531,6 +662,15 @@ fn build_menus(
             mtm,
             "Rewind to Start",
             Some(sel!(rewind:)),
+            "",
+            none,
+            Some(target),
+        ),
+        item(mtm, "Loop", Some(sel!(toggleLoop:)), "", none, Some(target)),
+        item(
+            mtm,
+            "Record",
+            Some(sel!(toggleRecord:)),
             "",
             none,
             Some(target),
@@ -581,6 +721,7 @@ pub(crate) fn run(mut app: App) -> ExitCode {
         &name,
         app.settings.mute_input,
         app.takes_audio_input(),
+        &app.app_menus(),
     )));
 
     app.start();

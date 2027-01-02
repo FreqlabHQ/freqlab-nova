@@ -92,6 +92,24 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   would share.
 - `icon` in plugin.toml gives the standalone app an icon, from one square PNG: the macOS
   `.icns`, the Windows program's icon, and the Linux menu entry's.
+- The standalone app shows the plugin's context-menu items as native menus on macOS and
+  Windows: a parameter's (MIDI learn's among them) where the editor asks
+  (`nova.param.contextMenu`), and those for the plugin itself in a Plugin menu.
+- The standalone app's Presets menu loads the plugin's factory presets (by category) and
+  the user's, and Save Preset As saves into the plugin's user preset folder, where its
+  editor and hosts find them (`PluginPresetLoadExtension::save_user_preset` and
+  `user_preset_folder` in `nova_plugin_api`).
+- The standalone app's Audio menu picks the plugin's bus configuration and main channel
+  layout, and routes each audio port, side-chains and aux outputs included, to the device
+  channels chosen or off (the plugin is told a port is off). All are kept between
+  launches.
+- The standalone app's transport gives the plugin a steady sample clock, the system time,
+  the samples to the next MIDI clock, a loop (Audio > Loop; a block ends at the loop's end
+  as in a DAW) and a record switch, and takes every transport request a plugin makes.
+- The standalone app sends a plugin's note chokes, voice ends and note expressions to its
+  MIDI outputs, and MIDI 2.0 as MIDI 2.0 on macOS (with per-note expressions and 16-bit
+  velocities). It passes the audio device's workgroup to the plugin (macOS) and logs the
+  plugin's latency.
 - Every Windows binary Nova builds carries version information (product, company,
   version and copyright, in Explorer's Properties > Details), with both backends.
 - `nova bundle --symbols` keeps the release binaries' debug symbols (`.dSYM`, `.debug` or

@@ -70,6 +70,8 @@ fn save_state_file(path: &std::path::Path, state: &[u8]) -> Result<(), StateNoti
 }
 
 #[cfg(target_os = "macos")]
+mod app_menus;
+#[cfg(target_os = "macos")]
 mod macos;
 #[cfg(all(target_os = "macos", not(feature = "webview-settings")))]
 mod settings_menus;

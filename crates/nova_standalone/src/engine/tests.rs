@@ -4,6 +4,8 @@ use nova_plugin_api::{AudioPortChannels, ParamFlushContext, PluginResult, Proces
 use nova_sync::spsc;
 use std::sync::Mutex;
 
+mod transport;
+
 /// Doubles its input, records the MIDI it gets as (frame, status, key) and each SysEx,
 /// and sends a note at frame 3 of every block.
 struct Doubler {
@@ -90,7 +92,7 @@ fn rig(inputs: Vec<u32>, outputs: Vec<u32>, period: u32) -> Rig {
     let mut engine = Engine::new(
         shared.clone(),
         Arc::new(TransportControl::new(120.0, (4, 4), true)),
-        PortLayout { inputs, outputs },
+        PortLayout::new(inputs, outputs, &crate::routing::Routing::default()),
         EngineMidi {
             input,
             input_sysex,
