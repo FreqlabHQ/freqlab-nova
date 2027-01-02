@@ -302,6 +302,21 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   the size of the view it made; and a plugin with more ports than the change queue holds
   takes a whole state while running.
 - A hosted plugin's context menu opens under where it was clicked in an embedded editor.
+- The native AAX backend applies Pro Tools automation with the block it was written for,
+  through a data-in packet the host times with the audio, not a buffer or two early when
+  the main thread hears of it.
+- Native AAX: positions are delay-compensated while playing and sit at the edit
+  selection's start while stopped; AudioSuite passes render in the offline mode; SysEx goes
+  both ways; renamed parameters reach Pro Tools 2023.3 and later; a value a plugin sets
+  outside a gesture is touched and released; every parameter reports at most 2048 steps,
+  the AAX Validator's limit; and a note effect passes its track's audio through and may
+  name any layout in `aax_plugin_ids`, so it loads on surround tracks.
+- Native AAX built against AAX SDK 2.10 or later takes Pro Tools' GUI scale factor
+  (`UpdateScalingFactor`), so plugin windows follow Windows display scaling in Pro Tools
+  2026.11.
+- `aax_always_process` in plugin.toml keeps Pro Tools processing a plugin through
+  silence, so Dynamic Plug-In Processing doesn't cut its tail; on by default for reverb
+  and delay effects. `aax_latency` tells AAX hosts the plugin's latency when they scan it.
 
 [Unreleased]: https://github.com/FreqlabHQ/freqlab-nova/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/FreqlabHQ/freqlab-nova/releases/tag/v0.1.0
