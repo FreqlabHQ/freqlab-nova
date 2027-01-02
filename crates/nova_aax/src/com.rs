@@ -70,6 +70,7 @@ interfaces! {
     AAX_IACFController_V2Vtbl => IID_IAAXControllerV2,
     AAX_IACFController_V3Vtbl => IID_IAAXControllerV3,
     AAX_IACFTransportVtbl => IID_IAAXTransportV1,
+    AAX_IACFTransport_V2Vtbl => IID_IAAXTransportV2,
     AAX_IACFAutomationDelegateVtbl => IID_IAAXAutomationDelegateV1,
     AAX_IACFViewContainerVtbl => IID_IAAXViewContainerV1,
     AAX_IACFEffectParametersVtbl => IID_IAAXEffectParametersV1,

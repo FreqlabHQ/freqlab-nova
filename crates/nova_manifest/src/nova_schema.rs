@@ -376,6 +376,16 @@ pub struct PluginSection {
     /// copied into the AAX bundle's Resources folder.
     #[serde(default)]
     pub aax_page_table: Option<String>,
+    /// Keep Pro Tools processing the plugin's track while its input is silent (AAX
+    /// `Constraint_AlwaysProcess`), so a reverb or delay tail isn't cut off. Costs CPU for
+    /// the whole chain. Default: on for effects in the `reverb` or `delay` category or with
+    /// that CLAP feature, off otherwise.
+    #[serde(default)]
+    pub aax_always_process: Option<bool>,
+    /// The latency, in samples, the plugin reports when created, which AAX hosts are told
+    /// when they scan it (`LatencyContribution`). The plugin's own reports still apply.
+    #[serde(default)]
+    pub aax_latency: Option<u32>,
     /// A picture of the editor for hosts' plugin browsers (Cubase and Nuendo's plug-in
     /// manager): a PNG next to plugin.toml, at the editor's size. A file of the same name
     /// with `@2x` before `.png`, at twice the size, is used for Retina screens when present.

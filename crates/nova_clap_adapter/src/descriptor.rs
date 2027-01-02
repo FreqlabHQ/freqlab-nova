@@ -411,6 +411,8 @@ mod tests {
                 page_table_file: Some(c"Pages.xml"),
                 midi_input,
                 midi_output,
+                always_process: false,
+                latency: 0,
             }),
         }
     }

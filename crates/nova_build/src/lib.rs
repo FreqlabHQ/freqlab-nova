@@ -292,6 +292,11 @@ fn write_plugin_products(
                 "            midi_output: {},\n",
                 plugin.midi_output
             ));
+            rust.push_str(&format!(
+                "            always_process: {},\n",
+                plugin.aax_always_process
+            ));
+            rust.push_str(&format!("            latency: {},\n", plugin.aax_latency));
             rust.push_str("        }),\n");
         } else {
             rust.push_str("        aax: None,\n");
@@ -867,6 +872,8 @@ mod tests {
             format: 0x0001_0002,
         });
         plugin.aax_page_table = Some("Pages.xml".into());
+        plugin.aax_always_process = true;
+        plugin.aax_latency = 128;
         plugin.aax_meters.push(nova_manifest::AaxMeterConfig {
             param_id: 0x1234_5678,
             kind: "gain-reduction".into(),
@@ -882,6 +889,8 @@ mod tests {
         assert!(generated.contains("aux_outputs: PLUGIN_0_AAX_AUX_OUTPUTS,"));
         assert!(generated.contains("audiosuite: true,"));
         assert!(generated.contains("page_table_file: Some(c\"Pages.xml\"),"));
+        assert!(generated.contains("always_process: true,"));
+        assert!(generated.contains("latency: 128,"));
         // Stems go as the SDK's AAX_eStemFormat values; mono and stereo need no channel map.
         assert!(
             generated
@@ -975,6 +984,8 @@ mod tests {
                 aax_aux_outputs: Vec::new(),
                 aax_audiosuite: true,
                 aax_page_table: None,
+                aax_always_process: false,
+                aax_latency: 0,
                 vst3_snapshot: None,
                 icon: None,
                 midi_output: false,

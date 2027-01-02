@@ -45,6 +45,8 @@ instead.
 | `aax_categories` | `["effect"]` or `["software-generator"]` | Any of `eq`, `dynamics`, `pitch-shift`, `reverb`, `delay`, `modulation`, `harmonic`, `noise-reduction`, `dither`, `sound-field`, `hardware-generator`, `software-generator`, `wrapped-plugin`, `effect` and `midi-effect` |
 | `aax_audiosuite` | `true` | Also register for AudioSuite, Pro Tools' offline processing. Extra output buses are silent there |
 | `aax_page_table` | none | An AAX page table XML file next to plugin.toml, copied into the bundle's resources |
+| `aax_always_process` | `true` for effects in the `reverb` or `delay` category or with that CLAP feature, else `false` | Keep Pro Tools processing the plugin's track while its input is silent, so tails aren't cut off. It costs CPU for the whole chain |
+| `aax_latency` | `0` | The latency in samples the plugin has when created, told to AAX hosts when they scan it. The plugin's own latency reports still apply |
 | `vst3_snapshot` | none | A PNG of the editor next to plugin.toml, shown in Cubase's plug-in manager. A file with `@2x` before `.png` is used as the high-resolution version |
 | `development_only` | `[]` | Formats to build during development but leave out of release bundles |
 | `standalone_audio_input` | `true` for effects | Whether the standalone app opens the audio input (on macOS, this asks for microphone access) |
@@ -86,7 +88,7 @@ saved sessions.
 | `vst3_component` | always | A UUID. `nova new` generates one |
 | `vst3_replaces` | optional | VST3 class IDs of plugins this one replaces, as 32 hex digits or a UUID. Hosts then load this plugin in sessions saved with the old one |
 | `aax_manufacturer`, `aax_product` | `aax` | 4 printable ASCII characters each, no `/` |
-| `aax_plugin_ids` | `aax` | One ID per AAX stem layout, keyed by layout, such as `{ mono = "SpDM", stereo = "SpDS" }`. For `[audio] configs`, the key is `"in->out"`. Note effects use only `mono` and `stereo` |
+| `aax_plugin_ids` | `aax` | One ID per AAX stem layout, keyed by layout, such as `{ mono = "SpDM", stereo = "SpDS" }`. For `[audio] configs`, the key is `"in->out"`. A note effect takes any layout, one ID per track width it should load on, and passes the audio through |
 
 If you're moving a released plugin to Nova, keep its AU codes and parameter IDs
 (`host_id`) along with `vst3_replaces`.

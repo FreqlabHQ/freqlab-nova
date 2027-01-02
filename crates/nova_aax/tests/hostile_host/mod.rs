@@ -2,7 +2,11 @@
 //! for a chunk twice or without its size, renders while it saves, automates a bypassed
 //! plug-in, sends values that aren't numbers, initialises twice, and runs a plug-in whose
 //! processor or meter panics. The plug-in is the stub in this test binary, so these
-//! tests need the AAX SDK but no built bundle.
+//! tests need the AAX SDK but no built bundle. `timing` covers when the host's values
+//! reach the plug-in; `plugin_to_host` what the plug-in tells the host.
+
+mod plugin_to_host;
+mod timing;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -19,7 +23,16 @@ const LEVEL: &str = "00000001";
 /// The stub described to a host that accepts `aux_stems_accepted` aux output stems, and
 /// one instance of its stereo component.
 fn stub(aux_stems_accepted: usize) -> (Plugin, Instance) {
-    let plugin = Plugin::in_process(&ENTRY, HostConfig { aux_stems_accepted });
+    stub_in(HostConfig {
+        aux_stems_accepted,
+        ..HostConfig::default()
+    })
+}
+
+/// The stub described to a host configured as `config`, and one instance of its stereo
+/// component.
+fn stub_in(config: HostConfig) -> (Plugin, Instance) {
+    let plugin = Plugin::in_process(&ENTRY, config);
     // Under the plug-in's lock, so the stub's counters are this test's alone.
     CONTROL.reset();
     let instance = plugin.instantiate(ID, plugin.stereo(ID), Options::default());
@@ -272,6 +285,7 @@ fn initialize_fails_when_the_host_gives_no_sample_rate() {
         &ENTRY,
         HostConfig {
             aux_stems_accepted: 0,
+            ..HostConfig::default()
         },
     );
     CONTROL.reset();
@@ -310,6 +324,7 @@ fn an_audiosuite_instance_writes_the_main_stem_only() {
         &ENTRY,
         HostConfig {
             aux_stems_accepted: usize::MAX,
+            ..HostConfig::default()
         },
     );
     CONTROL.reset();
@@ -347,6 +362,20 @@ fn the_view_size_is_answered_before_the_view_has_a_container() {
     // The editor created for its size goes with the GUI.
     drop(gui);
     assert!(!CONTROL.editor_created.load(Ordering::Acquire));
+}
+
+/// Only with an SDK that has the GUI scale factor (2.10 and later).
+#[cfg(nova_aax_gui_scaling)]
+#[test]
+fn the_gui_takes_the_hosts_scale_factor_and_refuses_a_nonsense_one() {
+    let (_plugin, instance) = stub(usize::MAX);
+    let gui = instance.create_gui().expect("the stub has an editor");
+    assert_eq!(gui.update_scaling_factor(1.5), AAX_SUCCESS);
+    assert_eq!(gui.update_scaling_factor(0.0), AAX_ERROR_INVALID_ARGUMENT);
+    assert_eq!(
+        gui.update_scaling_factor(f32::NAN),
+        AAX_ERROR_INVALID_ARGUMENT
+    );
 }
 
 #[test]
@@ -453,7 +482,20 @@ fn the_chunk_and_transport_properties_are_set_on_the_effect_and_its_components()
             properties.get(AAX_eProperty_ObservesTransportState),
             Some(1)
         );
+        // The stub asks to be processed through silence.
+        assert_eq!(
+            properties.get(AAX_eProperty_Constraint_AlwaysProcess),
+            Some(1)
+        );
     }
+    // Its latency at creation, where hosts read process-level properties.
+    assert_eq!(
+        instance
+            .component
+            .properties
+            .get(AAX_eProperty_LatencyContribution),
+        Some(64)
+    );
 }
 
 #[test]
@@ -504,6 +546,7 @@ fn the_backend_bypass_delays_the_input_by_the_reported_latency() {
         &ENTRY,
         HostConfig {
             aux_stems_accepted: 0,
+            ..HostConfig::default()
         },
     );
     CONTROL.reset();

@@ -14,6 +14,8 @@ log = { workspace = true }
 nova_host_context = { workspace = true }
 nova_format_runtime = { workspace = true }
 nova_log = { workspace = true }
+# The speakers of the surround layout a stem format is.
+nova_manifest = { workspace = true }
 nova_midi = { workspace = true }
 nova_plugin_api = { workspace = true }
 nova_sync = { workspace = true }
@@ -28,8 +30,6 @@ nova_aax_gen = { workspace = true }
 clap-sys = { workspace = true }
 libloading = { workspace = true }
 nova_graph = { workspace = true }
-# The meter kinds plugin.toml names, which the describe phase's codes are held to.
-nova_manifest = { workspace = true }
 nova_plugin_host = { workspace = true, features = ["vst3"] }
 
 [lints]

@@ -163,6 +163,76 @@ fn aax_aux_outputs_audiosuite_and_page_table() {
 }
 
 #[test]
+fn a_reverb_or_delay_effect_keeps_pro_tools_processing_by_default() {
+    let plugin = |kind: &str, plugin_keys: &str| {
+        let text = aax_manifest(kind, "{ stereo = \"TsDS\" }", "")
+            .replace("[ids]", &format!("{plugin_keys}\n\n[ids]"));
+        let manifest = NovaManifest::parse(&text)
+            .unwrap()
+            .to_plugin_manifest()
+            .unwrap();
+        manifest.validate().unwrap();
+        manifest.plugins[0].clone()
+    };
+    let plain = plugin("effect", "");
+    assert!(
+        !plain.aax_always_process,
+        "a plain effect lets Pro Tools stop it"
+    );
+    assert_eq!(plain.aax_latency, 0);
+    assert!(plugin("effect", "aax_categories = [\"reverb\"]").aax_always_process);
+    assert!(plugin("effect", "clap_features = [\"delay\"]").aax_always_process);
+    assert!(
+        !plugin(
+            "effect",
+            "aax_categories = [\"delay\"]\naax_always_process = false"
+        )
+        .aax_always_process,
+        "the key wins over the default"
+    );
+    let keyed = plugin("effect", "aax_always_process = true\naax_latency = 256");
+    assert!(keyed.aax_always_process);
+    assert_eq!(keyed.aax_latency, 256);
+}
+
+#[test]
+fn a_note_effect_loads_on_any_track_width_with_the_native_backend() {
+    let ids = "{ stereo = \"TsNS\", \"5.1\" = \"TsN5\" }";
+    let error = NovaManifest::parse(&aax_manifest("note-effect", ids, ""))
+        .and_then(|manifest| manifest.to_plugin_manifest())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("wrapper AAX backend"), "{error}");
+
+    let native = "[build]\nbackends = { aax = \"native\" }\n";
+    let manifest = NovaManifest::parse(&aax_manifest("note-effect", ids, native))
+        .unwrap()
+        .to_plugin_manifest()
+        .unwrap();
+    manifest.validate().unwrap();
+    let stems: Vec<(&str, &str)> = manifest.plugins[0]
+        .aax_stem_configs
+        .iter()
+        .map(|stem| (stem.input.as_str(), stem.output.as_str()))
+        .collect();
+    assert_eq!(
+        stems,
+        [("5.1", "5.1"), ("stereo", "stereo")],
+        "in key order"
+    );
+
+    let error = NovaManifest::parse(&aax_manifest(
+        "note-effect",
+        "{ \"mono->stereo\" = \"TsNM\" }",
+        native,
+    ))
+    .and_then(|manifest| manifest.to_plugin_manifest())
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("names an input"), "{error}");
+}
+
+#[test]
 fn two_plugins_of_a_bundle_cannot_share_an_aax_identity() {
     let text = aax_manifest("effect", "{ stereo = \"TsDS\" }", "");
     let mut manifest = NovaManifest::parse(&text)

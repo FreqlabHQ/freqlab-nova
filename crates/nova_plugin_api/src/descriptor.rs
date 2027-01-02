@@ -187,6 +187,12 @@ pub struct AaxDescriptor {
     pub midi_input: bool,
     /// See `midi_input`.
     pub midi_output: bool,
+    /// Pro Tools keeps processing the plugin while its input is silent (AAX
+    /// `Constraint_AlwaysProcess`), for a tail dynamic processing would cut off.
+    pub always_process: bool,
+    /// The latency, in samples, hosts are told of when they scan the plugin
+    /// (`LatencyContribution`); the plugin's own reports still apply.
+    pub latency: u32,
 }
 
 /// Mirrors `clap_plugin_aax_stem_config_t` (clapwrapper/aax.h).

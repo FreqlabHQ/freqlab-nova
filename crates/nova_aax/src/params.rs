@@ -89,9 +89,9 @@ impl Param {
             None => 2,
             Some(info) if info.flags.is_stepped => {
                 let steps = info.max_value.floor() - info.min_value.ceil() + 1.0;
-                steps.clamp(1.0, f64::from(i32::MAX)) as i32
+                steps.clamp(1.0, f64::from(crate::quirks::MAX_STEPS)) as i32
             }
-            Some(_) => crate::quirks::CONTINUOUS_STEPS,
+            Some(_) => crate::quirks::MAX_STEPS,
         }
     }
 
@@ -313,7 +313,7 @@ mod tests {
         let gain = table.by_aax_id("1234abcd").unwrap();
         assert!((gain.to_plain(0.5) - -24.0).abs() < 1e-9);
         assert!((gain.to_normalized(12.0) - 1.0).abs() < 1e-12);
-        assert_eq!(gain.steps(), crate::quirks::CONTINUOUS_STEPS);
+        assert_eq!(gain.steps(), crate::quirks::MAX_STEPS);
         let mode = table.by_core_id(7).unwrap();
         assert_eq!(mode.steps(), 4);
         assert_eq!(mode.to_plain(0.4), 1.0);
@@ -321,6 +321,25 @@ mod tests {
         assert!(table.by_core_id(9).is_none());
         assert_eq!(table.bypass().aax_id, cDefaultMasterBypassID);
         assert_eq!(table.bypass().name(&params, 4), "Byp");
+    }
+
+    #[test]
+    fn a_stepped_range_reports_at_most_the_validators_limit() {
+        let stepped = ParamFlags {
+            is_automatable: true,
+            is_stepped: true,
+            ..ParamFlags::default()
+        };
+        let params = Params(vec![
+            info(1, "Wide", stepped, (0.0, 10_000.0)),
+            info(2, "Edge", stepped, (1.0, 2048.0)),
+            info(3, "Over", stepped, (0.0, 2048.0)),
+        ]);
+        let table = ParamTable::build(&params, &[]);
+        let steps = |id| table.by_core_id(id).unwrap().steps();
+        assert_eq!(steps(1), crate::quirks::MAX_STEPS);
+        assert_eq!(steps(2), 2048);
+        assert_eq!(steps(3), 2048, "2049 steps fail the Validator");
     }
 
     #[test]

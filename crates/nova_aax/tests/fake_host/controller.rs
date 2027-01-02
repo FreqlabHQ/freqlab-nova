@@ -134,11 +134,14 @@ unsafe extern "system" fn ctl_set_cycle_count(
 }
 
 unsafe extern "system" fn ctl_post_packet(
-    _this: *mut c_void,
-    _field: AAX_CFieldIndex,
-    _payload: *const c_void,
-    _size: u32,
+    this: *mut c_void,
+    field: AAX_CFieldIndex,
+    payload: *const c_void,
+    size: u32,
 ) -> AAX_Result {
+    // SAFETY: the plug-in passes `size` readable bytes, valid for the call.
+    let bytes = unsafe { std::slice::from_raw_parts(payload.cast::<u8>(), size as usize) };
+    controller(this).state.lock().post(field, bytes.to_vec());
     AAX_SUCCESS
 }
 
@@ -181,11 +184,22 @@ unsafe extern "system" fn ctl_next_midi(
 }
 
 unsafe extern "system" fn ctl_send_notification(
-    _this: *mut c_void,
-    _kind: AAX_CTypeID,
-    _data: *const c_void,
-    _size: u32,
+    this: *mut c_void,
+    kind: AAX_CTypeID,
+    data: *const c_void,
+    size: u32,
 ) -> AAX_Result {
+    let payload = if data.is_null() {
+        Vec::new()
+    } else {
+        // SAFETY: the plug-in passes `size` readable bytes, valid for the call.
+        unsafe { std::slice::from_raw_parts(data.cast::<u8>(), size as usize) }.to_vec()
+    };
+    controller(this)
+        .state
+        .lock()
+        .notifications
+        .push((kind, payload));
     AAX_SUCCESS
 }
 

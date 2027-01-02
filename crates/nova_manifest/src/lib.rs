@@ -329,6 +329,12 @@ pub struct PluginProduct {
     /// AAX page table file name (plugin.toml `aax_page_table`), copied into the
     /// bundle's Resources folder.
     pub aax_page_table: Option<String>,
+    /// Pro Tools keeps processing the plugin while its input is silent (plugin.toml
+    /// `aax_always_process`; on by default for reverb and delay effects).
+    pub aax_always_process: bool,
+    /// The latency AAX hosts are told of when they scan the plugin (plugin.toml
+    /// `aax_latency`, 0 by default).
+    pub aax_latency: u32,
     /// The editor's picture for VST3 hosts (plugin.toml `vst3_snapshot`), a PNG next to
     /// plugin.toml.
     pub vst3_snapshot: Option<String>,
