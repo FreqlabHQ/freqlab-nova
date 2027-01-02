@@ -50,12 +50,28 @@ pub fn install_plugin_target(
             &ctx.aax_bundle(profile),
             &destination(ctx, scope, PluginFormat::Aax)?,
         )?,
-        PluginTarget::Au => install_artifact(
-            &ctx.au_bundle(profile),
-            &destination(ctx, scope, PluginFormat::Au)?,
-        )?,
+        PluginTarget::Au => {
+            install_artifact(
+                &ctx.au_bundle(profile),
+                &destination(ctx, scope, PluginFormat::Au)?,
+            )?;
+            refresh_au_registry();
+        }
     }
     Ok(())
+}
+
+/// Restarts macOS's Audio Unit registry, which caches what each component is: a build
+/// installed over another (a backend changed, say) otherwise fails to open in hosts until
+/// the registry notices. Best effort: it restarts on demand, and hosts find the component
+/// once it does.
+fn refresh_au_registry() {
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("killall")
+        .args(["-9", "AudioComponentRegistrar"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
 }
 
 /// What [`uninstall_plugin_target`] found in the plug-in folders it looked in.
