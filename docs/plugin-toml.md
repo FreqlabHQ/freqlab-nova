@@ -35,7 +35,7 @@ instead.
 | `name` | required | Shown in hosts and used as the bundle file name, so it must be a valid file name everywhere (see below) |
 | `vendor` | required | Shown in hosts. Also names the user preset folder |
 | `kind` | required | `"effect"`, `"instrument"` or `"note-effect"` (MIDI in and out, no audio) |
-| `formats` | `["clap", "vst3", "au"]` | Any of `clap`, `vst3`, `au` and `aax`. AAX needs the AAX SDK |
+| `formats` | `["clap", "vst3", "au", "lv2"]` | Any of `clap`, `vst3`, `au`, `lv2` and `aax`. AAX needs the AAX SDK |
 | `description` | the name | |
 | `url` | none | Your homepage |
 | `manual_url`, `support_url` | `url` | |
@@ -88,6 +88,7 @@ saved sessions.
 | `vst3_component` | always | A UUID. `nova new` generates one |
 | `vst3_replaces` | optional | VST3 class IDs of plugins this one replaces, as 32 hex digits or a UUID. Hosts then load this plugin in sessions saved with the old one |
 | `aax_manufacturer`, `aax_product` | `aax` | 4 printable ASCII characters each, no `/` |
+| `lv2_uri` | optional | The LV2 plugin URI, an absolute URI without a `#`. Without it, one is made from `[plugin] id`: `com.vendor.delay` becomes `https://vendor.com/plugins/delay`, and `nova build` warns. Set it before the first release: hosts save sessions and presets under it |
 | `aax_plugin_ids` | `aax` | One ID per AAX stem layout, keyed by layout, such as `{ mono = "SpDM", stereo = "SpDS" }`. For `[audio] configs`, the key is `"in->out"`. A note effect takes any layout, one ID per track width it should load on, and passes the audio through |
 
 If you're moving a released plugin to Nova, keep its AU codes and parameter IDs
@@ -453,7 +454,8 @@ look there, since they carry no paths from the machine that built them.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `backends` | `"native"`, but `"wrapper"` for `aax` | Which backend builds each format: `"native"` (Nova's own, no CMake or C++) or `"wrapper"` (clap-wrapper around the CLAP build). The keys are `vst3`, `au`, `standalone`, `aax` and `auv3`. `auv3` is always `"native"`; the native AAX needs the AAX SDK |
+| `backends` | `"native"`, but `"wrapper"` for `aax` | Which backend builds each format: `"native"` (Nova's own, no CMake or C++) or `"wrapper"` (clap-wrapper around the CLAP build). The keys are `vst3`, `au`, `standalone`, `aax`, `auv3` and `lv2`. `auv3` and `lv2` are always `"native"`; the native AAX needs the AAX SDK |
+| `lv2_bundle` | the name in lower case, runs of other characters as `-` (`nova-gain`) | The LV2 bundle's and binary's file name, without `.lv2`: ASCII letters, digits, `-`, `_` and `.`. Hosts show the plugin's name, not this |
 | `windows_runtime` | `"static"` | The C runtime Windows builds link, the same for the Rust code, any C++ and the wrapper formats. `"static"` puts it in the plugin, so users install nothing. `"dll"` uses the Visual C++ runtime DLLs, which users then need installed; choose it only to link a prebuilt library built against them |
 | `macos_minimum` | `"12.0"` | The oldest macOS the plugin runs on, 11 or later. Every macOS build is compiled for it, and every bundle's `Info.plist` states it as `LSMinimumSystemVersion`. Without it, `MACOSX_DEPLOYMENT_TARGET` is used if set. Current Xcode refuses anything below 12.0 for the wrapper formats |
 | `macos_info_plist` | none | A plist file next to plugin.toml whose keys are added to every macOS bundle's `Info.plist` (the plugins and the standalone app, not the AUv3), replacing any of the same name. Use it for a build number (`CFBundleVersion`), the usage texts of the permissions an app asks for (`NSCameraUsageDescription`, `NSBluetoothAlwaysUsageDescription`, `NSLocalNetworkUsageDescription` and so on), or the microphone text Nova writes. Keys Nova sets from plugin.toml, such as `CFBundleIdentifier`, are refused |

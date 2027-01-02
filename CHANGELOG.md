@@ -36,6 +36,13 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   DAW exporters, and a web build that runs a plugin's DSP in an AudioWorklet.
 - **Platforms:** macOS and Windows; Linux as a beta (X11, the editor in a helper process).
 - `cargo xtask ci`, which runs CI's checks locally.
+- **LV2 builds** (`nova build -t lv2`, and `lv2` in the default `formats`): a native
+  backend (`nova_lv2`) and a bundle described in Turtle from plugin.toml. Parameters are
+  control ports in their own units at indices that never move, the bypass is the enabled
+  port, and MIDI (SysEx included), the host's transport, latency, free-wheeling and state
+  work as in the other formats. `[ids] lv2_uri` and `[build] lv2_bundle` name it;
+  `nova install` puts it where LV2 hosts look. The editor, layout variants, presets and
+  installers come later.
 - `[ui] keep_alive` in plugin.toml (off by default): a closed web editor keeps running,
   hidden, and reopens at once. macOS only.
 - `nova_editor_handle` in nova_editor.h: a C editor's parameter and message calls for any
