@@ -1479,6 +1479,8 @@ dependencies = [
  "flate2",
  "nova_codegen",
  "nova_files",
+ "nova_lv2_gen",
+ "nova_lv2_sys",
  "nova_manifest",
  "nova_params",
  "plist",
@@ -1573,9 +1575,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "nova_lv2_gen"
+version = "0.1.0"
+dependencies = [
+ "nova_codegen",
+ "nova_lv2_sys",
+ "nova_manifest",
+]
+
+[[package]]
+name = "nova_lv2_sys"
+version = "0.1.0"
+
+[[package]]
 name = "nova_manifest"
 version = "0.1.0"
 dependencies = [
+ "nova_lv2_sys",
  "nova_params",
  "serde",
  "toml",
@@ -1626,7 +1642,9 @@ dependencies = [
  "nova_files",
  "nova_graph",
  "nova_ipc",
+ "nova_lv2_sys",
  "nova_midi",
+ "nova_plugin_api",
  "nova_speakers",
  "nova_sync",
  "objc2 0.6.4",

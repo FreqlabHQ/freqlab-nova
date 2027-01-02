@@ -934,8 +934,17 @@ fn polling_a_helper_busy_on_its_main_thread_costs_the_host_nothing() {
         median.as_secs_f64() * 1e3,
         worst.as_secs_f64() * 1e3
     );
+    // Waiting on the helper would cost a poll a good part of its 40 ms of work. A poll the
+    // scheduler preempts can take one of its ticks (about 15.6 ms on Windows) without the
+    // host having waited, so the worst poll is held under half the helper's work, and
+    // nearly every poll to a few milliseconds.
+    let p95 = times[times.len() * 95 / 100];
     assert!(
-        worst < Duration::from_millis(5),
+        p95 < Duration::from_millis(5),
+        "polls waited on the helper: 95% took up to {p95:?}"
+    );
+    assert!(
+        worst < Duration::from_millis(20),
         "a poll waited {worst:?} on the helper"
     );
     // The parameter list and a value's text cross once; asked again, they don't wait.
