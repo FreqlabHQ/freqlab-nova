@@ -63,8 +63,13 @@ Notable changes to Freqlab Nova, in the format of
   saved with one plugin reads as the first slot). Macros name the slot whose plugin they
   drive. A slot mixes its plugin with its dry input, in time with it (`Slot::set_mix`).
   The rack's chain drawer shows, adds, orders, bypasses, solos, mixes and removes slots:
-  a slot drags by its grip before, after or beside another, and a slot still loading can
-  be cancelled (`client.cancelLoad(slot)`).
+  a slot drags by its grip before or after another, into a lane above or below it, or
+  before or after a whole stack (its frame, or the gap between steps); lanes reorder up
+  and down, each lane has a + at its end, and a slot still loading can be cancelled
+  (`client.cancelLoad(slot)`). In an instrument rack an instrument added to the chain is
+  layered beside the others, and moves the rack would refuse aren't offered. A slot
+  that stops hearing a source releases the notes it still holds from it. Macro names say
+  whose plugin once the macros drive more than one slot (`3: Cutoff (Serum)`).
 - LV2 hosting: plugins are found from their bundles' Turtle files (read by Nova itself,
   no system libraries) and run in process or out, with their control ports and numeric
   patch parameters as parameters, MIDI in and out, CV ports as buses of their own after
@@ -72,8 +77,9 @@ Notable changes to Freqlab Nova, in the format of
   features), their worker, their log, their presets (their own bundle's and the user's
   preset bundles, with the plugin state they carry) and their own editors: embedded,
   with atom messages both ways, port lookup, touch and the scale factor; on Linux a Gtk
-  editor opens through the plugin helper; an editor with a window of its own is shown
-  and closed with the rack's (`EditorState::OwnWindow`, status `editor: "own"`).
+  editor opens through the plugin helper and takes the keyboard; an editor with a window
+  of its own is shown and closed with the rack's (`EditorState::OwnWindow`, status
+  `editor: "own"`). Tested with x42, LSP, DPF, Dragonfly, sfizz, synthv1, Calf and eq10q.
 - The host's own items in a hosted plugin's context menus, the same way in every format
   (`HostedPlugin::set_context_menu_items`, `popup_menu`, `choose_context_menu_item`), in
   process or through the helper. The rack's items map the parameter to a macro, learn a
@@ -172,6 +178,23 @@ Notable changes to Freqlab Nova, in the format of
 - Closing a Linux editor can't hold the host's GUI thread. The editor helper's threads get
   a bounded time to end after its socket closes; the helper is then killed, and a thread
   still busy in its own work is left to end with the plugin's library kept loaded.
+- A busy out-of-process plugin can't stall the host's main thread: a poll reads the last
+  one's answer instead of waiting, state snapshots barely wait, the parameter list and
+  value texts are kept after the first answer, and a floating editor follows the rack's
+  window without waiting on its helper. Main-thread work over 25 ms is logged with the
+  slowest slot.
+- Out-of-process plugins in one graph share each block's time (`BlockBudget`): the audio
+  thread waits on all of them for at most three quarters of a block, not a block each.
+- AU builds made with clap-wrapper show their editor once the host parents it, and hide
+  it while the host has the view out of a window: a rack's floating editors open in AU
+  hosts. Installing an AU restarts macOS's component registry, so hosts open the new
+  build.
+- LV2: bundles of hundreds of plugins scan in moments; atom ports get the buffer size
+  they ask for (`resize-port:minimumSize`); a bundle's binary may be a link to a library
+  elsewhere, as system packages install them; an editor that never asks for a size gets
+  the size of the view it made; and a plugin with more ports than the change queue holds
+  takes a whole state while running.
+- A hosted plugin's context menu opens under where it was clicked in an embedded editor.
 
 ## [0.1.0] - 2026-12-28
 
