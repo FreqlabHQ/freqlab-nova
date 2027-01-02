@@ -17,12 +17,11 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
-use nova_format_runtime::{FaultLatch, MAX_BLOCK_EVENTS, Outcome, lock_beside_render};
+use nova_format_runtime::{FaultLatch, lock_beside_render};
 use nova_lv2_sys::ffi::{Feature, OptionsOption, UridMap};
 use nova_lv2_sys::uris;
 use nova_plugin_api::{
-    ActivateContext, ActiveProcessor, EventBuffer, EventLists, HostContext, InactiveProcessor,
-    InputEventQueue, InputEvents, LoadedFormat, OutputEvents, ParamFlushContext,
+    ActivateContext, ActiveProcessor, HostContext, InactiveProcessor, LoadedFormat,
     PluginAudioPortsExtension, PluginInstance, PluginInstanceContext, PluginLatencyExtension,
     PluginParamsQuery, PluginPosixFdSupportExtension, PluginRenderExtension, PluginRenderMode,
     PluginStateExtension, PluginTimerSupportExtension, PosixFdFlags, ProcessMode, SampleFormat,
@@ -185,9 +184,6 @@ pub(crate) struct Requests {
     pub(crate) render_mode: AtomicU8,
     /// The plugin's state changed: the next `run` sends `state:StateChanged`.
     pub(crate) state_changed: AtomicBool,
-    /// A state was restored: the next `run` takes the host's port values as they are,
-    /// without passing them to the plugin, so the restored values stand.
-    pub(crate) rebase: AtomicBool,
 }
 
 /// The processing side; `run` only ever `try_lock`s it.
@@ -401,45 +397,11 @@ impl Instance {
             .map_or(0, |latency| latency.latency_frames())
     }
 
-    /// Passes the control ports the host moved while the plugin is inactive to the inactive
-    /// processor, so a state saved now, or the activation, has them. Reads the host's port
-    /// buffers outside `run`, which only an inactive plugin's caller allows: no `run` is
-    /// under way. `[instantiation]`
-    pub(crate) fn apply_inactive_controls(&self) {
-        let mut proc = self.lock_proc();
-        let state = &mut *proc;
-        if state.active.is_some() {
-            return;
-        }
-        let Some(inactive) = state.inactive.as_mut() else {
-            return;
-        };
-        let mut queue = InputEventQueue::with_capacity(self.map.inputs.len() + 2);
-        let mut block = queue.begin();
-        state.controls.read(self, &mut block);
-        let input = block.events();
-        if input.is_empty() {
-            return;
-        }
-        let mut output = EventBuffer::with_capacity(MAX_BLOCK_EVENTS, 0);
-        let lists = EventLists {
-            input: InputEvents::from_slice(input),
-            output: OutputEvents::from_buffer(&mut output),
-        };
-        let flushed = self.fault.run("lv2 inactive flush", || {
-            inactive.flush_params(ParamFlushContext::new(lists))
-        });
-        if let Outcome::Ran(Err(error)) = flushed {
-            log::warn!("lv2: the parameter flush failed: {error}");
-        }
-    }
-
     /// LV2 `activate`. `[instantiation]`
     pub(crate) fn activate(&self) {
         if self.is_active() {
             return;
         }
-        self.apply_inactive_controls();
         let context = ActivateContext {
             sample_rate: self.sample_rate,
             min_frames_count: 1,

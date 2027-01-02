@@ -6,8 +6,8 @@
 //! destroying the core) run here:
 //!
 //! - Linux: a thread of the backend's own (`nova-lv2-main`), started with the first
-//!   instance and kept for the binary's life, asleep in `poll(2)` on a wake pipe and the
-//!   plugins' fds. Nova's run loop lives on it. No LV2 host calls a plugin on a UI thread
+//!   instance and kept for the binary's life (the library is kept loaded for it), asleep
+//!   in `poll(2)` on a wake pipe and the plugins' fds. Nova's run loop lives on it. No LV2 host calls a plugin on a UI thread
 //!   unless its editor is open, and the editor runs in a helper process on Linux, so
 //!   nothing needs the host's own thread.
 //! - macOS and Windows: the shared main-thread tick (`nova_format_runtime::MainTick`),
@@ -111,6 +111,11 @@ mod platform {
     }
 
     fn spawn() -> Option<MainThread> {
+        // The thread outlives any one instance: a host unloading the library under it
+        // would crash. Without the pin, the callers' threads stand in for it.
+        if !nova_format_runtime::keep_library_loaded() {
+            return None;
+        }
         let mut fds = [0; 2];
         // SAFETY: `fds` has room for the two descriptors `pipe2` writes.
         if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_NONBLOCK | libc::O_CLOEXEC) } != 0 {

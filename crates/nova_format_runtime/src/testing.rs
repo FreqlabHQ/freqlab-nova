@@ -109,6 +109,9 @@ pub struct Faults {
     pub restores: AtomicU32,
     /// The plugin's state: the bytes last restored, which a save answers.
     pub state: Mutex<Vec<u8>>,
+    /// A restored state also sets the parameters: its bytes are their values, an `f32`
+    /// each in native order, from the first parameter.
+    pub state_sets_params: AtomicBool,
     /// What the backend gave the last instance it created.
     pub instance: Mutex<Option<InstanceHost>>,
 }
@@ -439,6 +442,12 @@ impl PluginStateExtension for EchoState {
     fn restore_state(&self, state: State) -> PluginResult<()> {
         let faults = &self.faults;
         faults.hit(&faults.panic_in_restore, &faults.restores, "restore_state");
+        if faults.state_sets_params.load(Ordering::Relaxed) {
+            let (values, _) = state.bytes.as_chunks::<4>();
+            for (slot, bytes) in faults.param_values.iter().zip(values) {
+                slot.store(f32::from_ne_bytes(*bytes).to_bits(), Ordering::Relaxed);
+            }
+        }
         *self.faults.state.lock() = state.bytes;
         Ok(())
     }

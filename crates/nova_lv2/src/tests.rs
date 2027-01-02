@@ -459,14 +459,20 @@ fn key_only() -> u32 {
     state_property(&[]).0
 }
 
+/// A state of the fault plugin that sets its two parameters.
+fn values(first: f32, second: f32) -> Vec<u8> {
+    [first.to_ne_bytes(), second.to_ne_bytes()].concat()
+}
+
 #[test]
 fn after_a_restore_the_states_values_stand_whichever_order_the_host_applies_them() {
     let (mut host, faults) = running(2);
+    faults.state_sets_params.store(true, Ordering::Relaxed);
     host.run(64);
     // lilv: the state first, then the ports it saved, stale for a value the plugin
     // changed itself.
-    host.restore(&[state_property(&[7])]);
-    host.set_control(FIRST_PARAM, 0.25);
+    host.restore(&[state_property(&values(0.25, 0.0))]);
+    host.set_control(FIRST_PARAM, 0.9);
     host.run(64);
     assert_eq!(
         faults.values_received(),
@@ -475,32 +481,35 @@ fn after_a_restore_the_states_values_stand_whichever_order_the_host_applies_them
     );
     // Ardour: the ports first, then the state.
     host.set_control(FIRST_PARAM + 1, 0.75);
-    host.restore(&[state_property(&[8])]);
+    host.restore(&[state_property(&values(0.25, 0.75))]);
     host.run(64);
     assert_eq!(faults.values_received(), 0);
-    // A preset of port values only: the ports are the host's changes.
-    host.restore(&[]);
+    // A parameter the state left as it was counts the host's moves, straight after it.
+    host.restore(&[state_property(&values(0.25, 0.75))]);
     host.set_control(FIRST_PARAM, 0.5);
     host.run(64);
     assert_eq!(faults.values_received(), 1);
+    // A preset of port values only: the ports are the host's changes.
+    host.restore(&[]);
+    host.set_control(FIRST_PARAM + 1, 0.1);
+    host.run(64);
+    assert_eq!(faults.values_received(), 2);
 }
 
 #[test]
-fn ports_the_host_moves_while_inactive_reach_the_plugin_before_a_save() {
+fn ports_the_host_moves_while_inactive_reach_the_plugin_at_its_next_run() {
     let (entry, faults) = fault_plugin();
     faults.param_count.store(1, Ordering::Relaxed);
     let mut host = Host::instantiate(descriptor(entry));
     host.connect_all(1);
-    host.save();
-    assert_eq!(faults.inactive_flush_calls(), 0, "nothing moved");
     host.set_control(FIRST_PARAM, 0.5);
+    // Port buffers are only read in `run`: saving or activating passes nothing on.
     host.save();
-    assert_eq!(faults.inactive_flush_calls(), 1);
-    // Applied once: the activation and the first run have nothing left to send.
     host.activate();
-    host.run(64);
-    assert_eq!(faults.inactive_flush_calls(), 1);
+    assert_eq!(faults.inactive_flush_calls(), 0);
     assert_eq!(faults.values_received(), 0);
+    host.run(64);
+    assert_eq!(faults.values_received(), 1);
 }
 
 #[test]

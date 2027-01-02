@@ -156,13 +156,11 @@ unsafe extern "C" fn instantiate(
         // SAFETY: the host hands back a descriptor `lv2_descriptor` gave it, which is the
         // first field of its `#[repr(C)]` slot.
         let slot = unsafe { &*descriptor.cast::<Slot>() };
-        let bundle = (!bundle_path.is_null())
+        let bundle = (!bundle_path.is_null()).then(|| {
             // SAFETY: the host's NUL-terminated path, valid for the call.
-            .then(|| {
-                unsafe { CStr::from_ptr(bundle_path) }
-                    .to_string_lossy()
-                    .into_owned()
-            });
+            let path = unsafe { CStr::from_ptr(bundle_path) };
+            path.to_string_lossy().into_owned()
+        });
         // SAFETY: the host's null-terminated feature list, valid for the call.
         let features = unsafe { crate::instance::Features::read(features) };
         match Instance::create(slot.entry, slot.plugin_index, sample_rate, &features) {

@@ -85,6 +85,8 @@ fn the_gain_example_is_scanned_set_in_decibels_run_and_its_state_moves() {
         (-60.0, 12.0, 0.0),
         "plain dB"
     );
+    // Set while inactive: it reaches the plugin at the first block, through the host's
+    // own save and restore when it makes the instance again for the block size.
     plugin.set_param(gain, -6.0).unwrap();
     let mut node = plugin.activate(RATE, BLOCK as u32).unwrap();
     let (out, _) = render(node.as_mut(), 2, 1.0, 20, &EventBuffer::default(), None);

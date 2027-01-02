@@ -3,14 +3,10 @@
 //! between formats.
 //!
 //! The host saves the control ports itself as well. Whichever order a host applies the
-//! two in, the restored state stands: a restore that carried Nova's property sets
-//! [`Requests::rebase`](crate::instance::Requests::rebase), and the next `run` takes the
-//! host's port values as they are instead of passing them to the plugin. A restore
-//! without it (a preset of port values only) leaves the ports to count as the host's
-//! changes.
+//! two in, the restored state stands: each parameter the state changed takes the host's
+//! port value at the next `run` without passing it to the plugin (`controls`).
 
 use std::ffi::c_void;
-use std::sync::atomic::Ordering;
 
 use nova_format_runtime::MAX_STATE_BYTES;
 use nova_lv2_sys::ffi::{
@@ -19,6 +15,7 @@ use nova_lv2_sys::ffi::{
 };
 use nova_plugin_api::{State, StateSaveOutcome};
 
+use crate::controls::Values;
 use crate::guard;
 use crate::instance::Instance;
 
@@ -51,8 +48,6 @@ unsafe extern "C" fn save(
         let Some(state) = &instance.caps.state else {
             return STATE_SUCCESS;
         };
-        // Ports the host moved since the plugin last ran belong in the state.
-        instance.apply_inactive_controls();
         let prepared = match state.save_state() {
             Ok(prepared) => prepared,
             Err(error) => {
@@ -127,9 +122,12 @@ unsafe extern "C" fn restore(
         }
         // SAFETY: the host's value of `size` bytes, valid until the restore returns.
         let bytes = unsafe { std::slice::from_raw_parts(value.cast::<u8>(), size) }.to_vec();
+        let params = instance.caps.params.as_ref();
+        let before = Values::of(params, &instance.map);
         match state.restore_state(State { bytes }) {
             Ok(()) => {
-                instance.requests.rebase.store(true, Ordering::Release);
+                let after = Values::of(params, &instance.map);
+                instance.lock_proc().controls.restored(&before, &after);
                 STATE_SUCCESS
             }
             Err(error) => {

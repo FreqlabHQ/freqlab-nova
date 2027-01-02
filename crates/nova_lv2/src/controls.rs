@@ -5,9 +5,15 @@
 //! passing every port value on each `run` would push that stale value back. So a port
 //! counts only when the host moved it: when it differs from its shadow.
 //!
-//! The shadows live as long as the instance, not one activation. A port the host moves
-//! while the plugin is inactive reaches the plugin through the inactive processor before
-//! a state is saved and at activation, so a state saved then has the host's value.
+//! The shadows live as long as the instance, not one activation: a port the host moves
+//! while the plugin is inactive reaches it at the next `run`. Port buffers are only read
+//! in `run`, as LV2 allows.
+//!
+//! After a restore, each parameter the restored state changed takes the host's port
+//! value at the next `run` as its shadow, without passing it on: hosts that apply the
+//! state before the ports they saved beside it (lilv's order) would otherwise replace a
+//! value the state set with a stale port value. A parameter the state left as it was keeps
+//! counting the host's moves, so a change the host makes just after a restore isn't lost.
 
 use std::sync::atomic::Ordering;
 
@@ -22,40 +28,67 @@ use crate::ports::PortMap;
 pub(crate) struct Controls {
     /// Each parameter's, as `PortMap::inputs` lists them.
     shadows: Vec<f32>,
+    /// Each parameter a restore changed, whose port the next `run` takes as it is.
+    restored: Vec<bool>,
     enabled: f32,
+    /// The bypass a restore changed: the enabled port is taken as it is.
+    enabled_restored: bool,
     free_wheeling: f32,
 }
 
-impl Controls {
-    /// The shadows of a new instance: the plugin's own values, which the Turtle's defaults
-    /// the host starts its ports at are. `[non-realtime]`
-    pub(crate) fn new(params: &dyn PluginParamsQuery, map: &PortMap) -> Self {
+/// The plugin's values of the parameters that have control inputs, in their plain units,
+/// and its bypass: what a restore is compared by.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Values {
+    params: Vec<f32>,
+    bypass: Option<f32>,
+}
+
+impl Values {
+    /// The plugin's values now. `[non-realtime]`
+    pub(crate) fn of(params: &dyn PluginParamsQuery, map: &PortMap) -> Self {
         let plain = |id: u32| -> f32 {
             params
                 .get_value(id)
                 .map_or(f32::NAN, |value| params.plain_value(id, value) as f32)
         };
         Self {
-            shadows: map.inputs.iter().map(|&(_, id)| plain(id)).collect(),
-            enabled: map
+            params: map.inputs.iter().map(|&(_, id)| plain(id)).collect(),
+            bypass: map.bypass.map(plain),
+        }
+    }
+}
+
+impl Controls {
+    /// The shadows of a new instance: the plugin's own values, which the Turtle's defaults
+    /// the host starts its ports at are. `[non-realtime]`
+    pub(crate) fn new(params: &dyn PluginParamsQuery, map: &PortMap) -> Self {
+        let values = Values::of(params, map);
+        Self {
+            restored: vec![false; values.params.len()],
+            shadows: values.params,
+            enabled: values
                 .bypass
-                .map_or(1.0, |id| if plain(id) > 0.5 { 0.0 } else { 1.0 }),
+                .map_or(1.0, |bypass| if bypass > 0.5 { 0.0 } else { 1.0 }),
+            enabled_restored: false,
             free_wheeling: 0.0,
         }
     }
 
-    /// The host's port values as they are, without passing them on: after a restore, so
-    /// the state's values stand whichever order the host applied state and ports in.
-    /// `[realtime-safe]`
-    pub(crate) fn rebase(&mut self, instance: &Instance) {
-        let ports = &instance.ports;
-        for (shadow, &(port, _)) in self.shadows.iter_mut().zip(&instance.map.inputs) {
-            if let Some(value) = ports.read_control(port) {
-                *shadow = value;
-            }
+    /// Marks each parameter whose value a restore changed from `before` to `after`.
+    /// `[non-realtime]`
+    pub(crate) fn restored(&mut self, before: &Values, after: &Values) {
+        let changed = |old: f32, new: f32| old.to_bits() != new.to_bits();
+        for ((mark, old), new) in self
+            .restored
+            .iter_mut()
+            .zip(&before.params)
+            .zip(&after.params)
+        {
+            *mark |= changed(*old, *new);
         }
-        if let Some(value) = ports.read_control(ENABLED) {
-            self.enabled = value;
+        if let (Some(old), Some(new)) = (before.bypass, after.bypass) {
+            self.enabled_restored |= changed(old, new);
         }
     }
 
@@ -63,9 +96,6 @@ impl Controls {
     /// the block's start; a free-wheeling change becomes a render mode for the main
     /// thread. An unconnected port keeps its shadow. `[realtime-safe]`
     pub(crate) fn read<'a>(&mut self, instance: &Instance, block: &mut InputEventBlock<'a>) {
-        if instance.requests.rebase.swap(false, Ordering::AcqRel) {
-            self.rebase(instance);
-        }
         let ports = &instance.ports;
         let params = instance.caps.params.as_ref();
         let change = |param_id: u32, value: f64| {
@@ -79,22 +109,33 @@ impl Controls {
                 key: -1,
             })
         };
-        for (shadow, &(port, id)) in self.shadows.iter_mut().zip(&instance.map.inputs) {
+        for ((shadow, restored), &(port, id)) in self
+            .shadows
+            .iter_mut()
+            .zip(&mut self.restored)
+            .zip(&instance.map.inputs)
+        {
             let Some(value) = ports.read_control(port) else {
                 continue;
             };
+            if std::mem::take(restored) {
+                *shadow = value;
+                continue;
+            }
             if value.to_bits() == shadow.to_bits() || !value.is_finite() {
                 continue;
             }
             *shadow = value;
             block.push(change(id, params.host_value(id, f64::from(value))));
         }
-        if let (Some(value), Some(bypass)) = (ports.read_control(ENABLED), instance.map.bypass)
-            && (value > 0.5) != (self.enabled > 0.5)
-        {
-            self.enabled = value;
-            let bypassed = if value > 0.5 { 0.0 } else { 1.0 };
-            block.push(change(bypass, params.host_value(bypass, bypassed)));
+        if let (Some(value), Some(bypass)) = (ports.read_control(ENABLED), instance.map.bypass) {
+            if std::mem::take(&mut self.enabled_restored) {
+                self.enabled = value;
+            } else if (value > 0.5) != (self.enabled > 0.5) {
+                self.enabled = value;
+                let bypassed = if value > 0.5 { 0.0 } else { 1.0 };
+                block.push(change(bypass, params.host_value(bypass, bypassed)));
+            }
         }
         if let Some(value) = ports.read_control(FREE_WHEELING)
             && (value > 0.5) != (self.free_wheeling > 0.5)
