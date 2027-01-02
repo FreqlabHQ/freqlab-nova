@@ -30,6 +30,8 @@ function(private_add_vst3_wrapper_sources)
             ${sd}/src/detail/vst3/channelmap.h
             ${sd}/src/detail/vst3/channelmap.cpp
             ${sd}/src/detail/vst3/aravst3.h
+            # [Freqlab Nova] VST3 interfaces answered from Nova's plugin extensions
+            ${sd}/src/detail/vst3/nova_controller.cpp
             )
 
     target_include_directories(${V3_TARGET}-clap-wrapper-vst3-lib PRIVATE "${sd}/include")

@@ -27,6 +27,8 @@
 //   the preset, and the plugin's rescan, mark_dirty and preset_loaded reach the host;
 // - track info: IInfoListener hands the track name and colour to the plugin;
 // - IRemapParamID: a parameter's vst3_old_ids map to it (Latency Probe);
+// - the plugin's own MIDI map and MIDI learn (examples/synth), key names (Latency Probe), key
+//   switches, and remote pages as the XML Cubase reads for its Quick Controls, in both builds;
 // - an editor: IParameterFinder on its view finds a parameter under one of its controls once
 //   the page has loaded (offscreen), and nothing outside the view or after it is removed; a
 //   view attached before the host asked its size opens at the plugin's size, not its minimum;
@@ -53,6 +55,8 @@
 #include "pluginterfaces/vst/ivstevents.h"
 #include "pluginterfaces/vst/ivstmidicontrollers.h"
 #include "pluginterfaces/vst/ivstmidilearn.h"
+#include "pluginterfaces/vst/ivstrepresentation.h"
+#include "public.sdk/source/common/memorystream.h"
 #include "pluginterfaces/vst/ivstnoteexpression.h"
 #include "pluginterfaces/gui/iplugview.h"
 #include "pluginterfaces/vst/ivstparameterfunctionname.h"
@@ -1420,7 +1424,6 @@ static void checkPitchNames(VST3::Hosting::PluginFactory &factory, const VST3::U
                             const std::string &name)
 {
   Instance plugin(factory, cid, host);
-  if (skipUnlessNative(plugin, "key names")) return;
   auto units = U::cast<IUnitInfo>(plugin.controller);
   require(units != nullptr, "no IUnitInfo");
   if (units->hasProgramPitchNames(kNoProgramListId, 0) != kResultTrue)
@@ -1621,7 +1624,6 @@ static void checkPluginMidiMap(VST3::Hosting::PluginFactory &factory, const VST3
     return;
   }
   Instance plugin(factory, cid, host);
-  if (skipUnlessNative(plugin, "the plugin's MIDI map")) return;
   auto mapping = U::cast<IMidiMapping>(plugin.controller);
   require(mapping != nullptr, "no IMidiMapping");
   for (int16 channel : {0, 9})
@@ -1708,9 +1710,12 @@ static void checkUserPresetsInProgramList(VST3::Hosting::PluginFactory &factory,
 static void checkKeyswitches(VST3::Hosting::PluginFactory &factory, const VST3::UID &cid, FUnknown *host)
 {
   Instance plugin(factory, cid, host);
-  if (skipUnlessNative(plugin, "key switches")) return;
   auto keyswitches = U::cast<IKeyswitchController>(plugin.controller);
-  require(keyswitches != nullptr, "no IKeyswitchController");
+  if (!keyswitches)
+  {
+    std::printf("SKIP: no key switches (plugin.toml keyswitch)\n");
+    return;
+  }
   const int32 count = keyswitches->getKeyswitchCount(0, 0);
   if (count == 0)
   {
@@ -1726,6 +1731,46 @@ static void checkKeyswitches(VST3::Hosting::PluginFactory &factory, const VST3::
     require(length16(info.title) > 0, "a key switch without a title");
   }
   std::printf("PASS: %d key switches\n", count);
+}
+
+// plugin.toml [[remote_page]]s answer IXmlRepresentationController, the XML Cubase reads for
+// its Quick Controls: a page per remote page, a cell per slot (examples/synth).
+static void checkXmlRepresentation(VST3::Hosting::PluginFactory &factory, const VST3::UID &cid,
+                                   FUnknown *host, const std::string &name)
+{
+  Instance plugin(factory, cid, host);
+  auto xml = U::cast<IXmlRepresentationController>(plugin.controller);
+  if (!xml)
+  {
+    std::printf("SKIP: no remote pages (plugin.toml remote_page)\n");
+    return;
+  }
+  char8 vendor[] = "Steinberg", other[] = "O2", quick[] = "Quick Controls 8 Cells", version[] = "1.0";
+  RepresentationInfo foreign(vendor, other, version);
+  auto refused = owned(new MemoryStream());
+  require(xml->getXmlRepresentationStream(foreign, refused) != kResultTrue,
+          "a representation for a remote of another size");
+  RepresentationInfo info(vendor, quick, version);
+  auto stream = owned(new MemoryStream());
+  const bool hasPages = name.find("Synth") != std::string::npos;
+  if (xml->getXmlRepresentationStream(info, stream) != kResultTrue)
+  {
+    require(!hasPages, "no Quick Controls representation");
+    std::printf("SKIP: no remote pages (plugin.toml remote_page)\n");
+    return;
+  }
+  const std::string text(stream->getData(), static_cast<size_t>(stream->getSize()));
+  require(text.rfind("<?xml", 0) == 0 && text.find("</vstXML>") != std::string::npos,
+          "not a VST XML document");
+  require(text.find("parameterID=\"") != std::string::npos, "no control on any page");
+  if (hasPages)
+  {
+    require(text.find("<page name=\"Tone\">") != std::string::npos &&
+                text.find("<page name=\"Envelope\">") != std::string::npos,
+            "the Synth's pages are missing");
+    require(text.find("<cell></cell>") != std::string::npos, "the Tone page's empty slots are missing");
+  }
+  std::printf("PASS: IXmlRepresentationController describes the remote pages\n");
 }
 
 int main(int argc, char **argv)
@@ -1783,6 +1828,7 @@ int main(int argc, char **argv)
     checkPluginMidiMap(factory, cid, host, name);
     checkUserPresetsInProgramList(factory, cid, host, name);
     checkKeyswitches(factory, cid, host);
+    checkXmlRepresentation(factory, cid, host, name);
     std::printf("VST3 wrapper checks passed\n");
     return 0;
   }
