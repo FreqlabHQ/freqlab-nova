@@ -1,7 +1,14 @@
 @prefix lv2: <http://lv2plug.in/ns/lv2core#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix ui: <http://lv2plug.in/ns/extensions/ui#> .
 
 <https://freqlab.com/plugins/nova-gain>
     a lv2:Plugin ;
     lv2:binary <nova-gain.so> ;
-    rdfs:seeAlso <nova-gain.ttl> .
+    rdfs:seeAlso <nova-gain.ttl> , <nova-gain-ui.ttl> ;
+    ui:ui <https://freqlab.com/plugins/nova-gain#ui> .
+
+<https://freqlab.com/plugins/nova-gain#ui>
+    a ui:X11UI ;
+    ui:binary <nova-gain.so> ;
+    rdfs:seeAlso <nova-gain-ui.ttl> .

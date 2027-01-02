@@ -4,7 +4,8 @@
 //! - `manifest.ttl`: each plugin's URI, binary and description file, as hosts read at
 //!   every scan;
 //! - one description per plugin (`<bundle>.ttl`, or `<bundle>-<member>.ttl` in a bundle
-//!   of several): its name, class, features and ports.
+//!   of several): its name, class, features and ports;
+//! - one more per plugin with an editor (`<description>-ui.ttl`): its user interface.
 //!
 //! Port indices follow `nova_lv2_sys::ports`, which the binary follows too, so the two
 //! always agree. The output is deterministic: no dates, and everything in a fixed order.
@@ -18,6 +19,7 @@ use nova_manifest::{NovaManifest, PluginManifest, PluginProduct};
 mod plugin;
 mod symbols;
 mod turtle;
+mod ui;
 
 /// Something plugin.toml or params.lock can't be described from.
 #[derive(Debug)]
@@ -62,9 +64,10 @@ pub struct PluginSource<'a> {
 /// A file of the bundle: its name and its text.
 pub type File = (String, String);
 
-/// The Turtle files of a bundle: `manifest.ttl` first, then each plugin's description.
-/// `binary` is the library's file name in the bundle (`nova-gain.so`), `version` the
-/// plugin's version (`1.2.3`).
+/// The Turtle files of a bundle: `manifest.ttl` first, then each plugin's description and
+/// its UI's. `binary` is the library's file name in the bundle (`nova-gain.so`), its
+/// extension also naming the window system the UI embeds in (`ui::class`); `version` is
+/// the plugin's version (`1.2.3`).
 ///
 /// # Errors
 ///
@@ -82,18 +85,34 @@ pub fn bundle_files(
             None => format!("{}.ttl", manifest.lv2_bundle_name),
         })
         .collect();
-    let mut index = turtle::Document::new(&["lv2", "rdfs"]);
+    let mut index = turtle::Document::new(&["lv2", "rdfs", "ui"]);
     for (plugin, name) in plugins.iter().zip(&names) {
-        index.line(&format!(
-            "<{}>\n    a lv2:Plugin ;\n    lv2:binary <{}> ;\n    rdfs:seeAlso <{}> .",
-            plugin.product.lv2_uri,
+        let uri = &plugin.product.lv2_uri;
+        let mut entry = format!(
+            "<{uri}>\n    a lv2:Plugin ;\n    lv2:binary <{}> ;\n    rdfs:seeAlso <{}>",
             turtle::relative_iri(binary),
             turtle::relative_iri(name)
-        ));
+        );
+        if ui::has_editor(plugin) {
+            entry.push_str(&format!(
+                " , <{}> ;\n    ui:ui <{}>",
+                turtle::relative_iri(&ui::file_name(name)),
+                ui::uri(uri)
+            ));
+            entry.push_str(" .\n\n");
+            entry.push_str(&ui::manifest_entry(uri, binary, name));
+        } else {
+            entry.push_str(" .");
+        }
+        index.line(&entry);
     }
     let mut files = vec![("manifest.ttl".to_string(), index.finish())];
     for (plugin, name) in plugins.iter().zip(names) {
-        files.push((name, plugin::describe(manifest, plugin, version)?));
+        let description = plugin::describe(manifest, plugin, version)?;
+        let ui_file =
+            ui::has_editor(plugin).then(|| (ui::file_name(&name), ui::describe(plugin, binary)));
+        files.push((name, description));
+        files.extend(ui_file);
     }
     Ok(files)
 }
