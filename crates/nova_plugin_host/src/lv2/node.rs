@@ -218,6 +218,10 @@ impl Node for Lv2Node {
             self.messages.clear();
             start = end;
         }
+        // Automation timed at or past the block's end takes effect for the next block.
+        for event in &events.as_slice()[next..] {
+            self.automate(&mut core, &event.kind);
+        }
         if !self.scratch.verify_output(frames, &self.shared.faults) {
             block.silence(0, block.frames);
             return;

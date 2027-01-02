@@ -695,7 +695,13 @@ fn automation_inside_a_block_takes_effect_at_its_frame() {
     let mut plugin = create_instance(&description, &Default::default()).unwrap();
     let mut node = plugin.activate(48_000.0, BLOCK as u32).unwrap();
     let mut events_in = EventBuffer::default();
-    for (time, param_id, value) in [(20, GAIN, 0.5), (30, TRIM, 0.5), (40, GAIN, 2.0)] {
+    for (time, param_id, value) in [
+        (20, GAIN, 0.5),
+        (30, TRIM, 0.5),
+        (40, GAIN, 2.0),
+        // Past the block: for the next one.
+        (BLOCK as u32, DELAY, 7.0),
+    ] {
         events_in.push(Event {
             time,
             kind: EventKind::ParamValue {
@@ -726,6 +732,7 @@ fn automation_inside_a_block_takes_effect_at_its_frame() {
     );
     assert!(out[40..].iter().all(|x| *x == 1.0), "{out:?}");
     assert_eq!(plugin.param_value(GAIN), Some(2.0));
+    assert_eq!(plugin.param_value(DELAY), Some(7.0), "not lost");
 }
 
 #[test]
