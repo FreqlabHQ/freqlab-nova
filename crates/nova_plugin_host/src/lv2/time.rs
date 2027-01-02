@@ -137,7 +137,7 @@ impl Position {
     fn played_on(mut self, frames: u32, sample_rate: f64) -> Self {
         let speed = f64::from(self.speed);
         if let Some(frame) = &mut self.frame {
-            *frame += (f64::from(frames) * speed) as i64;
+            *frame = frame.saturating_add((f64::from(frames) * speed) as i64);
         }
         if let (Some(beats), Some(tempo)) = (&mut self.beats, self.tempo) {
             let gone = f64::from(frames) / sample_rate * tempo / 60.0 * speed;
@@ -146,9 +146,11 @@ impl Position {
                 .map_or(4.0, |(numerator, _)| f64::from(numerator));
             beats.beat += gone;
             beats.bar_beat += gone;
-            while beats.bar_beat >= per_bar {
-                beats.bar_beat -= per_bar;
-                beats.bar += 1;
+            // In one step, whatever the host's figures: no loop on the audio thread.
+            if beats.bar_beat.is_finite() && beats.bar_beat >= per_bar {
+                let bars = (beats.bar_beat / per_bar).floor();
+                beats.bar_beat = beats.bar_beat.rem_euclid(per_bar);
+                beats.bar = beats.bar.saturating_add(bars as i64);
             }
         }
         self
@@ -157,7 +159,7 @@ impl Position {
     /// Whether `now` is where playing on from this one got to.
     fn continues_to(&self, now: &Self) -> bool {
         let frames_match = match (self.frame, now.frame) {
-            (Some(expected), Some(frame)) => (expected - frame).abs() <= 1,
+            (Some(expected), Some(frame)) => expected.abs_diff(frame) <= 1,
             (expected, frame) => expected.is_none() && frame.is_none(),
         };
         let beats_match = match (self.beats, now.beats) {
@@ -333,6 +335,18 @@ mod tests {
         // No transport, then one again: told afresh.
         assert!(clock.tell(None, 480).is_none());
         assert!(clock.tell(Some(&faster), 480).is_some());
+    }
+
+    #[test]
+    fn wild_figures_from_the_host_take_no_time() {
+        let mut clock = Clock::new(RATE);
+        let mut wild = playing_at(1e300);
+        wild.bar_start_beats = Some(-1e300);
+        wild.bar_number = Some(i32::MAX);
+        wild.position_seconds = Some(1e300);
+        // Told, and the next block compared with where it played on to, at once.
+        assert!(clock.tell(Some(&wild), 480).is_some());
+        clock.tell(Some(&wild), 480);
     }
 
     #[test]
