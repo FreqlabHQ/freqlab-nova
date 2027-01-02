@@ -54,7 +54,16 @@ pub(super) struct Connection {
     atoms: Atoms,
     /// For fills and shapes.
     pub(super) gc: xlib::GC,
+    /// This process's one X11 connection at a time (see [`X11`]); last, so it is let go
+    /// after the display has closed.
+    _only: std::sync::MutexGuard<'static, ()>,
 }
+
+/// Held by the connection for its life. Xft keeps its per-display state in a process-wide
+/// list without a lock, so it isn't safe on two displays from two threads at once: the app
+/// has one connection on its main thread, and anything else in the process that opens one
+/// (a test beside another) waits for it to close.
+static X11: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 impl Connection {
     /// Opens the display `DISPLAY` names.
@@ -63,7 +72,16 @@ impl Connection {
     ///
     /// Without libX11, or when there is no display to open.
     pub(super) fn open() -> Result<Self, String> {
+        let only = X11.lock().unwrap_or_else(|poison| poison.into_inner());
         let xlib = Xlib::open().map_err(|error| format!("no libX11 ({error})"))?;
+        // Xlib's process-wide state (the error handler, resources, locale) is only safe for
+        // more than one thread once `XInitThreads` has run, before any other Xlib call:
+        // another part of the process, or a test beside this one, may open a display too.
+        static THREADS: std::sync::Once = std::sync::Once::new();
+        // SAFETY: called once, before this process's first display is opened here.
+        THREADS.call_once(|| unsafe {
+            (xlib.XInitThreads)();
+        });
         // SAFETY: null opens the display `DISPLAY` names.
         let display = unsafe { (xlib.XOpenDisplay)(ptr::null()) };
         if display.is_null() {
@@ -93,6 +111,7 @@ impl Connection {
                 root,
                 atoms,
                 gc,
+                _only: only,
             })
         }
     }
