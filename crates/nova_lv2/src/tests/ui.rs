@@ -462,14 +462,24 @@ fn without_the_instance_the_editor_opens_through_the_event_ports() {
     until(&plugin, "the editor opened", || {
         faults.editor.calls().contains(&EditorCall::Show)
     });
-    // Its size comes back on notify, for the host.
-    plugin.run(64);
+    // Its size comes back on notify, for the host: at a block after the main thread has
+    // the editor's size, which with a main thread of the backend's own can be a later one.
     let to_ui = |plugin: &mut Host, ui: &UiHost| {
         for (_, kind, body) in plugin.notified() {
             ui.deliver(kind, &body);
         }
     };
-    to_ui(&mut plugin, &ui);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ui.calls.resizes.is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the editor's size"
+        );
+        plugin.instance().idle();
+        plugin.run(64);
+        to_ui(&mut plugin, &ui);
+        std::thread::sleep(Duration::from_millis(2));
+    }
     assert_eq!(ui.calls.resizes, [(SIZE.width as i32, SIZE.height as i32)]);
     assert_eq!(window.sizes.lock().last(), Some(&SIZE));
 
@@ -487,8 +497,17 @@ fn without_the_instance_the_editor_opens_through_the_event_ports() {
 
     // The plugin's edits come to the UI as messages, for the host's ports.
     faults.edit_param.store(1, Ordering::Relaxed);
-    plugin.run(64);
-    to_ui(&mut plugin, &ui);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ui.values().is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the plugin's edit"
+        );
+        plugin.instance().idle();
+        plugin.run(64);
+        to_ui(&mut plugin, &ui);
+        std::thread::sleep(Duration::from_millis(2));
+    }
     assert_eq!(ui.values(), [(FIRST_PARAM, EDITED as f32)]);
 
     // The UI goes: the editor closes.
