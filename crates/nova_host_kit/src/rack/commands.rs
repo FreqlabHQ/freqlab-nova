@@ -56,7 +56,8 @@
 //!
 //! A place in the chain (`at`, `to`) is `{ step }` (a step of its own at that index),
 //! `{ lane: { split, lane, index } }` (into a split's lane; a lane one past the last is a
-//! new lane) or `{ parallelTo: slot }` (in a lane of its own beside that slot). In an
+//! new lane), `{ parallelTo: slot }` (in a lane of its own just after that slot's) or
+//! `{ parallelBefore: slot }` (just before it). In an
 //! instrument rack the instruments start the chain: a place that would put one further
 //! along is refused.
 //!

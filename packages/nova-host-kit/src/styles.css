@@ -1055,8 +1055,11 @@ button:disabled {
 .nhk-slot[data-landing="after"] {
   box-shadow: inset -3px 0 0 var(--nhk-accent);
 }
-.nhk-slot[data-landing="beside"] {
-  box-shadow: inset 0 0 0 2px var(--nhk-accent);
+.nhk-slot[data-landing="above"] {
+  box-shadow: inset 0 3px 0 var(--nhk-accent);
+}
+.nhk-slot[data-landing="below"] {
+  box-shadow: inset 0 -3px 0 var(--nhk-accent);
 }
 .nhk-step[data-landing] .nhk-chain-add {
   box-shadow: inset 3px 0 0 var(--nhk-accent);

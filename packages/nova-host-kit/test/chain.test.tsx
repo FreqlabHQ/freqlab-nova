@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MacroMapper, RackApp, RackProvider, type RackClient, type Step } from "../src";
 import { createMockRackClient, type MockRackClient } from "../src/mock";
-import { dropTarget, moveTarget, withoutSlot, withSlot } from "../src/topology";
+import { dropTarget, laneTarget, moveTarget, withoutSlot, withSlot } from "../src/topology";
 
 afterEach(cleanup);
 
@@ -46,6 +46,10 @@ describe("the chain's steps", () => {
       { split: [[5], [6]] },
     ]);
     expect(withSlot(steps, 6, { lane: { split: 1, lane: 2, index: 0 } })?.[1]).toEqual({ split: [[2, 4], [3], [6]] });
+    // A lane of its own just after, or just before, another slot's lane.
+    expect(withSlot(steps, 6, { parallelTo: 2 })?.[1]).toEqual({ split: [[2, 4], [6], [3]] });
+    expect(withSlot(steps, 6, { parallelBefore: 3 })?.[1]).toEqual({ split: [[2, 4], [6], [3]] });
+    expect(withSlot(steps, 6, { parallelBefore: 1 })?.[0]).toEqual({ split: [[6], [1]] });
     expect(withSlot(steps, 6, { lane: { split: 0, lane: 0, index: 0 } })).toBeNull();
     expect(withSlot(steps, 3, { step: 0 })).toBeNull();
   });
@@ -64,15 +68,33 @@ describe("the chain's steps", () => {
     expect(moved).toEqual([{ slot: 1 }, { slot: 2 }, { slot: 4 }, { slot: 3 }, { slot: 5 }]);
   });
 
-  it("drops a slot before, after or beside another, or at the end, and knows a drop that changes nothing", () => {
-    const dropped = (slot: number, target: number | "end", side?: "before" | "after" | "beside") => {
+  it("moves a slot in a split up or down a lane", () => {
+    const layers: Step[] = [{ split: [[1], [2], [3]] }, { slot: 4 }];
+    const moved = (slot: number, direction: "up" | "down") => {
+      const to = laneTarget(layers, slot, direction);
+      return to && withSlot(withoutSlot(layers, slot), slot, to);
+    };
+    expect(moved(3, "up")?.[0]).toEqual({ split: [[1], [3], [2]] });
+    expect(moved(1, "down")?.[0]).toEqual({ split: [[2], [1], [3]] });
+    expect(laneTarget(layers, 1, "up")).toBeNull();
+    expect(laneTarget(layers, 3, "down")).toBeNull();
+    expect(laneTarget(layers, 4, "up")).toBeNull();
+    // Two lanes: the split goes and comes back the other way round.
+    const two: Step[] = [{ split: [[1], [2]] }];
+    const to = laneTarget(two, 2, "up");
+    expect(to && withSlot(withoutSlot(two, 2), 2, to)).toEqual([{ split: [[2], [1]] }]);
+  });
+
+  it("drops a slot before, after, above or below another, or at the end, and knows a drop that changes nothing", () => {
+    const dropped = (slot: number, target: number | "end", side?: "before" | "after" | "above" | "below") => {
       const to = dropTarget(steps, slot, target, side);
       return to && withSlot(withoutSlot(steps, slot), slot, to);
     };
     expect(dropped(5, 1, "before")).toEqual([{ slot: 5 }, { slot: 1 }, { split: [[2, 4], [3]] }]);
     expect(dropped(1, 4, "after")).toEqual([{ split: [[2, 4, 1], [3]] }, { slot: 5 }]);
-    expect(dropped(5, 3, "beside")).toEqual([{ slot: 1 }, { split: [[2, 4], [3], [5]] }]);
-    expect(dropped(1, 5, "beside")).toEqual([{ split: [[2, 4], [3]] }, { split: [[5], [1]] }]);
+    expect(dropped(5, 3, "below")).toEqual([{ slot: 1 }, { split: [[2, 4], [3], [5]] }]);
+    expect(dropped(5, 3, "above")).toEqual([{ slot: 1 }, { split: [[2, 4], [5], [3]] }]);
+    expect(dropped(1, 5, "below")).toEqual([{ split: [[2, 4], [3]] }, { split: [[5], [1]] }]);
     // Out of a split of two lanes: the other lane's slot becomes a step.
     expect(dropped(3, "end")).toEqual([{ slot: 1 }, { slot: 2 }, { slot: 4 }, { slot: 5 }, { slot: 3 }]);
     // Before a slot in a lane is into that lane.
@@ -267,6 +289,16 @@ describe("the chain view", () => {
         .getAllByRole("group")
         .map((group) => group.getAttribute("aria-label")),
     ).toEqual(["Surge XT", "Nova Synth"]);
+    // Layers reorder up and down their lanes.
+    fireEvent.click(within(lanes).getByRole("button", { name: "Move Nova Synth up a lane" }));
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("list", { name: "Parallel lanes" }))
+          .getAllByRole("group")
+          .map((group) => group.getAttribute("aria-label")),
+      ).toEqual(["Nova Synth", "Surge XT"]),
+    );
+    chain = await screen.findByRole("dialog", { name: "Chain" });
 
     // An effect after them can't move before an instrument.
     fireEvent.click(within(chain).getByRole("button", { name: "Add a plugin at the end" }));
@@ -280,8 +312,9 @@ describe("the chain view", () => {
     const gain = await within(chain).findByRole("group", { name: "Nova Gain" });
     const earlier = within(gain).getByRole<HTMLButtonElement>("button", { name: /earlier/i });
     expect(earlier.disabled).toBe(true);
+    const moves = move.mock.calls.length;
     fireEvent.click(earlier);
-    expect(move).not.toHaveBeenCalled();
+    expect(move).toHaveBeenCalledTimes(moves);
 
     // Why a slot's plugin didn't load shows in the chain.
     chainError = "Big Synth didn't load: the file is damaged";

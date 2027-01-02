@@ -60,12 +60,22 @@ export function withSlot(steps: readonly Step[], slot: SlotId, at: ChainPosition
     }
     return steps.map((each, position) => (position === split ? { split: lanes } : each));
   }
-  const beside = locate(steps, at.parallelTo);
+  // A lane of its own just after the other slot's lane, or just before it.
+  const after = "parallelTo" in at;
+  const other = "parallelTo" in at ? at.parallelTo : at.parallelBefore;
+  const beside = locate(steps, other);
   if (!beside) return null;
   const index = "step" in beside ? beside.step : beside.split;
   const step = steps[index];
   if (!step) return null;
-  const split: Step = "slot" in step ? { split: [[step.slot], [slot]] } : { split: [...step.split, [slot]] };
+  let split: Step;
+  if ("slot" in step) split = { split: after ? [[step.slot], [slot]] : [[slot], [step.slot]] };
+  else {
+    const lane = "lane" in beside ? beside.lane : 0;
+    const lanes = step.split.map((each) => [...each]);
+    lanes.splice(lane + (after ? 1 : 0), 0, [slot]);
+    split = { split: lanes };
+  }
   return steps.map((each, position) => (position === index ? split : each));
 }
 
@@ -98,9 +108,9 @@ export function moveTarget(steps: readonly Step[], slot: SlotId, direction: "ear
   return { step: place.split + (without.length - steps.length) + 1 };
 }
 
-/** Where on a slot a dragged one is dropped: before it, after it, or beside it in a lane
- * of its own. */
-export type DropSide = "before" | "after" | "beside";
+/** Where on a slot a dragged one is dropped: before or after it, or in a lane of its own
+ * above or below the slot's. */
+export type DropSide = "before" | "after" | "above" | "below";
 
 /**
  * Where dropping `slot` on `target` (at `side`), or at the chain's end, puts it, as a place
@@ -121,7 +131,8 @@ export function dropTarget(
     const place = locate(without, target);
     if (!place) return null;
     const after = side === "after" ? 1 : 0;
-    if (side === "beside") to = { parallelTo: target };
+    if (side === "above") to = { parallelBefore: target };
+    else if (side === "below") to = { parallelTo: target };
     else if ("step" in place) to = { step: place.step + after };
     else to = { lane: { split: place.split, lane: place.lane, index: place.index + after } };
   }
@@ -150,4 +161,19 @@ export function keepsSourcesFirst(
   if (!moved) return true;
   const first = heads(moved);
   return [...sources].every((source) => first.includes(source));
+}
+
+/**
+ * Where moving `slot`, in a split, up or down a lane takes it: a lane of its own just above
+ * the lane above its own, or just below the lane below; `null` outside a split or at its
+ * top or bottom. As a place in the chain without it (what `moveSlot` takes).
+ */
+export function laneTarget(steps: readonly Step[], slot: SlotId, direction: "up" | "down"): ChainPosition | null {
+  const place = locate(steps, slot);
+  if (!place || "step" in place) return null;
+  const split = steps[place.split];
+  if (!split || "slot" in split) return null;
+  const neighbour = split.split[place.lane + (direction === "up" ? -1 : 1)]?.[0];
+  if (neighbour === undefined) return null;
+  return direction === "up" ? { parallelBefore: neighbour } : { parallelTo: neighbour };
 }

@@ -266,7 +266,10 @@ export type Step = { slot: SlotId } | { split: SlotId[][] };
 /** A place in the chain: a step of its own at that index; into a split's lane (a lane one
  * past the last is a new lane); or in a lane of its own beside a slot. */
 export type ChainPosition =
-  { step: number } | { lane: { split: number; lane: number; index: number } } | { parallelTo: SlotId };
+  | { step: number }
+  | { lane: { split: number; lane: number; index: number } }
+  | { parallelTo: SlotId }
+  | { parallelBefore: SlotId };
 
 /** What a slot does in the chain: a source starts the audio (an instrument rack's
  * instruments), a processor takes the audio before it. */

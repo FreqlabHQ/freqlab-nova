@@ -115,3 +115,15 @@ export const LaterIcon = () => (
     <path d="m6 3.5 4.5 4.5-4.5 4.5" />
   </Icon>
 );
+
+export const UpIcon = () => (
+  <Icon>
+    <path d="m3.5 10 4.5-4.5 4.5 4.5" />
+  </Icon>
+);
+
+export const DownIcon = () => (
+  <Icon>
+    <path d="m3.5 6 4.5 4.5 4.5-4.5" />
+  </Icon>
+);

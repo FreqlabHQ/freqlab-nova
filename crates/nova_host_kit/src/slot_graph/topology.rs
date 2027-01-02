@@ -46,8 +46,11 @@ pub enum Position {
         /// Where in the lane.
         index: usize,
     },
-    /// In a lane of its own beside this slot (making a split if it had none).
+    /// In a lane of its own beside this slot, just after the slot's lane (making a split if
+    /// it had none).
     ParallelTo(SlotId),
+    /// In a lane of its own beside this slot, just before the slot's lane.
+    ParallelBefore(SlotId),
 }
 
 /// Why a topology wasn't changed or isn't whole.
@@ -181,7 +184,8 @@ impl Topology {
     /// # Errors
     ///
     /// [`TopologyError::Present`], [`TopologyError::Absent`] (for
-    /// [`Position::ParallelTo`]) or [`TopologyError::NoSuchPlace`]; nothing changes.
+    /// [`Position::ParallelTo`] and [`Position::ParallelBefore`]) or
+    /// [`TopologyError::NoSuchPlace`]; nothing changes.
     pub fn insert(&mut self, id: SlotId, at: Position) -> Result<(), TopologyError> {
         if self.contains(id) {
             return Err(TopologyError::Present(id));
@@ -203,7 +207,8 @@ impl Topology {
                     }
                 }
             }
-            Position::ParallelTo(other) => {
+            Position::ParallelTo(other) | Position::ParallelBefore(other) => {
+                let after = matches!(at, Position::ParallelTo(_));
                 let step = self
                     .steps
                     .iter_mut()
@@ -213,8 +218,15 @@ impl Topology {
                     })
                     .ok_or(TopologyError::Absent(other))?;
                 match step {
-                    Step::Slot(_) => *step = Step::Split(vec![vec![other], vec![id]]),
-                    Step::Split(lanes) => lanes.push(vec![id]),
+                    Step::Slot(_) if after => *step = Step::Split(vec![vec![other], vec![id]]),
+                    Step::Slot(_) => *step = Step::Split(vec![vec![id], vec![other]]),
+                    Step::Split(lanes) => {
+                        let lane = lanes
+                            .iter()
+                            .position(|lane| lane.contains(&other))
+                            .ok_or(TopologyError::Absent(other))?;
+                        lanes.insert(lane + usize::from(after), vec![id]);
+                    }
                 }
             }
             Position::Step(_) => return Err(TopologyError::NoSuchPlace),
@@ -530,6 +542,18 @@ mod tests {
                 },
             )
             .unwrap();
+        chain.insert(s(5), Position::ParallelTo(s(1))).unwrap();
+        chain.insert(s(6), Position::ParallelBefore(s(1))).unwrap();
+        assert_eq!(
+            chain.steps(),
+            [
+                Step::Split(vec![vec![s(6)], vec![s(1)], vec![s(5)], vec![s(2), s(4)]]),
+                Step::Slot(s(3))
+            ],
+            "a lane beside a slot goes just after its lane, or just before"
+        );
+        chain.remove(s(6));
+        chain.remove(s(5));
         chain.insert(s(5), Position::ParallelTo(s(4))).unwrap();
         assert_eq!(
             chain.steps(),

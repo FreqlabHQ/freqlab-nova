@@ -5,8 +5,18 @@ import { memo, useCallback, useRef, useState, type PointerEvent as ReactPointerE
 import { useShallow } from "zustand/react/shallow";
 
 import { useRack, useRackFailure, useRackStatus } from "./context";
-import { AddIcon, BypassIcon, CloseIcon, EarlierIcon, GripIcon, LaterIcon, ParallelIcon } from "./icons";
-import { type DropSide, dropTarget, keepsSourcesFirst, moveTarget } from "./topology";
+import {
+  AddIcon,
+  BypassIcon,
+  CloseIcon,
+  DownIcon,
+  EarlierIcon,
+  GripIcon,
+  LaterIcon,
+  ParallelIcon,
+  UpIcon,
+} from "./icons";
+import { type DropSide, dropTarget, keepsSourcesFirst, laneTarget, moveTarget } from "./topology";
 import type { ChainPosition, RackStatus, SlotId, SlotRole, SlotStatus, Step } from "./types";
 
 /** Asks for a plugin to add at `at`, in a slot of `role` (the browser offers instruments
@@ -60,7 +70,8 @@ type Grip = (slot: SlotId) => {
 };
 
 /** What is under the pointer: a slot's chip (its left third is before it, its right third
- * after it, the middle beside it) or the chain's end. */
+ * after it, the middle a lane of its own above or below the slot's, by which half) or the
+ * chain's end. */
 function landingAt(x: number, y: number): Landing | null {
   const element = document.elementFromPoint(x, y);
   if (element?.closest("[data-chain-end]")) return { target: "end", side: "before" };
@@ -68,7 +79,8 @@ function landingAt(x: number, y: number): Landing | null {
   if (!chip) return null;
   const rect = chip.getBoundingClientRect();
   const across = rect.width > 0 ? (x - rect.left) / rect.width : 0.5;
-  const side: DropSide = across < 1 / 3 ? "before" : across > 2 / 3 ? "after" : "beside";
+  const down = rect.height > 0 ? (y - rect.top) / rect.height : 1;
+  const side: DropSide = across < 1 / 3 ? "before" : across > 2 / 3 ? "after" : down < 0.5 ? "above" : "below";
   return { target: Number(chip.dataset.slotId), side };
 }
 
@@ -152,6 +164,10 @@ const SlotChip = memo(function SlotChip({
   const allowed = (to: ChainPosition | null) => (to && allows(slot.id, to) ? to : null);
   const earlier = allowed(moveTarget(steps, slot.id, "earlier"));
   const later = allowed(moveTarget(steps, slot.id, "later"));
+  // Up and down the lanes, for a slot in a split.
+  const inSplit = steps.some((step) => "split" in step && step.split.some((lane) => lane.includes(slot.id)));
+  const up = allowed(laneTarget(steps, slot.id, "up"));
+  const down = allowed(laneTarget(steps, slot.id, "down"));
   const move = (to: ChainPosition | null) => {
     if (to) void run((client) => client.moveSlot(slot.id, to));
   };
@@ -171,7 +187,7 @@ const SlotChip = memo(function SlotChip({
           type="button"
           className="nhk-icon-button nhk-slot-button nhk-slot-grip"
           aria-label={`Drag ${name}`}
-          title="Drag onto a slot: its left side puts it before, its right side after, its middle beside it in a lane of its own"
+          title="Drag onto a slot: its left side puts it before, its right side after, its middle in a lane of its own above or below"
           {...grip(slot.id)}
         >
           <GripIcon />
@@ -255,6 +271,28 @@ const SlotChip = memo(function SlotChip({
         >
           <LaterIcon />
         </button>
+        {inSplit ? (
+          <>
+            <button
+              type="button"
+              className="nhk-icon-button nhk-slot-button"
+              aria-label={`Move ${name} up a lane`}
+              disabled={!up}
+              onClick={() => move(up)}
+            >
+              <UpIcon />
+            </button>
+            <button
+              type="button"
+              className="nhk-icon-button nhk-slot-button"
+              aria-label={`Move ${name} down a lane`}
+              disabled={!down}
+              onClick={() => move(down)}
+            >
+              <DownIcon />
+            </button>
+          </>
+        ) : null}
         {onAdd ? (
           <button
             type="button"
