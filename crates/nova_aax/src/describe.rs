@@ -225,6 +225,9 @@ fn describe_effect(
     let properties = factory.property_map()?;
     add_property(&properties, AAX_eProperty_RequiresChunkCallsOnMainThread, 1)?;
     add_property(&properties, AAX_eProperty_ObservesTransportState, 1)?;
+    if aax.always_process {
+        add_property(&properties, AAX_eProperty_Constraint_AlwaysProcess, 1)?;
+    }
     // SAFETY: the live effect descriptor; `properties` keeps the map alive for the call.
     check("SetProperties", unsafe {
         (vtbl.SetProperties)(this, properties.as_ptr().cast())
@@ -463,6 +466,9 @@ fn describe_component(
         add_property(&properties, AAX_eProperty_SupportsSideChainInput, 1)?;
     }
     add_property(&properties, AAX_eProperty_ObservesTransportState, 1)?;
+    for (property, value) in crate::quirks::processing_properties(aax.always_process, aax.latency) {
+        add_property(&properties, property, value)?;
+    }
     let mut selector: AAX_CSelector = 0;
     // SAFETY: the live component descriptor; the algorithm is an `extern "C"` function
     // of this binary with the Native process signature, `properties` keeps the map

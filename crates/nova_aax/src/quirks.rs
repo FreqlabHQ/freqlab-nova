@@ -7,8 +7,9 @@
 use nova_plugin_api::{AaxAuxOutput, GuiSize};
 
 use crate::sys::{
-    AAX_CTypeID, AAX_EDataInPortType, AAX_eDataInPortType_Buffered,
-    AAX_eNotificationEvent_ASProcessingState,
+    AAX_CPropertyValue, AAX_CTypeID, AAX_EDataInPortType, AAX_EProperty,
+    AAX_eDataInPortType_Buffered, AAX_eNotificationEvent_ASProcessingState,
+    AAX_eProperty_Constraint_AlwaysProcess, AAX_eProperty_LatencyContribution,
 };
 
 /// **Pro Tools sets automated values a buffer or two before their audio.** It calls
@@ -99,6 +100,42 @@ pub(crate) fn needs_own_touch(in_plugin_gesture: bool) -> bool {
     !in_plugin_gesture
 }
 
+/// **Pro Tools' Dynamic Plug-In Processing stops a chain whose input has gone silent**,
+/// cutting a reverb's or a delay's tail, silencing generators and freezing meters: AAX
+/// Native has no tail property to tell it otherwise. A plug-in whose descriptor asks for it
+/// (plugin.toml `aax_always_process`, on by default for reverb and delay effects) sets
+/// `Constraint_AlwaysProcess`, which keeps the whole chain processing (at a CPU cost to
+/// it, so it isn't set for every plug-in).
+///
+/// **Pro Tools may miss a latency reported only at run time** ("may not be recognized by
+/// the host application in all circumstances"): a nonzero latency at creation (plugin.toml
+/// `aax_latency`) is described as `LatencyContribution`, and `SetSignalLatency` still
+/// reports the plug-in's own value when an instance is created and when it changes.
+///
+/// Both go on each component's map, where hosts read process-level properties;
+/// `AlwaysProcess` also goes on the effect's, where the SDK documents it.
+///
+/// Source: `AAX_eProperty_Constraint_AlwaysProcess` and `AAX_eProperty_LatencyContribution`
+/// (`Interfaces/AAX_Properties.h` in the SDK); developer reports of tails cut by dynamic
+/// processing. Not yet seen in Pro Tools here. Stays while AAX has no tail property. Tests:
+/// `quirks::tests::always_process_and_the_initial_latency_are_described_when_asked_for`,
+/// `the_chunk_and_transport_properties_are_set_on_the_effect_and_its_components`
+/// (tests/hostile_host/mod.rs).
+pub(crate) fn processing_properties(
+    always_process: bool,
+    latency: u32,
+) -> Vec<(AAX_EProperty, AAX_CPropertyValue)> {
+    let mut properties = Vec::new();
+    if always_process {
+        properties.push((AAX_eProperty_Constraint_AlwaysProcess, 1));
+    }
+    if latency > 0 {
+        let latency = AAX_CPropertyValue::try_from(latency).unwrap_or(AAX_CPropertyValue::MAX);
+        properties.push((AAX_eProperty_LatencyContribution, latency));
+    }
+    properties
+}
+
 /// **A host may refuse `AddAuxOutputStem`** (which hosts do is not recorded). The refusal
 /// doesn't fail the component: the stems before the first refusal are the ones the host has
 /// output channels for, and the instance routes to those only. A stem after a refused one is
@@ -171,6 +208,22 @@ mod tests {
             name: c"Aux".as_ptr(),
             format: 2,
         }; 3]
+    }
+
+    #[test]
+    fn always_process_and_the_initial_latency_are_described_when_asked_for() {
+        assert!(processing_properties(false, 0).is_empty());
+        assert_eq!(
+            processing_properties(true, 64),
+            [
+                (AAX_eProperty_Constraint_AlwaysProcess, 1),
+                (AAX_eProperty_LatencyContribution, 64)
+            ]
+        );
+        assert_eq!(
+            processing_properties(false, u32::MAX),
+            [(AAX_eProperty_LatencyContribution, AAX_CPropertyValue::MAX)]
+        );
     }
 
     #[test]

@@ -468,7 +468,20 @@ fn the_chunk_and_transport_properties_are_set_on_the_effect_and_its_components()
             properties.get(AAX_eProperty_ObservesTransportState),
             Some(1)
         );
+        // The stub asks to be processed through silence.
+        assert_eq!(
+            properties.get(AAX_eProperty_Constraint_AlwaysProcess),
+            Some(1)
+        );
     }
+    // Its latency at creation, where hosts read process-level properties.
+    assert_eq!(
+        instance
+            .component
+            .properties
+            .get(AAX_eProperty_LatencyContribution),
+        Some(64)
+    );
 }
 
 #[test]

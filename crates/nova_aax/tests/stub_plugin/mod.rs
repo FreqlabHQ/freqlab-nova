@@ -240,6 +240,8 @@ impl PluginFactory for StubFactory {
                 page_table_file: None,
                 midi_input: false,
                 midi_output: false,
+                always_process: true,
+                latency: 64,
             }),
         })
     }

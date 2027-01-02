@@ -205,6 +205,14 @@ impl NovaManifest {
                 aax_aux_outputs,
                 aax_audiosuite: plugin.aax_audiosuite.unwrap_or(true),
                 aax_page_table: plugin.aax_page_table.clone(),
+                aax_always_process: plugin.aax_always_process.unwrap_or_else(|| {
+                    // Dynamic processing would cut a tail off once the input is silent.
+                    let has_tail = |name: &String| matches!(name.as_str(), "reverb" | "delay");
+                    plugin.kind == PluginKind::Effect
+                        && (plugin.clap_features.iter().any(has_tail)
+                            || plugin.aax_categories.iter().flatten().any(has_tail))
+                }),
+                aax_latency: plugin.aax_latency.unwrap_or(0),
                 vst3_snapshot: plugin.vst3_snapshot.clone(),
                 icon: plugin.icon.clone(),
                 midi_output: self.midi_output(),

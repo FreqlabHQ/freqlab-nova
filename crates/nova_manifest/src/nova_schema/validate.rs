@@ -212,8 +212,9 @@ impl NovaManifest {
     /// The AAX stem an `ids.aax_plugin_ids` key names, as (input, output) layout names
     /// (input `"none"` for instruments). A key is a main-bus layout from `[audio]`, used on
     /// both sides (effects) or as the output (instruments), or `"in->out"` for an
-    /// `[audio] configs` entry whose input and output differ. Note effects have no audio;
-    /// clap-wrapper gives them a mono or stereo pass-through stem.
+    /// `[audio] configs` entry whose input and output differ. Note effects have no audio:
+    /// their stem passes the track's audio through, so they load on tracks of that width.
+    /// clap-wrapper passes mono or stereo through; Nova's own AAX backend any layout.
     pub(super) fn aax_stem(&self, key: &str) -> Result<(String, String)> {
         let unknown = |why: String| invalid("ids.aax_plugin_ids", format_args!("{key:?} {why}"));
         let (input, output) = match key.split_once("->") {
@@ -230,9 +231,15 @@ impl NovaManifest {
         }
         match self.plugin.kind {
             PluginKind::NoteEffect => {
-                if input.is_some() || !matches!(output, "mono" | "stereo") {
+                let native = self.build.backends.aax == crate::Backend::Native;
+                if input.is_some() {
                     return Err(unknown(
-                        "must be mono or stereo: a note effect's AAX stem only passes audio through"
+                        "names an input: a note effect's AAX stem passes one layout through".into(),
+                    ));
+                }
+                if !native && !matches!(output, "mono" | "stereo") {
+                    return Err(unknown(
+                        "must be mono or stereo with the wrapper AAX backend; Nova's own (backends = { aax = \"native\" }) passes any layout through"
                             .into(),
                     ));
                 }

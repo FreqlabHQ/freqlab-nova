@@ -177,6 +177,38 @@ unsafe fn silence(context: &Context, instance: &Instance, frames: usize) {
     }
 }
 
+/// Writes the output channels no port of the plug-in writes: a copy of the input each
+/// passes through, or silence.
+///
+/// # Safety
+///
+/// As [`silence`], for `routing`, the instance's; the input array likewise has the stem's
+/// input channels, each null or at least `frames` samples long.
+unsafe fn fill_unwritten(context: &Context, routing: &crate::routing::Routing, frames: usize) {
+    if context.audio_out.is_null() {
+        return;
+    }
+    for &(channel, source) in &routing.unwritten {
+        // SAFETY: `channel` is below the output array's channel count (the routing's).
+        let output = unsafe { *context.audio_out.add(channel as usize) };
+        if output.is_null() {
+            continue;
+        }
+        // SAFETY: the routing only names channels of the stem's input array.
+        let input = source.map_or(std::ptr::null(), |index| unsafe {
+            aax_input(context, index)
+        });
+        if input.is_null() {
+            // SAFETY: a host output channel of at least `frames` samples.
+            unsafe { std::slice::from_raw_parts_mut(output, frames) }.fill(0.0);
+        } else {
+            // SAFETY: both are host channels of at least `frames` samples; a host that
+            // processes in place gives the same buffer for both, which `copy` allows.
+            unsafe { std::ptr::copy(input, output, frames) };
+        }
+    }
+}
+
 /// Runs one block. False when the host's outputs were not (all) written and must be
 /// silenced.
 ///
@@ -256,6 +288,8 @@ unsafe fn process_block(
         }
         // SAFETY: the output pointers were bound just above, each to `length` samples.
         unsafe { apply_bypass(proc, bypassed, length) };
+        // SAFETY: the context is the host's for this call, sized for the instance's stem.
+        unsafe { fill_unwritten(context, &instance.routing, length) };
         // SAFETY: the context is the host's for this call.
         unsafe { write_meters(instance, context) };
         return true;
@@ -367,6 +401,8 @@ unsafe fn process_block(
             unsafe { post_midi(context.midi_out, &event) };
         }
     }
+    // SAFETY: the context is the host's for this call, sized for the instance's stem.
+    unsafe { fill_unwritten(context, &instance.routing, length) };
     // SAFETY: the context is the host's for this call.
     unsafe { write_meters(instance, context) };
     instance.fault.block_result("aax", answer).is_some()
@@ -516,5 +552,66 @@ unsafe fn post_midi(node: *mut AAX_IMIDINode, event: &OutputEvent<'_>) {
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::routing::Routing;
+
+    const STEREO: u32 = (0x7F02 << 16) | 2;
+
+    fn context(inputs: &[*const f32], outputs: &[*mut f32]) -> Context {
+        Context {
+            audio_in: inputs.as_ptr(),
+            audio_out: outputs.as_ptr(),
+            buffer_length: std::ptr::null(),
+            midi_in: std::ptr::null_mut(),
+            midi_out: std::ptr::null_mut(),
+            instance: std::ptr::null(),
+            meters: std::ptr::null(),
+            sidechain: std::ptr::null(),
+            release: std::ptr::null(),
+        }
+    }
+
+    #[test]
+    fn a_plugin_without_audio_passes_its_stem_through() {
+        let routing = Routing::new(&[], &[], (STEREO, STEREO), (None, None), None, &[]);
+        let input = [vec![0.5f32; 8], vec![-0.5; 8]];
+        let mut output = [vec![9.0f32; 8], vec![9.0; 8]];
+        let inputs = [input[0].as_ptr(), input[1].as_ptr()];
+        let outputs = [output[0].as_mut_ptr(), output[1].as_mut_ptr()];
+        // SAFETY: two input and two output channels of 8 samples, alive for the call.
+        unsafe { fill_unwritten(&context(&inputs, &outputs), &routing, 8) };
+        assert_eq!(output, input);
+    }
+
+    #[test]
+    fn in_place_buffers_pass_through_unchanged() {
+        let routing = Routing::new(&[], &[], (STEREO, STEREO), (None, None), None, &[]);
+        let mut buffers = [vec![0.25f32; 8], vec![0.75; 8]];
+        let outputs = [buffers[0].as_mut_ptr(), buffers[1].as_mut_ptr()];
+        let inputs = outputs.map(|pointer| pointer.cast_const());
+        // SAFETY: as above, with each output the input's own buffer.
+        unsafe { fill_unwritten(&context(&inputs, &outputs), &routing, 8) };
+        assert_eq!(buffers, [vec![0.25; 8], vec![0.75; 8]]);
+    }
+
+    #[test]
+    fn a_channel_a_narrower_port_leaves_is_silenced() {
+        let routing = Routing::new(&[1], &[1], (STEREO, STEREO), (None, None), None, &[]);
+        let input = [vec![0.5f32; 8], vec![0.5; 8]];
+        let mut output = [vec![9.0f32; 8], vec![9.0; 8]];
+        let inputs = [input[0].as_ptr(), input[1].as_ptr()];
+        let outputs = [output[0].as_mut_ptr(), output[1].as_mut_ptr()];
+        // SAFETY: as above.
+        unsafe { fill_unwritten(&context(&inputs, &outputs), &routing, 8) };
+        assert_eq!(
+            output[0], [9.0; 8],
+            "the plug-in's own channel is left to it"
+        );
+        assert_eq!(output[1], [0.0; 8]);
     }
 }

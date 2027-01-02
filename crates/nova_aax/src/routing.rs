@@ -36,6 +36,10 @@ pub(crate) struct Routing {
     pub(crate) outputs: Vec<Vec<Sink>>,
     pub(crate) aax_inputs: u32,
     pub(crate) aax_outputs: u32,
+    /// The AAX output channels no port of the plug-in writes, each with the AAX input it
+    /// passes through: a note effect's, which has no audio, pass their input on; any other
+    /// is silent.
+    pub(crate) unwritten: Vec<(u32, Option<u32>)>,
 }
 
 impl Routing {
@@ -113,12 +117,26 @@ impl Routing {
                     None => vec![Sink::Scratch; channels as usize],
                 }
             })
+            .collect::<Vec<Vec<Sink>>>();
+        let passes_through = output_ports.is_empty();
+        let unwritten = (0..aux_base)
+            .filter(|&index| {
+                !outputs
+                    .iter()
+                    .flatten()
+                    .any(|sink| *sink == Sink::Aax(index))
+            })
+            .map(|index| {
+                let source = passes_through && index < main_outputs.min(aax_inputs);
+                (index, source.then_some(index))
+            })
             .collect();
         Self {
             inputs,
             outputs,
             aax_inputs,
             aax_outputs: aux_base,
+            unwritten,
         }
     }
 }
@@ -164,6 +182,25 @@ mod tests {
         assert_eq!(routing.outputs[2], [Sink::Aax(4)]);
         assert!(routing.outputs[3].iter().all(|sink| *sink == Sink::Scratch));
         assert_eq!(routing.aax_outputs, 5);
+    }
+
+    #[test]
+    fn a_plugin_without_audio_passes_the_stem_through() {
+        // A note effect on a 5.1 track.
+        let routing = Routing::new(&[], &[], (SIX, SIX), (None, None), None, &[]);
+        assert!(routing.outputs.is_empty());
+        assert_eq!(
+            routing.unwritten,
+            (0..6).map(|index| (index, Some(index))).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn channels_a_narrower_port_leaves_are_silent() {
+        let routing = Routing::new(&[1], &[1], (STEREO, STEREO), (None, None), None, &[]);
+        assert_eq!(routing.unwritten, [(1, None)]);
+        let routing = Routing::new(&[2], &[2], (STEREO, STEREO), (None, None), None, &[]);
+        assert!(routing.unwritten.is_empty());
     }
 
     #[test]
