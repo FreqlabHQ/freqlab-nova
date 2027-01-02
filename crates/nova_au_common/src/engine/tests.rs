@@ -18,6 +18,8 @@ use crate::params::ParamTable;
 use crate::sys::AudioTimeStamp;
 use crate::testing::{HostList, fault_entry, time_stamp};
 
+mod midi_protocol;
+
 #[global_allocator]
 static ALLOC: nova_alloc_check::CheckingAllocator = nova_alloc_check::CheckingAllocator;
 
@@ -233,10 +235,7 @@ fn each_midi_output_is_named_and_a_plugin_without_a_midi_2_input_hears_midi_1() 
     let (unit, _faults) =
         TestUnit::with_faults(|faults| faults.sysex_out.store(true, Ordering::Relaxed));
     assert_eq!(unit.engine.caps.midi_output_names(), ["MIDI Out"]);
-    assert_eq!(
-        unit.engine.caps.midi_protocol(),
-        MIDIProtocolID::Protocol_1_0
-    );
+    assert_eq!(unit.engine.midi_protocol(), MIDIProtocolID::Protocol_1_0);
 }
 
 #[test]

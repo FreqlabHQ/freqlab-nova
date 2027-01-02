@@ -1,20 +1,20 @@
-//! MIDI between the host and the core: the host's MIDI 1.0 bytes, MIDI 2.0 packets, SysEx
-//! and MusicDevice notes as the core's input events, and the plugin's notes and MIDI as
-//! the packet lists AU hosts take. The conversions match the wrapper builds', so plugin and
-//! host see the same events in every Nova AU build.
+//! MIDI between the host and the core: the host's MIDI 1.0 bytes, system messages, MIDI
+//! 2.0 packets, SysEx and MusicDevice notes as the core's input events, and the plugin's
+//! notes and MIDI as the lists AU hosts take ([`MidiOutput`]). The MIDI 1.0 conversions
+//! match the wrapper builds', so plugin and host see the same events in every Nova AU
+//! build.
 
-use nova_midi::message::{note_off_unit, note_on_unit};
+mod output;
+
 use nova_plugin_api::{
     HostNote, InputEvent, InputEventBlock, Midi2Event, MidiEvent, MidiSysexEvent, NoteDialects,
-    NoteExpression, NoteExpressionEvent, OutputEvent,
+    NoteExpression, NoteExpressionEvent,
 };
 
+pub use output::{MidiOutput, output_port};
+
 use crate::pending::{HostEvent, Pending, Taken};
-use crate::sys::{
-    MIDIEventList, MIDIEventListAdd, MIDIEventListInit, MIDIEventPacket, MIDIPacket,
-    MIDIPacketList, MIDIPacketListAdd, MIDIPacketListInit, MIDIProtocolID, SAMPLE_OFFSET_MASK,
-    midi_event_packet_next,
-};
+use crate::sys::{MIDIEventList, MIDIEventPacket, SAMPLE_OFFSET_MASK, midi_event_packet_next};
 
 /// How the plugin's note input takes what the host sends.
 #[derive(Debug, Clone, Copy)]
@@ -284,6 +284,9 @@ fn midi1<'a>(data: [u8; 3], time: u32, dialect: Dialect, push: &mut impl FnMut(I
             }));
         }
         0xa..=0xe => push(raw()),
+        // Clock, start, continue, stop, song position and the other system common and
+        // real-time messages, as they arrived.
+        0xf if nova_midi::message::is_system_message(data[0]) => push(raw()),
         _ => {}
     }
 }
@@ -335,305 +338,11 @@ pub fn midi2_to_midi1(words: &[u32]) -> Option<([u8; 3], usize)> {
     }
 }
 
-/// A note expression as MIDI 1.0: pressure as poly or channel pressure, tuning as pitch
-/// bend over ±2 semitones; `None` for the rest.
-fn expression_to_midi1(event: &NoteExpressionEvent) -> Option<[u8; 3]> {
-    let channel = if event.channel >= 0 {
-        (event.channel & 0x0f) as u8
-    } else {
-        0
-    };
-    match event.expression {
-        NoteExpression::Pressure => {
-            let value = nova_midi::message::unit_to_7bit(event.value);
-            Some(if event.key >= 0 {
-                [0xa0 | channel, (event.key & 0x7f) as u8, value]
-            } else {
-                [0xd0 | channel, value, 0]
-            })
-        }
-        NoteExpression::Tuning => {
-            let normalized = (event.value / 2.0).clamp(-1.0, 1.0);
-            let bend = (((normalized + 1.0) * 8192.0) as u32).min(16383);
-            Some([
-                0xe0 | channel,
-                (bend & 0x7f) as u8,
-                ((bend >> 7) & 0x7f) as u8,
-            ])
-        }
-        _ => None,
-    }
-}
-
-/// Bytes of each packet list a MIDI output keeps per block.
-const PACKET_LIST_BYTES: usize = 2048;
-
-/// One note output port's MIDI for a block, as a `MIDIPacketList` and as a MIDI 1.0
-/// protocol `MIDIEventList` (the host's framework converts it to the protocol it asked
-/// for), each event at its sample offset. A message a list has no room for is left out of
-/// that list and counted ([`take_dropped`](Self::take_dropped)); later, shorter messages
-/// still go in.
-pub struct MidiOutput {
-    packets: Box<[u64; PACKET_LIST_BYTES / 8]>,
-    events: Box<[u64; PACKET_LIST_BYTES / 8]>,
-    current_packet: *mut MIDIPacket,
-    current_event: *mut MIDIEventPacket,
-    count: u32,
-    dropped: u32,
-}
-
-// SAFETY: the cursors point into the output's own boxed storage, which moves with it.
-unsafe impl Send for MidiOutput {}
-
-impl std::fmt::Debug for MidiOutput {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("MidiOutput")
-            .field("count", &self.count)
-            .field("dropped", &self.dropped)
-            .finish_non_exhaustive()
-    }
-}
-
-impl Default for MidiOutput {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl MidiOutput {
-    /// Both lists, empty. Allocates; make it off the render thread.
-    pub fn new() -> Self {
-        let mut output = Self {
-            packets: Box::new([0; PACKET_LIST_BYTES / 8]),
-            events: Box::new([0; PACKET_LIST_BYTES / 8]),
-            current_packet: std::ptr::null_mut(),
-            current_event: std::ptr::null_mut(),
-            count: 0,
-            dropped: 0,
-        };
-        output.clear();
-        output
-    }
-
-    /// The block's `MIDIPacketList`, valid until the next add or [`clear`](Self::clear).
-    pub fn packet_list(&self) -> *const MIDIPacketList {
-        self.packets.as_ptr().cast()
-    }
-
-    /// The block's MIDI 1.0 `MIDIEventList`, valid until the next add or
-    /// [`clear`](Self::clear).
-    pub fn event_list(&self) -> *const MIDIEventList {
-        self.events.as_ptr().cast()
-    }
-
-    /// Whether either list holds a message.
-    pub fn has_events(&self) -> bool {
-        self.count > 0
-    }
-
-    /// Messages a list had no room for since the last call. `[realtime-safe]`
-    pub fn take_dropped(&mut self) -> u32 {
-        std::mem::take(&mut self.dropped)
-    }
-
-    /// Empties both lists for the next block; the dropped count is kept. `[realtime-safe]`
-    pub fn clear(&mut self) {
-        // SAFETY: each list is initialised in its own boxed storage, which is larger than
-        // an empty list.
-        unsafe {
-            self.current_packet = MIDIPacketListInit(self.packets.as_mut_ptr().cast());
-            self.current_event = MIDIEventListInit(
-                self.events.as_mut_ptr().cast(),
-                MIDIProtocolID::Protocol_1_0,
-            );
-        }
-        self.count = 0;
-    }
-
-    /// Adds `bytes` to the packet list; false when it has no room.
-    fn add_packet(&mut self, bytes: &[u8], time: u32) -> bool {
-        // SAFETY: the list and its cursor are in our own storage of `PACKET_LIST_BYTES`,
-        // the size given; CoreMIDI answers null and leaves the list as it was when the
-        // message doesn't fit, and the cursor is kept only when it isn't null.
-        let next = unsafe {
-            MIDIPacketListAdd(
-                self.packets.as_mut_ptr().cast(),
-                PACKET_LIST_BYTES,
-                self.current_packet,
-                u64::from(time),
-                bytes.len(),
-                bytes.as_ptr(),
-            )
-        };
-        if next.is_null() {
-            return false;
-        }
-        self.current_packet = next;
-        true
-    }
-
-    /// Adds one Universal MIDI Packet to the event list; false when it has no room.
-    fn add_words(&mut self, words: &[u32], time: u32) -> bool {
-        // SAFETY: as in `add_packet`, for the event list.
-        let next = unsafe {
-            MIDIEventListAdd(
-                self.events.as_mut_ptr().cast(),
-                PACKET_LIST_BYTES,
-                self.current_event,
-                u64::from(time),
-                words.len(),
-                words.as_ptr(),
-            )
-        };
-        if next.is_null() {
-            return false;
-        }
-        self.current_event = next;
-        true
-    }
-
-    /// Counts a message by which lists took it.
-    fn count(&mut self, in_packets: bool, in_events: bool) {
-        if in_packets || in_events {
-            self.count += 1;
-        }
-        if !(in_packets && in_events) {
-            self.dropped = self.dropped.saturating_add(1);
-        }
-    }
-
-    /// A channel message (2 or 3 bytes, by its status). `[realtime-safe]`
-    fn add_midi(&mut self, data: [u8; 3], time: u32) {
-        let length = match data[0] >> 4 {
-            0x8 | 0x9 | 0xa | 0xb | 0xe => 3,
-            0xc | 0xd => 2,
-            _ => return,
-        };
-        let data2 = if length == 3 { data[2] } else { 0 };
-        let word =
-            (0x2 << 28) | (u32::from(data[0]) << 16) | (u32::from(data[1]) << 8) | u32::from(data2);
-        let in_packets = self.add_packet(&data[..length], time);
-        let in_events = self.add_words(&[word], time);
-        self.count(in_packets, in_events);
-    }
-
-    /// A whole SysEx message with its framing. `[realtime-safe]`
-    fn add_sysex(&mut self, data: &[u8], time: u32) {
-        if data.is_empty() {
-            return;
-        }
-        let in_packets = self.add_packet(data, time);
-        let in_events = self.add_sysex7(data, time);
-        self.count(in_packets, in_events);
-    }
-
-    /// The message as SysEx7 packets in the event list: all of them, or (when the list
-    /// runs out of room part way) none, so a host never reads a message cut short.
-    fn add_sysex7(&mut self, data: &[u8], time: u32) -> bool {
-        let content = data.strip_prefix(&[0xf0]).unwrap_or(data);
-        let content = content.strip_suffix(&[0xf7]).unwrap_or(content);
-        let chunks = content.len().div_ceil(6).max(1);
-        let list = self.events.as_mut_ptr().cast::<MIDIEventList>();
-        // What an add changes besides writing past the end: the list's packet count, the
-        // cursor, and the cursor packet's word count (words of one time stamp share a
-        // packet). Restoring the three undoes a message that didn't fit whole.
-        // SAFETY: the list header and the cursor's packet are inside our storage; the
-        // packet is 4-byte packed, so its fields are read and written unaligned.
-        let before = unsafe {
-            (
-                (*list).numPackets,
-                self.current_event,
-                std::ptr::addr_of!((*self.current_event).wordCount).read_unaligned(),
-            )
-        };
-        for (index, chunk) in content
-            .chunks(6)
-            .chain(
-                // An empty message is still one packet.
-                std::iter::once(&[][..]).take(usize::from(content.is_empty())),
-            )
-            .enumerate()
-        {
-            let status: u32 = if chunks == 1 {
-                0
-            } else if index == 0 {
-                1
-            } else if index + 1 == chunks {
-                3
-            } else {
-                2
-            };
-            let mut bytes = [0u8; 6];
-            bytes[..chunk.len()].copy_from_slice(chunk);
-            let w0 = (0x3 << 28)
-                | (status << 20)
-                | ((chunk.len() as u32) << 16)
-                | (u32::from(bytes[0]) << 8)
-                | u32::from(bytes[1]);
-            let w1 = u32::from_be_bytes([bytes[2], bytes[3], bytes[4], bytes[5]]);
-            if !self.add_words(&[w0, w1], time) {
-                // SAFETY: as above; the values are the ones read before the message.
-                unsafe {
-                    (*list).numPackets = before.0;
-                    self.current_event = before.1;
-                    std::ptr::addr_of_mut!((*self.current_event).wordCount)
-                        .write_unaligned(before.2);
-                }
-                return false;
-            }
-        }
-        true
-    }
-
-    /// One of the plugin's output events, if it is MIDI this port carries. `[realtime-safe]`
-    pub fn send(&mut self, event: &OutputEvent<'_>) {
-        match event {
-            OutputEvent::NoteOn(note) => {
-                let message = note_on_unit(note.channel as u8, note.key as u8, note.velocity);
-                self.add_midi(message, note.time);
-            }
-            OutputEvent::NoteOff(note) => {
-                let message = note_off_unit(note.channel as u8, note.key as u8, note.velocity);
-                self.add_midi(message, note.time);
-            }
-            OutputEvent::Midi(midi) => {
-                self.add_midi(midi.data, midi.time);
-            }
-            OutputEvent::NoteExpression(expression) => {
-                if let Some(data) = expression_to_midi1(expression) {
-                    self.add_midi(data, expression.time);
-                }
-            }
-            OutputEvent::MidiSysex(sysex) => {
-                self.add_sysex(sysex.data, sysex.time);
-            }
-            OutputEvent::Midi2(midi2) => {
-                if let Some((data, _)) = midi2_to_midi1(&midi2.data) {
-                    self.add_midi(data, midi2.time);
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-/// The output port an output event names, if it is MIDI.
-pub fn output_port(event: &OutputEvent<'_>) -> Option<usize> {
-    let port = match event {
-        OutputEvent::NoteOn(note) | OutputEvent::NoteOff(note) => i32::from(note.port_index),
-        OutputEvent::NoteExpression(expression) => i32::from(expression.port_index),
-        OutputEvent::Midi(midi) => i32::from(midi.port_index),
-        OutputEvent::MidiSysex(sysex) => i32::from(sysex.port_index),
-        OutputEvent::Midi2(midi2) => i32::from(midi2.port_index),
-        _ => return None,
-    };
-    usize::try_from(port).ok()
-}
-
 /// Queues a host's MIDI 1.0 or 2.0 Universal MIDI Packets (v2 `MusicDeviceMIDIEventList`,
 /// a v3 `AURenderEventMIDIEventList`), each at `offset` plus its packet's time stamp. MIDI 2.0
 /// channel voice messages reach a plugin that takes MIDI 2.0 as such and are converted to MIDI
-/// 1.0 for the rest; SysEx7 is reassembled. `[realtime-safe]`
+/// 1.0 for the rest; system messages arrive as their bytes; SysEx7 is reassembled.
+/// `[realtime-safe]`
 ///
 /// # Safety
 ///
@@ -677,10 +386,11 @@ pub unsafe fn queue_event_list(
                         pending.push(HostEvent::Midi { data, offset: at });
                     }
                 }
-                0x2 => {
+                // MIDI 1.0 channel voice and system messages, as their bytes.
+                0x1 | 0x2 => {
                     let w0 = message[0];
                     pending.push(HostEvent::Midi {
-                        data: [(w0 >> 16) as u8, (w0 >> 8) as u8, w0 as u8],
+                        data: [(w0 >> 16) as u8, (w0 >> 8) as u8 & 0x7f, w0 as u8 & 0x7f],
                         offset: at,
                     });
                 }

@@ -31,7 +31,7 @@ mod tests;
 
 use std::cell::RefCell;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 
 use arc_swap::ArcSwap;
 use nova_format_runtime::{
@@ -106,6 +106,8 @@ pub struct Caps {
     pub midi_learn: Option<Arc<dyn nova_plugin_api::PluginMidiLearnExtension>>,
     /// Told the host's render workgroup.
     pub audio_workgroup: Option<Arc<dyn nova_plugin_api::PluginAudioWorkgroupExtension>>,
+    /// Pages of parameters for controllers: what an overview shows first.
+    pub remote_controls: Option<Arc<dyn nova_plugin_api::PluginRemoteControlsExtension>>,
 }
 
 impl std::fmt::Debug for Caps {
@@ -132,6 +134,7 @@ impl std::fmt::Debug for Caps {
             ("midi_mapping", self.midi_mapping.is_some()),
             ("midi_learn", self.midi_learn.is_some()),
             ("audio_workgroup", self.audio_workgroup.is_some()),
+            ("remote_controls", self.remote_controls.is_some()),
         ] {
             list.field(name, &present);
         }
@@ -160,6 +163,7 @@ impl Caps {
             midi_mapping: core.midi_mapping(),
             midi_learn: core.midi_learn(),
             audio_workgroup: core.audio_workgroup(),
+            remote_controls: core.remote_controls(),
         }
     }
 
@@ -191,18 +195,15 @@ impl Caps {
             .map_or(0, |notes| notes.note_port_count(false))
     }
 
-    /// The MIDI protocol the unit asks its host to send (`AudioUnitMIDIProtocol`): MIDI 2.0
-    /// when its note input prefers it, so the host sends it without converting down;
-    /// MIDI 1.0 otherwise.
-    pub fn midi_protocol(&self) -> MIDIProtocolID {
-        let prefers_midi2 = self
+    /// The MIDI protocol the unit asks its host to send (`AudioUnitMIDIProtocol`), given
+    /// the one the host said it speaks (`HostMIDIProtocol`, 0 when it said none): MIDI 2.0
+    /// whenever the note input takes it, so per-note controllers and full resolution
+    /// arrive unconverted, unless the host speaks MIDI 1.0, which is then taken as sent.
+    pub fn midi_protocol(&self, host: MIDIProtocolID) -> MIDIProtocolID {
+        let takes_midi2 = self
             .note_port(true)
-            .is_some_and(|port| port.preferred_dialect == NoteDialects::MIDI2);
-        if prefers_midi2 {
-            MIDIProtocolID::Protocol_2_0
-        } else {
-            MIDIProtocolID::Protocol_1_0
-        }
+            .is_some_and(|port| port.supported_dialects.contains(NoteDialects::MIDI2));
+        input_protocol(takes_midi2, host)
     }
 
     /// The name of each MIDI output, by index; an output the plugin doesn't describe is
@@ -223,6 +224,16 @@ impl Caps {
         self.note_ports
             .as_ref()
             .is_some_and(|notes| notes.note_port_count(true) > 0)
+    }
+}
+
+/// The protocol a unit whose note input does (or doesn't) take MIDI 2.0 asks a host that
+/// speaks `host` to send.
+fn input_protocol(takes_midi2: bool, host: MIDIProtocolID) -> MIDIProtocolID {
+    if takes_midi2 && host != MIDIProtocolID::Protocol_1_0 {
+        MIDIProtocolID::Protocol_2_0
+    } else {
+        MIDIProtocolID::Protocol_1_0
     }
 }
 
@@ -393,6 +404,9 @@ pub struct Engine<R> {
     pub dialect: Dialect,
     /// The note input takes MPE.
     pub mpe: bool,
+    /// The protocol the host wants the unit's MIDI in (`HostMIDIProtocol`); 0 until it
+    /// says. Fixed while the unit is initialized.
+    host_midi_protocol: AtomicI32,
     /// The entry's factory presets for this plugin, in the entry's order.
     pub presets: Vec<&'static PresetDescriptor>,
     /// Parameter clump IDs, kept across rescans.
@@ -547,6 +561,7 @@ impl<R> Engine<R> {
             sources,
             dialect,
             mpe,
+            host_midi_protocol: AtomicI32::new(0),
             presets,
             clumps,
             params: ArcSwap::from_pointee(table),
@@ -584,6 +599,40 @@ impl<R> Engine<R> {
             host_context,
             host_identifier,
         })
+    }
+
+    /// The host said which MIDI protocol it wants the unit's MIDI in
+    /// (`HostMIDIProtocol`). Takes effect at the next activation.
+    pub fn set_host_midi_protocol(&self, protocol: MIDIProtocolID) {
+        self.host_midi_protocol.store(protocol.0, Ordering::Release);
+    }
+
+    /// The protocol the host wants the unit's MIDI in; 0 when it said none.
+    pub fn host_midi_protocol(&self) -> MIDIProtocolID {
+        MIDIProtocolID(self.host_midi_protocol.load(Ordering::Acquire))
+    }
+
+    /// The MIDI protocol the unit asks its host to send ([`Caps::midi_protocol`]).
+    pub fn midi_protocol(&self) -> MIDIProtocolID {
+        self.caps.midi_protocol(self.host_midi_protocol())
+    }
+
+    /// The plugin's MIDI goes out as MIDI 2.0: it has a MIDI output and the host asked for
+    /// MIDI 2.0. The plugin is told it may send it.
+    pub fn sends_midi2(&self) -> bool {
+        self.caps.midi_outputs() > 0 && self.host_midi_protocol() == MIDIProtocolID::Protocol_2_0
+    }
+
+    /// The parameters hosts show in an overview, at most `count`
+    /// ([`ParamTable::overview`]). `[main-thread]`
+    pub fn overview_params(&self, count: usize) -> Vec<u32> {
+        let pages = self
+            .caps
+            .remote_controls
+            .as_ref()
+            .map(|pages| pages.current_pages())
+            .unwrap_or_default();
+        self.table().overview(&pages, count)
     }
 
     /// The backend's name in log lines ("au", "auv3").

@@ -4,7 +4,7 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use nova_plugin_api::{DisplayCurve, ParamInfo, PluginParamsQuery};
+use nova_plugin_api::{CurrentRemoteControlsPage, DisplayCurve, ParamInfo, PluginParamsQuery};
 use objc2_core_foundation::{CFRetained, CFString};
 use parking_lot::Mutex;
 
@@ -50,6 +50,25 @@ impl Param {
     /// Stores the value hosts read; tells the plugin nothing. `[realtime-safe]`
     pub fn set_value(&self, value: f32) {
         self.value.store(value.to_bits(), Ordering::Release);
+    }
+
+    /// `value` as the plugin holds it: within the range, and rounded to a whole step for a
+    /// stepped parameter, so a host reads back what the plugin has. `[realtime-safe]`
+    pub fn quantize(&self, value: f32) -> f32 {
+        let (min, max) = (self.info.min_value, self.info.max_value);
+        // max/min, not clamp: a range with min > max mustn't panic on the render thread.
+        let clamped = f64::from(value).max(min).min(max);
+        if self.info.flags.is_stepped {
+            clamped.round() as f32
+        } else {
+            clamped as f32
+        }
+    }
+
+    /// The unit's name for hosts to show, for a unit AU has no type for
+    /// ([`AudioUnitParameterUnit::CustomUnit`]).
+    pub fn unit_name(&self) -> Option<&str> {
+        (self.unit == AudioUnitParameterUnit::CustomUnit).then(|| self.info.unit.trim())
     }
 
     /// Whether the value is one of a list of named steps.
@@ -180,6 +199,33 @@ impl ParamTable {
         }
     }
 
+    /// The parameters hosts show in an overview of the plugin (`ParametersForOverview`),
+    /// at most `count`: those on its controller pages, in page order, then the others a
+    /// generic editor shows that can be automated, by ID. Hidden ones are left out.
+    pub fn overview(&self, pages: &[CurrentRemoteControlsPage], count: usize) -> Vec<u32> {
+        let visible = |param: &Param| !param.info.flags.is_hidden;
+        let on_pages = pages
+            .iter()
+            .flat_map(|page| page.params)
+            .filter_map(|id| self.get(id))
+            .filter(|param| visible(param));
+        let others = self.params.iter().filter(|param| {
+            visible(param)
+                && !param.info.flags.hide_in_generic_ui
+                && param.info.flags.is_automatable
+        });
+        let mut ids: Vec<u32> = Vec::new();
+        for param in on_pages.chain(others) {
+            if ids.len() >= count {
+                break;
+            }
+            if !ids.contains(&param.id) {
+                ids.push(param.id);
+            }
+        }
+        ids
+    }
+
     /// Whether `value` turns bypass on: at or above the midpoint of its range.
     pub fn is_bypassing(&self, value: f64) -> bool {
         self.bypass
@@ -213,6 +259,10 @@ fn flags(info: &ParamInfo, has_text: bool) -> AudioUnitParameterOptions {
         | AudioUnitParameterOptions::Flag_CFNameRelease;
     if info.flags.is_meta {
         flags |= AudioUnitParameterOptions::Flag_IsGlobalMeta;
+    }
+    // Obscure: hosts show it only in an expert view, if at all.
+    if info.flags.is_hidden || info.flags.hide_in_generic_ui {
+        flags |= AudioUnitParameterOptions::Flag_ExpertMode;
     }
     if !info.module.is_empty() {
         flags |= AudioUnitParameterOptions::Flag_HasClump;
@@ -248,7 +298,8 @@ fn unit(info: &ParamInfo) -> AudioUnitParameterUnit {
     unit_from_text(&info.unit)
 }
 
-/// The AU unit a plugin's unit text names ("dB", "Hz", "ms", ...); generic for any other.
+/// The AU unit a plugin's unit text names ("dB", "Hz", "ms", ...); a custom unit, which
+/// hosts label with the text itself ([`Param::unit_name`]), for any other; generic for none.
 fn unit_from_text(text: &str) -> AudioUnitParameterUnit {
     match text.trim() {
         "dB" | "db" | "dBFS" => AudioUnitParameterUnit::Decibels,
@@ -264,7 +315,8 @@ fn unit_from_text(text: &str) -> AudioUnitParameterUnit {
         "samples" | "smp" => AudioUnitParameterUnit::SampleFrames,
         "beats" => AudioUnitParameterUnit::Beats,
         ":1" | "ratio" => AudioUnitParameterUnit::Ratio,
-        _ => AudioUnitParameterUnit::Generic,
+        "" => AudioUnitParameterUnit::Generic,
+        _ => AudioUnitParameterUnit::CustomUnit,
     }
 }
 
@@ -328,6 +380,15 @@ mod tests {
         };
         let hidden = flags(&info(hidden, 0.0, 1.0, "", ""), false);
         assert!(!hidden.contains(AudioUnitParameterOptions::Flag_IsReadable));
+        assert!(hidden.contains(AudioUnitParameterOptions::Flag_ExpertMode));
+        let generic_hidden = ParamFlags {
+            hide_in_generic_ui: true,
+            ..automatable
+        };
+        let generic_hidden = flags(&info(generic_hidden, 0.0, 1.0, "", ""), false);
+        assert!(generic_hidden.contains(AudioUnitParameterOptions::Flag_ExpertMode));
+        assert!(generic_hidden.contains(AudioUnitParameterOptions::Flag_IsWritable));
+        assert!(!visible.contains(AudioUnitParameterOptions::Flag_ExpertMode));
     }
 
     #[test]
@@ -355,8 +416,109 @@ mod tests {
         );
         assert_eq!(
             unit(&info(ParamFlags::default(), 0.0, 1.0, "", "widgets")),
+            AudioUnitParameterUnit::CustomUnit
+        );
+        assert_eq!(
+            unit(&info(ParamFlags::default(), 0.0, 1.0, "", "")),
             AudioUnitParameterUnit::Generic
         );
+        let custom = param(ParamFlags::default(), 0.0, 1.0);
+        assert_eq!(custom.unit_name(), None, "no unit text");
+    }
+
+    fn param(flags: ParamFlags, min: f64, max: f64) -> Param {
+        let info = info(flags, min, max, "", "");
+        Param {
+            id: info.id,
+            name: CFString::from_str("Gain"),
+            flags: AudioUnitParameterOptions(0),
+            unit: unit(&info),
+            clump: 0,
+            value: AtomicU32::new(0),
+            info,
+        }
+    }
+
+    #[test]
+    fn host_values_are_clamped_and_stepped_ones_rounded() {
+        let stepped = ParamFlags {
+            is_stepped: true,
+            ..ParamFlags::default()
+        };
+        let bypass = param(stepped, 0.0, 1.0);
+        assert_eq!(bypass.quantize(0.35), 0.0);
+        assert_eq!(bypass.quantize(0.5), 1.0);
+        assert_eq!(bypass.quantize(7.0), 1.0);
+        let mode = param(stepped, 0.0, 4.0);
+        assert_eq!(mode.quantize(2.6), 3.0);
+        assert_eq!(mode.quantize(-3.0), 0.0);
+        let gain = param(ParamFlags::default(), -60.0, 12.0);
+        assert_eq!(gain.quantize(0.35), 0.35);
+        assert_eq!(gain.quantize(40.0), 12.0);
+        assert_eq!(gain.quantize(-100.0), -60.0);
+        // A range given upside down doesn't panic.
+        assert_eq!(param(ParamFlags::default(), 1.0, 0.0).quantize(0.5), 0.0);
+    }
+
+    #[test]
+    fn a_unit_au_has_no_type_for_is_named_by_its_text() {
+        let mut furlongs = param(ParamFlags::default(), 0.0, 1.0);
+        furlongs.info.unit = " furlongs ".into();
+        furlongs.unit = unit(&furlongs.info);
+        assert_eq!(furlongs.unit_name(), Some("furlongs"));
+        let mut decibels = param(ParamFlags::default(), 0.0, 1.0);
+        decibels.info.unit = "dB".into();
+        decibels.unit = unit(&decibels.info);
+        assert_eq!(decibels.unit_name(), None, "hosts name their own units");
+    }
+
+    #[test]
+    fn the_overview_starts_with_the_controller_pages_then_fills_in_by_id() {
+        let with = |id: u32, flags: ParamFlags| {
+            let mut param = param(flags, 0.0, 1.0);
+            param.id = id;
+            param.info.id = id;
+            param
+        };
+        let automatable = ParamFlags {
+            is_automatable: true,
+            ..ParamFlags::default()
+        };
+        let table = ParamTable {
+            params: vec![
+                with(1, automatable),
+                with(2, ParamFlags::default()),
+                with(
+                    3,
+                    ParamFlags {
+                        is_hidden: true,
+                        ..automatable
+                    },
+                ),
+                with(
+                    4,
+                    ParamFlags {
+                        hide_in_generic_ui: true,
+                        ..automatable
+                    },
+                ),
+                with(5, automatable),
+            ],
+            bypass: None,
+        };
+        let page = |params: [u32; 8]| CurrentRemoteControlsPage {
+            section: String::new(),
+            id: 0,
+            name: String::new(),
+            params,
+        };
+        let empty = nova_plugin_api::RemoteControlsPage::EMPTY_SLOT;
+        let pages = [page([5, 3, 2, empty, 5, empty, empty, empty])];
+        // A page's own parameters even when not automatable; never a hidden one.
+        assert_eq!(table.overview(&pages, usize::MAX), [5, 2, 1]);
+        assert_eq!(table.overview(&pages, 2), [5, 2]);
+        assert_eq!(table.overview(&[], usize::MAX), [1, 5]);
+        assert!(table.overview(&[], 0).is_empty());
     }
 
     #[test]

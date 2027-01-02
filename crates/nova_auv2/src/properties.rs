@@ -18,6 +18,7 @@ use crate::sys::*;
 /// Indexed parameters with more steps than this get no value strings.
 const MAX_VALUE_STRINGS: f64 = 1024.0;
 
+mod display;
 mod midi_mappings;
 mod set;
 
@@ -66,6 +67,20 @@ impl PropertyOut {
         Ok(unsafe { self.data.cast::<T>().read_unaligned() })
     }
 
+    /// Reads the values the host put in the buffer, as many as it holds, for properties
+    /// that pass a list in and its answer out.
+    pub(crate) fn request_items<T: HostData>(&self) -> Vec<T> {
+        let count = self.capacity / size_of::<T>().max(1);
+        (0..count)
+            .map(|index| {
+                // SAFETY: `index < capacity / size_of::<T>()`, so the item lies inside
+                // the buffer's `capacity` readable bytes (`new`), and any bytes are a
+                // valid `T` (`HostData`); the read is unaligned.
+                unsafe { self.data.cast::<T>().add(index).read_unaligned() }
+            })
+            .collect()
+    }
+
     /// Writes as many of `items` as the buffer holds (unaligned), and returns the bytes
     /// written. A list read again after `GetPropertyInfo` may have grown since (a learn
     /// adds a mapping, a rescan a parameter): the buffer bounds the write, never the list.
@@ -109,6 +124,8 @@ pub(crate) unsafe trait HostData: Copy {}
 // SAFETY: integers, floats and raw pointers take any bits.
 unsafe impl HostData for u32 {}
 // SAFETY: as above.
+unsafe impl HostData for i32 {}
+// SAFETY: as above.
 unsafe impl HostData for f64 {}
 // SAFETY: as above.
 unsafe impl<T> HostData for *const T {}
@@ -128,6 +145,8 @@ unsafe impl HostData for RenderCallbackStruct {}
 unsafe impl HostData for AUPreset {}
 // SAFETY: an optional function pointer (null is `None`) and a raw pointer.
 unsafe impl HostData for AUMIDIOutputCallbackStruct {}
+// SAFETY: two floats.
+unsafe impl HostData for AudioUnitFrequencyResponseBin {}
 
 /// Reads a property value the host passed to `SetProperty`.
 ///
@@ -404,7 +423,9 @@ impl Instance {
                 validated((size_of::<AudioUnitParameterNameInfo>() as u32, false))
             }
             kAudioUnitProperty_LastRenderSampleTime => validated(global((8, false))?),
+            kAudioUnitProperty_FrequencyResponse => self.frequency_response_info(scope, element),
             _ if scope != kAudioUnitScope_Global => Err(kAudioUnitErr_InvalidProperty),
+            kAudioUnitProperty_ParametersForOverview => self.overview_info(),
             kAudioUnitProperty_SupportsMPE => Ok((4, false)),
             kAudioUnitProperty_AUHostIdentifier => {
                 Ok((size_of::<AUHostVersionIdentifier>() as u32, true))
@@ -592,9 +613,13 @@ impl Instance {
                 let table = self.engine.table();
                 let param = table.get(element).ok_or(kAudioUnitErr_InvalidParameter)?;
                 let (name, cf_name) = crate::quirks::parameter_name_fields(param);
+                // A +1 reference, as the name's: the flags say the host releases both.
+                let unit_name = param
+                    .unit_name()
+                    .map_or(std::ptr::null(), |text| into_owned_ptr(cf_string(text)));
                 out.put(AudioUnitParameterInfo {
                     name,
-                    unitName: std::ptr::null(),
+                    unitName: unit_name,
                     clumpID: param.clump,
                     cfNameString: cf_name,
                     unit: param.unit,
@@ -730,6 +755,8 @@ impl Instance {
                 out.put(info)?;
             }
             kAudioUnitProperty_LastRenderSampleTime => out.put(self.last_render_time())?,
+            kAudioUnitProperty_FrequencyResponse => *written = Some(self.frequency_response(out)?),
+            kAudioUnitProperty_ParametersForOverview => *written = Some(self.overview(out)?),
             kAudioUnitProperty_AllParameterMIDIMappings
             | kAudioUnitProperty_HotMapParameterMIDIMapping => {
                 *written = Some(self.get_midi_mappings(id, out)?);
@@ -821,9 +848,7 @@ impl Instance {
                 }
                 out.put(into_owned_ptr(CFArray::from_retained_objects(&names)).cast::<c_void>())?;
             }
-            kAudioUnitProperty_AudioUnitMIDIProtocol => {
-                out.put(self.engine.caps.midi_protocol().0)?
-            }
+            kAudioUnitProperty_AudioUnitMIDIProtocol => out.put(self.engine.midi_protocol().0)?,
             crate::sys::PROPERTY_VIEW_CONNECTION => out.put(Arc::as_ptr(self).cast::<c_void>())?,
             _ => return Err(kAudioUnitErr_InvalidProperty),
         }

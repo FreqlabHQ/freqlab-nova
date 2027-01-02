@@ -296,6 +296,8 @@ impl Unit {
         if !value.is_finite() {
             return;
         }
+        // As the plugin will hold it, so the host reads back that value.
+        let value = param.quantize(value);
         param.set_value(value);
         if table.bypass == Some(id) {
             self.engine

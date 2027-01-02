@@ -55,7 +55,8 @@ impl Instance {
     }
 
     /// `AudioUnitSetParameter`: the value reaches the plugin at `offset` in the next render,
-    /// or by the next flush if none comes. `[queue lock]`
+    /// or by the next flush if none comes. It is kept as the plugin will hold it (clamped,
+    /// and whole for a stepped parameter), so the host reads back that value. `[queue lock]`
     pub(crate) fn set_parameter(
         &self,
         id: u32,
@@ -74,6 +75,7 @@ impl Instance {
         let Some(param) = table.get(id) else {
             return kAudioUnitErr_InvalidParameter;
         };
+        let value = param.quantize(value);
         param.set_value(value);
         self.engine
             .pending
@@ -136,17 +138,18 @@ impl Instance {
                     }
                     PARAMETER_EVENT_RAMPED => {
                         let ramp = event.values.ramp;
+                        let table = self.engine.params();
                         if self
                             .check_parameter_scope(event.scope, event.element)
                             .is_ok()
-                            && self.engine.params().get(event.parameter).is_some()
+                            && let Some(param) = table.get(event.parameter)
                         {
                             self.engine.pending.lock().push(HostEvent::Ramp {
                                 id: event.parameter,
                                 start_offset: ramp.start_buffer_offset,
                                 duration: ramp.duration_in_frames,
-                                start: ramp.start_value,
-                                end: ramp.end_value,
+                                start: param.quantize(ramp.start_value),
+                                end: param.quantize(ramp.end_value),
                             });
                         }
                     }

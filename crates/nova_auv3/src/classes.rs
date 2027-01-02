@@ -595,8 +595,23 @@ unsafe extern "C-unwind" fn midi_protocol(this: *mut AnyObject, _sel: Sel) -> i3
         "AudioUnitMIDIProtocol",
         this,
         MIDIProtocolID::Protocol_1_0.0,
-        |unit, _object| unit.engine.caps.midi_protocol().0
+        |unit, object| unit.engine.caps.midi_protocol(host_midi_protocol(object)).0
     )
+}
+
+/// The protocol the host wants the unit's MIDI in (`hostMIDIProtocol`, which the base
+/// class keeps; macOS 12 and iOS 15); 0 when it set none.
+fn host_midi_protocol(object: &AnyObject) -> MIDIProtocolID {
+    // SAFETY: `respondsToSelector:` on our live object, then the base class's property
+    // getter, which answers a `MIDIProtocolID` (an `SInt32`).
+    unsafe {
+        let has: Bool = msg_send![object, respondsToSelector: sel!(hostMIDIProtocol)];
+        if !has.as_bool() {
+            return MIDIProtocolID(0);
+        }
+        let protocol: i32 = msg_send![object, hostMIDIProtocol];
+        MIDIProtocolID(protocol)
+    }
 }
 
 unsafe extern "C-unwind" fn midi_output_names(this: *mut AnyObject, _sel: Sel) -> *mut AnyObject {
@@ -674,12 +689,11 @@ unsafe extern "C-unwind" fn parameters_for_overview(
         this,
         std::ptr::null_mut(),
         |unit, _object| {
-            let table = unit.engine.table();
-            let ids: Vec<Retained<NSNumber>> = table
-                .iter()
-                .filter(|param| !param.info.flags.is_hidden && param.info.flags.is_automatable)
-                .take(count.max(0) as usize)
-                .map(|param| NSNumber::new_u64(u64::from(param.id)))
+            let ids: Vec<Retained<NSNumber>> = unit
+                .engine
+                .overview_params(count.max(0) as usize)
+                .into_iter()
+                .map(|id| NSNumber::new_u64(u64::from(id)))
                 .collect();
             Retained::autorelease_return(Retained::into_super(Retained::into_super(
                 NSArray::from_retained_slice(&ids),
@@ -840,6 +854,9 @@ impl Unit {
                 crate::render::HostBlocks::copy(musical, transport, list, bytes),
             )
         };
+        // What the plugin is told it may send, and the protocol of its output lists.
+        self.engine
+            .set_host_midi_protocol(host_midi_protocol(object));
         drop(host);
         self.allocate(max_frames, blocks)
     }
