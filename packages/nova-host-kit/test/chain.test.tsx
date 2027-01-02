@@ -86,7 +86,11 @@ describe("the chain's steps", () => {
   });
 
   it("drops a slot before, after, above or below another, or at the end, and knows a drop that changes nothing", () => {
-    const dropped = (slot: number, target: number | "end", side?: "before" | "after" | "above" | "below") => {
+    const dropped = (
+      slot: number,
+      target: number | "end",
+      side?: "before" | "after" | "above" | "below" | "stepBefore" | "stepAfter",
+    ) => {
       const to = dropTarget(steps, slot, target, side);
       return to && withSlot(withoutSlot(steps, slot), slot, to);
     };
@@ -95,6 +99,10 @@ describe("the chain's steps", () => {
     expect(dropped(5, 3, "below")).toEqual([{ slot: 1 }, { split: [[2, 4], [3], [5]] }]);
     expect(dropped(5, 3, "above")).toEqual([{ slot: 1 }, { split: [[2, 4], [5], [3]] }]);
     expect(dropped(1, 5, "below")).toEqual([{ split: [[2, 4], [3]] }, { split: [[5], [1]] }]);
+    // Before or after the whole step a slot is in: a stack's frame, or the gap before it.
+    expect(dropped(5, 2, "stepBefore")).toEqual([{ slot: 1 }, { slot: 5 }, { split: [[2, 4], [3]] }]);
+    expect(dropped(1, 3, "stepAfter")).toEqual([{ split: [[2, 4], [3]] }, { slot: 1 }, { slot: 5 }]);
+    expect(dropTarget(steps, 1, 2, "stepBefore")).toBeNull();
     // Out of a split of two lanes: the other lane's slot becomes a step.
     expect(dropped(3, "end")).toEqual([{ slot: 1 }, { slot: 2 }, { slot: 4 }, { slot: 5 }, { slot: 3 }]);
     // Before a slot in a lane is into that lane.

@@ -851,7 +851,8 @@ button:disabled {
 .nhk-split {
   flex-direction: column;
   gap: 6px;
-  padding: 6px 8px;
+  /* Room on the sides to drop a slot before or after the whole stack. */
+  padding: 6px 14px;
   border: 1px dashed var(--nhk-border);
   border-radius: var(--nhk-radius);
 }
@@ -1060,6 +1061,14 @@ button:disabled {
 }
 .nhk-slot[data-landing="below"] {
   box-shadow: inset 0 -3px 0 var(--nhk-accent);
+}
+.nhk-step[data-landing="stepBefore"] {
+  border-radius: var(--nhk-radius);
+  box-shadow: -4px 0 0 var(--nhk-accent);
+}
+.nhk-step[data-landing="stepAfter"] {
+  border-radius: var(--nhk-radius);
+  box-shadow: 4px 0 0 var(--nhk-accent);
 }
 .nhk-step[data-landing] .nhk-chain-add {
   box-shadow: inset 3px 0 0 var(--nhk-accent);

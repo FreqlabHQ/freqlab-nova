@@ -76,12 +76,29 @@ function landingAt(x: number, y: number): Landing | null {
   const element = document.elementFromPoint(x, y);
   if (element?.closest("[data-chain-end]")) return { target: "end", side: "before" };
   const chip = element?.closest<HTMLElement>("[data-slot-id]");
-  if (!chip) return null;
+  if (!chip) return stepLandingAt(element, x);
   const rect = chip.getBoundingClientRect();
   const across = rect.width > 0 ? (x - rect.left) / rect.width : 0.5;
   const down = rect.height > 0 ? (y - rect.top) / rect.height : 1;
   const side: DropSide = across < 1 / 3 ? "before" : across > 2 / 3 ? "after" : down < 0.5 ? "above" : "below";
   return { target: Number(chip.dataset.slotId), side };
+}
+
+/** Off the chips: a step's frame (a split's dashed box) puts the slot before or after the
+ * whole step, by which half; the gap between two steps puts it before the later one. */
+function stepLandingAt(element: Element | null, x: number): Landing | null {
+  const step = element?.closest<HTMLElement>("[data-step-anchor]");
+  if (step) {
+    const rect = step.getBoundingClientRect();
+    const side: DropSide = x < rect.left + rect.width / 2 ? "stepBefore" : "stepAfter";
+    return { target: Number(step.dataset.stepAnchor), side };
+  }
+  const chain = element?.closest<HTMLElement>(".nhk-chain");
+  if (!chain) return null;
+  for (const each of chain.querySelectorAll<HTMLElement>(":scope > [data-step-anchor]")) {
+    if (x < each.getBoundingClientRect().left) return { target: Number(each.dataset.stepAnchor), side: "stepBefore" };
+  }
+  return chain.querySelector("[data-chain-end]") ? { target: "end", side: "before" } : null;
 }
 
 /** Dragging slots by their grips: the pointer is captured, the chip under it shows where
@@ -127,13 +144,19 @@ function useSlotDrag(steps: Step[], allows: Allows) {
     [run, steps, allows],
   );
   /** Where slot `id` would take the dragged one, when it would move it at all. */
-  const landingOn = (id: SlotId | "end"): DropSide | undefined => {
-    const landing = drag?.landing;
-    if (!drag || !landing || landing.target !== id) return undefined;
-    const to = dropTarget(steps, drag.slot, landing.target, landing.side);
-    return to && allows(drag.slot, to) ? landing.side : undefined;
+  const landing = (id: SlotId | "end", step: boolean): DropSide | undefined => {
+    const at = drag?.landing;
+    if (!drag || !at || at.target !== id || (at.side === "stepBefore" || at.side === "stepAfter") !== step) {
+      return undefined;
+    }
+    const to = dropTarget(steps, drag.slot, at.target, at.side);
+    return to && allows(drag.slot, to) ? at.side : undefined;
   };
-  return { dragging: drag?.slot ?? null, grip, landingOn };
+  /** Where a drop on slot `id` (or the end) would take the dragged one. */
+  const landingOn = (id: SlotId | "end") => landing(id, false);
+  /** Where a drop before or after the step `anchor` starts would take it. */
+  const stepLandingOn = (anchor: SlotId) => landing(anchor, true);
+  return { dragging: drag?.slot ?? null, grip, landingOn, stepLandingOn };
 }
 
 /** One slot: selects it, and its controls. Memoised: a slot redraws when it changes, it is
@@ -187,7 +210,7 @@ const SlotChip = memo(function SlotChip({
           type="button"
           className="nhk-icon-button nhk-slot-button nhk-slot-grip"
           aria-label={`Drag ${name}`}
-          title="Drag onto a slot: its left side puts it before, its right side after, its middle in a lane of its own above or below"
+          title="Drag onto a slot: its left side puts it before, its right side after, its middle in a lane of its own above or below. Drag onto a stack's frame, or the gap between slots, to go before or after the whole stack"
           {...grip(slot.id)}
         >
           <GripIcon />
@@ -399,7 +422,7 @@ export function ChainView({ onAdd }: { onAdd?: AddToChain }) {
     },
     [steps, slots],
   );
-  const { dragging, grip, landingOn } = useSlotDrag(steps, allows);
+  const { dragging, grip, landingOn, stepLandingOn } = useSlotDrag(steps, allows);
   if (!chain || !slots) return <p className="nhk-muted">This rack hosts one plugin.</p>;
   const { selected, error } = chain;
   const byId = new Map(slots.map((slot) => [slot.id, slot]));
@@ -434,11 +457,21 @@ export function ChainView({ onAdd }: { onAdd?: AddToChain }) {
       <ol className="nhk-chain" aria-label="Chain">
         {steps.map((step) =>
           "slot" in step ? (
-            <li key={step.slot} className="nhk-step">
+            <li
+              key={step.slot}
+              className="nhk-step"
+              data-step-anchor={step.slot}
+              data-landing={stepLandingOn(step.slot)}
+            >
               {chip(step.slot)}
             </li>
           ) : (
-            <li key={`split-${step.split[0]?.[0]}`} className="nhk-step">
+            <li
+              key={`split-${step.split[0]?.[0]}`}
+              className="nhk-step"
+              data-step-anchor={step.split[0]?.[0]}
+              data-landing={step.split[0]?.[0] === undefined ? undefined : stepLandingOn(step.split[0][0])}
+            >
               <ol className="nhk-split" aria-label="Parallel lanes">
                 {step.split.map((lane, index) => (
                   <li key={lane[0]} className="nhk-lane-item">

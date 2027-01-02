@@ -109,8 +109,9 @@ export function moveTarget(steps: readonly Step[], slot: SlotId, direction: "ear
 }
 
 /** Where on a slot a dragged one is dropped: before or after it, or in a lane of its own
- * above or below the slot's. */
-export type DropSide = "before" | "after" | "above" | "below";
+ * above or below the slot's; or before or after the whole step it is in (a split's frame,
+ * or the gap between two steps). */
+export type DropSide = "before" | "after" | "above" | "below" | "stepBefore" | "stepAfter";
 
 /**
  * Where dropping `slot` on `target` (at `side`), or at the chain's end, puts it, as a place
@@ -130,8 +131,10 @@ export function dropTarget(
   else {
     const place = locate(without, target);
     if (!place) return null;
-    const after = side === "after" ? 1 : 0;
-    if (side === "above") to = { parallelBefore: target };
+    const after = side === "after" || side === "stepAfter" ? 1 : 0;
+    if (side === "stepBefore" || side === "stepAfter")
+      to = { step: ("step" in place ? place.step : place.split) + after };
+    else if (side === "above") to = { parallelBefore: target };
     else if (side === "below") to = { parallelTo: target };
     else if ("step" in place) to = { step: place.step + after };
     else to = { lane: { split: place.split, lane: place.lane, index: place.index + after } };
