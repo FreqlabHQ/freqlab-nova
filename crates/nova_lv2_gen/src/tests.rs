@@ -1,0 +1,173 @@
+//! Golden files for the examples, and the port rules on a plugin.toml written here.
+//! `NOVA_UPDATE_LV2_GOLDEN=1` rewrites the golden files.
+
+use std::path::{Path, PathBuf};
+
+use super::*;
+
+fn example(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples")
+        .join(name)
+        .join("src-plugin")
+}
+
+fn golden(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/golden")
+        .join(name)
+}
+
+/// Compares `files` with the golden files `<example>-<file>`, or rewrites them.
+fn check_golden(example: &str, files: &[File]) {
+    let update = std::env::var_os("NOVA_UPDATE_LV2_GOLDEN").is_some();
+    for (name, text) in files {
+        let path = golden(&format!("{example}-{name}"));
+        if update {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+            continue;
+        }
+        let expected = std::fs::read_to_string(&path).unwrap_or_else(|_| {
+            panic!(
+                "{} is missing; run with NOVA_UPDATE_LV2_GOLDEN=1",
+                path.display()
+            )
+        });
+        assert_eq!(
+            text.replace("\r\n", "\n"),
+            expected.replace("\r\n", "\n"),
+            "{} differs; run with NOVA_UPDATE_LV2_GOLDEN=1 if that is intended",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn the_gain_example_is_described_as_its_golden_files() {
+    let files = crate_bundle_files(&example("gain"), "nova-gain.so").unwrap();
+    assert_eq!(files[0].0, "manifest.ttl");
+    assert_eq!(files[1].0, "nova-gain.ttl");
+    assert!(
+        files[0]
+            .1
+            .contains("<https://freqlab.com/plugins/nova-gain>")
+    );
+    check_golden("gain", &files);
+}
+
+#[test]
+fn the_synth_example_is_described_as_its_golden_files() {
+    let files = crate_bundle_files(&example("synth"), "nova-synth.so").unwrap();
+    let description = &files[1].1;
+    assert!(description.contains("lv2:InstrumentPlugin"));
+    assert!(description.contains("atom:supports midi:MidiEvent , time:Position"));
+    assert!(description.contains("pg:group <https://freqlab.com/plugins/nova-synth#group-osc>"));
+    check_golden("synth", &files);
+}
+
+/// A plugin written here: a removed parameter, a meter, labels, a nested group, a bus.
+fn scratch_plugin(dir: &Path) {
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = \"scratch\"\nversion = \"1.2.3\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("plugin.toml"),
+        r#"schema = 1
+[plugin]
+id = "com.example.scratch"
+name = "Scratch Pad"
+vendor = "Example"
+kind = "effect"
+clap_features = ["compressor"]
+[ids]
+au_manufacturer = "Exmp"
+au_subtype = "Scrt"
+vst3_component = "1f6c4e1e-0000-4000-8000-000000000002"
+lv2_uri = "urn:example:scratch"
+[build]
+lv2_bundle = "scratch_pad"
+[[group]]
+key = "main"
+name = "Main"
+[[group]]
+key = "inner"
+name = "Inner"
+parent = "main"
+[[param]]
+key = "threshold"
+name = "Threshold Level Control"
+range = [-60.0, 0.0]
+unit = "dB"
+group = "inner"
+[[param]]
+key = "mode"
+kind = "int"
+range = [0, 3]
+labels = { 0 = "Off", 3 = "Max" }
+[[param]]
+key = "gr"
+name = "Gain Reduction"
+range = [0.0, 30.0]
+readonly = true
+unit = "dB"
+[[param]]
+key = "amount"
+range = [0.0, 100.0]
+unit = "%"
+step = 5.0
+[[bus]]
+key = "sc"
+name = "Side Chain"
+direction = "input"
+"#,
+    )
+    .unwrap();
+    // "old" was released and removed; it keeps its port.
+    let id = nova_manifest::nova_schema::param_id;
+    let mut lock = String::from(
+        "order = [\"threshold\", \"old\", \"bypass\", \"mode\", \"gr\", \"amount\"]\n[params]\n",
+    );
+    for key in ["threshold", "mode", "gr", "amount", "bypass"] {
+        lock.push_str(&format!("{key} = 0x{:08x}\n", id(key)));
+    }
+    lock.push_str(&format!("[retired]\nold = 0x{:08x}\n", id("old")));
+    std::fs::write(dir.join("params.lock"), lock).unwrap();
+}
+
+#[test]
+fn removed_parameters_keep_their_ports_and_the_bypass_is_the_enabled_port() {
+    let dir = std::env::temp_dir().join(format!("nova-lv2-gen-scratch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    scratch_plugin(&dir);
+    let result = crate_bundle_files(&dir, "scratch_pad.so");
+    let _ = std::fs::remove_dir_all(&dir);
+    let files = result.unwrap();
+    assert_eq!(files[1].0, "scratch_pad.ttl");
+    let text = &files[1].1;
+    let port = |index: u32| {
+        let at = text
+            .find(&format!("lv2:index {index} ;"))
+            .unwrap_or_else(|| panic!("no port {index}:\n{text}"));
+        let start = text[..at].rfind('[').unwrap();
+        let end = at + text[at..].find("\n    ]").unwrap();
+        text[start..end].to_string()
+    };
+    assert!(port(5).contains("\"threshold\""), "{}", port(5));
+    assert!(port(5).contains("lv2:shortName \"Threshold Level \""));
+    assert!(port(5).contains("units:unit units:db"));
+    assert!(port(6).contains("\"old\"") && port(6).contains("pprops:notAutomatic"));
+    assert!(port(7).contains("\"mode\"") && port(7).contains("rdfs:label \"Max\" ; rdf:value 3.0"));
+    assert!(port(8).contains("lv2:OutputPort , lv2:ControlPort"));
+    assert!(port(9).contains("pprops:rangeSteps 21") && port(9).contains("units:pc"));
+    assert!(port(10).contains("\"in_l\""));
+    assert!(port(12).contains("\"sc_l\"") && port(12).contains("lv2:isSideChain"));
+    assert!(port(15).contains("\"out_r\""));
+    assert!(!text.contains("lv2:index 16 ;"));
+    assert!(text.contains("lv2:CompressorPlugin"));
+    assert!(text.contains("lv2:minorVersion 1002"));
+    assert!(text.contains("pg:subGroupOf <urn:example:scratch#group-main>"));
+}

@@ -149,6 +149,7 @@ enum {
     /* The web build and offline renders have no native editor. */
     NOVA_FORMAT_WEB = 5,
     NOVA_FORMAT_OFFLINE = 6,
+    NOVA_FORMAT_LV2 = 7,
 };
 
 /* `nova_editor_host.log` levels. */

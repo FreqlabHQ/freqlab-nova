@@ -101,7 +101,8 @@ fn install_script(
         let folder = match bundle.format {
             PluginFormat::Clap => "$clap_dir",
             PluginFormat::Vst3 => "$vst3_dir",
-            PluginFormat::Au | PluginFormat::Aax => continue,
+            // LV2 isn't staged for installers yet (`bundle_package`).
+            PluginFormat::Au | PluginFormat::Aax | PluginFormat::Lv2 => continue,
         };
         let file_name =
             |path: &Path| shell_quote(&path.file_name().unwrap_or_default().to_string_lossy());

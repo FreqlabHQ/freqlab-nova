@@ -1,0 +1,31 @@
+[package]
+name = "nova_lv2"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Freqlab Nova's native LV2 backend: drives the plugin core (nova_plugin_api) as an LV2 plugin"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+log = { workspace = true }
+nova_format_runtime = { workspace = true }
+# The LV2 C interface, URIs, atoms, time positions and port indices, shared with Nova's
+# LV2 host and the build's Turtle.
+nova_lv2_sys = { workspace = true }
+nova_log = { workspace = true }
+nova_midi = { workspace = true }
+nova_plugin_api = { workspace = true }
+parking_lot = { workspace = true }
+
+# The backend's main thread watches the file descriptors plugins register.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = { workspace = true }
+
+[dev-dependencies]
+# `testing::FaultEntry`: the plugin the backend's own tests drive.
+nova_format_runtime = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

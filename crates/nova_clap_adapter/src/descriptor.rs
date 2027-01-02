@@ -395,6 +395,7 @@ mod tests {
             features: &[],
             auv2: None,
             vst3: None,
+            lv2: None,
             aax: Some(AaxDescriptor {
                 package_name: "Test",
                 package_version: 0x0100_0000,

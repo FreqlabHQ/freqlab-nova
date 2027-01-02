@@ -80,6 +80,62 @@ fn built(artifact: PathBuf, package: &str, target: &[&str]) -> PathBuf {
     artifact
 }
 
+/// An example's plugin built for LV2 (`--cfg nova_format_lv2`, as `nova build -t lv2`
+/// builds it), as a bundle in `dir` with the Turtle the build writes: `<slug>.lv2`. The
+/// LV2 library is kept in `<profile>/lv2/` and rebuilt when older than this test binary;
+/// the crate's CLAP library, which the LV2 build replaces in cargo's output, is rebuilt
+/// straight after, so the other tests find it as before.
+pub(crate) fn lv2_example(dir: &Path, project: &str, package: &str, slug: &str) -> PathBuf {
+    let library = {
+        let _guard = BUILD.lock().unwrap_or_else(|poison| poison.into_inner());
+        let kept = profile_dir().join("lv2").join(library_name(package));
+        let test_built = std::env::current_exe().ok().as_deref().and_then(modified);
+        if modified(&kept).is_none_or(|built| test_built.is_some_and(|test| built < test)) {
+            let cargo = || {
+                let mut command = Command::new(std::env::var("CARGO").unwrap_or("cargo".into()));
+                command.current_dir(env!("CARGO_MANIFEST_DIR"));
+                command
+            };
+            let release: &[&str] = if cfg!(debug_assertions) {
+                &[]
+            } else {
+                &["--release"]
+            };
+            let status = cargo()
+                .args(["rustc", "-p", package, "--lib", "--crate-type", "cdylib"])
+                .args(release)
+                .args(["--", "--cfg", "nova_format_lv2"])
+                .status()
+                .expect("cargo");
+            assert!(status.success(), "cargo rustc -p {package} for LV2");
+            std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+            std::fs::copy(profile_dir().join(library_name(package)), &kept).unwrap();
+            let status = cargo()
+                .args(["build", "-p", package, "--lib"])
+                .args(release)
+                .status()
+                .expect("cargo");
+            assert!(status.success(), "cargo build -p {package}");
+        }
+        kept
+    };
+    let bundle = dir.join(format!("{slug}.lv2"));
+    std::fs::create_dir_all(&bundle).unwrap();
+    let extension = library.extension().unwrap().to_string_lossy().into_owned();
+    let binary = format!("{slug}.{extension}");
+    if std::fs::hard_link(&library, bundle.join(&binary)).is_err() {
+        std::fs::copy(&library, bundle.join(&binary)).unwrap();
+    }
+    let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples")
+        .join(project)
+        .join("src-plugin");
+    for (name, text) in nova_lv2_gen::crate_bundle_files(&crate_dir, &binary).unwrap() {
+        std::fs::write(bundle.join(name), text).unwrap();
+    }
+    bundle
+}
+
 /// A fresh scratch folder for one test, emptied first (so a run never leaves more than
 /// one copy behind; plugin binaries are hard-linked where the file system allows).
 pub(crate) fn scratch(name: &str) -> PathBuf {

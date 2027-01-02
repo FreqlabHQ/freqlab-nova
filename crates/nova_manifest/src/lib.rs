@@ -24,6 +24,7 @@ mod cargo;
 mod error;
 pub mod file_name;
 pub mod layouts;
+pub mod lv2;
 pub mod mediabay;
 pub mod nova_schema;
 pub mod resources;
@@ -70,6 +71,9 @@ pub struct PluginManifest {
     /// The bundles' file name without extension (`<name>.clap`, `<name>.vst3`): `[plugin]
     /// name`, or `[bundle] name` for a bundle.
     pub bundle_name: String,
+    /// The LV2 bundle's and binary's file name without extension (`<name>.lv2`): `[build]
+    /// lv2_bundle`, else the name as a slug ([`lv2::slug`]).
+    pub lv2_bundle_name: String,
     /// The bundles' identifier (`CFBundleIdentifier`): `[plugin] id`, or `[bundle] id` for a
     /// bundle.
     pub bundle_identifier: String,
@@ -153,11 +157,11 @@ pub enum WindowsRuntime {
     Dll,
 }
 
-/// What builds the AUv3: only Nova's own backend (clap-wrapper has none).
+/// What builds the AUv3 and LV2 formats: only Nova's own backend (clap-wrapper has none).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Auv3Backend {
-    /// `"native"`, the default and the only value plugin.toml accepts for `auv3`.
+    /// `"native"`, the default and the only value plugin.toml accepts for `auv3` and `lv2`.
     #[default]
     Native,
 }
@@ -178,6 +182,8 @@ pub struct Backends {
     pub aax: Backend,
     /// Accepted for symmetry with the other formats; `"native"` is the only value.
     pub auv3: Auv3Backend,
+    /// Accepted for symmetry with the other formats; `"native"` is the only value.
+    pub lv2: Auv3Backend,
 }
 
 impl Default for Backends {
@@ -189,6 +195,7 @@ impl Default for Backends {
             standalone: Backend::Native,
             aax: Backend::Wrapper,
             auv3: Auv3Backend::Native,
+            lv2: Auv3Backend::Native,
         }
     }
 }
@@ -230,6 +237,8 @@ pub enum PluginFormat {
     /// `"aax"`: the `.aaxplugin` for Pro Tools. Needs the AAX SDK and the `[ids]` AAX codes;
     /// not in the default `formats`.
     Aax,
+    /// `"lv2"`: the `.lv2` bundle (a folder with the binary and its Turtle description).
+    Lv2,
 }
 
 /// Whether a format ships: plugin.toml `[plugin] development_only` decides.
@@ -254,23 +263,25 @@ pub struct PluginFormatDefinition {
 
 impl PluginFormat {
     /// The format's name as plugin.toml and the build's reports spell it: `"clap"`,
-    /// `"vst3"`, `"au"`, `"aax"`.
+    /// `"vst3"`, `"au"`, `"aax"`, `"lv2"`.
     pub fn key(self) -> &'static str {
         match self {
             Self::Clap => "clap",
             Self::Vst3 => "vst3",
             Self::Au => "au",
             Self::Aax => "aax",
+            Self::Lv2 => "lv2",
         }
     }
 
-    /// The format's name as messages print it: `"CLAP"`, `"VST3"`, `"AU"`, `"AAX"`.
+    /// The format's name as messages print it: `"CLAP"`, `"VST3"`, `"AU"`, `"AAX"`, `"LV2"`.
     pub fn display(self) -> &'static str {
         match self {
             Self::Clap => "CLAP",
             Self::Vst3 => "VST3",
             Self::Au => "AU",
             Self::Aax => "AAX",
+            Self::Lv2 => "LV2",
         }
     }
 }
@@ -296,6 +307,12 @@ pub struct PluginProduct {
     /// VST3 class IDs this plugin replaces (32 hex digits each), for hosts' plugin
     /// compatibility lookup (VST3 IPluginCompatibility).
     pub vst3_replaces: Vec<String>,
+    /// The LV2 plugin URI: plugin.toml `[ids] lv2_uri`, else derived from the ID
+    /// ([`lv2::derived_uri`]).
+    pub lv2_uri: String,
+    /// Whether the URI is derived rather than set in plugin.toml, which a build warns about:
+    /// it must never change after release.
+    pub lv2_uri_derived: bool,
     /// The standalone application's file name: `<plugin name> Standalone`.
     pub standalone_name: String,
     /// Whether the development standalone app opens the audio input; the plugin's buses, as

@@ -25,6 +25,8 @@ pub enum Target {
     Auv3,
     /// The AAX bundle; macOS and Windows only.
     Aax,
+    /// The LV2 bundle.
+    Lv2,
     /// The standalone app, which isn't a plugin format.
     Standalone,
 }
@@ -39,6 +41,7 @@ impl From<PluginFormat> for Target {
             PluginFormat::Vst3 => Self::Vst3,
             PluginFormat::Au => Self::Au,
             PluginFormat::Aax => Self::Aax,
+            PluginFormat::Lv2 => Self::Lv2,
         }
     }
 }
@@ -52,6 +55,7 @@ impl Target {
             Self::Au => "AU",
             Self::Auv3 => "AUv3",
             Self::Aax => "AAX",
+            Self::Lv2 => "LV2",
             Self::Standalone => "Standalone",
         }
     }
@@ -63,6 +67,7 @@ impl Target {
             Self::Vst3 => Some(PluginFormat::Vst3),
             Self::Au => Some(PluginFormat::Au),
             Self::Aax => Some(PluginFormat::Aax),
+            Self::Lv2 => Some(PluginFormat::Lv2),
             Self::Auv3 | Self::Standalone => None,
         }
     }
@@ -135,6 +140,8 @@ pub enum PluginTarget {
     Au,
     /// The AAX bundle; macOS and Windows only.
     Aax,
+    /// The LV2 bundle.
+    Lv2,
 }
 
 impl From<PluginFormat> for PluginTarget {
@@ -144,6 +151,7 @@ impl From<PluginFormat> for PluginTarget {
             PluginFormat::Vst3 => Self::Vst3,
             PluginFormat::Au => Self::Au,
             PluginFormat::Aax => Self::Aax,
+            PluginFormat::Lv2 => Self::Lv2,
         }
     }
 }
@@ -166,6 +174,7 @@ impl PluginTarget {
             Self::Vst3 => PluginFormat::Vst3,
             Self::Au => PluginFormat::Au,
             Self::Aax => PluginFormat::Aax,
+            Self::Lv2 => PluginFormat::Lv2,
         }
     }
 }
@@ -270,11 +279,11 @@ impl Platform {
         matches!(self, Self::Macos | Self::Windows)
     }
 
-    /// Whether `target` builds here. CLAP, VST3 and the standalone app build on every
+    /// Whether `target` builds here. CLAP, VST3, LV2 and the standalone app build on every
     /// platform.
     pub fn supports_target(self, target: Target) -> bool {
         match target {
-            Target::Clap | Target::Vst3 | Target::Standalone => true,
+            Target::Clap | Target::Vst3 | Target::Lv2 | Target::Standalone => true,
             Target::Au | Target::Auv3 => self.supports_au(),
             Target::Aax => self.supports_aax(),
         }

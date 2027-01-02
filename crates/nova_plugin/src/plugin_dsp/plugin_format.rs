@@ -28,10 +28,12 @@ pub enum PluginFormat {
     /// No host: [`OfflineRunner`](crate::offline::OfflineRunner) (tests and offline
     /// renders) and a node of a processor graph.
     Offline,
+    /// LV2.
+    Lv2,
 }
 
 impl PluginFormat {
-    /// `"clap"`, `"vst3"`, `"au"`, `"aax"`, `"standalone"`, `"web"` or `"offline"`.
+    /// `"clap"`, `"vst3"`, `"au"`, `"aax"`, `"standalone"`, `"web"`, `"offline"` or `"lv2"`.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Clap => "clap",
@@ -41,6 +43,7 @@ impl PluginFormat {
             Self::Standalone => "standalone",
             Self::Web => "web",
             Self::Offline => "offline",
+            Self::Lv2 => "lv2",
         }
     }
 
@@ -61,6 +64,7 @@ impl From<nova_plugin_api::LoadedFormat> for PluginFormat {
             LoadedFormat::Auv2 | LoadedFormat::Auv3 => Self::Au,
             LoadedFormat::Aax => Self::Aax,
             LoadedFormat::Standalone => Self::Standalone,
+            LoadedFormat::Lv2 => Self::Lv2,
         }
     }
 }

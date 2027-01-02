@@ -354,6 +354,13 @@ impl BuildContext {
         .join(self.metadata.vst3_bundle_name())
     }
 
+    /// The LV2 bundle (every plugin of a bundle manifest is in it). There is no wrapper
+    /// build to sit beside, so it is in the plug-ins folder itself.
+    pub fn lv2_bundle(&self, profile: BuildProfile) -> PathBuf {
+        self.plugins_dir(profile)
+            .join(self.metadata.lv2_bundle_name())
+    }
+
     /// The AAX bundle of the selected backend. The native one has a folder of its own, as
     /// the native VST3 does; both register the same plug-in IDs, so only one may be
     /// installed.

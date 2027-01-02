@@ -80,6 +80,8 @@ cc = { workspace = true }
 [dev-dependencies]
 nova_alloc_check = { workspace = true }
 nova_export = { workspace = true }
+# The Turtle the build writes for an example built as LV2 (`tests/lv2_backend.rs`).
+nova_lv2_gen = { workspace = true }
 
 # The Linux editor test's parent window and its look at the X server.
 [target.'cfg(target_os = "linux")'.dev-dependencies]

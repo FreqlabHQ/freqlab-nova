@@ -54,6 +54,7 @@ pub fn install_plugin_target(
             PluginTarget::Vst3 => install_artifact(&ctx.vst3_bundle(profile), install_dir),
             PluginTarget::Aax => install_artifact(&ctx.aax_bundle(profile), install_dir),
             PluginTarget::Au => install_artifact(&ctx.au_bundle(profile), install_dir),
+            PluginTarget::Lv2 => install_artifact(&ctx.lv2_bundle(profile), install_dir),
         }
     };
     let install_dir = destination(ctx, scope, format)?;
@@ -261,6 +262,7 @@ pub(crate) fn macos_system_dir(format: PluginFormat) -> &'static str {
         PluginFormat::Vst3 => "/Library/Audio/Plug-Ins/VST3",
         PluginFormat::Au => "/Library/Audio/Plug-Ins/Components",
         PluginFormat::Aax => "/Library/Application Support/Avid/Audio/Plug-Ins",
+        PluginFormat::Lv2 => "/Library/Audio/Plug-Ins/LV2",
     }
 }
 
@@ -272,6 +274,7 @@ fn custom_dir(ctx: &BuildContext, format: PluginFormat) -> Option<PathBuf> {
         PluginFormat::Vst3 => "NOVA_VST3_DIR",
         PluginFormat::Au => "NOVA_AU_DIR",
         PluginFormat::Aax => "NOVA_AAX_DIR",
+        PluginFormat::Lv2 => "NOVA_LV2_DIR",
     };
     ctx.settings.path(key, &ctx.root)
 }
@@ -306,6 +309,12 @@ fn install_dir_for(ctx: &BuildContext, place: Place, format: PluginFormat) -> Re
             .join("Programs")
             .join("Common")
             .join("VST3"),
+        // The folders LV2 hosts search by default (lilv's): the user's roaming application
+        // data, and the common files folder.
+        (Platform::Windows, Place::User, PluginFormat::Lv2) => app_data()?.join("LV2"),
+        (Platform::Windows, Place::System, PluginFormat::Lv2) => {
+            common_program_files()?.join("LV2")
+        }
         (Platform::Windows, Place::User, PluginFormat::Aax) => {
             return Err(
                 "AAX plugins install to the system-wide Avid folder on Windows; use --scope=system"
@@ -327,6 +336,8 @@ fn install_dir_for(ctx: &BuildContext, place: Place, format: PluginFormat) -> Re
         }
         (Platform::Linux, Place::User, PluginFormat::Clap) => home_dir()?.join(".clap"),
         (Platform::Linux, Place::User, PluginFormat::Vst3) => home_dir()?.join(".vst3"),
+        (Platform::Linux, Place::User, PluginFormat::Lv2) => home_dir()?.join(".lv2"),
+        (Platform::Linux, Place::System, PluginFormat::Lv2) => PathBuf::from("/usr/lib/lv2"),
         (Platform::Linux, _, PluginFormat::Aax) => {
             return Err("AAX is not supported on Linux".into());
         }
@@ -399,6 +410,7 @@ fn bundle_name(ctx: &BuildContext, target: PluginTarget) -> String {
         PluginTarget::Vst3 => ctx.metadata.vst3_bundle_name(),
         PluginTarget::Aax => ctx.metadata.aax_bundle_name(),
         PluginTarget::Au => ctx.metadata.au_bundle_name(),
+        PluginTarget::Lv2 => ctx.metadata.lv2_bundle_name(),
     }
 }
 
@@ -434,6 +446,12 @@ fn local_app_data() -> Result<PathBuf> {
     std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .ok_or_else(|| "LOCALAPPDATA is not set".into())
+}
+
+fn app_data() -> Result<PathBuf> {
+    std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .ok_or_else(|| "APPDATA is not set".into())
 }
 
 fn common_program_files() -> Result<PathBuf> {

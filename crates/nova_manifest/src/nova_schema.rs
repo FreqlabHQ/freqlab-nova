@@ -319,6 +319,10 @@ pub struct BuildSection {
     /// Entitlements added to the standalone app's signature on macOS.
     #[serde(default)]
     pub macos_entitlements: Vec<String>,
+    /// The LV2 bundle's and binary's file name without extension. Absent: the plugin's
+    /// name as a slug (`Nova Gain` → `nova-gain`).
+    #[serde(default)]
+    pub lv2_bundle: Option<String>,
 }
 
 /// plugin.toml `[plugin]`: what the plugin is and how hosts list it.
@@ -337,8 +341,8 @@ pub struct PluginSection {
     pub vendor: String,
     /// `kind`: `"effect"`, `"instrument"` or `"note-effect"`.
     pub kind: PluginKind,
-    /// `formats`: the formats `nova build` makes. Default `["clap", "vst3", "au"]`; `"aax"`
-    /// also needs the AAX `[ids]`.
+    /// `formats`: the formats `nova build` makes. Default `["clap", "vst3", "au", "lv2"]`;
+    /// `"aax"` also needs the AAX `[ids]`.
     #[serde(default = "default_formats")]
     pub formats: Vec<PluginFormat>,
     /// `description`: one line for host descriptors and bundle metadata. Empty: the name is
@@ -408,7 +412,12 @@ pub struct PluginSection {
 }
 
 fn default_formats() -> Vec<PluginFormat> {
-    vec![PluginFormat::Clap, PluginFormat::Vst3, PluginFormat::Au]
+    vec![
+        PluginFormat::Clap,
+        PluginFormat::Vst3,
+        PluginFormat::Au,
+        PluginFormat::Lv2,
+    ]
 }
 
 /// plugin.toml `[ids]`: format-specific IDs. Changing any of them after release makes hosts
@@ -439,6 +448,9 @@ pub struct IdsSection {
     /// AAX plugin IDs per stem layout: `{ mono = "SpDM", stereo = "SpDS" }`.
     #[serde(default)]
     pub aax_plugin_ids: std::collections::BTreeMap<String, String>,
+    /// `lv2_uri`: the LV2 plugin URI, an absolute URI without a fragment. Absent: derived
+    /// from `[plugin] id` (`crate::lv2::derived_uri`), which builds warn about.
+    pub lv2_uri: Option<String>,
 }
 
 /// plugin.toml `[state]`: versioning of what hosts save.

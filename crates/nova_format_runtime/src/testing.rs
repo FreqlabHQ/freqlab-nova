@@ -258,6 +258,7 @@ pub fn descriptor() -> PluginDescriptor {
             replaces: &[],
         }),
         // AAX tests drive a built bundle through its own entry, not this plugin.
+        lv2: None,
         aax: None,
     }
 }

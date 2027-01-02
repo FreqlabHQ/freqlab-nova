@@ -245,6 +245,7 @@ fn two_plugins_of_a_bundle_cannot_share_an_aax_identity() {
     second.standalone_name = "Second Standalone".into();
     second.auv2_subtype = "TsSc".into();
     second.vst3_component_id = "1f6c4e1e-0000-4000-8000-0000000000ff".into();
+    second.lv2_uri = "https://test.com/plugins/second".into();
     manifest.plugins.push(second);
     let error = manifest.validate().unwrap_err().to_string();
     assert!(

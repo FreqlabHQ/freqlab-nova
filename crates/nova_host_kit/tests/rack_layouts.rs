@@ -124,6 +124,7 @@ const fn descriptor(id: &'static str, features: &'static [PluginFeature]) -> Plu
         features,
         auv2: None,
         vst3: None,
+        lv2: None,
         aax: None,
     }
 }

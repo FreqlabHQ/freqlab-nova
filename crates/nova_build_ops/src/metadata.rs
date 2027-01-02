@@ -11,6 +11,8 @@ pub(crate) struct PluginMetadata {
     pub(crate) company_name: String,
     pub(crate) auv2_manufacturer_code: String,
     pub(crate) bundle_name: String,
+    /// The LV2 bundle's and binary's file name, without extension.
+    pub(crate) lv2_bundle_name: String,
     pub(crate) bundle_identifier: String,
     pub(crate) copyright: String,
     pub(crate) homepage_url: String,
@@ -40,6 +42,9 @@ pub(crate) struct PluginFormatPolicy {
 pub(crate) struct PluginProductMetadata {
     pub(crate) plugin_id: String,
     pub(crate) plugin_name: String,
+    /// The LV2 plugin URI, and whether plugin.toml leaves it derived.
+    pub(crate) lv2_uri: String,
+    pub(crate) lv2_uri_derived: bool,
     /// The VST3 class ID (plugin.toml `vst3_component`), as
     /// [`vst3_class_id`](nova_manifest::vst3_class_id) spells it.
     pub(crate) vst3_class_id: String,
@@ -154,6 +159,10 @@ impl PluginMetadata {
         Ok(metadata)
     }
 
+    pub(crate) fn lv2_bundle_name(&self) -> String {
+        format!("{}.lv2", self.lv2_bundle_name)
+    }
+
     pub(crate) fn clap_bundle_name(&self) -> String {
         format!("{}.clap", self.bundle_name)
     }
@@ -223,6 +232,7 @@ impl PluginMetadata {
             company_name: manifest.company_name,
             auv2_manufacturer_code: manifest.auv2_manufacturer_code,
             bundle_name: manifest.bundle_name,
+            lv2_bundle_name: manifest.lv2_bundle_name,
             bundle_identifier: manifest.bundle_identifier,
             copyright: manifest.copyright,
             homepage_url: manifest.homepage_url,
@@ -254,6 +264,8 @@ impl PluginMetadata {
                             .collect::<std::result::Result<_, _>>()?,
                         plugin_id: plugin.plugin_id,
                         plugin_name: plugin.plugin_name,
+                        lv2_uri: plugin.lv2_uri,
+                        lv2_uri_derived: plugin.lv2_uri_derived,
                         vst3_subcategories: plugin.vst3_subcategories,
                         standalone_name: plugin.standalone_name,
                         standalone_audio_input: plugin.standalone_audio_input,
@@ -378,6 +390,7 @@ pub(crate) mod tests {
             company_name: "Example".to_string(),
             auv2_manufacturer_code: "ExCo".to_string(),
             bundle_name: "Test Plugin".to_string(),
+            lv2_bundle_name: "test-plugin".to_string(),
             bundle_identifier: "com.example.test-plugin".to_string(),
             copyright: "Copyright Example".to_string(),
             homepage_url: "https://example.com".to_string(),
@@ -404,6 +417,8 @@ pub(crate) mod tests {
             plugins: vec![PluginProductMetadata {
                 plugin_id: "com.example.test-plugin".to_string(),
                 plugin_name: "Test Plugin".to_string(),
+                lv2_uri: "https://example.com/plugins/test-plugin".to_string(),
+                lv2_uri_derived: true,
                 vst3_class_id: "5C65BB456F84527B915AA51A30EA5854".to_string(),
                 vst3_subcategories: "Fx|Tools".to_string(),
                 standalone_name: "Test Plugin Standalone".to_string(),

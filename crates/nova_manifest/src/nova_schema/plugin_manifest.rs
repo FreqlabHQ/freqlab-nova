@@ -122,6 +122,11 @@ impl NovaManifest {
             auv2_manufacturer_code: required(&ids.au_manufacturer, "au_manufacturer")?,
             aax_manufacturer_id: ids.aax_manufacturer.clone(),
             bundle_name: plugin.name.clone(),
+            lv2_bundle_name: self
+                .build
+                .lv2_bundle
+                .clone()
+                .unwrap_or_else(|| crate::lv2::slug(&plugin.name)),
             bundle_identifier: plugin.id.clone(),
             homepage_url: homepage.clone(),
             manual_url: plugin
@@ -172,6 +177,11 @@ impl NovaManifest {
                 }),
                 vst3_component_id: required(&ids.vst3_component, "vst3_component")?,
                 vst3_replaces: ids.vst3_replaces.clone(),
+                lv2_uri: ids
+                    .lv2_uri
+                    .clone()
+                    .unwrap_or_else(|| crate::lv2::derived_uri(&plugin.id)),
+                lv2_uri_derived: ids.lv2_uri.is_none(),
                 standalone_name: format!("{} Standalone", plugin.name),
                 standalone_audio_input: plugin
                     .standalone_audio_input

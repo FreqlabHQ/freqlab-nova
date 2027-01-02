@@ -70,6 +70,7 @@ pub(super) fn build_artifact_plan(
     let build_gui = if needs_default
         || targets.contains(&Target::Standalone)
         || targets.contains(&Target::Auv3)
+        || targets.contains(&Target::Lv2)
         || native_vst3
         || native_au
         || native_aax
@@ -222,6 +223,12 @@ pub(super) fn build_artifact_plan(
             Target::Aax,
             "build-aax-native",
             TaskKind::BuildAaxNative,
+        ),
+        (
+            targets.contains(&Target::Lv2),
+            Target::Lv2,
+            "build-lv2-native",
+            TaskKind::BuildLv2Native,
         ),
         (
             targets.contains(&Target::Auv3),
