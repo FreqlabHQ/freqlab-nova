@@ -441,8 +441,8 @@ pub trait Dsp: Send + 'static {
     /// (plain, by index): [`CurveKind::Eq`] dB over Hz, [`CurveKind::Dynamics`] output dB
     /// over input dB, [`CurveKind::GainReduction`] dB of reduction over input dB. Return
     /// false (the default) for a curve the plugin doesn't draw. Reached through Nova's
-    /// `com.freqlab.nova.response-curve/1` CLAP extension, which the AAX wrapper reads; no
-    /// CLAP, VST3 or AU host asks for it.
+    /// `com.freqlab.nova.response-curve/1` CLAP extension, which the AAX wrapper reads, and
+    /// the EQ curve through AU v2's `FrequencyResponse`; no CLAP or VST3 host asks for it.
     fn response_curve(kind: CurveKind, params: &[f32], x: &[f32], y: &mut [f32]) -> bool {
         let _ = (kind, params, x, y);
         false

@@ -98,8 +98,8 @@ pub trait PluginParamsQuery: Send + Sync + 'static {
     /// The plugin's response curve of `kind` (0: EQ, dB over Hz; 1:
     /// dynamics, output dB over input dB; 2: gain reduction, dB over input dB) at each
     /// of `x`, written to `y` (the same length), for the response displays AAX hosts draw
-    /// in their plugin windows and on control surfaces. False when the plugin has no such
-    /// curve. `[main-thread]`
+    /// in their plugin windows and on control surfaces, and AU v2's `FrequencyResponse`
+    /// (the EQ curve). False when the plugin has no such curve. `[main-thread]`
     fn response_curve(&self, _kind: u32, _x: &[f32], _y: &mut [f32]) -> bool {
         false
     }
