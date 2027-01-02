@@ -41,11 +41,15 @@ pub(crate) fn view_controller_name(prefix: &str) -> String {
     format!("{prefix}_ViewController")
 }
 
-/// Registers both classes for `entry`, once per process.
+/// Registers the extension's classes for `entry`, once per process.
 pub(crate) fn register(entry: &'static AuEntry, prefix: &str) -> Option<&'static Classes> {
     let _ = ENTRY.set(entry);
     if let Some(classes) = CLASSES.get() {
         return Some(classes);
+    }
+    // Without them the buses are the base classes': no layout tags, a fixed count.
+    if !crate::buses::register(prefix) {
+        log::warn!("auv3: the bus classes were not registered");
     }
     let unit = unit_class(&format!("{prefix}_Unit"))?;
     crate::view::view_controller_class(&view_controller_name(prefix))?;

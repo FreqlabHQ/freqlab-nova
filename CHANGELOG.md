@@ -312,6 +312,10 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   stops sending automation to; a new list or new parameter info still does.
 - AU: a stepped number whose range doesn't start at 0 (voices 1 to 16) is reported with
   its own unit and text instead of as indexed, whose value strings hosts read one off.
+- AUv3: each bus answers the channel layout tags its AU v2 element does, a host can pick
+  how many buses a scope has among the plugin's bus sets (`setBusCount:error:`), and a
+  plugin's port rescan gives the host new buses while render resources are free (names
+  at any time).
 
 [Unreleased]: https://github.com/FreqlabHQ/freqlab-nova/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/FreqlabHQ/freqlab-nova/releases/tag/v0.1.0
