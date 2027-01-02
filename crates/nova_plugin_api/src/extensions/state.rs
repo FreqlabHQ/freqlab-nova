@@ -58,8 +58,8 @@ impl PreparedStateSave {
     }
 }
 
-/// What a host said about a state it hands over (VST3 `IStreamAttributes`). Every field is
-/// optional: most hosts say nothing.
+/// What a host said about a state it hands over (CLAP state-context, VST3
+/// `IStreamAttributes`). Every field is optional: most hosts say nothing.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StateContext {
     /// Whether the state is a project's or a preset's.
@@ -70,7 +70,8 @@ pub struct StateContext {
     pub preset_path: Option<std::path::PathBuf>,
 }
 
-/// Where a state comes from (VST3 `kStateType`).
+/// Where a state comes from (CLAP state-context, VST3 `kStateType`). CLAP's duplicated
+/// instance arrives as [`Project`](Self::Project): it takes everything.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StateKind {
     /// The host's project or session.

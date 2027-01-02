@@ -39,6 +39,7 @@ use crate::nova_h::{AUTOMATION_READ, AUTOMATION_WRITE, PLUGIN_AUTOMATION_STATE};
 mod indications;
 mod lifecycle;
 mod process;
+mod state_context;
 
 /// The plugin's own `clap_plugin`, as the host holds it.
 fn handle(instance: &Hosted) -> *const clap_plugin {

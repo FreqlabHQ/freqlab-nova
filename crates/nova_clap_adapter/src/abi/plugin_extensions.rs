@@ -30,6 +30,7 @@ use clap_sys::ext::preset_load::CLAP_EXT_PRESET_LOAD;
 use clap_sys::ext::remote_controls::{CLAP_EXT_REMOTE_CONTROLS, CLAP_EXT_REMOTE_CONTROLS_COMPAT};
 use clap_sys::ext::render::CLAP_EXT_RENDER;
 use clap_sys::ext::state::CLAP_EXT_STATE;
+use clap_sys::ext::state_context::CLAP_EXT_STATE_CONTEXT;
 use clap_sys::ext::surround::{CLAP_EXT_SURROUND, CLAP_EXT_SURROUND_COMPAT};
 use clap_sys::ext::tail::CLAP_EXT_TAIL;
 use clap_sys::ext::timer_support::CLAP_EXT_TIMER_SUPPORT;
@@ -111,6 +112,11 @@ const EXTENSIONS: &[PluginExtension] = &[
         ids: &[CLAP_EXT_STATE],
         availability: Availability::Provided(|r| r.state.is_some()),
         vtable: vtable(&state_extension::STATE),
+    },
+    PluginExtension {
+        ids: &[CLAP_EXT_STATE_CONTEXT],
+        availability: Availability::Provided(|r| r.state.is_some()),
+        vtable: vtable(&state_extension::STATE_CONTEXT),
     },
     PluginExtension {
         ids: &[CLAP_EXT_GUI],

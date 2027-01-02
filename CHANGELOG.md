@@ -118,6 +118,9 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   names, VST3 hosts with the native VST3 backend), which are told when they change. In
   `nova_plugin_api`, `current_names`, `current_pages`, `HostNotePorts::note_names_changed`
   and `HostParams::remote_controls_changed`.
+- CLAP hosts load presets as presets: a preset loaded through `clap.state-context` keeps the
+  plugin's bypass and editor state, as a VST3 preset does (`StateKind` from the host's
+  context).
 - The editor calls the plugin's main-thread side (`client.callMain(name, args)`, answered
   by `MainThread::call`) and hears its events (`MainContext::emit`, `client.onEvent`):
   for work that mustn't run on the audio thread, such as licence checks. Native editors

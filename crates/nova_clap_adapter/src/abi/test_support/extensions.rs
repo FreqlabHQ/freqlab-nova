@@ -83,6 +83,18 @@ impl PluginStateExtension for TestExtensions {
         self.0.call(format!("restore state {:?}", state.bytes));
         Ok(())
     }
+
+    fn restore_state_in_context(
+        &self,
+        state: State,
+        context: &nova_plugin_api::StateContext,
+    ) -> PluginResult<()> {
+        self.0.call(format!(
+            "restore state {:?} as {:?}",
+            state.bytes, context.kind
+        ));
+        Ok(())
+    }
 }
 
 impl PluginGuiExtension for TestExtensions {
