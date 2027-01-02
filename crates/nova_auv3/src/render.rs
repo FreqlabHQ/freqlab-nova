@@ -227,8 +227,9 @@ impl RenderHost for Host<'_> {
         self.bypassed
     }
 
-    /// A MIDI 1.0 UMP event list when the host set `MIDIOutputEventListBlock` (AudioToolbox
-    /// converts it to the protocol the host asked for), else each message's bytes.
+    /// A UMP event list when the host set `MIDIOutputEventListBlock` (MIDI 2.0 when it
+    /// asked for that, else MIDI 1.0, which AudioToolbox converts to its protocol), else
+    /// each message's bytes.
     fn deliver_midi(&mut self, cable: usize, output: &MidiOutput, time: &AudioTimeStamp) {
         let start = time.mSampleTime as i64;
         if let Some(block) = &self.blocks.midi_out_list {
@@ -284,12 +285,14 @@ unsafe fn queue_render_events(
                 let id = parameter.parameter_address as u32;
                 if parameter.value.is_finite()
                     && let Some(param) = params.get(id)
+                    && !param.is_retired()
                 {
                     let ramp = parameter.ramp_duration_sample_frames;
                     // The value the tree's observers read (the AU v2 build's
-                    // `GetParameter`) is where the host left it.
+                    // `GetParameter`) is where the host left it, as the plugin holds it.
                     let from = param.value();
-                    param.set_value(parameter.value);
+                    let value = param.quantize(parameter.value);
+                    param.set_value(value);
                     if header.event_type == AURenderEventType::ParameterRamp && ramp > 0 {
                         // An AUv3 ramp runs from the value the parameter has to the
                         // event's.
@@ -298,12 +301,12 @@ unsafe fn queue_render_events(
                             start_offset: at as i32,
                             duration: ramp,
                             start: from,
-                            end: parameter.value,
+                            end: value,
                         });
                     } else {
                         pending.push(HostEvent::Param {
                             id,
-                            value: parameter.value,
+                            value,
                             offset: at,
                         });
                     }

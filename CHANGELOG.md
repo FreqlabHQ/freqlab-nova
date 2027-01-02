@@ -340,6 +340,38 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   the size of the view it made; and a plugin with more ports than the change queue holds
   takes a whole state while running.
 - A hosted plugin's context menu opens under where it was clicked in an embedded editor.
+- AU (native v2 and AUv3): a value a host sets is kept as the plugin holds it, clamped to
+  the range and whole for a stepped parameter, so the host reads back that value.
+- AU: MIDI clock, start, continue, stop, song position and the other system messages
+  reach the plugin and go out from it, in MIDI 1.0 and in event lists.
+- AU: a plugin whose note input takes MIDI 2.0 asks hosts for MIDI 2.0 (unless the host
+  says it speaks MIDI 1.0), so per-note controllers and full resolution arrive
+  unconverted. A host that asks for MIDI 2.0 (`HostMIDIProtocol`) gets the plugin's MIDI
+  as MIDI 2.0, and the plugin is told it may send it; note expressions go out as
+  per-note controllers (volume, pan, expression, brightness, vibrato), per-note pitch
+  bend and poly pressure, and to MIDI 1.0 hosts as controllers, bend and pressure on the
+  note's channel.
+- AU v2: `ParametersForOverview` (the plugin's controller pages first, as AUv3 now does
+  too) and `FrequencyResponse`, from the plugin's EQ response curve.
+- AU: parameters hidden from hosts or from generic editors are marked expert-only, and a
+  unit AU has no type for is shown as the plugin names it.
+- AU: the plugin's own user presets are listed by hosts. AU v2: each gets an `.aupreset`
+  beside it in `~/Library/Audio/Presets/<vendor>/<plugin>` that loads it, removed with
+  it; `.aupreset` files the user saved from a host are never touched. AUv3: they follow
+  the presets the host saved in `userPresets`.
+- AU hosts list parameters in the order they were first released, which `params.lock`
+  now records (`order`, written once it differs from the ID order earlier builds used):
+  Logic and GarageBand store automation by position, so a parameter added in an update
+  comes last and a removed one stays as a hidden placeholder, and old projects' automation
+  keeps driving the right controls. `PluginParamsQuery::release_order` carries it.
+- AUv3: a plugin's new value text no longer replaces the parameter tree, which Logic
+  stops sending automation to; a new list or new parameter info still does.
+- AU: a stepped number whose range doesn't start at 0 (voices 1 to 16) is reported with
+  its own unit and text instead of as indexed, whose value strings hosts read one off.
+- AUv3: each bus answers the channel layout tags its AU v2 element does, a host can pick
+  how many buses a scope has among the plugin's bus sets (`setBusCount:error:`), and a
+  plugin's port rescan gives the host new buses while render resources are free (names
+  at any time).
 
 [Unreleased]: https://github.com/FreqlabHQ/freqlab-nova/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/FreqlabHQ/freqlab-nova/releases/tag/v0.1.0

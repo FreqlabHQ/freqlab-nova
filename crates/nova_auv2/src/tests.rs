@@ -12,6 +12,8 @@ use nova_au_common::engine::MAX_FRAMES_LIMIT;
 use crate::instance::Instance;
 use crate::sys::*;
 
+mod parity;
+
 const FRAMES: u32 = 64;
 
 fn open() -> (Arc<Instance>, Arc<Faults>) {

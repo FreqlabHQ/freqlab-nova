@@ -94,6 +94,15 @@ pub trait PluginParamsQuery: Send + Sync + 'static {
         None
     }
 
+    /// Every parameter ID in the order hosts that store automation by a parameter's
+    /// position list them (AU in Logic and GarageBand): the order each was first
+    /// released, with the IDs of parameters the plugin no longer has, which such hosts
+    /// keep as placeholders. Empty when the plugin records no order: the backend lists
+    /// parameters by ID. `[non-realtime & thread-safe]`
+    fn release_order(&self) -> Vec<u32> {
+        Vec::new()
+    }
+
     /// How a control's travel maps to the value, for hosts that draw their own controls
     /// (AU's `Display*` parameter flags).
     fn display_curve(&self, _param_id: u32) -> DisplayCurve {
@@ -103,8 +112,9 @@ pub trait PluginParamsQuery: Send + Sync + 'static {
     /// The plugin's response curve of `kind` (0: EQ, dB over Hz; 1:
     /// dynamics, output dB over input dB; 2: gain reduction, dB over input dB) at each
     /// of `x`, written to `y` (the same length), for the response displays hosts draw
-    /// (CLAP's mini-curve display, AAX's curve data). False when the plugin has no such
-    /// curve, whatever its parameters. `[main-thread]`
+    /// (CLAP's mini-curve display, AAX's curve data, AU v2's `FrequencyResponse` for the
+    /// EQ curve). False when the plugin has no such curve, whatever its parameters.
+    /// `[main-thread]`
     fn response_curve(&self, _kind: u32, _x: &[f32], _y: &mut [f32]) -> bool {
         false
     }

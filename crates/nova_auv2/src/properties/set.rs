@@ -406,8 +406,20 @@ impl Instance {
                 if size < 4 {
                     return kAudioUnitErr_InvalidPropertyValue;
                 }
-                // Not kept: the output event lists are always MIDI 1.0, and each one's
-                // header says so.
+                // SAFETY: as above.
+                let protocol = MIDIProtocolID(unsafe { read::<i32>(data) });
+                if protocol != MIDIProtocolID::Protocol_1_0
+                    && protocol != MIDIProtocolID::Protocol_2_0
+                {
+                    return kAudioUnitErr_InvalidPropertyValue;
+                }
+                // Fixed while initialized: the plugin was told what it may send.
+                if self.with_host(|host| host.initialized)
+                    && protocol != self.engine.host_midi_protocol()
+                {
+                    return kAudioUnitErr_Initialized;
+                }
+                self.engine.set_host_midi_protocol(protocol);
                 NO_ERR
             }
             kAudioUnitProperty_MIDIOutputCallback => {

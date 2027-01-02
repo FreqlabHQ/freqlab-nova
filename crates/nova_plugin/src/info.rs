@@ -161,6 +161,9 @@ pub struct PluginInfo {
     pub state_version: u32,
     /// Declaration order, with `bypass` last.
     pub params: &'static [ParamSpec],
+    /// Every parameter ID in the order hosts list them (`params.lock`: first-release
+    /// order, retired IDs included), for AU hosts that store automation by position.
+    pub param_order: &'static [u32],
     /// `[[signal]]` declarations, in order.
     pub signals: &'static [SignalDecl],
     /// Extra audio buses, inputs and outputs in declaration order.

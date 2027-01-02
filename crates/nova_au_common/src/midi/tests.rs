@@ -1,6 +1,8 @@
 use super::*;
+use crate::sys::{MIDIEventListAdd, MIDIEventListInit, MIDIProtocolID};
+use nova_plugin_api::OutputEvent;
 
-fn sysex_event(data: &[u8]) -> OutputEvent<'_> {
+pub(super) fn sysex_event(data: &[u8]) -> OutputEvent<'_> {
     OutputEvent::MidiSysex(nova_plugin_api::MidiSysexEvent {
         time: 0,
         port_index: 0,
@@ -8,71 +10,12 @@ fn sysex_event(data: &[u8]) -> OutputEvent<'_> {
     })
 }
 
-fn note_on(time: u32) -> OutputEvent<'static> {
+pub(super) fn note_on(time: u32) -> OutputEvent<'static> {
     OutputEvent::Midi(nova_plugin_api::MidiEvent {
         time,
         port_index: 0,
         data: [0x90, 60, 100],
     })
-}
-
-/// The UMP words of an output's event list, in order.
-fn event_words(output: &MidiOutput) -> Vec<u32> {
-    let mut words = Vec::new();
-    // SAFETY: the output's own list, built by CoreMIDI.
-    unsafe {
-        let list = &*output.event_list();
-        let mut packet: *const MIDIEventPacket = std::ptr::addr_of!(list.packet).cast();
-        for index in 0..list.numPackets {
-            let count = std::ptr::addr_of!((*packet).wordCount).read_unaligned() as usize;
-            let first = std::ptr::addr_of!((*packet).words).cast::<u32>();
-            for word in 0..count {
-                words.push(first.add(word).read_unaligned());
-            }
-            if index + 1 < list.numPackets {
-                packet = midi_event_packet_next(packet);
-            }
-        }
-    }
-    words
-}
-
-#[test]
-fn a_message_too_long_for_the_lists_is_left_out_whole_and_counted() {
-    let mut output = MidiOutput::new();
-    output.send(&note_on(0));
-    let before = event_words(&output);
-    let mut long = vec![0x11; PACKET_LIST_BYTES];
-    long[0] = 0xf0;
-    *long.last_mut().unwrap() = 0xf7;
-    output.send(&sysex_event(&long));
-    assert_eq!(output.take_dropped(), 1);
-    assert_eq!(event_words(&output), before, "no part of the message stays");
-
-    // A later message still goes out, in both lists.
-    output.send(&note_on(7));
-    assert_eq!(output.take_dropped(), 0);
-    assert_eq!(event_words(&output).len(), before.len() + 1);
-    let mut packets = Vec::new();
-    // SAFETY: the output's own packet list.
-    unsafe {
-        crate::sys::for_each_midi_packet(output.packet_list(), |time, bytes| {
-            packets.push((time, bytes.to_vec()))
-        })
-    };
-    assert_eq!(
-        packets,
-        [(0, vec![0x90, 60, 100]), (7, vec![0x90, 60, 100])]
-    );
-}
-
-#[test]
-fn a_short_sysex_goes_out_framed_in_both_lists() {
-    let mut output = MidiOutput::new();
-    output.send(&sysex_event(&[0xf0, 1, 2, 3, 0xf7]));
-    assert!(output.has_events());
-    assert_eq!(output.take_dropped(), 0);
-    assert_eq!(event_words(&output), [0x3003_0102, 0x0300_0000]);
 }
 
 fn collect(event: HostEvent, dialect: Dialect) -> Vec<InputEvent<'static>> {
@@ -177,86 +120,10 @@ fn midi2_scales_down_like_the_wrapper() {
 }
 
 #[test]
-fn outputs_carry_offsets_in_both_lists() {
-    let mut output = MidiOutput::new();
-    output.send(&OutputEvent::NoteOn(HostNote {
-        time: 17,
-        note_id: -1,
-        port_index: 0,
-        channel: 0,
-        key: 60,
-        velocity: 1.0,
-    }));
-    assert!(output.has_events());
-    // SAFETY: the list was just written.
-    unsafe {
-        let list = &*output.packet_list();
-        assert_eq!(list.numPackets, 1);
-        let packet = std::ptr::addr_of!(list.packet)
-            .cast::<MIDIPacket>()
-            .read_unaligned();
-        assert_eq!({ packet.timeStamp }, 17);
-        assert_eq!(&packet.data[..3], &[0x90, 60, 127]);
-        let events = &*output.event_list();
-        assert_eq!(events.numPackets, 1);
-        assert_eq!(events.packet[0].words[0], 0x2090_3c7f);
-    }
-    output.clear();
-    assert!(!output.has_events());
-}
-
-/// The MIDI 1.0 bytes a note the plugin sends goes out as.
-fn note_bytes(on: bool, velocity: f64) -> Vec<u8> {
-    let note = HostNote {
-        time: 0,
-        note_id: -1,
-        port_index: 0,
-        channel: 2,
-        key: 60,
-        velocity,
-    };
-    let mut output = MidiOutput::new();
-    output.send(&if on {
-        OutputEvent::NoteOn(note)
-    } else {
-        OutputEvent::NoteOff(note)
-    });
-    let mut bytes = Vec::new();
-    // SAFETY: the output's own packet list.
-    unsafe {
-        crate::sys::for_each_midi_packet(output.packet_list(), |_, packet| {
-            bytes.extend_from_slice(packet)
-        })
-    };
-    bytes
-}
-
-#[test]
-fn a_note_on_keeps_a_velocity_above_zero_whatever_the_plugin_sends() {
-    assert_eq!(note_bytes(true, 0.5), [0x92, 60, 64]);
-    assert_eq!(note_bytes(true, 1.0), [0x92, 60, 127]);
-    // Just past full scale is full scale, not the 0 its low seven bits spell.
-    assert_eq!(note_bytes(true, 1.01), [0x92, 60, 127]);
-    assert_eq!(note_bytes(true, 7.0), [0x92, 60, 127]);
-    // Too quiet for seven bits, and still a note-on.
-    assert_eq!(note_bytes(true, 0.001), [0x92, 60, 1]);
-    assert_eq!(note_bytes(true, 0.0), [0x92, 60, 1]);
-    assert_eq!(note_bytes(true, -1.0), [0x92, 60, 1]);
-    assert_eq!(note_bytes(true, f64::NAN), [0x92, 60, 1]);
-}
-
-#[test]
-fn a_note_off_velocity_is_clamped_and_may_be_zero() {
-    assert_eq!(note_bytes(false, 0.0), [0x82, 60, 0]);
-    assert_eq!(note_bytes(false, 0.5), [0x82, 60, 64]);
-    assert_eq!(note_bytes(false, 1.5), [0x82, 60, 127]);
-}
-
-#[test]
 fn a_hosts_event_list_is_queued_message_by_message_at_its_offsets() {
     // A list as CoreMIDI builds one: a packet per note (their time stamps differ) and one
     // for the SysEx7 message.
-    let mut output = MidiOutput::new();
+    let mut output = MidiOutput::new(false);
     output.send(&note_on(3));
     output.send(&note_on(40));
     output.send(&sysex_event(&[0xf0, 1, 2, 3, 0xf7]));
@@ -321,20 +188,82 @@ fn a_packet_that_ends_inside_a_message_queues_only_what_is_whole() {
 }
 
 #[test]
-fn pressure_as_midi_is_rounded_to_the_nearest_step() {
-    let pressure = |value, key| {
-        expression_to_midi1(&NoteExpressionEvent {
-            time: 0,
-            expression: NoteExpression::Pressure,
-            note_id: -1,
-            port_index: 0,
-            channel: 2,
-            key,
-            value,
-        })
-    };
-    // 0.999 of 127 is 126.87: the top step, not one below it.
-    assert_eq!(pressure(0.999, 60), Some([0xa2, 60, 127]));
-    assert_eq!(pressure(0.5, 60), Some([0xa2, 60, 64]));
-    assert_eq!(pressure(2.0, -1), Some([0xd2, 127, 0]));
+fn system_messages_reach_the_plugin_as_they_arrived() {
+    for dialect in [
+        nova_dialect(),
+        Dialect::new(NoteDialects::MIDI, NoteDialects::MIDI),
+    ] {
+        for data in [[0xf8, 0, 0], [0xf2, 0x10, 0x02], [0xfa, 0, 0], [0xfc, 0, 0]] {
+            let events = collect(HostEvent::Midi { data, offset: 5 }, dialect);
+            assert!(
+                matches!(events[..], [InputEvent::Midi(MidiEvent { time: 5, data: got, .. })] if got == data),
+                "{data:x?}"
+            );
+        }
+        // An undefined status starts no message.
+        assert!(
+            collect(
+                HostEvent::Midi {
+                    data: [0xf9, 0, 0],
+                    offset: 0
+                },
+                dialect
+            )
+            .is_empty()
+        );
+    }
+}
+
+/// What a host's MIDI 1.0 or 2.0 event list of one packet of `words` queues.
+fn queued(protocol: MIDIProtocolID, words: &[u32], dialect: Dialect) -> Vec<HostEvent> {
+    #[repr(C, align(8))]
+    struct List([u32; 16]);
+    let mut list = List([0; 16]);
+    let mut pending = Pending::new();
+    // SAFETY: the storage is larger than a list of one packet of these words, and
+    // CoreMIDI writes within the size it is told.
+    unsafe {
+        let pointer = list.0.as_mut_ptr().cast::<MIDIEventList>();
+        let packet = MIDIEventListInit(pointer, protocol);
+        let added = MIDIEventListAdd(pointer, 64, packet, 0, words.len(), words.as_ptr());
+        assert!(!added.is_null());
+        queue_event_list(&mut pending, pointer, 0, dialect);
+    }
+    let mut taken = Taken::new();
+    pending.take_for_render(&mut taken);
+    taken.events.clone()
+}
+
+#[test]
+fn system_packets_in_an_event_list_arrive_as_their_bytes() {
+    for protocol in [MIDIProtocolID::Protocol_1_0, MIDIProtocolID::Protocol_2_0] {
+        assert_eq!(
+            queued(protocol, &[0x10f8_0000, 0x10f2_1002], nova_dialect()),
+            [
+                HostEvent::Midi {
+                    data: [0xf8, 0, 0],
+                    offset: 0
+                },
+                HostEvent::Midi {
+                    data: [0xf2, 0x10, 0x02],
+                    offset: 0
+                }
+            ]
+        );
+    }
+}
+
+#[test]
+fn per_note_controllers_reach_a_midi_2_plugin_whole() {
+    let per_note = nova_midi::ump::midi2::registered_per_note_controller(0, 1, 60, 74, 7);
+    assert_eq!(
+        queued(MIDIProtocolID::Protocol_2_0, &per_note, nova_dialect()),
+        [HostEvent::Midi2 {
+            words: [per_note[0], per_note[1], 0, 0],
+            offset: 0
+        }]
+    );
+    // A plugin that doesn't take MIDI 2.0 gets what MIDI 1.0 can say: nothing, here.
+    let midi1 = Dialect::new(NoteDialects::MIDI, NoteDialects::MIDI);
+    assert!(queued(MIDIProtocolID::Protocol_2_0, &per_note, midi1).is_empty());
 }

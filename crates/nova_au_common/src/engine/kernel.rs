@@ -382,7 +382,7 @@ impl Kernel {
                 .collect(),
             silence: vec![0.0; frames],
             midi: (0..engine.caps.midi_outputs())
-                .map(|_| MidiOutput::new())
+                .map(|_| MidiOutput::new(engine.sends_midi2()))
                 .collect(),
             last_time: None,
             rendered_into_host: false,

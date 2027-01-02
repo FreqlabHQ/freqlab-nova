@@ -182,7 +182,7 @@ fn sync_module(paths: &PluginPaths, mode: Mode, module: &str) -> Result<Report> 
         .collect();
     let presets = read_presets(&paths.presets, &manifest, &params)?;
     let mut report = Report {
-        rust: generate_rust(&manifest, &params, &presets, module)?,
+        rust: generate_rust(&manifest, &params, &presets, module, &updated.order_ids())?,
         changed: Vec::new(),
         retired,
     };

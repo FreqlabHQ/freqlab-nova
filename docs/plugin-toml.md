@@ -153,6 +153,11 @@ generic controls and logs a warning. See [modules.md](modules.md).
 One table per parameter, in the order hosts list them. Nova adds a `bypass` parameter for
 you, so don't declare one.
 
+Logic and GarageBand store AU automation by a parameter's position in the list, not its
+ID. So `params.lock` also records the order each parameter was first released in, and AU
+builds list them that way: a new parameter comes last wherever you declare it, and one you
+remove keeps its place as a hidden placeholder. Commit the lock with each release.
+
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `key` | required | The permanent key: lowercase letters, digits, `_`, `.` and `-`, starting with a letter, up to 64 characters. The host ID is a hash of it, so renaming it breaks automation and sessions |

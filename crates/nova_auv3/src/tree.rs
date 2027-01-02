@@ -1,7 +1,8 @@
 //! The `AUParameterTree`: one `AUParameter` per plugin parameter (address = the plugin's ID,
 //! as the AU v2 build's parameter IDs, so automation moves between the builds), in groups
-//! from the parameters' module paths, with the AU v2 build's units, ranges and value
-//! strings.
+//! from the parameters' module paths, in the parameter table's order (the plugin's release
+//! order, retired parameters' placeholders included), with the AU v2 build's units, ranges
+//! and value strings.
 //!
 //! The tree's implementor blocks connect it to the plugin: a host's `setValue:` reaches the
 //! DSP through the event queue the render takes (or a flush while it doesn't render), values
@@ -77,22 +78,29 @@ fn value_strings(unit: &Unit, param: &Param) -> Option<Retained<NSArray<NSString
     Some(NSArray::from_retained_slice(&texts))
 }
 
-/// Groups by module path ("Filter/Envelope" nests a group in a group).
+/// A node of a group, in the order the parameter table lists them.
+enum Child {
+    Param(Retained<AUParameter>),
+    /// The subgroup of this name, where its first parameter comes.
+    Group(String),
+}
+
+/// Groups by module path ("Filter/Envelope" nests a group in a group). Each group's
+/// children keep the table's order (parameters and subgroups interleaved), so the tree
+/// read depth first follows it wherever a group's parameters are listed together.
 #[derive(Default)]
 struct Group {
-    params: Vec<Retained<AUParameter>>,
+    children: Vec<Child>,
     groups: BTreeMap<String, Group>,
-    /// First-use order of the subgroups, as the plugin lists its parameters.
-    order: Vec<String>,
 }
 
 impl Group {
     fn insert(&mut self, path: &[&str], param: Retained<AUParameter>) {
         match path.split_first() {
-            None => self.params.push(param),
+            None => self.children.push(Child::Param(param)),
             Some((name, rest)) => {
                 if !self.groups.contains_key(*name) {
-                    self.order.push((*name).to_owned());
+                    self.children.push(Child::Group((*name).to_owned()));
                 }
                 self.groups
                     .entry((*name).to_owned())
@@ -103,9 +111,15 @@ impl Group {
     }
 
     fn children(mut self) -> Retained<NSArray<AUParameterNode>> {
-        let mut nodes: Vec<Retained<AUParameterNode>> =
-            self.params.drain(..).map(Retained::into_super).collect();
-        for name in std::mem::take(&mut self.order) {
+        let mut nodes: Vec<Retained<AUParameterNode>> = Vec::new();
+        for child in std::mem::take(&mut self.children) {
+            let name = match child {
+                Child::Param(param) => {
+                    nodes.push(Retained::into_super(param));
+                    continue;
+                }
+                Child::Group(name) => name,
+            };
             let Some(group) = self.groups.remove(&name) else {
                 continue;
             };
@@ -293,9 +307,11 @@ impl Unit {
         let Some(param) = table.get(id) else {
             return;
         };
-        if !value.is_finite() {
+        if !value.is_finite() || param.is_retired() {
             return;
         }
+        // As the plugin will hold it, so the host reads back that value.
+        let value = param.quantize(value);
         param.set_value(value);
         if table.bypass == Some(id) {
             self.engine

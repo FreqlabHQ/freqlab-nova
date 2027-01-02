@@ -10,6 +10,8 @@ use crate::render::HostBlocks;
 use crate::sys::*;
 use crate::unit::Unit;
 
+mod parity;
+
 const FRAMES: u32 = 64;
 
 fn allocated() -> (Arc<Unit>, Arc<Faults>) {

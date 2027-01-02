@@ -291,6 +291,12 @@ impl Instance {
             last_render_time: AtomicU64::new(f64::MIN.to_bits()),
         });
         proxy.bind(Arc::downgrade(&instance));
+        // Hosts list the plugin's own presets from the first tick.
+        instance
+            .engine
+            .requests
+            .presets_changed
+            .store(true, Ordering::Release);
         instance
             .engine
             .with_core(|core| core.host_extensions_ready());

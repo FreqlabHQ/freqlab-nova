@@ -438,12 +438,12 @@ pub trait Dsp: Send + 'static {
     /// `[main-thread]` The plugin's response curve for a host's display: CLAP hosts draw
     /// the curves small in their mixers (the draft mini-curve display, with the gain
     /// reduction as an unspecified curve), AAX hosts on their EQ windows and control
-    /// surfaces. Fill `y` with the response at each `x` (same length) for the parameter
-    /// values `params` (plain, by index): [`CurveKind::Eq`] dB over Hz,
-    /// [`CurveKind::Dynamics`] output dB over input dB, [`CurveKind::GainReduction`] dB of
-    /// reduction over input dB. Return false (the default) for a curve the plugin doesn't
-    /// draw, whatever the parameters: CLAP hosts are offered the curves that answer when
-    /// the plugin loads. VST3 and AU hosts don't ask.
+    /// surfaces, and AU v2 hosts read the EQ curve as `FrequencyResponse`. Fill `y` with
+    /// the response at each `x` (same length) for the parameter values `params` (plain, by
+    /// index): [`CurveKind::Eq`] dB over Hz, [`CurveKind::Dynamics`] output dB over input
+    /// dB, [`CurveKind::GainReduction`] dB of reduction over input dB. Return false (the
+    /// default) for a curve the plugin doesn't draw, whatever the parameters: CLAP hosts
+    /// are offered the curves that answer when the plugin loads. VST3 hosts don't ask.
     fn response_curve(kind: CurveKind, params: &[f32], x: &[f32], y: &mut [f32]) -> bool {
         let _ = (kind, params, x, y);
         false

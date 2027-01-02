@@ -297,6 +297,10 @@ impl PluginParamsQuery for ParamsExtension {
         })
     }
 
+    fn release_order(&self) -> Vec<u32> {
+        self.0.info.param_order.to_vec()
+    }
+
     fn response_curve(&self, kind: u32, x: &[f32], y: &mut [f32]) -> bool {
         let Some(kind) = crate::CurveKind::from_u32(kind) else {
             return false;

@@ -1,6 +1,8 @@
 //! `fullState` (sessions, and through `fullStateForDocument`, which the base class answers
 //! from it, documents) and presets: the factory presets in the plugin's order, the present
-//! preset, and user presets, which the base class stores (`supportsUserPresets`).
+//! preset, and user presets: those the host saved, which the base class stores
+//! (`supportsUserPresets`), then the plugin's own, by the numbers
+//! `nova_au_common::engine::user_preset_number` gives them.
 //!
 //! The state is the AU v2 build's `ClassInfo` dictionary (`nova_au_common::class_info`), so
 //! a session or `.aupreset` saved with either build loads in the other.
@@ -10,7 +12,7 @@ use std::sync::atomic::Ordering;
 
 use nova_au_common::cf::cf_string;
 use nova_au_common::class_info::{self, ReadError};
-use nova_au_common::engine::Restore;
+use nova_au_common::engine::{Restore, user_preset_by_file, user_preset_number};
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -72,6 +74,16 @@ impl Unit {
             .name
             .map_or_else(|| class_info::UNTITLED.to_owned(), |name| name.to_string());
         self.with_host(|host| host.preset = Some((-1, name)));
+        if let Some(file) = info.preset_file {
+            // An `.aupreset` that stands for one of the plugin's own presets.
+            let presets = self.engine.user_presets();
+            let preset = user_preset_by_file(&presets, &file).ok_or(RestoreError::Refused)?;
+            if !self.engine.load_user_preset(preset) {
+                return Err(RestoreError::Refused);
+            }
+            self.sync_values();
+            return Ok(());
+        }
         match self.engine.restore_state(info.bytes) {
             Restore::Nothing => Ok(()),
             Restore::Loaded => {
@@ -119,6 +131,39 @@ impl Unit {
         self.with_host(|host| {
             host.preset = Some((number, preset.name.to_string_lossy().into_owned()))
         });
+        self.sync_values();
+        true
+    }
+
+    /// `userPresets`: those the base class keeps (`kept`), then the plugin's own.
+    pub(crate) fn user_presets(
+        &self,
+        kept: Option<&NSArray<AUAudioUnitPreset>>,
+    ) -> Retained<NSArray<AUAudioUnitPreset>> {
+        let mut presets = kept.map(NSArray::to_vec).unwrap_or_default();
+        presets.extend(
+            self.engine
+                .user_presets()
+                .iter()
+                .map(|preset| make_preset(user_preset_number(preset), &preset.name)),
+        );
+        NSArray::from_retained_slice(&presets)
+    }
+
+    /// The host picked one of the plugin's own user presets (by number and name): true
+    /// when it was one and the plugin loaded it, which makes it the present one.
+    pub(crate) fn load_plugin_user_preset(&self, number: isize, name: &str) -> bool {
+        let presets = self.engine.user_presets();
+        let Some(preset) = presets
+            .iter()
+            .find(|preset| user_preset_number(preset) == number && preset.name == name)
+        else {
+            return false;
+        };
+        if !self.engine.load_user_preset(preset) {
+            return false;
+        }
+        self.with_host(|host| host.preset = Some((number, name.to_owned())));
         self.sync_values();
         true
     }

@@ -76,6 +76,14 @@ impl Unit {
         if self.requests.preset_changed.swap(false, Ordering::AcqRel) {
             changed(object, "currentPreset");
         }
+        if self
+            .engine
+            .requests
+            .presets_changed
+            .swap(false, Ordering::AcqRel)
+        {
+            changed(object, "userPresets");
+        }
         // A state the plugin changed outside its parameters (other AUv3 plugins say so the
         // same way): hosts mark the document edited.
         let dirty = self
@@ -112,10 +120,9 @@ impl Unit {
 
     /// The plugin's parameter rescan: a new tree when the list or the parameters' info
     /// changed (hosts observe `parameterTree`), else new values (`allParameterValues`).
+    /// New value text alone keeps the tree (`tree_rebuilt_for`).
     fn rescan_params(self: &Arc<Self>, object: &AnyObject, flags: ParamRescanFlags) {
-        if flags
-            .intersects(ParamRescanFlags::LIST | ParamRescanFlags::INFO | ParamRescanFlags::TEXT)
-        {
+        if crate::quirks::tree_rebuilt_for(flags) {
             let table = self
                 .engine
                 .replace_params(nova_au_common::params::ParamTable::build(

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use nova_au_common::class_info::{self, ReadError};
-use nova_au_common::engine::Restore;
+use nova_au_common::engine::{Restore, user_preset_by_file};
 use objc2_core_foundation::{CFMutableArray, CFMutableDictionary, CFRetained, CFString, CFType};
 
 use crate::cf::cf_string;
@@ -62,7 +62,10 @@ impl Instance {
             host.preset_name = name;
             changed
         });
-        let status = self.load_state(info.bytes);
+        let status = match info.preset_file {
+            Some(file) => self.load_user_preset_file(&file),
+            None => self.load_state(info.bytes),
+        };
         // After the load, as `AUBase::RestoreState` does it, and only for a new preset
         // (`quirks::restore_changes_preset`).
         if preset_changed {
@@ -79,13 +82,51 @@ impl Instance {
             Restore::Reentered | Restore::Failed => return kAudioUnitErr_InvalidPropertyValue,
             Restore::Loaded => {}
         }
+        self.read_restored_values();
+        NO_ERR
+    }
+
+    /// Has the plugin load the user preset in `file` (an `.aupreset` that stands for one,
+    /// `user_presets`), one it lists now. `[host lock]`
+    fn load_user_preset_file(&self, file: &str) -> OSStatus {
+        let presets = self.engine.user_presets();
+        let Some(preset) = user_preset_by_file(&presets, file) else {
+            log::warn!("au: no user preset {file:?} to load");
+            return kAudioUnitErr_InvalidPropertyValue;
+        };
+        self.values_synced.store(false, Ordering::Release);
+        if !self.engine.load_user_preset(preset) {
+            return kAudioUnitErr_InvalidPropertyValue;
+        }
+        self.read_restored_values();
+        NO_ERR
+    }
+
+    /// The values after a load. `[host lock]`
+    fn read_restored_values(&self) {
         // The cached values are read again unless the plugin already reported them. None is
         // announced: the host that set `ClassInfo` reads them back itself
         // (`quirks::quiet_host_restore`).
         if !self.values_synced.swap(false, Ordering::AcqRel) {
             self.engine.sync_values(self);
         }
-        NO_ERR
+    }
+
+    /// Lists the plugin's own user presets for hosts: an `.aupreset` for each
+    /// (`user_presets`). `[main-thread]`
+    pub(crate) fn list_user_presets(&self) {
+        if self.engine.caps.preset_load.is_none() {
+            return;
+        }
+        let presets = self.engine.user_presets();
+        let folder = self
+            .engine
+            .entry()
+            .user_preset_folder(self.plugin_id)
+            .or_else(|| presets.first()?.path.parent().map(Into::into));
+        if let Some(folder) = folder {
+            crate::user_presets::sync(&folder, &presets, &self.description);
+        }
     }
 
     // Presets.
