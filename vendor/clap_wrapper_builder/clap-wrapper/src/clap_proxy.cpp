@@ -172,6 +172,14 @@ const nova_host_param_control_click_t nova_param_control_click = {
     [](const clap_host_t *host, clap_id param_id, uint32_t flags) -> bool
     { return self(host)->nova_param_control_click(param_id, flags); }};
 
+const nova_host_midi_mapping_t nova_midi_mapping = {
+    /* changed */
+    [](const clap_host_t *host) -> void { self(host)->nova_midi_mapping_changed(); }};
+
+const clap_host_note_name_t note_name = {
+    /* changed */
+    [](const clap_host_t *host) -> void { self(host)->nova_note_names_changed(); }};
+
 }  // namespace HostExt
 
 std::shared_ptr<Plugin> Plugin::createInstance(const clap_plugin_factory *factory, const std::string &id,
@@ -297,6 +305,18 @@ bool Plugin::connectClap(const clap_plugin_t *clap)
   getExtension(_plugin, _ext._nova_param_info, NOVA_PLUGIN_PARAM_INFO);
   getExtension(_plugin, _ext._nova_response_curve, NOVA_PLUGIN_RESPONSE_CURVE);
   getExtension(_plugin, _ext._nova_param_at_point, NOVA_PLUGIN_PARAM_AT_POINT);
+  getExtension(_plugin, _ext._nova_param_release_order, NOVA_PLUGIN_PARAM_RELEASE_ORDER);
+  getExtension(_plugin, _ext._nova_au_param_unit, NOVA_PLUGIN_AU_PARAM_UNIT);
+  getExtension(_plugin, _ext._nova_midi_mapping, NOVA_PLUGIN_MIDI_MAPPING);
+  getExtension(_plugin, _ext._nova_midi_learn, NOVA_PLUGIN_MIDI_LEARN);
+  getExtension(_plugin, _ext._nova_keyswitches, NOVA_PLUGIN_KEYSWITCHES);
+  getExtension(_plugin, _ext._nova_midnam, NOVA_PLUGIN_MIDNAM);
+  getExtension(_plugin, _ext._nova_user_preset_file, NOVA_PLUGIN_USER_PRESET_FILE);
+  getExtension(_plugin, _ext._nova_audio_workgroup, NOVA_PLUGIN_AUDIO_WORKGROUP);
+  getExtension(_plugin, _ext._nova_transport_context, NOVA_PLUGIN_TRANSPORT_CONTEXT);
+  getExtension(_plugin, _ext._remote_controls, CLAP_EXT_REMOTE_CONTROLS);
+  if (!_ext._remote_controls) getExtension(_plugin, _ext._remote_controls, CLAP_EXT_REMOTE_CONTROLS_COMPAT);
+  getExtension(_plugin, _ext._note_name, CLAP_EXT_NOTE_NAME);
 
 #if LIN
   getExtension(_plugin, _ext._posixfd, CLAP_EXT_POSIX_FD_SUPPORT);
@@ -693,6 +713,8 @@ const void *Plugin::clapExtension(const clap_host *host, const char *extension)
     return HostExt::self(host)->nova_takes_param_control_clicks()
                ? &HostExt::nova_param_control_click
                : nullptr;
+  if (!strcmp(extension, NOVA_HOST_MIDI_MAPPING)) return &HostExt::nova_midi_mapping;
+  if (!strcmp(extension, CLAP_EXT_NOTE_NAME)) return &HostExt::note_name;
   if (!strcmp(extension, CLAP_WRAPPER_STANDALONE_FEATURES))
     return HostExt::self(host)->standalone_features();
 

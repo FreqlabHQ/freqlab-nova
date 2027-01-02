@@ -1,6 +1,8 @@
 
 #include "parameter.h"
 
+#include <cstring>
+
 namespace Clap::AUv2
 {
 
@@ -86,6 +88,38 @@ Parameter::~Parameter()
   {
     CFRelease(_cfstring);
   }
+  if (_unitName)
+  {
+    CFRelease(_unitName);
+  }
+}
+
+// [Freqlab Nova] see the declaration
+void Parameter::setUnit(AudioUnitParameterUnit unit, AudioUnitParameterOptions displayFlags,
+                        const char *unitName)
+{
+  _unit = unit;
+  _flags = (_flags & ~kAudioUnitParameterFlag_DisplayMask) | (displayFlags & kAudioUnitParameterFlag_DisplayMask);
+  if (_unitName)
+  {
+    CFRelease(_unitName);
+    _unitName = nullptr;
+  }
+  if (unit == kAudioUnitParameterUnit_CustomUnit && unitName && unitName[0] != 0)
+    _unitName = CFStringCreateWithCString(NULL, unitName, kCFStringEncodingUTF8);
+}
+
+// [Freqlab Nova] see the declaration
+clap_param_info_t Parameter::retiredInfo(clap_id id)
+{
+  clap_param_info_t info{};
+  info.id = id;
+  info.flags = CLAP_PARAM_IS_HIDDEN;
+  strncpy(info.name, "Unused", sizeof(info.name) - 1);
+  info.min_value = 0;
+  info.max_value = 1;
+  info.default_value = 0;
+  return info;
 }
 
 }  // namespace Clap::AUv2

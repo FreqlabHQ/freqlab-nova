@@ -176,6 +176,10 @@ WrapAsAUV2::WrapAsAUV2(const std::string &clapname, const std::string &clapid, i
   _mainThreadAttachment.attach(&_library);
   _plugin = Clap::Plugin::createInstance(_library._pluginFactory, _desc->id, this);
   ausdk::ThrowExceptionIf(!_plugin || !_plugin->initialize(), kAudioUnitErr_FailedInitialization);
+  setupNovaRenderContextObserver();  // [Freqlab Nova] the system fetches it when the unit opens
+  // [Freqlab Nova] the track name, for the plugin's track_info_get
+  if (_plugin->_ext._trackinfo)
+    AddPropertyListener(kAudioUnitProperty_ContextName, &WrapAsAUV2::novaContextNameChanged, this);
   std::cout << "[clap-wrapper] auv2: Initialized '" << _desc->id << "' / '" << _desc->name << "' / '"
             << _desc->version << "'" << std::endl;
 
@@ -242,6 +246,7 @@ WrapAsAUV2::~WrapAsAUV2()
     destroyOpenUI();
 
     _os_attached.off();
+    releaseNovaRenderContextObserver();  // [Freqlab Nova]
     _plugin->terminate();
     _plugin.reset();
   }
@@ -651,14 +656,29 @@ void WrapAsAUV2::setupParameters(const clap_plugin_t *plugin, const clap_plugin_
           else
           {
             piter->second->updateInfo(_plugin->_plugin, p, paraminfo);
+            piter->second->setRetired(false);  // [Freqlab Nova] back from a placeholder
           }
-          // [Freqlab Nova] a meta parameter
+          // [Freqlab Nova] a meta parameter; one generic views leave out in expert mode, as
+          // Nova's own AU backend reports it
           if (auto *info = _plugin->_ext._nova_param_info; info && info->get_flags)
           {
             uint32_t novaFlags = 0;
-            if (info->get_flags(_plugin->_plugin, paraminfo.id, &novaFlags) &&
-                (novaFlags & NOVA_PARAM_INFO_META))
-              _parametertree[paraminfo.id]->addFlags(kAudioUnitParameterFlag_IsGlobalMeta);
+            if (info->get_flags(_plugin->_plugin, paraminfo.id, &novaFlags))
+            {
+              if (novaFlags & NOVA_PARAM_INFO_META)
+                _parametertree[paraminfo.id]->addFlags(kAudioUnitParameterFlag_IsGlobalMeta);
+              if ((novaFlags & NOVA_PARAM_INFO_HIDE_IN_GENERIC_UI) ||
+                  (paraminfo.flags & CLAP_PARAM_IS_HIDDEN))
+                _parametertree[paraminfo.id]->addFlags(kAudioUnitParameterFlag_ExpertMode);
+            }
+          }
+          // [Freqlab Nova] the unit and display curve Nova's own AU backend reports
+          if (auto *units = _plugin->_ext._nova_au_param_unit; units && units->get)
+          {
+            uint32_t unit = kAudioUnitParameterUnit_Generic, display = 0;
+            char unitName[CLAP_NAME_SIZE] = {};
+            if (units->get(_plugin->_plugin, paraminfo.id, &unit, &display, unitName, sizeof(unitName)))
+              _parametertree[paraminfo.id]->setUnit(AudioUnitParameterUnit(unit), display, unitName);
           }
           // Assign the clump id here rather than leaving it to GetParameterInfo,
           // so that the ids follow parameter order and are settled before the
@@ -677,7 +697,50 @@ void WrapAsAUV2::setupParameters(const clap_plugin_t *plugin, const clap_plugin_
         }
       }
     }
+    applyNovaReleaseOrder(p);
   }
+}
+
+// [Freqlab Nova] Logic and GarageBand store automation by a parameter's position in the list,
+// so the list follows the plugin's release order (NOVA_PLUGIN_PARAM_RELEASE_ORDER), as Nova's
+// own AU backend lists it: a new parameter comes last, and one the plugin no longer has keeps
+// its place as a hidden placeholder that takes values and drops them. Parameters the order
+// doesn't name come after it, by ID. Called with _paramTreeMutex held.
+void WrapAsAUV2::applyNovaReleaseOrder(const clap_plugin_params_t *params)
+{
+  auto *order = _plugin->_ext._nova_param_release_order;
+  if (!order || !order->get) return;
+  std::vector<clap_id> ids(order->get(_plugin->_plugin, nullptr, 0));
+  ids.resize(std::min<size_t>(ids.size(), order->get(_plugin->_plugin, ids.data(), (uint32_t)ids.size())));
+  if (ids.empty()) return;
+
+  std::set<AudioUnitParameterID> current(_orderedParameterList.begin(), _orderedParameterList.end());
+  std::set<AudioUnitParameterID> placed;
+  std::vector<AudioUnitParameterID> ordered;
+  for (auto id : ids)
+  {
+    if (!placed.insert(id).second) continue;
+    if (!current.count(id))
+    {
+      auto info = Clap::AUv2::Parameter::retiredInfo(id);
+      auto found = _parametertree.find(id);
+      if (found == _parametertree.end())
+        _parametertree[id] = std::make_unique<Clap::AUv2::Parameter>(_plugin->_plugin, params, info);
+      else
+        found->second->updateInfo(_plugin->_plugin, params, info);
+      _parametertree[id]->addFlags(kAudioUnitParameterFlag_ExpertMode);
+      _parametertree[id]->setRetired(true);
+      Globals()->SetParameter(id, 0);
+    }
+    ordered.push_back(id);
+  }
+  std::vector<AudioUnitParameterID> rest;
+  for (auto id : _orderedParameterList)
+    if (!placed.count(id)) rest.push_back(id);
+  std::sort(rest.begin(), rest.end());
+  ordered.insert(ordered.end(), rest.begin(), rest.end());
+  _orderedParameterList = std::move(ordered);
+  _paramOrderingProvided = true;
 }
 
 OSStatus WrapAsAUV2::GetParameterList(AudioUnitScope inScope, AudioUnitParameterID *outParameterList,
@@ -816,6 +879,7 @@ OSStatus WrapAsAUV2::GetParameterInfo(AudioUnitScope inScope, AudioUnitParameter
 
       CFRetain(f->CFString());
       outParameterInfo.cfNameString = f->CFString();
+      outParameterInfo.unitName = f->CopyUnitName();  // [Freqlab Nova] released by the host too
       outParameterInfo.minValue = info.min_value;
       outParameterInfo.maxValue = info.max_value;
       outParameterInfo.defaultValue = info.default_value;
@@ -839,7 +903,8 @@ OSStatus WrapAsAUV2::SetParameter(AudioUnitParameterID inID, AudioUnitScope inSc
   if (inScope == kAudioUnitScope_Global)
   {
     auto p = _parametertree.find(inID);
-    if (p != _parametertree.end())
+    // [Freqlab Nova] a placeholder's value is kept for the host and never sent
+    if (p != _parametertree.end() && !p->second->isRetired())
     {
       // Fenced against onIdle(), the other consumer of the adapter's event
       // queue. Render() holding the lock is not enough on its own: AUBase calls
@@ -1057,6 +1122,8 @@ OSStatus WrapAsAUV2::GetPropertyInfo(AudioUnitPropertyID inID, AudioUnitScope in
 {
   if (inScope == kAudioUnitScope_Global)
   {
+    // [Freqlab Nova] detail/auv2/nova_properties.asinclude.cpp
+    if (OSStatus status; novaGetPropertyInfo(inID, outDataSize, outWritable, status)) return status;
     switch (inID)
     {
       // Hosts (Logic) send MPE only to a unit that says it takes it, which a CLAP
@@ -1187,6 +1254,8 @@ OSStatus WrapAsAUV2::GetProperty(AudioUnitPropertyID inID, AudioUnitScope inScop
 {
   if (inScope == kAudioUnitScope_Global)
   {
+    // [Freqlab Nova] detail/auv2/nova_properties.asinclude.cpp
+    if (OSStatus status; novaGetProperty(inID, outData, status)) return status;
     switch (inID)
     {
       case kAudioUnitProperty_SupportsMPE:
@@ -1390,6 +1459,8 @@ OSStatus WrapAsAUV2::SetProperty(AudioUnitPropertyID inID, AudioUnitScope inScop
 {
   if (inScope == kAudioUnitScope_Global)
   {
+    // [Freqlab Nova] detail/auv2/nova_properties.asinclude.cpp
+    if (OSStatus status; novaSetProperty(inID, inData, inDataSize, status)) return status;
     switch (inID)
     {
       case kAudioUnitProperty_AUHostIdentifier:
@@ -2642,6 +2713,13 @@ OSStatus WrapAsAUV2::RestoreState(CFPropertyListRef plist)
     return status;
   };
 
+  // [Freqlab Nova] An .aupreset that names one of the plugin's user presets by its file
+  // ("nova-preset", with empty data) has the plugin load that file, as Nova's own AU backend
+  // does.
+  const void *presetFile = CFDictionaryGetValue(tDict, CFSTR("nova-preset"));
+  if (presetFile && CFGetTypeID(CFTypeRef(presetFile)) == CFStringGetTypeID())
+    return announced(loadNovaUserPreset(static_cast<CFStringRef>(presetFile)));
+
   /*
    * In the read side I fall through to default, whereas in the write
    * side I use an 'else' on the set of stream formats. This means
@@ -3630,3 +3708,6 @@ void WrapAsAUV2::send(const Clap::AUv2::clap_multi_event_t &event)
 }
 
 }  // namespace free_audio::auv2_wrapper
+
+// [Freqlab Nova] AU properties answered from Nova's plugin extensions
+#include "detail/auv2/nova_properties.asinclude.cpp"
