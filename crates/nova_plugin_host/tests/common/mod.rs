@@ -309,6 +309,45 @@ pub(crate) fn lv2_gain_with_ui(
     (bundle, built)
 }
 
+/// `tests/fixtures/lv2_cv.rs` (audio through, CV in doubled to CV out) as an LV2 bundle
+/// in `dir`.
+pub(crate) fn lv2_cv(dir: &Path) -> PathBuf {
+    let bundle = dir.join("cv.lv2");
+    std::fs::create_dir_all(&bundle).unwrap();
+    let name = library_name("lv2_cv");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/lv2_cv.rs");
+    let status = Command::new(std::env::var("RUSTC").unwrap_or("rustc".into()))
+        .args(["--edition", "2021", "--crate-type", "cdylib", "-o"])
+        .arg(bundle.join(&name))
+        .arg(&source)
+        .status()
+        .expect("rustc");
+    assert!(status.success(), "rustc {}", source.display());
+    std::fs::write(
+        bundle.join("manifest.ttl"),
+        format!(
+            "@prefix lv2: <http://lv2plug.in/ns/lv2core#> .\n\
+             @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n\
+             <urn:nova:test:lv2-cv> a lv2:Plugin ; lv2:binary <{name}> ; rdfs:seeAlso <cv.ttl> .\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        bundle.join("cv.ttl"),
+        r#"@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
+@prefix doap: <http://usefulinc.com/ns/doap#> .
+<urn:nova:test:lv2-cv> a lv2:Plugin ;
+    doap:name "LV2 CV" ;
+    lv2:port [ a lv2:InputPort, lv2:CVPort ; lv2:index 0 ; lv2:symbol "cv_in" ] ,
+        [ a lv2:InputPort, lv2:AudioPort ; lv2:index 1 ; lv2:symbol "in" ] ,
+        [ a lv2:OutputPort, lv2:CVPort ; lv2:index 2 ; lv2:symbol "cv_out" ] ,
+        [ a lv2:OutputPort, lv2:AudioPort ; lv2:index 3 ; lv2:symbol "out" ] .
+"#,
+    )
+    .unwrap();
+    bundle
+}
+
 /// The plugins of `examples/misbehaving_plugin.rs` (one per way of misbehaving, ID
 /// `com.nova.test.misbehave.<behaviour>`) as a `.clap` in `dir`, and its binary (for its
 /// test hooks).

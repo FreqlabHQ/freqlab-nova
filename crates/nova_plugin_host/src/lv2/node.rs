@@ -13,7 +13,7 @@ use super::world::{Direction, Plugin, PortKind};
 /// Runs an active instance; dropping it deactivates the instance.
 pub struct Lv2Node {
     shared: Arc<Shared>,
-    /// Audio ports by direction, in index order: the node's channels.
+    /// The audio and CV ports by direction, bus after bus: the node's channels.
     audio_in: Vec<u32>,
     audio_out: Vec<u32>,
     /// Atom ports: index, direction and whether they carry MIDI.
@@ -22,7 +22,7 @@ pub struct Lv2Node {
     control_outputs: Vec<u32>,
     latency_port: Option<u32>,
     types: AtomTypes,
-    /// Silence for an audio input the graph gives no channel for, and scratch for an
+    /// Silence for an audio or CV input the graph gives no channel for, and scratch for an
     /// output likewise.
     silence: Vec<f32>,
     scratch: Vec<f32>,
@@ -46,10 +46,9 @@ impl Lv2Node {
     pub(crate) fn new(shared: Arc<Shared>, plugin: &Plugin, max_block: u32) -> Self {
         let audio = |direction| {
             plugin
-                .ports
-                .iter()
-                .filter(|port| port.kind == PortKind::Audio && port.direction == direction)
-                .map(|port| port.index)
+                .buses(direction)
+                .into_iter()
+                .flat_map(|bus| bus.ports)
                 .collect()
         };
         Self {

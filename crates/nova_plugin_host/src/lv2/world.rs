@@ -5,6 +5,7 @@ use std::path::{Component, Path, PathBuf};
 
 use super::store::{Node, Store, file_uri_to_path};
 use super::uris::{atom, doap, foaf, lv2, midi, patch, props, rdf, rdfs, rdfs_label, ui};
+use crate::extensions::{PortLayout, PortShape};
 
 /// Which way a port goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +51,30 @@ pub(crate) struct Port {
     pub(crate) designation: Option<String>,
     /// The smallest buffer an atom port needs (`resize-port:minimumSize`), in bytes.
     pub(crate) minimum_size: Option<u32>,
+}
+
+/// Audio or CV ports the host takes as one bus, a channel each.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Bus {
+    /// Port indices, in channel order.
+    pub(crate) ports: Vec<u32>,
+    /// Its ports carry control voltage (`lv2:CVPort`), not sound.
+    pub(crate) cv: bool,
+}
+
+impl Bus {
+    /// Its shape: CV channels are a bare count, since they stand for no speakers.
+    pub(crate) fn shape(&self) -> PortShape {
+        let channels = self.ports.len() as u32;
+        if self.cv {
+            PortShape {
+                channels,
+                layout: PortLayout::Channels,
+            }
+        } else {
+            PortShape::of_channels(channels)
+        }
+    }
 }
 
 /// A user interface a plugin offers.
@@ -113,6 +138,36 @@ impl Plugin {
             .map(|size| size as usize)
             .fold(super::features::SEQUENCE_BYTES, usize::max)
             .min(MOST_SEQUENCE_BYTES)
+    }
+
+    /// The signal ports going `direction` as buses, each with its ports in index order:
+    /// the main audio ports (every one not marked a sidechain), the sidechains, then the
+    /// CV ports. Empty buses are left out.
+    pub(crate) fn buses(&self, direction: Direction) -> Vec<Bus> {
+        let ports = |wanted: fn(&Port) -> bool| -> Vec<u32> {
+            self.ports
+                .iter()
+                .filter(|port| port.direction == direction && wanted(port))
+                .map(|port| port.index)
+                .collect()
+        };
+        [
+            Bus {
+                ports: ports(|port| port.kind == PortKind::Audio && !port.sidechain),
+                cv: false,
+            },
+            Bus {
+                ports: ports(|port| port.kind == PortKind::Audio && port.sidechain),
+                cv: false,
+            },
+            Bus {
+                ports: ports(|port| port.kind == PortKind::Cv),
+                cv: true,
+            },
+        ]
+        .into_iter()
+        .filter(|bus| !bus.ports.is_empty())
+        .collect()
     }
 
     /// The first port designated `designation` going `direction`.

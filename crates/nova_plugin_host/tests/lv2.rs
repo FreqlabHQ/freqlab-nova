@@ -1,6 +1,7 @@
 //! LV2 hosting against a small fixture plugin (`tests/fixtures/lv2_gain.rs`): found by
 //! the scan from its Turtle files, parameters from its control ports, audio with the
-//! latency it reports, state, and a new instance at another sample rate.
+//! latency it reports, state, and a new instance at another sample rate; CV ports as
+//! buses against another (`tests/fixtures/lv2_cv.rs`).
 
 #![allow(
     clippy::mod_module_files,
@@ -14,7 +15,9 @@
 mod common;
 
 use nova_graph::{EventBuffer, Node, ProcessContext};
-use nova_plugin_host::{HostRequest, PluginFormat, create_instance, scan_file};
+use nova_plugin_host::{
+    HostRequest, PluginFormat, PortLayout, PortShape, create_instance, scan_file,
+};
 
 const BLOCK: usize = 64;
 const GAIN: u32 = 2;
@@ -127,6 +130,70 @@ fn an_lv2_plugin_is_scanned_loaded_and_run_with_its_latency() {
     let out = run(node.as_mut(), &impulse());
     assert_eq!(out[10], 0.5, "the state's delay and gain");
     assert!(other.load_state(b"not a state").is_err());
+}
+
+#[test]
+fn cv_ports_are_buses_after_the_audio_ones_and_carry_signal() {
+    let dir = common::scratch("lv2-cv");
+    let bundle = common::lv2_cv(&dir);
+    let found = scan_file(&bundle, false).unwrap();
+    let [description] = &found[..] else {
+        panic!("{found:?}")
+    };
+    let ports = description.ports.as_ref().unwrap();
+    assert_eq!(
+        (
+            ports.audio_inputs.as_slice(),
+            ports.audio_outputs.as_slice()
+        ),
+        (&[1, 1][..], &[1, 1][..])
+    );
+    assert!(description.has_feature("audio-effect"));
+    assert!(description.has_feature("mono"), "from the audio bus");
+
+    let mut plugin = create_instance(description, &Default::default()).unwrap();
+    let cv = PortShape {
+        channels: 1,
+        layout: PortLayout::Channels,
+    };
+    let shapes = plugin.port_shapes();
+    assert_eq!(shapes.inputs, [PortShape::of_channels(1), cv.clone()]);
+    assert_eq!(shapes.outputs, [PortShape::of_channels(1), cv]);
+
+    let mut node = plugin.activate(48_000.0, BLOCK as u32).unwrap();
+    let layout = node.layout();
+    assert_eq!((layout.audio_inputs, layout.audio_outputs), (2, 2));
+    let audio: Vec<f32> = (0..BLOCK).map(|frame| frame as f32 / 100.0).collect();
+    let voltage: Vec<f32> = (0..BLOCK).map(|frame| 1.0 - frame as f32 / 50.0).collect();
+    let inputs = vec![audio.clone(), voltage.clone()];
+    let mut outputs = vec![vec![0.0; BLOCK]; 2];
+    let (events_in, mut events_out) = (EventBuffer::default(), EventBuffer::default());
+    let mut context = ProcessContext::new(
+        BLOCK,
+        &inputs,
+        &mut outputs,
+        &events_in,
+        &mut events_out,
+        None,
+    );
+    node.process(&mut context);
+    assert_eq!(outputs[0], audio, "the audio bus passes through");
+    let doubled: Vec<f32> = voltage.iter().map(|value| value * 2.0).collect();
+    assert_eq!(outputs[1], doubled, "the CV bus comes back doubled");
+
+    // Fewer channels than buses: the CV input is silent, its output goes nowhere.
+    let inputs = vec![audio.clone()];
+    let mut outputs = vec![vec![0.0; BLOCK]];
+    let mut context = ProcessContext::new(
+        BLOCK,
+        &inputs,
+        &mut outputs,
+        &events_in,
+        &mut events_out,
+        None,
+    );
+    node.process(&mut context);
+    assert_eq!(outputs[0], audio);
 }
 
 #[test]

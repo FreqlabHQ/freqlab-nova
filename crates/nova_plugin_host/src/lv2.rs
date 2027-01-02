@@ -71,21 +71,11 @@ fn describe(plugin: &world::Plugin, index: u32, modified: Option<u64>) -> Plugin
             .filter(|port| kind(&port.kind) && port.direction == direction)
             .count() as u32
     };
-    let audio = |direction, sidechain: bool| {
-        plugin
-            .ports
-            .iter()
-            .filter(|port| {
-                port.kind == PortKind::Audio
-                    && port.direction == direction
-                    && port.sidechain == sidechain
-            })
-            .count() as u32
-    };
     let buses = |direction| {
-        [audio(direction, false), audio(direction, true)]
-            .into_iter()
-            .filter(|channels| *channels > 0)
+        plugin
+            .buses(direction)
+            .iter()
+            .map(|bus| bus.ports.len() as u32)
             .collect::<Vec<_>>()
     };
     let midi = |kind: &PortKind| matches!(kind, PortKind::Atom { midi: true });
@@ -119,8 +109,17 @@ fn describe(plugin: &world::Plugin, index: u32, modified: Option<u64>) -> Plugin
     }
 }
 
-/// The plugin's kind in CLAP's feature words, from its LV2 classes and ports.
+/// The plugin's kind in CLAP's feature words, from its LV2 classes and ports (its audio
+/// buses, not its CV ones).
 fn features(plugin: &world::Plugin, ports: &PortSummary) -> Vec<String> {
+    let audio = |direction| {
+        plugin
+            .buses(direction)
+            .into_iter()
+            .find(|bus| !bus.cv)
+            .map(|bus| bus.ports.len())
+    };
+    let (audio_in, audio_out) = (audio(Direction::Input), audio(Direction::Output));
     let class = |name: &str| {
         plugin
             .classes
@@ -133,13 +132,13 @@ fn features(plugin: &world::Plugin, ports: &PortSummary) -> Vec<String> {
             features.push(feature.to_owned());
         }
     };
-    if class("InstrumentPlugin") || (ports.note_inputs > 0 && ports.audio_inputs.is_empty()) {
+    if class("InstrumentPlugin") || (ports.note_inputs > 0 && audio_in.is_none()) {
         add("instrument");
     } else if class("MIDIPlugin") {
         add("note-effect");
     } else if class("AnalyserPlugin") {
         add("analyzer");
-    } else if !ports.audio_inputs.is_empty() {
+    } else if audio_in.is_some() {
         add("audio-effect");
     }
     for (name, feature) in [
@@ -169,8 +168,7 @@ fn features(plugin: &world::Plugin, ports: &PortSummary) -> Vec<String> {
             add(feature);
         }
     }
-    let channels = |buses: &[u32]| buses.first().copied();
-    match channels(&ports.audio_outputs) {
+    match audio_out {
         Some(1) => add("mono"),
         Some(2) => add("stereo"),
         _ => {}

@@ -27,7 +27,7 @@ use super::uris::lv2;
 use super::worker::Worker;
 use super::world::{self, Direction, Plugin, PortKind};
 use crate::error::HostError;
-use crate::extensions::{PortShape, PortShapes};
+use crate::extensions::PortShapes;
 use crate::host::HostRequest;
 use crate::params::ParamInfo;
 
@@ -48,8 +48,8 @@ const ENUM: u32 = 1 << 16;
 /// `lv2:freeWheeling`: an input port set to 1 while the host renders offline.
 const FREE_WHEELING: &str = "http://lv2plug.in/ns/lv2core#freeWheeling";
 
-/// An instance and the buffers its non-audio ports are connected to, shared by the main
-/// thread (making, activating, ending it) and the audio thread (running it).
+/// An instance and the buffers its control and atom ports are connected to, shared by the
+/// main thread (making, activating, ending it) and the audio thread (running it).
 pub(crate) struct Core {
     pub(crate) descriptor: *const Descriptor,
     pub(crate) handle: Handle,
@@ -57,8 +57,6 @@ pub(crate) struct Core {
     pub(crate) controls: Box<[f32]>,
     /// Atom ports' sequences, by port index.
     pub(crate) sequences: Vec<Option<Sequence>>,
-    /// CV ports' buffers, by port index (silent inputs, ignored outputs).
-    cv: Vec<Option<Vec<f32>>>,
     /// Between the plugin's `activate` and `deactivate`.
     pub(crate) active: bool,
     worker: Worker,
@@ -596,30 +594,19 @@ impl Lv2Instance {
         }
     }
 
-    /// The audio ports as buses: the main ones (every port not marked a sidechain), then
-    /// the sidechains.
+    /// The audio and CV ports as buses: the main audio ones (every port not marked a
+    /// sidechain), the sidechains, then the CV ports (a bare channel count each side).
     pub fn port_shapes(&self) -> PortShapes {
-        let buses = |direction| {
-            let count = |sidechain: bool| {
-                self.plugin
-                    .ports
-                    .iter()
-                    .filter(|port| {
-                        port.kind == PortKind::Audio
-                            && port.direction == direction
-                            && port.sidechain == sidechain
-                    })
-                    .count() as u32
-            };
-            [count(false), count(true)]
-                .into_iter()
-                .filter(|channels| *channels > 0)
-                .map(PortShape::of_channels)
+        let shapes = |direction| {
+            self.plugin
+                .buses(direction)
+                .iter()
+                .map(world::Bus::shape)
                 .collect()
         };
         PortShapes {
-            inputs: buses(Direction::Input),
-            outputs: buses(Direction::Output),
+            inputs: shapes(Direction::Input),
+            outputs: shapes(Direction::Output),
         }
     }
 
@@ -725,7 +712,7 @@ fn find_descriptor(library: &Library, uri: &str) -> Result<*const Descriptor, Ho
     Err(HostError::CreateFailed(format!("the library has no {uri}")))
 }
 
-/// Makes an instance at `sample_rate` with its non-audio ports connected.
+/// Makes an instance at `sample_rate` with its control and atom ports connected.
 fn make_core(
     plugin: &Plugin,
     library: &Arc<Library>,
@@ -768,7 +755,6 @@ fn make_core(
         handle,
         controls: vec![0.0; count].into_boxed_slice(),
         sequences: (0..count).map(|_| None).collect(),
-        cv: (0..count).map(|_| None).collect(),
         active: false,
         worker,
         _features: features,
@@ -788,14 +774,8 @@ fn make_core(
                 core.sequences[index] = Some(sequence);
                 core.connect(port.index, data);
             }
-            PortKind::Cv => {
-                let mut buffer = vec![0.0; max_block as usize];
-                let data = buffer.as_mut_ptr().cast();
-                core.cv[index] = Some(buffer);
-                core.connect(port.index, data);
-            }
             // Connected block by block; an optional unknown one is left unconnected.
-            PortKind::Audio | PortKind::Unknown => {}
+            PortKind::Audio | PortKind::Cv | PortKind::Unknown => {}
         }
     }
     Ok(core)
