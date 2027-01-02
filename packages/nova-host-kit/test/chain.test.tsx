@@ -297,8 +297,29 @@ describe("the chain view", () => {
         .getAllByRole("group")
         .map((group) => group.getAttribute("aria-label")),
     ).toEqual(["Surge XT", "Nova Synth"]);
+    // A lane takes a plugin at its end: an effect on that layer alone.
+    const addToLane = vi.spyOn(client, "addSlot");
+    fireEvent.click(within(lanes).getByRole("button", { name: "Add a plugin at the end of lane 2" }));
+    const laneBrowser = await screen.findByRole("dialog", { name: "Add a plugin" });
+    fireEvent.click(within(laneBrowser).getByRole("button", { name: "Instruments" }));
+    fireEvent.click(within(laneBrowser).getByRole("button", { name: "Effects" }));
+    const [laneGain] = await within(laneBrowser).findAllByRole("option", { name: /Nova Gain/ });
+    if (!laneGain) throw new Error("no Nova Gain to add");
+    fireEvent.keyDown(laneGain, { key: "Enter" });
+    await waitFor(() => expect(addToLane).toHaveBeenCalled());
+    expect(addToLane.mock.calls[0]?.[0]).toEqual({ lane: { split: 0, lane: 1, index: 1 } });
+    fireEvent.click(
+      await within(await screen.findByRole("dialog", { name: "Chain" })).findByRole("button", {
+        name: "Remove Nova Gain",
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Nova Gain" })).toBeNull());
     // Layers reorder up and down their lanes.
-    fireEvent.click(within(lanes).getByRole("button", { name: "Move Nova Synth up a lane" }));
+    fireEvent.click(
+      within(screen.getByRole("list", { name: "Parallel lanes" })).getByRole("button", {
+        name: "Move Nova Synth up a lane",
+      }),
+    );
     await waitFor(() =>
       expect(
         within(screen.getByRole("list", { name: "Parallel lanes" }))

@@ -455,7 +455,7 @@ export function ChainView({ onAdd }: { onAdd?: AddToChain }) {
         </p>
       ) : null}
       <ol className="nhk-chain" aria-label="Chain">
-        {steps.map((step) =>
+        {steps.map((step, stepIndex) =>
           "slot" in step ? (
             <li
               key={step.slot}
@@ -479,6 +479,21 @@ export function ChainView({ onAdd }: { onAdd?: AddToChain }) {
                       {lane.map((id) => (
                         <li key={id}>{chip(id)}</li>
                       ))}
+                      {onAdd ? (
+                        <li className="nhk-lane-end">
+                          <button
+                            type="button"
+                            className="nhk-icon-button nhk-lane-add"
+                            aria-label={`Add a plugin at the end of lane ${index + 1}`}
+                            title="Add a plugin at the end of this lane"
+                            onClick={() =>
+                              onAdd({ lane: { split: stepIndex, lane: index, index: lane.length } }, "processor")
+                            }
+                          >
+                            <AddIcon />
+                          </button>
+                        </li>
+                      ) : null}
                     </ol>
                   </li>
                 ))}

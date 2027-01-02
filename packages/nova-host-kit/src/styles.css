@@ -948,6 +948,16 @@ button:disabled {
 .nhk-slot-role {
   margin-left: auto;
 }
+.nhk-lane-end {
+  align-self: center;
+}
+.nhk-lane-add {
+  opacity: 0.6;
+}
+.nhk-lane-add:hover,
+.nhk-lane-add:focus-visible {
+  opacity: 1;
+}
 .nhk-chain-add {
   display: inline-grid;
   place-items: center;
