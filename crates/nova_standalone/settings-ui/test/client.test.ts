@@ -18,6 +18,7 @@ describe("createStandaloneClient", () => {
     await client.setTransport({ rewind: true });
     await client.setMuteInput({ mute: true });
     await client.requestMicrophone();
+    await client.choosePort({ kind: "bus-config", id: 2 });
 
     expect(vi.mocked(invoke).mock.calls).toEqual([
       ["standalone_get_state"],
@@ -26,6 +27,7 @@ describe("createStandaloneClient", () => {
       ["standalone_set_transport", { request: { rewind: true } }],
       ["standalone_set_mute_input", { request: { mute: true } }],
       ["standalone_request_microphone"],
+      ["standalone_choose_port", { request: { kind: "bus-config", id: 2 } }],
     ]);
   });
 });

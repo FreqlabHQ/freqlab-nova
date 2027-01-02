@@ -66,6 +66,7 @@ export function fixtureState(overrides: (state: StandaloneState) => void = () =>
         shareMode: null,
       },
       xruns: 3,
+      pluginLatency: 0,
     },
     midi: {
       available: true,
@@ -77,6 +78,7 @@ export function fixtureState(overrides: (state: StandaloneState) => void = () =>
     },
     transport: { tempo: 120, numerator: 4, denominator: 4, playing: true },
     microphone: "granted",
+    ports: [],
   };
   overrides(state);
   return state;
@@ -92,5 +94,6 @@ export function fakeClient(state: StandaloneState) {
     setTransport: vi.fn(answer),
     setMuteInput: vi.fn(answer),
     requestMicrophone: vi.fn(answer),
+    choosePort: vi.fn(answer),
   } satisfies StandaloneClient;
 }

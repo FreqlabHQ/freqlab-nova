@@ -115,6 +115,8 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
 - The standalone app sends MIDI 2.0 as MIDI 2.0 on Linux, and takes packets from MIDI 2.0
   devices as they come, where alsa-lib (1.2.10) and the kernel (6.5) carry UMP, found at
   run time; MIDI 1.0 elsewhere.
+- The standalone app's settings page picks the bus configuration, channel layout and each
+  port's routing, as the Audio menu does, and shows the plugin's latency.
 - Every Windows binary Nova builds carries version information (product, company,
   version and copyright, in Explorer's Properties > Details), with both backends.
 - `nova bundle --symbols` keeps the release binaries' debug symbols (`.dSYM`, `.debug` or
