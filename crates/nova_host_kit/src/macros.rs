@@ -302,6 +302,19 @@ impl MacroBank {
         ))
     }
 
+    /// The macros mapped to `param_id` of `slot_id`'s plugin, while it has that parameter.
+    pub fn following(&self, slot_id: SlotId, param_id: u32) -> impl Iterator<Item = usize> + '_ {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter_map(move |(index, slot)| {
+                slot.target
+                    .as_ref()
+                    .is_some_and(|t| t.present && t.slot == slot_id && t.param_id() == param_id)
+                    .then_some(index)
+            })
+    }
+
     /// `slot`'s plugin changed a parameter by itself (its editor, a preset): the macros
     /// mapped to it follow. Returns their indices and new values, for the host to be told.
     /// A value that isn't a number (a plugin under development may send one) moves nothing.

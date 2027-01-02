@@ -9,8 +9,7 @@ import type {
   EditorWindow,
   Isolation,
   LatencyMode,
-  MacroInfo,
-  MappableParam,
+  MacroList,
   MatrixInfo,
   MenuChoice,
   PresetList,
@@ -96,8 +95,8 @@ export type RackClient = {
   setEditorWindow(mode: EditorWindow): Promise<void>;
   /** Sets how the rack reports latency; a fixed budget is at most 192000 samples. */
   setLatency(mode: LatencyMode): Promise<void>;
-  /** The macros, and the hosted parameters they can drive. */
-  macros(): Promise<{ macros: MacroInfo[]; params: MappableParam[] }>;
+  /** The macros, the hosted parameters they can drive, and the rack's items for one. */
+  macros(): Promise<MacroList>;
   /** Maps the macro at `index` to a hosted parameter; `null` unmaps it. */
   mapMacro(index: number, paramId: number | null): Promise<void>;
   /** Settles a flagged macro as suggested (its first candidate, or keeps the clamped value). */
@@ -105,6 +104,9 @@ export type RackClient = {
   /** Maps every macro, in order, to the hosted plugin's mappable parameters, replacing any
    * mapping. */
   autoMapMacros(): Promise<void>;
+  /** Does one of the rack's items (`macros().paramMenu`) for a hosted parameter, as picking
+   * it in the plugin's own context menu would. */
+  paramAction(paramId: number, action: number): Promise<void>;
   /** The routing matrices around the hosted plugin and the buses they connect. */
   matrix(): Promise<MatrixInfo>;
   /** Sets the input matrix (`input` true) or the output one; `null` resets it to the
@@ -195,6 +197,7 @@ export function createRackClient(invoke: Invoke): RackClient {
     mapMacro: (index, paramId) => done("rack.macros.map", { index, paramId }),
     acceptMacro: (index) => done("rack.macros.accept", { index }),
     autoMapMacros: () => done("rack.macros.auto"),
+    paramAction: (paramId, action) => done("rack.params.action", { paramId, action }),
     matrix: () => call("rack.matrix"),
     setMatrix: (input, matrix) => done("rack.matrix.set", { input, matrix }),
     diagnostics: () => call("rack.diagnostics"),

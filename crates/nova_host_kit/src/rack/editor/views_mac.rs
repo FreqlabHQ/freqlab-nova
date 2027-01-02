@@ -146,6 +146,13 @@ impl Views {
         Some(Size::new(frame.size.width as u32, frame.size.height as u32))
     }
 
+    /// The backing scale of the display the rack's window is on.
+    pub(super) fn scale(&self) -> Option<f64> {
+        self.parent
+            .window()
+            .map(|window| window.backingScaleFactor())
+    }
+
     /// Takes the views out of the host's view.
     pub(super) fn remove(&self) {
         self.chrome.removeFromSuperview();

@@ -4,13 +4,13 @@
 //! The window is the strip plus the hosted editor's size (see [`crate::sizing`]): a
 //! resizable editor follows the window, a fixed one is centred in it, a bigger one
 //! scrolls, and the editor's own resize requests resize the window. Out of process on
-//! macOS and Windows the hosted editor isn't embedded (macOS has no public API that shows
-//! another process's view; on Windows one would tie the two processes' input together)
-//! and floats in the helper's window: kept over the rack's editor area
-//! ([`EditorWindow::Attached`](crate::EditorWindow), moved by [`follow`](super::follow) as
-//! the rack's window moves) or opened beside it and left where the user puts it
-//! ([`EditorWindow::Separate`](crate::EditorWindow)). The area then shows the WebView's
-//! placeholder.
+//! macOS the hosted editor isn't embedded (macOS has no public API that shows another
+//! process's view), nor on Windows while the helper refuses to, and floats in the helper's
+//! window: kept over the rack's editor area ([`EditorWindow::Attached`](crate::EditorWindow),
+//! moved by [`follow`](super::follow) as the rack's window moves). The user may also have
+//! any editor, in process too, in a window of its own, opened beside the rack's and left
+//! where they put it ([`EditorWindow::Separate`](crate::EditorWindow)). The area then shows
+//! the WebView's placeholder.
 //!
 //! The native views are each platform's ([`views`]): `NSView`s on macOS, child windows
 //! on Windows, X11 child windows on Linux. On Linux a plugin out of process is embedded
@@ -25,6 +25,8 @@ use super::shared::Shared;
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 pub(crate) use gui::Editor;
 
+#[cfg(any(target_os = "macos", windows, target_os = "linux", test))]
+mod scale;
 #[cfg(target_os = "macos")]
 #[path = "editor/views_mac.rs"]
 mod views;
@@ -58,7 +60,13 @@ pub(crate) struct Editor;
 impl Editor {
     pub(crate) fn plugin_changed(&mut self, _: &mut crate::slot::Slot, _: &Shared) {}
     pub(crate) fn plugin_leaving(&mut self, _: &mut crate::slot::Slot) {}
-    pub(crate) fn set_window_mode(&mut self, _: &mut crate::slot::Slot, _: crate::EditorWindow) {}
+    pub(crate) fn set_window_mode(
+        &mut self,
+        _: &mut crate::slot::Slot,
+        _: &Shared,
+        _: crate::EditorWindow,
+    ) {
+    }
     pub(crate) fn follow(&mut self, _: &mut crate::slot::Slot) {}
     pub(crate) fn close(&mut self, _: Option<&mut crate::slot::Slot>) -> Option<(f64, f64)> {
         None
@@ -96,8 +104,9 @@ mod gui {
     use super::super::commands::{self, COMMANDS};
     use super::super::follow;
     use super::super::shared::{Main, Shared};
+    use super::scale::EditorScale;
     use super::views::Views;
-    use crate::plugin::{EditorState, EditorWindow, Isolation};
+    use crate::plugin::{EditorState, EditorWindow};
     use crate::sizing::{self, Chrome, ResizeHints, Size};
     use crate::slot::Slot;
 
@@ -148,6 +157,8 @@ mod gui {
         /// An editor in a window the plugin made itself was closed with the rack's
         /// window: it opens again when the rack's does.
         reopen_own_window: bool,
+        /// The display scale the hosted editor was told.
+        scale: EditorScale,
         /// The GUI thread's run loop, held while the WebView lives (dropped after it:
         /// fields drop in order).
         run_loop: Option<novonotes_run_loop::RunLoopGuard>,
@@ -169,6 +180,7 @@ mod gui {
                 following: false,
                 error: None,
                 reopen_own_window: false,
+                scale: EditorScale::default(),
                 run_loop: None,
             }
         }
@@ -307,6 +319,7 @@ mod gui {
             self.child = None;
             self.floating_at = None;
             self.error = None;
+            self.scale.editor_opened();
             let Some(plugin) = slot.plugin_mut() else {
                 self.relayout();
                 return;
@@ -315,7 +328,8 @@ mod gui {
                 self.relayout();
                 return;
             }
-            if plugin.can_embed_editor() {
+            let mut floats = self.floats(plugin);
+            if !floats {
                 let Some(views) = &self.views else {
                     return;
                 };
@@ -331,9 +345,15 @@ mod gui {
                         self.child = Some((size, plugin.resize_hints()));
                         self.fit_window(shared);
                     }
+                    // A helper that can't embed it (yet) has it float instead.
+                    Err(error) if !plugin.can_embed_editor() => {
+                        log::debug!("rack: the helper doesn't embed the editor: {error}");
+                        floats = true;
+                    }
                     Err(error) => self.error = Some(error.to_string()),
                 }
-            } else if self.visible {
+            }
+            if floats && self.visible {
                 let title = format!("{} — {}", plugin.name(), shared.spec.name);
                 match plugin.open_floating_editor(&title) {
                     Ok(_) if plugin.editor_state() == EditorState::OwnWindow => {}
@@ -344,7 +364,35 @@ mod gui {
                     Err(error) => self.error = Some(error.to_string()),
                 }
             }
+            self.tell_scale(slot, shared);
             self.relayout();
+        }
+
+        /// Tells the open hosted editor the display scale when it changed (see
+        /// [`scale`](super::scale)).
+        pub(crate) fn tell_scale(&mut self, slot: &mut Slot, shared: &Shared) {
+            let Some(plugin) = slot.plugin_mut() else {
+                return;
+            };
+            if !matches!(
+                plugin.editor_state(),
+                EditorState::Embedded | EditorState::Floating
+            ) {
+                return;
+            }
+            let window = self.views.as_ref().and_then(Views::scale);
+            if let Some(scale) = self.scale.changed(shared.host_scale(), window)
+                && !plugin.set_editor_scale(scale)
+            {
+                log::debug!("rack: the hosted editor keeps its own scale ({scale} given)");
+            }
+        }
+
+        /// Whether the hosted editor floats in a window of its own: the user's choice where it
+        /// can, or because it can't be embedded.
+        fn floats(&self, plugin: &crate::LoadedPlugin) -> bool {
+            !plugin.can_embed_editor()
+                || (self.mode == EditorWindow::Separate && plugin.can_float_editor())
         }
 
         /// Opens a separate editor window where the user left the last one, or beside the
@@ -371,14 +419,29 @@ mod gui {
             }
         }
 
-        /// Shows a floating editor over the rack or in a window of its own from now on,
-        /// moving one that is open.
-        pub(crate) fn set_window_mode(&mut self, slot: &mut Slot, mode: EditorWindow) {
+        /// Shows the hosted editor in the rack's window or in a window of its own from now on,
+        /// moving one that floats, and opening again one that embeds and now floats (or the
+        /// other way round).
+        pub(crate) fn set_window_mode(
+            &mut self,
+            slot: &mut Slot,
+            shared: &Shared,
+            mode: EditorWindow,
+        ) {
             if mode == self.mode {
                 return;
             }
             self.remember_separate(slot);
+            let floated = slot.plugin().map(|plugin| self.floats(plugin));
             self.mode = mode;
+            if floated != slot.plugin().map(|plugin| self.floats(plugin)) {
+                if let Some(plugin) = slot.plugin_mut() {
+                    plugin.close_editor();
+                }
+                self.plugin_changed(slot, shared);
+                self.sync_following(slot);
+                return;
+            }
             let open = slot.plugin().and_then(|plugin| plugin.editor_size());
             if slot
                 .plugin()
@@ -545,6 +608,8 @@ mod gui {
             if let Some(slot) = main.slot_mut() {
                 self.follow(slot);
                 self.sync_following(slot);
+                // The window may have moved to another display.
+                self.tell_scale(slot, shared);
             }
         }
 
@@ -557,11 +622,9 @@ mod gui {
                 log::debug!("rack: {error}");
             }
             if let Some(slot) = slot {
-                let floating = slot.plugin().is_some_and(|p| {
-                    p.isolation() == Isolation::OutOfProcess
-                        && !p.can_embed_editor()
-                        && p.editor_state() != EditorState::Floating
-                });
+                let floating = slot
+                    .plugin()
+                    .is_some_and(|p| self.floats(p) && p.editor_state() != EditorState::Floating);
                 if floating || std::mem::take(&mut self.reopen_own_window) {
                     self.plugin_changed(slot, shared);
                 }
@@ -775,8 +838,17 @@ mod gui {
             self.0.close_editor();
         }
 
-        fn set_scale(&self, _scale: f64) -> PluginResult<()> {
-            // macOS editors work in points; the backing scale comes from the window.
+        fn set_scale(&self, scale: f64) -> PluginResult<()> {
+            self.0.set_host_scale(scale);
+            // Inside a call of the rack's the editor is told at the next tick.
+            self.0.with_main(|main, shared| {
+                if let Some(mut editor) = main.editor.take() {
+                    if let Some(slot) = main.slot_mut() {
+                        editor.tell_scale(slot, shared);
+                    }
+                    main.editor = Some(editor);
+                }
+            });
             Ok(())
         }
 

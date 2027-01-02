@@ -2,6 +2,8 @@
 //! `builds`: against a plugin that changes everything but its type between builds.
 
 mod builds;
+mod rewire;
+mod tails;
 
 use std::sync::Arc;
 use std::time::Duration;

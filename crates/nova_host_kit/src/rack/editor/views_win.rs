@@ -12,7 +12,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
 };
 use windows_sys::Win32::UI::HiDpi::{
-    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetThreadDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, GA_ROOT, GetAncestor, GetWindowRect, IsWindow, MoveWindow,
@@ -183,6 +183,14 @@ impl Views {
             (work.right - work.left).max(0) as u32,
             (work.bottom - work.top).max(0) as u32,
         ))
+    }
+
+    /// The scale of the display the rack's window is on, as the host's window sees it: 1
+    /// in a host the system scales as a bitmap (not DPI aware).
+    pub(super) fn scale(&self) -> Option<f64> {
+        // SAFETY: the host's window; 0 when it is gone.
+        let dpi = unsafe { GetDpiForWindow(self.parent) };
+        (dpi > 0).then(|| f64::from(dpi) / 96.0)
     }
 
     /// Destroys the windows (the host may have destroyed them with its own already).

@@ -14,6 +14,7 @@ use nova_plugin_api::{
 use nova_plugin_host::HostInfo;
 
 use super::RackSpec;
+use super::automation::MacroAutomation;
 use super::layout::RackLayout;
 use crate::binding::SlotState;
 use crate::catalog::{Catalog, CatalogConfig};
@@ -33,6 +34,7 @@ use crate::trust::LocalTrust;
 
 mod chain;
 mod follow;
+mod gestures;
 mod hosting;
 mod loading;
 mod macro_cell;
@@ -47,6 +49,7 @@ mod tests;
 mod watch;
 
 pub(crate) use macro_cell::MacroCell;
+pub(crate) use menus::items as param_menu;
 pub(crate) use rack_slot::{RackSlot, RackWide, SlotRole, SlotTemplate};
 pub(crate) use slots::NO_SLOT;
 
@@ -98,6 +101,8 @@ pub(crate) struct Shared {
     pub(crate) macros: Vec<MacroCell>,
     /// MIDI controllers bound to the macros, read on the audio thread.
     pub(crate) midi_learn: MidiLearn,
+    /// Macro gestures and values for the host, sent by the audio thread.
+    pub(crate) automation: MacroAutomation,
     /// Macro names for `params.get_info`, which may come from any thread.
     pub(crate) names: Mutex<Vec<String>>,
     /// The last state saved on the main thread, for a save asked from another thread.
@@ -113,6 +118,8 @@ pub(crate) struct Shared {
     pub(crate) playing: AtomicBool,
     /// The editor's size for queries off the main thread, `width << 32 | height`.
     pub(crate) gui_size: AtomicU64,
+    /// The display scale the host gave the editor (`f64` bits; 0 until it gives one).
+    gui_scale: AtomicU64,
     /// The layout the host chose for each bus: the declared one until it asks.
     pub(crate) layout: Mutex<RackLayout>,
     /// How many buses each side has (inputs, outputs), whatever their layouts.
@@ -196,6 +203,7 @@ impl Shared {
             tail: AtomicU32::new(0),
             tail_dirty: AtomicBool::new(false),
             midi_learn: MidiLearn::new(spec.macro_ids.len()),
+            automation: MacroAutomation::new(),
             macros,
             names: Mutex::new(names),
             saved: Mutex::new(RackSnapshot::default().encode()),
@@ -206,6 +214,7 @@ impl Shared {
             active: AtomicBool::new(false),
             playing: AtomicBool::new(false),
             gui_size: AtomicU64::new(0),
+            gui_scale: AtomicU64::new(0),
             layout: Mutex::new(layout),
             bus_counts,
             bus_active: [AtomicU64::new(u64::MAX), AtomicU64::new(u64::MAX)],
@@ -337,6 +346,17 @@ impl Shared {
         }
     }
 
+    /// The host gave the editor a display scale.
+    pub(crate) fn set_host_scale(&self, scale: f64) {
+        self.gui_scale.store(scale.to_bits(), Ordering::Release);
+    }
+
+    /// The display scale the host gave the editor, if it gave one.
+    pub(crate) fn host_scale(&self) -> Option<f64> {
+        let bits = self.gui_scale.load(Ordering::Acquire);
+        (bits != 0).then(|| f64::from_bits(bits))
+    }
+
     pub(crate) fn macro_index(&self, host_id: u32) -> Option<usize> {
         self.spec.macro_ids.iter().position(|&id| id == host_id)
     }
@@ -366,6 +386,8 @@ pub(crate) struct Main {
     pub(crate) menu: Option<menus::OpenMenu>,
     /// The last MIDI learn heard of ([`MidiLearn::learnt_since`]).
     midi_learnt: u64,
+    /// Hosted parameters held in their editors' gestures.
+    held: gestures::HeldParams,
     /// The folder the slots' bundle copies are in. Declared after the graph, so the slots'
     /// plugins are unloaded and their copies deleted before the folder goes.
     _copies: Option<Arc<ProcessFolder>>,
@@ -589,6 +611,7 @@ impl Main {
             chain_error: None,
             menu: None,
             midi_learnt: 0,
+            held: gestures::HeldParams::default(),
             _copies: copies,
             _temporary: temporary,
             installed: ScannedSource::new(Catalog::open(catalog_config)),
@@ -864,18 +887,14 @@ impl Main {
                 }
                 self.sync_macros(shared);
             }
+            SlotEvent::ParamGesture { id: param, begin } => {
+                self.param_gesture(shared, id, param, begin)
+            }
             SlotEvent::ParamChanged { id: param, value } => {
-                let changed = self.macros.follow_hosted(id, param, value);
-                if !changed.is_empty() {
-                    shared.publish_values(self.values_generation, || {
-                        for (index, value) in changed {
-                            if let Some(cell) = shared.macros.get(index) {
-                                cell.value.set(value);
-                            }
-                        }
-                    });
-                    shared.host_params.rescan(ParamRescanFlags::VALUES);
-                }
+                self.param_moved(shared, id, param, value)
+            }
+            SlotEvent::PresetLoaded { location, load_key } => {
+                self.preset_loaded(id, &location, &load_key)
             }
             SlotEvent::StateDirty => shared.host_state.mark_dirty(),
             SlotEvent::TailChanged => {

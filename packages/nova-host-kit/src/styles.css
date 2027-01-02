@@ -615,6 +615,39 @@ button:disabled {
   color: var(--nhk-text-2);
   text-align: right;
 }
+.nhk-params-title {
+  margin: 8px 0 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--nhk-text-2);
+}
+.nhk-param-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 4px 12px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.nhk-param-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 6px;
+  align-items: center;
+}
+.nhk-param-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* A parameter's menu opens under its row. */
+.nhk-param-row .nhk-menu {
+  top: 100%;
+  right: 0;
+  left: auto;
+  max-height: none;
+}
 .nhk-missing select {
   border-color: var(--nhk-warn);
 }

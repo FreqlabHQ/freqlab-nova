@@ -7,7 +7,6 @@ use super::rack_slot::sources_lead;
 use super::{Main, NO_SLOT, Shared, SlotRole, Wanted};
 use crate::catalog::{self, Kind};
 use crate::rack::RackKind;
-use crate::slot::Slot;
 use crate::slot_graph::{MAX_SLOTS, Position, SlotId, Step, Topology};
 
 /// Why a place in an instrument rack's chain is refused.
@@ -140,6 +139,7 @@ impl Main {
 
     /// Takes slot `id` out of the graph, the chain and the macros.
     fn drop_slot(&mut self, shared: &Shared, id: SlotId) {
+        self.end_gestures(shared, Some(id));
         self.abandon_load(id);
         self.close_child_editor(id);
         self.slots.remove(&id);
@@ -221,11 +221,7 @@ impl Main {
     /// split takes its longest lane's.
     pub(super) fn chain_tail(&self, sample_rate: f64) -> u32 {
         chain_tail(&self.topology, |id| {
-            self.graph
-                .slot(id)
-                .and_then(Slot::plugin)
-                .and_then(|plugin| plugin.tail(sample_rate))
-                .map_or(0, Tail::clap_frames)
+            self.graph.slot(id).map_or(0, |slot| slot.tail(sample_rate))
         })
     }
 }

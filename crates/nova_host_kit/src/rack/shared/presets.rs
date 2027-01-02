@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use nova_plugin_host::{PluginPreset, PresetRef};
+use nova_plugin_host::{PluginPreset, PresetLocation, PresetRef};
 use serde_json::{Value, json};
 
 use super::{Main, NO_SLOT};
@@ -50,7 +50,54 @@ impl RackPresets {
     }
 }
 
+/// The name to show for a preset the plugin loaded by itself: as listed (the same key, or
+/// for a preset inside the plugin the same name), else its file's name, else its key.
+fn loaded_name(
+    listed: &[PluginPreset],
+    location: &PresetLocation,
+    load_key: &str,
+) -> Option<String> {
+    let same_key = |preset: &&PluginPreset| match &preset.preset {
+        PresetRef::Clap {
+            location: at,
+            load_key: key,
+        } => at == location && key == load_key,
+        _ => false,
+    };
+    let same_name = |preset: &&PluginPreset| {
+        *location == PresetLocation::Plugin && !load_key.is_empty() && preset.name == load_key
+    };
+    if let Some(found) = listed
+        .iter()
+        .find(same_key)
+        .or_else(|| listed.iter().find(same_name))
+    {
+        return Some(found.name.clone());
+    }
+    match location {
+        PresetLocation::File(path) if load_key.is_empty() => path
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned()),
+        _ => (!load_key.is_empty()).then(|| load_key.to_owned()),
+    }
+}
+
 impl Main {
+    /// Slot `id`'s plugin loaded one of its presets by itself (its own browser): the strip
+    /// names it.
+    pub(super) fn preset_loaded(&mut self, id: SlotId, location: &PresetLocation, load_key: &str) {
+        let plugin = self.preset_plugin(id).ok();
+        let Some(presets) = self.slots.get_mut(&id).map(|slot| &mut slot.presets) else {
+            return;
+        };
+        let listed = presets
+            .listed
+            .as_ref()
+            .filter(|(of, _)| Some(of) == plugin.as_ref())
+            .map_or(&[][..], |(_, listed)| listed.as_slice());
+        presets.current = loaded_name(listed, location, load_key);
+    }
+
     /// Slot `id`'s plugin's identifier, or why there are no presets.
     fn preset_plugin(&self, id: SlotId) -> Result<String, String> {
         self.graph
@@ -179,5 +226,51 @@ impl Main {
             presets.current = None;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    fn listed(name: &str, preset: PresetRef) -> PluginPreset {
+        PluginPreset {
+            name: name.into(),
+            category: String::new(),
+            creator: String::new(),
+            factory: true,
+            preset,
+        }
+    }
+
+    #[test]
+    fn a_preset_the_plugin_loaded_is_named_as_listed_else_by_its_file_or_key() {
+        let file = PathBuf::from("/presets/Warm.clappreset");
+        let list = [
+            listed(
+                "Bright Pad",
+                PresetRef::Clap {
+                    location: PresetLocation::Plugin,
+                    load_key: "7".into(),
+                },
+            ),
+            listed("Init", PresetRef::Factory { number: 0 }),
+        ];
+        let name = |location: &PresetLocation, key: &str| loaded_name(&list, location, key);
+        assert_eq!(
+            name(&PresetLocation::Plugin, "7").as_deref(),
+            Some("Bright Pad")
+        );
+        // An Audio Unit names its preset.
+        assert_eq!(
+            name(&PresetLocation::Plugin, "Init").as_deref(),
+            Some("Init")
+        );
+        let in_file = PresetLocation::File(file);
+        assert_eq!(name(&in_file, "").as_deref(), Some("Warm"));
+        assert_eq!(name(&in_file, "Lead").as_deref(), Some("Lead"));
+        assert_eq!(name(&PresetLocation::Plugin, ""), None);
     }
 }

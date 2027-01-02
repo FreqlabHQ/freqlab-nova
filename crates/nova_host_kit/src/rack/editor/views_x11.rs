@@ -8,7 +8,7 @@
 //! editor host's [`ErrorTrap`], so a request on a window that's gone is counted, not the
 //! end of the host.
 
-use std::ffi::{c_int, c_uint, c_ulong};
+use std::ffi::{CStr, c_int, c_uint, c_ulong};
 use std::ptr;
 
 use nova_gui_host::x11_trap::ErrorTrap;
@@ -190,6 +190,19 @@ impl Views {
             )
         };
         Some(Size::new(width.max(0) as u32, height.max(0) as u32))
+    }
+
+    /// The scale the desktop asks for (`Xft.dpi`), as the server had it when the views
+    /// connected (each editor opened connects afresh); X11 has no scale per window.
+    pub(super) fn scale(&self) -> Option<f64> {
+        // SAFETY: the views' open connection; the string is the connection's, read here.
+        let resources = unsafe { (self.xlib.XResourceManagerString)(self.display) };
+        if resources.is_null() {
+            return None;
+        }
+        // SAFETY: a NUL-terminated string the connection holds while it is open.
+        let text = unsafe { CStr::from_ptr(resources) }.to_string_lossy();
+        super::scale::xft_scale(&text)
     }
 
     /// Destroys the windows (the host may have destroyed them with its own already).

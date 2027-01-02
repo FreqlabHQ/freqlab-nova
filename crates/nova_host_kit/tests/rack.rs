@@ -832,6 +832,7 @@ fn main() {
     instrument_rack_plays_synth(&plugins);
     racks_nest_and_the_guard_stops_endless_racks(&plugins);
     editor::the_window_follows_the_hosted_editor(&plugins);
+    editor::an_in_process_editor_floats_by_choice(&plugins);
     match std::env::var_os("NOVA_PLUGIN_ZOO") {
         Some(zoo) => zoo_plugins_play_through_the_rack(&plugins, Path::new(&zoo)),
         None => println!("SKIP: zoo plugins (set NOVA_PLUGIN_ZOO to a zoo's plugins folder)"),

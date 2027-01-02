@@ -135,8 +135,9 @@ impl Main {
         Ok(())
     }
 
-    /// Shows an editor that can't be embedded over the rack or in a window of its own, at
-    /// once if one is open, unless the product's policy decides where it shows.
+    /// Shows the hosted editor in the rack's window (embedded, or kept over it when it can't
+    /// be) or in a window of its own, at once if one is open, unless the product's policy
+    /// decides where it shows.
     pub(crate) fn set_editor_window(
         &mut self,
         shared: &Shared,
@@ -148,13 +149,13 @@ impl Main {
                 shared.spec.name
             ));
         }
-        self.show_editor_window(mode);
+        self.show_editor_window(shared, mode);
         Ok(())
     }
 
-    /// Shows an editor that can't be embedded as `mode` says, or as the product's policy
-    /// decides (a session restoring its choice).
-    pub(super) fn show_editor_window(&mut self, mode: EditorWindow) {
+    /// Shows the hosted editor as `mode` says, or as the product's policy decides (a
+    /// session restoring its choice).
+    pub(super) fn show_editor_window(&mut self, shared: &Shared, mode: EditorWindow) {
         let mode = self
             .hosting
             .as_ref()
@@ -162,7 +163,7 @@ impl Main {
             .unwrap_or(mode);
         self.settings.editor_window = mode;
         if let Some((editor, slot)) = self.editor_and_slot() {
-            editor.set_window_mode(slot, mode);
+            editor.set_window_mode(slot, shared, mode);
         }
     }
 

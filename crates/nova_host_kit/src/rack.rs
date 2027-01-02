@@ -20,6 +20,7 @@
         reason = "the commands are reached through the rack's editor, which needs a window system"
     )
 )]
+mod automation;
 mod commands;
 mod editor;
 mod events;
@@ -329,7 +330,7 @@ impl PluginInstance for RackInstance {
     }
 
     fn initialize_processor(&mut self) -> PluginResult<Box<dyn InactiveProcessor>> {
-        Ok(Box::new(InactiveRack(self.shared.clone())))
+        Ok(Box::new(InactiveRack::new(self.shared.clone())))
     }
 
     fn activate(

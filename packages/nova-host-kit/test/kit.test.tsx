@@ -50,12 +50,14 @@ describe("createRackClient", () => {
     await client.load("clap:x", "Installed");
     await client.setMatrix(true, null);
     await client.mapMacro(3, 7);
+    await client.paramAction(7, 2);
     await client.reportBypassBox([300, 6, 24, 24]);
     expect(await client.devBuilds("/p")).toEqual(["/a.clap"]);
     expect(invoke.mock.calls).toEqual([
       ["rack.load", { identifier: "clap:x", source: "Installed" }],
       ["rack.matrix.set", { input: true, matrix: null }],
       ["rack.macros.map", { index: 3, paramId: 7 }],
+      ["rack.params.action", { paramId: 7, action: 2 }],
       ["rack.controls", { bypass: [300, 6, 24, 24] }],
       ["rack.devBuilds", { project: "/p" }],
     ]);
@@ -501,7 +503,7 @@ describe("the rack", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("crashed");
   });
 
-  it("chooses where an editor that can't embed shows, and the area says where it is", async () => {
+  it("chooses where an editor shows, in process too, and the area says where it is", async () => {
     const client = createMockRackClient();
     await client.load("clap:com.freqlab.nova-gain");
     const setEditorWindow = vi.spyOn(client, "setEditorWindow");
@@ -513,6 +515,10 @@ describe("the rack", () => {
     fireEvent.change(choice, { target: { value: "separate" } });
     await waitFor(() => expect(setEditorWindow).toHaveBeenCalledWith("separate"));
     await waitFor(() => expect(choice.value).toBe("separate"));
+    await screen.findByText(/left where you put it/);
+    // Floating is a choice of view: an in-process plugin's editor can float too.
+    await client.setIsolation("in-process");
+    await waitFor(() => expect(choice.disabled).toBe(false));
   });
 
   it("shows a picked plugin loading at once, says how long it takes, and cancels it", async () => {
@@ -650,6 +656,32 @@ describe("the rack", () => {
     fireEvent.click(cell);
     await waitFor(async () => expect((await client.matrix()).inputCustom).toBe(true));
     await screen.findByRole("button", { name: "Reset" });
+  });
+
+  it("offers the rack's own actions for each parameter, as a plugin's menu has them", async () => {
+    const client = createMockRackClient();
+    await client.load("clap:com.freqlab.nova-gain");
+    renderRack(client);
+    fireEvent.click(await screen.findByRole("button", { name: "Macros" }));
+    const params = await screen.findByRole("region", { name: "Parameters" });
+    const pick = async (...path: string[]) => {
+      fireEvent.click(within(params).getByRole("button", { name: "Actions for Tone" }));
+      for (const name of path) fireEvent.click(await within(params).findByRole("menuitem", { name }));
+    };
+    await pick("Map to Macro", "Macro 3");
+    await waitFor(async () => expect((await client.macros()).macros[2]?.paramName).toBe("Tone"));
+    await within(params).findByText("Macro 3");
+    expect(within(params).queryByRole("menu"), "closed once chosen").toBeNull();
+    // Learning uses the macro it has.
+    await pick("Learn MIDI");
+    await waitFor(async () => expect((await client.status()).learning).toBe(2));
+    await pick("Remove Mapping");
+    await waitFor(async () => expect((await client.macros()).macros[2]?.paramId).toBeNull());
+    // Escape closes the menu without a choice.
+    fireEvent.click(within(params).getByRole("button", { name: "Actions for Tone" }));
+    const first = await within(params).findByRole("menuitem", { name: "Map to Macro" });
+    fireEvent.keyDown(first, { key: "Escape" });
+    await waitFor(() => expect(within(params).queryByRole("menu")).toBeNull());
   });
 
   it("labels a 7.1.4 rack's routing by speaker", async () => {

@@ -1,10 +1,14 @@
 //! Building a plugin's chain: its node between the matrices, the latency pad, the output
 //! policy and the sink.
 
+use std::sync::Arc;
+
 use nova_graph::nodes::Delay;
 use nova_graph::{Connection, Graph, NodeId};
 
-use super::{Active, Chain, Current, FailedChain, LatencyMode, Slot, StartError, bus_list};
+use super::{
+    Active, Chain, Current, FailedChain, LatencyMode, QuietMeter, Slot, StartError, bus_list,
+};
 use crate::diagnostics::MeteredNode;
 use crate::dialect::{DialectAdapter, needs_adapter};
 use crate::matrix::{ChannelMatrix, MatrixHandle, MatrixNode};
@@ -25,12 +29,14 @@ impl Slot {
                 output,
                 mix,
                 policy,
+                quiet,
             }) => Ok(Chain {
                 nodes,
                 policy,
                 input,
                 output: Some(output),
                 mix,
+                quiet,
             }),
             Err(error) => {
                 // The plugin's node is the chain's first.
@@ -60,7 +66,10 @@ impl Slot {
             }
             Ok::<(), StartError>(())
         };
-        let plugin = graph.add_boxed(Box::new(MeteredNode::new(node, self.meter.clone())));
+        let quiet = Arc::new(QuietMeter::default());
+        let plugin = graph.add_boxed(Box::new(
+            MeteredNode::new(node, self.meter.clone()).with_quiet(quiet.clone()),
+        ));
         nodes.push(plugin);
         let mut input = None;
         if layout.audio_inputs > 0 && self.config.input_channels() > 0 {
@@ -173,6 +182,7 @@ impl Slot {
             output,
             mix,
             policy,
+            quiet,
         })
     }
 }
@@ -183,4 +193,5 @@ struct Wired {
     output: MatrixHandle,
     mix: Option<MatrixHandle>,
     policy: Option<NodeId>,
+    quiet: Arc<QuietMeter>,
 }

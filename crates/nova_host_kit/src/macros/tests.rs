@@ -401,3 +401,18 @@ fn a_mapping_saved_before_there_were_several_plugins_is_the_first_slots() {
     let mapping: MacroMapping = serde_json::from_str(saved).unwrap();
     assert_eq!(mapping.slot, SlotId::FIRST);
 }
+
+#[test]
+fn the_macros_following_a_parameter_are_those_mapped_to_it_while_it_is_there() {
+    let mut bank = MacroBank::new(&[1, 2, 3]);
+    let params = synth();
+    bank.map(0, S, &params[0], None);
+    bank.map(2, S, &params[0], None);
+    bank.map(1, S, &params[4], None);
+    assert_eq!(bank.following(S, 10).collect::<Vec<_>>(), [0, 2]);
+    assert!(bank.following(SlotId(2), 10).next().is_none());
+    // A build without Cutoff: its macros wait, following nothing.
+    bank.rebind(S, &params[1..], None);
+    assert!(bank.following(S, 10).next().is_none());
+    assert_eq!(bank.following(S, 14).collect::<Vec<_>>(), [1]);
+}

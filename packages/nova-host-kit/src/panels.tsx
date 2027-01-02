@@ -3,6 +3,7 @@ import { memo, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { hostedBuild, useRack, useRackData, useRackStatus } from "./context";
+import { HostedParams, paramLabel } from "./params";
 import {
   type BusShape,
   type ChangeSummary,
@@ -10,6 +11,7 @@ import {
   type LogEntry,
   type MacroFlag,
   type MacroInfo,
+  type MacroList,
   type MappableParam,
   matrixGain,
   type MidiBinding,
@@ -178,9 +180,7 @@ export function flagText(macro: MacroInfo): string {
   return `Was ${macro.paramName ?? "?"}: not sure which parameter it is now (${WHY[flag.why]}). It drives nothing until you choose.${suggestion}`;
 }
 
-type MacroData = { macros: MacroInfo[]; params: MappableParam[] };
-
-const paramLabel = (param: MappableParam) => (param.module ? `${param.module} / ${param.name}` : param.name);
+type MacroData = MacroList;
 
 /** Macros a new build left in doubt, each with Accept (the suggestion) and a picker to fix
  * it by hand. Automation is never moved to another parameter without this click. */
@@ -366,8 +366,9 @@ const MacroRow = memo(function MacroRow({
 });
 
 /** Which hosted parameter each macro drives, each macro's value now and, in a rack with
- * MIDI learn, the controllers that drive it: the mapping is asked for again every `everyMs`
- * while the panel is shown, as the DAW's automation moves macros too. */
+ * MIDI learn, the controllers that drive it, then the hosted parameters with the rack's
+ * actions for each (`HostedParams`): the mapping is asked for again every `everyMs` while
+ * the panel is shown, as the DAW's automation moves macros too. */
 export function MacroMapper({ shown = 16, everyMs = 500 }: { shown?: number; everyMs?: number }) {
   const { run } = useRack();
   const data = useMacros(everyMs);
@@ -399,6 +400,7 @@ export function MacroMapper({ shown = 16, everyMs = 500 }: { shown?: number; eve
           Show all {data.macros.length}
         </button>
       ) : null}
+      <HostedParams data={data} />
     </div>
   );
 }

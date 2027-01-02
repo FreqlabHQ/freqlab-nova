@@ -226,10 +226,14 @@ impl Slot {
     }
     /// Sends the matrices in use to the running chain's matrix nodes.
     pub(super) fn push_matrices(&mut self) {
-        let (input, output) = self.matrices();
         let Some(chain) = self.active.as_ref().and_then(|a| a.chain.as_ref()) else {
             return;
         };
+        let input = chain
+            .input
+            .as_ref()
+            .and_then(|handle| self.input_matrix_now(handle.shape()));
+        let output = self.output_matrix();
         for (handle, matrix) in [(&chain.input, input), (&chain.output, output)] {
             if let (Some(handle), Some(matrix)) = (handle, matrix)
                 && handle.shape() == (matrix.inputs(), matrix.outputs())
