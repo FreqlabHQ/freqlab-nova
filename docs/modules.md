@@ -48,7 +48,7 @@ workspace entry turns on, and the build script only needs the `build` feature.
 | `audio-io` | `nova::audio_io` | Reading and writing audio files |
 | `audio-io-opus`, `audio-io-vorbis-encoder`, `audio-io-mp3-encoder` | | One lossy codec each. `audio-io-codecs` turns on all three |
 | `graph` | `nova::graph` | Processor graphs |
-| `hosting` | `nova::hosting` | Hosting CLAP and AU plugins |
+| `hosting` | `nova::hosting` | Hosting CLAP, AU and LV2 plugins |
 | `hosting-vst3` | | Hosting VST3 plugins too. Needs the vst3sdk submodule |
 | `host-kit`, `rack` | `nova::host_kit` | Building a plugin host. `rack` adds the rack runtime |
 | `plugin-api` | `nova::plugin_api` | The core under `Dsp`, for a plugin with its own entry point |

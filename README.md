@@ -10,7 +10,8 @@ editor in React. Nova generates the parameter code for both sides and builds CLA
 AU, AUv3 and AAX plugins, plus a standalone app. The editor can also be a native view, or
 you can leave it out.
 
-Nova runs on macOS and Windows. Linux (X11) support is in beta. LV2 isn't supported.
+Nova runs on macOS and Windows. Linux (X11) support is in beta. Nova doesn't build LV2
+plugins; it hosts them, along with CLAP, VST3 and AU.
 
 ## Make a plugin
 

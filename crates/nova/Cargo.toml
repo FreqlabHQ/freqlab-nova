@@ -63,7 +63,7 @@ audio-io-opus = ["audio-io", "nova_audio_io?/opus", "nova_plugin?/audio-io-opus"
 audio-io-vorbis-encoder = ["audio-io", "nova_audio_io?/vorbis-encoder", "nova_plugin?/audio-io-vorbis-encoder"]
 audio-io-mp3-encoder = ["audio-io", "nova_audio_io?/mp3-encoder", "nova_plugin?/audio-io-mp3-encoder"]
 audio-io-codecs = ["audio-io-opus", "audio-io-vorbis-encoder", "audio-io-mp3-encoder"]
-# Processor graphs, and hosting CLAP, VST3 and AU plugins in them.
+# Processor graphs, and hosting CLAP, VST3, AU and LV2 plugins in them.
 graph = ["dep:nova_graph", "nova_plugin?/graph"]
 hosting = ["graph", "dep:nova_plugin_host"]
 # VST3 hosting builds the VST3 SDK, which needs the vst3sdk submodule.

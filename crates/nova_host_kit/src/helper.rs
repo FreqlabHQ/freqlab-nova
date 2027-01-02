@@ -3,7 +3,7 @@
 //!
 //! The helper is any executable that calls `nova_plugin_host::helper_main()` first:
 //! `nova-plugin-scanner` (built by `cargo build -p nova_plugin_host --features vst3 --bin
-//! nova-plugin-scanner`; without the feature it scans CLAP and AU only). An application
+//! nova-plugin-scanner`; without the feature it scans CLAP, AU and LV2 only). An application
 //! can re-run itself; a plugin can't (its binary is a library), so it looks for the helper
 //! in its bundle and next to it. `nova build` puts it there, signed, for every plugin that
 //! depends on nova_plugin_host.
