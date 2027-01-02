@@ -55,6 +55,9 @@ struct Session {
     open: bool,
     /// A size the plugin asked for, which the UI is to pass to the host.
     asked: Option<GuiSize>,
+    /// A bridged UI's view in this process, which the editor closes with when it goes
+    /// (the UI's goodbye may never come).
+    view: Option<u64>,
 }
 
 /// A UI to run from the main tick, where that is the UI's thread (macOS, Windows): hosts
@@ -268,6 +271,15 @@ impl Editor {
         while let Some(message) = self.requests.pop() {
             self.answer(message);
         }
+        #[cfg(target_os = "macos")]
+        if self
+            .session
+            .lock()
+            .view
+            .is_some_and(|view| !crate::ui::container::is_live(view))
+        {
+            self.close();
+        }
         if self.flush.swap(false, Ordering::AcqRel) && !instance.is_active() {
             self.flush_inactive(instance);
         }
@@ -291,10 +303,14 @@ impl Editor {
                     title: Some(open.title.as_str().to_owned()).filter(|title| !title.is_empty()),
                     transient: (open.transient != 0).then_some(open.transient),
                 };
-                let size = match bridged_window(open.window, open.process) {
+                let window = bridged_window(open.window, open.process);
+                let size = match window {
                     Some(window) => self.open(window, &opening, true),
                     None => self.open_floating(&opening),
                 };
+                if matches!(window, Some(HostWindow::Cocoa { .. })) {
+                    self.session.lock().view = Some(open.window);
+                }
                 if let Some(size) = size {
                     self.notices.push(Message::Size(size));
                 }
