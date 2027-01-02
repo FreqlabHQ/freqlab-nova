@@ -816,3 +816,31 @@ fn a_ui_that_says_it_has_one_size_keeps_it() {
     );
     plugin.close_editor();
 }
+
+#[test]
+fn a_preset_the_user_saves_is_listed_loaded_and_deleted() {
+    use nova_plugin_host::{FormatInstance, PresetRef};
+    let dir = common::scratch("lv2-save-preset");
+    let (bundle, _) = common::lv2_gain(&dir, "");
+    let description = scan_file(&bundle, false).unwrap().remove(0);
+    let FormatInstance::Lv2(mut plugin) =
+        FormatInstance::load(&description, &Default::default()).unwrap()
+    else {
+        panic!("an LV2 instance")
+    };
+    plugin.set_preset_folder(dir.join("user"));
+    assert!(nova_plugin_host::HostedPlugin::can_save_presets(&plugin));
+    plugin.set_param(GAIN, 0.75).unwrap();
+    let saved = plugin.save_preset("Quiet").unwrap();
+    assert_eq!((saved.name.as_str(), saved.factory), ("Quiet", false));
+    assert!(plugin.presets().contains(&saved));
+    plugin.set_param(GAIN, 1.5).unwrap();
+    let PresetRef::Lv2 { uri } = &saved.preset else {
+        panic!("{saved:?}")
+    };
+    plugin.load_preset(uri).unwrap();
+    assert_eq!(plugin.param_value(GAIN), Some(0.75));
+    plugin.delete_preset(uri).unwrap();
+    assert!(!plugin.presets().contains(&saved));
+    assert!(plugin.delete_preset(uri).is_err(), "gone");
+}

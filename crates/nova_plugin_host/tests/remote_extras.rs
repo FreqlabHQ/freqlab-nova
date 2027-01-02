@@ -117,3 +117,22 @@ fn a_remote_lv2_plugins_tail_is_the_default_estimate() {
     // Text becomes a value in the helper as in process.
     assert_eq!(remote.text_to_param(3, "12"), Some(12.0));
 }
+
+#[test]
+fn a_remote_lv2_plugin_saves_presets_in_the_users_lv2_folder() {
+    let dir = common::scratch("remote-extras-lv2-presets");
+    let (bundle, _) = common::lv2_gain(&dir, "");
+    let description = scan_file(&bundle, false).unwrap().remove(0);
+    // The helper's home (and application data) folder is a scratch one.
+    let home = dir.join("home");
+    let mut options = options();
+    options.envs.push(("HOME".into(), home.clone().into()));
+    options.envs.push(("APPDATA".into(), home.into()));
+    let mut remote = RemotePlugin::load(&description, &HostInfo::default(), options).unwrap();
+    assert!(remote.can_save_presets());
+    let saved = remote.save_preset("Mine").unwrap();
+    assert!(!saved.factory);
+    assert!(remote.presets().contains(&saved));
+    remote.delete_preset(&saved.preset).unwrap();
+    assert!(!remote.presets().contains(&saved));
+}

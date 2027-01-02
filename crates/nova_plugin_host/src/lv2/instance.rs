@@ -21,12 +21,12 @@ use super::logging::Log;
 use super::node::Lv2Node;
 use super::patch::{self, Patch};
 use super::paths::{self, Paths};
-use super::presets;
 use super::state::{self, Property};
 use super::ui;
 use super::uris::lv2;
 use super::worker::Worker;
 use super::world::{self, Direction, Plugin, PortKind};
+use super::{preset_save, presets};
 use crate::error::HostError;
 use crate::extensions::PortShapes;
 use crate::fault::{DEFAULT_STALL_TIMEOUT, FaultState};
@@ -198,6 +198,8 @@ pub struct Lv2Instance {
     /// The presets as last listed, for loading one without reading every preset bundle
     /// again.
     presets: RefCell<Vec<presets::Lv2Preset>>,
+    /// Where presets the user saves go.
+    preset_folder: Option<std::path::PathBuf>,
 }
 
 /// An instance's state: its control values by port symbol (ports come and go between
@@ -282,6 +284,7 @@ impl Lv2Instance {
             editor_scale: 1.0,
             pending: Vec::new(),
             presets: RefCell::default(),
+            preset_folder: preset_save::user_folder(),
         };
         instance.write_controls();
         instance.listen();
@@ -367,11 +370,78 @@ impl Lv2Instance {
     }
 
     fn find_presets(&self) -> Vec<presets::Lv2Preset> {
-        presets::find(
-            &self.plugin.uri,
-            &self.plugin.bundle,
-            &super::lv2_search_paths(),
-        )
+        let mut folders = super::lv2_search_paths();
+        if let Some(folder) = &self.preset_folder
+            && !folders.contains(folder)
+        {
+            folders.push(folder.clone());
+        }
+        presets::find(&self.plugin.uri, &self.plugin.bundle, &folders)
+    }
+
+    /// Where presets the user saves go: the user's LV2 folder (`~/.lv2`, `%APPDATA%\LV2`
+    /// on Windows) unless set; `None` without a home folder.
+    pub fn preset_folder(&self) -> Option<&std::path::Path> {
+        self.preset_folder.as_deref()
+    }
+
+    /// Saves presets in `folder` from now on (and lists those in it).
+    pub fn set_preset_folder(&mut self, folder: std::path::PathBuf) {
+        self.preset_folder = Some(folder);
+    }
+
+    /// Saves the control values and the plugin's state as a preset named `name`, in a
+    /// preset bundle of its own in [`preset_folder`](Self::preset_folder) (replacing one of
+    /// this plugin's of that name), as other LV2 hosts save them.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::Unsupported`] without a folder; [`HostError::InvalidArgument`] for a
+    /// name with nothing to name a file by; [`HostError::State`] when it can't be written.
+    pub fn save_preset(&mut self, name: &str) -> Result<crate::PluginPreset, HostError> {
+        let folder = self.preset_folder.clone().ok_or(HostError::Unsupported(
+            "saving presets without a home folder",
+        ))?;
+        let values: Vec<(String, f32)> = self
+            .plugin
+            .ports
+            .iter()
+            .filter(|port| is_parameter(port))
+            .filter_map(|port| Some((port.symbol.clone(), self.shared.value(port.index)?)))
+            .collect();
+        let properties =
+            state::save_properties(self.descriptor(), self.handle, &self.state_features());
+        let uri = preset_save::write(
+            &folder,
+            &preset_save::Saved {
+                plugin_uri: &self.plugin.uri,
+                plugin_name: &self.plugin.name,
+                name: name.trim(),
+                values: &values,
+                properties: &properties,
+            },
+        )?;
+        let listed = self.presets();
+        listed
+            .into_iter()
+            .find(|preset| preset.preset == crate::PresetRef::Lv2 { uri: uri.clone() })
+            .ok_or_else(|| HostError::State(format!("the saved preset isn't found at {uri}")))
+    }
+
+    /// Deletes a preset [`save_preset`](Self::save_preset) made: its bundle, directly in
+    /// [`preset_folder`](Self::preset_folder).
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::Unsupported`] for another preset (the plugin's own, or one in a bundle
+    /// of several); [`HostError::State`] when it can't be removed.
+    pub fn delete_preset(&mut self, uri: &str) -> Result<(), HostError> {
+        let folder = self.preset_folder.as_deref().ok_or(HostError::Unsupported(
+            "deleting presets without a home folder",
+        ))?;
+        preset_save::delete(folder, uri)?;
+        self.presets.borrow_mut().retain(|preset| preset.uri != uri);
+        Ok(())
     }
 
     /// Loads the preset `uri` names: its port values by symbol, then the plugin's own

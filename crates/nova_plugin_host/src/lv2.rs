@@ -12,6 +12,7 @@ mod logging;
 mod node;
 mod patch;
 mod paths;
+mod preset_save;
 mod presets;
 mod state;
 mod store;
@@ -248,6 +249,18 @@ impl HostedPlugin for Lv2Instance {
     fn load_preset(&mut self, preset: &crate::PresetRef) -> Result<(), HostError> {
         match preset {
             crate::PresetRef::Lv2 { uri } => Lv2Instance::load_preset(self, uri),
+            _ => Err(HostError::Unsupported("a preset of another format")),
+        }
+    }
+    fn can_save_presets(&self) -> bool {
+        self.preset_folder().is_some()
+    }
+    fn save_preset(&mut self, name: &str) -> Result<crate::PluginPreset, HostError> {
+        Lv2Instance::save_preset(self, name)
+    }
+    fn delete_preset(&mut self, preset: &crate::PresetRef) -> Result<(), HostError> {
+        match preset {
+            crate::PresetRef::Lv2 { uri } => Lv2Instance::delete_preset(self, uri),
             _ => Err(HostError::Unsupported("a preset of another format")),
         }
     }

@@ -314,6 +314,10 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
 - An Audio Unit that announces a `ClassInfo` change (its own editor changed its state)
   marks its state changed, as VST3's `setDirty` and CLAP's `mark_dirty` do.
 - A VST3 plugin's `projectTimeSamples` is the song position, not the frames rendered.
+- Presets the user saves through the plugin: an Audio Unit v3's user presets are listed,
+  loaded, saved and deleted (`PresetRef::AuUser`), and an LV2 preset is saved as other
+  LV2 hosts save one, a preset bundle in the user's LV2 folder (`~/.lv2`,
+  `%APPDATA%\LV2`) with the control values and the plugin's state.
 
 [Unreleased]: https://github.com/FreqlabHQ/freqlab-nova/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/FreqlabHQ/freqlab-nova/releases/tag/v0.1.0
