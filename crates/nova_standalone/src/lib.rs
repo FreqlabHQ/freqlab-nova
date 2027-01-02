@@ -12,16 +12,22 @@
 //! - [`app::App`] owns the plugin on the main thread: it opens and reopens the stream as
 //!   devices come and go, activates the plugin at the stream's rate and period, keeps the
 //!   MIDI ports, the settings and the editor.
+//! - The menus that follow the plugin (presets, its own items, port layouts and routing,
+//!   its editor's context menus) are one model each platform shows natively.
 //! - The platform layer makes the window and menus and runs the event loop: AppKit on
 //!   macOS, Win32 on Windows; Linux runs without a window.
 
 pub mod app;
+pub mod audio_layout;
 mod console;
 pub mod engine;
 mod host;
+mod menu;
 pub mod midi;
 pub mod options;
 mod platform;
+mod presets;
+pub mod routing;
 pub mod settings;
 // Linux runs without a window, so it has no settings UI.
 #[cfg(all(not(target_os = "linux"), not(feature = "webview-settings")))]
@@ -37,6 +43,7 @@ use std::process::ExitCode;
 use nova_plugin_api::PluginEntry;
 
 pub use app::{App, StandaloneConfig};
+pub use menu::PopupMenu;
 
 /// Runs the standalone app for `entry` until the user quits.
 pub fn run(entry: &'static dyn PluginEntry, config: StandaloneConfig) -> ExitCode {

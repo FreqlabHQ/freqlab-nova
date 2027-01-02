@@ -278,6 +278,11 @@ impl MidiBackend for CoreMidiBackend {
         MidiApi::CoreMidi
     }
 
+    /// Event lists carry MIDI 2.0 to destinations; CoreMIDI converts for MIDI 1.0 ones.
+    fn sends_ump(&self) -> bool {
+        true
+    }
+
     fn inputs(&self) -> MidiResult<Vec<MidiPortInfo>> {
         Ok(endpoints(true)
             .into_iter()

@@ -219,6 +219,13 @@ pub trait MidiBackend: Send {
     /// The API this backend drives.
     fn api(&self) -> MidiApi;
 
+    /// Whether its outputs send MIDI 2.0 packets ([`MidiOutputMessage::Ump`]) as MIDI 2.0.
+    /// False where they go out in their MIDI 1.0 form (WinMM, the ALSA sequencer's MIDI 1.0
+    /// ports).
+    fn sends_ump(&self) -> bool {
+        false
+    }
+
     /// The ports messages can be received from.
     ///
     /// # Errors

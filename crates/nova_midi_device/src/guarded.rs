@@ -26,6 +26,10 @@ impl MidiBackend for GuardedBackend {
         self.0.api()
     }
 
+    fn sends_ump(&self) -> bool {
+        self.0.sends_ump()
+    }
+
     fn inputs(&self) -> MidiResult<Vec<MidiPortInfo>> {
         self.0.inputs()
     }
@@ -153,5 +157,14 @@ mod tests {
         };
         assert!(backend.watch(sink).is_ok());
         assert_eq!(*calls.lock().unwrap(), 2);
+    }
+
+    #[test]
+    fn whether_midi2_goes_out_as_such_is_the_wrapped_apis_answer() {
+        assert!(!GuardedBackend(Box::new(Delivering)).sends_ump());
+        #[cfg(target_os = "macos")]
+        if let Ok(backend) = crate::platform_backend("nova guarded test") {
+            assert!(backend.sends_ump(), "CoreMIDI sends MIDI 2.0 event lists");
+        }
     }
 }

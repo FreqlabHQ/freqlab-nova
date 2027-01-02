@@ -9,10 +9,10 @@ use nova_audio_device::{
     AudioApi, AudioBackend, DeviceEvent, DeviceInfo, ShareMode, Stream, StreamConfig, StreamInfo,
     Watch, downcast_callback,
 };
-use nova_plugin_api::{ActivateContext, PluginInstance, ProcessMode, SampleFormat};
+use nova_plugin_api::{ActivateContext, NoteDialects, PluginInstance, ProcessMode, SampleFormat};
 
 use super::App;
-use crate::engine::{Engine, EngineMidi, max_block};
+use crate::engine::{Engine, EngineMidi, NoteOutput, max_block};
 use crate::settings::{Endpoint, find_device, find_device_by_text};
 
 pub(super) struct Audio {
@@ -205,7 +205,8 @@ impl App {
             self.transport.clone(),
             self.layout.clone(),
             midi,
-        );
+        )
+        .with_note_output(self.note_output());
         self.audio.stream_number += 1;
         let number = self.audio.stream_number;
         let sender = self.audio.sender.clone();
@@ -232,12 +233,13 @@ impl App {
             return;
         }
         log::info!(
-            "audio: {} at {} Hz, {} frames, {} in / {} out{}",
+            "audio: {} at {} Hz, {} frames, {} in / {} out, plugin latency {} frames{}",
             api.display_name(),
             info.sample_rate,
             info.period,
             info.input_channels,
             info.output_channels,
+            self.plugin_latency,
             if info.joined_devices {
                 " (joined devices)"
             } else if info.unsynced_devices {
@@ -270,7 +272,7 @@ impl App {
             let mut config =
                 StreamConfig::new(rate_flag.unwrap_or(48_000), period_flag.unwrap_or(512));
             config.output_device = Some(nova_audio_device::NULL_DEVICE_ID.to_string());
-            config.output_channels = self.layout.output_channels().max(2);
+            config.output_channels = self.layout.device_outputs().max(2);
             config.share_mode = ShareMode::Shared;
             return Ok((config, false));
         }
@@ -338,11 +340,11 @@ impl App {
         config.input_device = input.as_ref().map(|device| device.id.clone());
         config.output_device = output.as_ref().map(|device| device.id.clone());
         config.input_channels = input.as_ref().map_or(0, |device| {
-            self.layout.input_channels().min(device.input_channels)
+            self.layout.device_inputs().min(device.input_channels)
         });
         config.output_channels = output.as_ref().map_or(0, |device| {
             self.layout
-                .output_channels()
+                .device_outputs()
                 .max(2)
                 .min(device.output_channels)
         });
@@ -371,6 +373,9 @@ impl App {
     }
 
     fn activate(&mut self, info: &StreamInfo) -> Result<(), String> {
+        self.apply_port_activation();
+        // Before the processor reaches the audio thread, which is the one to read it.
+        self.pass_workgroup();
         let inactive = self.inactive.take().ok_or("the plugin is already active")?;
         let instance = self.instance.as_mut().ok_or("the plugin is gone")?;
         match instance.activate(
@@ -385,6 +390,9 @@ impl App {
             inactive,
         ) {
             Ok(result) => {
+                self.plugin_latency = instance
+                    .latency()
+                    .map_or(0, |latency| latency.latency_frames());
                 // A new processor: the old one's fault no longer applies.
                 self.shared.fault.rearm();
                 // The engine picks it up at its next block.
@@ -421,8 +429,58 @@ impl App {
         };
         let processor = engine.take_processor();
         self.audio.idle_midi = Some(engine.into_midi());
+        self.pass_workgroup();
         if let (Some(processor), Some(instance)) = (processor, self.instance.as_mut()) {
             self.inactive = deactivated(instance.as_mut(), processor);
+        }
+    }
+
+    /// How the plugin's notes go out: as MIDI 2.0 where the MIDI API sends it, and as MPE
+    /// when the plugin's note output is.
+    fn note_output(&self) -> NoteOutput {
+        let mpe = self
+            .instance()
+            .and_then(|instance| instance.note_ports())
+            .and_then(|ports| ports.note_port_info(0, false))
+            .is_some_and(|port| port.supported_dialects.contains(NoteDialects::MIDI_MPE));
+        NoteOutput {
+            midi2: self.host.sends_midi2(),
+            mpe,
+        }
+    }
+
+    /// Tells the plugin the stream's audio workgroup (macOS), or that there is none once
+    /// the stream is closed. Only while no processor runs: the audio thread reads it.
+    fn pass_workgroup(&self) {
+        let Some(extension) = self
+            .instance()
+            .and_then(|instance| instance.audio_workgroup())
+        else {
+            return;
+        };
+        extension.workgroup_changed(
+            self.audio
+                .stream
+                .as_ref()
+                .and_then(|stream| stream.workgroup()),
+        );
+    }
+
+    /// Tells the plugin which of its ports are on: those routed to device channels.
+    fn apply_port_activation(&self) {
+        let Some(activation) = self
+            .instance()
+            .and_then(|instance| instance.audio_ports_activation())
+        else {
+            return;
+        };
+        for (is_input, routes) in [
+            (true, &self.layout.input_routes),
+            (false, &self.layout.output_routes),
+        ] {
+            for (port, route) in routes.iter().enumerate() {
+                activation.set_active(is_input, port as u32, route.is_some());
+            }
         }
     }
 
