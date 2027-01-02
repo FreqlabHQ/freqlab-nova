@@ -645,7 +645,11 @@ fn build_menus(
     if !port_menus.is_empty() {
         audio.push(separator());
         for kind in port_menus {
-            audio.push(super::app_menus::holder(mtm, kind, ProtocolObject::from_ref(delegate)));
+            audio.push(super::app_menus::holder(
+                mtm,
+                kind,
+                ProtocolObject::from_ref(delegate),
+            ));
         }
     }
     audio.extend([
