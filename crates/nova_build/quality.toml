@@ -1,0 +1,5 @@
+# Deliberate exceptions to the repository's source rules (`cargo xtask quality`).
+
+[[file_length.allow]]
+path = "src/lib.rs"
+reason = "The build-script entry a plugin's build.rs calls, read top to bottom as the steps it runs (manifest, descriptors, bindings, UI embedding); each format's descriptor step is a few lines here, and the file sits a few lines past the limit."
