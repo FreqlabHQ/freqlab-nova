@@ -130,6 +130,8 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   dynamics curve as a transfer curve, and the gain-reduction curve.
 - CLAP hosts show an instrument's `[[keyswitch]]` articulations as the names of the keys
   they take, where no `[[note_name]]` names them.
+- `MainContext::host_automation` works in CLAP hosts: read while any parameter's automation
+  plays, write while any records, from the states the host reports per parameter.
 - The editor calls the plugin's main-thread side (`client.callMain(name, args)`, answered
   by `MainThread::call`) and hears its events (`MainContext::emit`, `client.onEvent`):
   for work that mustn't run on the audio thread, such as licence checks. Native editors
