@@ -9,7 +9,7 @@
 //! compared here.
 //!
 //! Each test uses the release bundles that are there (`nova build --release --target au`
-//! with and without `--backend au=native`) and skips, with a note, what isn't.
+//! with and without `--backend au=wrapper`) and skips, with a note, what isn't.
 //! `NOVA_UPDATE_AU_IDS=1` rewrites the committed lists from the native builds.
 
 #![allow(

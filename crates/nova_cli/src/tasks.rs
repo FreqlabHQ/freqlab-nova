@@ -163,7 +163,7 @@ pub struct BuildArgs {
     #[command(flatten)]
     plan: PlanArgs,
     /// Formats to build, comma-separated (default: every format in plugin.toml and the
-    /// standalone app; `clap` needs no CMake).
+    /// standalone app; only clap-wrapper builds need CMake).
     #[arg(short = 't', long, value_enum, value_delimiter = ',', num_args = 1..)]
     target: Vec<Target>,
     /// Build the standalone app of this plugin only (packages with several plugins).

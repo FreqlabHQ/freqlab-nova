@@ -740,7 +740,7 @@ fn a_host_process_ends_cleanly_with_or_without_unloading() {
         );
         return;
     }
-    // The wrapper's build, or the native one with NOVA_VST3_BACKEND=native.
+    // The native build, or clap-wrapper's with NOVA_VST3_BACKEND=wrapper.
     let Some(path) = common::wrapped_bundle("gain", "Nova Gain", "vst3") else {
         return;
     };

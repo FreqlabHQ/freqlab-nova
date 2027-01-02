@@ -301,8 +301,9 @@ pub struct NovaManifest {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BuildSection {
-    /// The backend of each format: `backends = { vst3 = "native", au = "native",
-    /// standalone = "native", aax = "native" }`; `auv3` is always `"native"`.
+    /// The backend of each format: `backends = { vst3 = "wrapper", au = "wrapper",
+    /// standalone = "wrapper", aax = "native" }`. VST3, AU and standalone default to
+    /// `"native"`, AAX to `"wrapper"`; `auv3` is always `"native"`.
     #[serde(default)]
     pub backends: crate::Backends,
     /// The C runtime Windows builds link: `"static"` (the default) or `"dll"`.

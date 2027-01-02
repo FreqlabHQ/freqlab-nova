@@ -406,6 +406,7 @@ impl BuildContext {
     /// A context rooted at `root` with the test metadata, reading nothing from disk.
     pub(crate) fn for_tests(root: &Path, platform: Platform) -> Self {
         let metadata = crate::metadata::tests::metadata();
+        let backends = metadata.backends;
         Self {
             root: root.to_path_buf(),
             package_name: metadata.package_name.clone(),
@@ -420,10 +421,10 @@ impl BuildContext {
             cargo_features: Vec::new(),
             symbols: false,
             windows_arch: WindowsArch::X64,
-            vst3_backend: nova_manifest::Backend::Wrapper,
-            au_backend: nova_manifest::Backend::Wrapper,
-            standalone_backend: nova_manifest::Backend::Wrapper,
-            aax_backend: nova_manifest::Backend::Wrapper,
+            vst3_backend: backends.vst3,
+            au_backend: backends.au,
+            standalone_backend: backends.standalone,
+            aax_backend: backends.aax,
             hosts_plugins: false,
             editor_helper_manifest: None,
             opens_sockets: false,

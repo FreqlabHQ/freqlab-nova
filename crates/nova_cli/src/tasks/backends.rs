@@ -9,7 +9,7 @@ use nova_build_ops::BuildContext;
 #[command(about = None, long_about = None)]
 pub struct BackendArgs {
     /// Which backend builds a format, overriding plugin.toml's `[build] backends`:
-    /// `vst3=native,au=wrapper` (`vst3`, `au`, `standalone` and `aax` have a choice; `auv3`
+    /// `vst3=wrapper,aax=native` (`vst3`, `au`, `standalone` and `aax` have a choice; `auv3`
     /// is always native).
     #[arg(
         long = "backend",
@@ -41,11 +41,17 @@ impl BackendArgs {
         self.of("au")
     }
 
+    /// The standalone app's backend `--backend` names (the last one given wins); `None` for
+    /// plugin.toml's.
+    pub fn standalone(&self) -> Option<nova_manifest::Backend> {
+        self.of("standalone")
+    }
+
     /// `ctx` with every backend this run names; plugin.toml decides the rest.
     pub(super) fn apply(&self, ctx: BuildContext) -> BuildContext {
         ctx.with_vst3_backend(self.vst3())
             .with_au_backend(self.au())
-            .with_standalone_backend(self.of("standalone"))
+            .with_standalone_backend(self.standalone())
             .with_aax_backend(self.of("aax"))
     }
 }
@@ -53,7 +59,7 @@ impl BackendArgs {
 fn parse_backend(value: &str) -> std::result::Result<(String, nova_manifest::Backend), String> {
     let (format, backend) = value
         .split_once('=')
-        .ok_or_else(|| format!("{value}: expected <format>=<native|wrapper>, like vst3=native"))?;
+        .ok_or_else(|| format!("{value}: expected <format>=<native|wrapper>, like vst3=wrapper"))?;
     let format = format.trim().to_ascii_lowercase();
     if format == "auv3" {
         return match backend.trim().to_ascii_lowercase().as_str() {

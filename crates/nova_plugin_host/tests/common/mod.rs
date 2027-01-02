@@ -394,17 +394,23 @@ pub(crate) fn scanner() -> nova_plugin_host::OutOfProcessScanner {
 /// plugins/release/<name>.<extension>`), or `None` (with a note) when it hasn't been built.
 /// With `NOVA_REQUIRE_WRAPPED_PLUGINS=1` a missing bundle fails the test instead.
 /// `NOVA_PLUGINS_DIR` points at another `target/nova-plugins` (a second checkout or
-/// worktree reusing bundles the main one built). `NOVA_VST3_BACKEND=native` and
-/// `NOVA_AU_BACKEND=native` take the native builds (`nova build --backend
-/// vst3=native,au=native`) instead of the wrapper's.
+/// worktree reusing bundles the main one built). The VST3 and AU are the native builds, as
+/// `nova build` makes them by default; `NOVA_VST3_BACKEND=wrapper` and
+/// `NOVA_AU_BACKEND=wrapper` take clap-wrapper's (`nova build --backend
+/// vst3=wrapper,au=wrapper`) instead.
 pub(crate) fn wrapped_bundle(project: &str, name: &str, extension: &str) -> Option<PathBuf> {
-    let variable = match extension {
-        "vst3" => "NOVA_VST3_BACKEND",
-        "component" => "NOVA_AU_BACKEND",
-        _ => return bundle_of(project, name, extension, false),
+    let native = match extension {
+        "vst3" => native_backend("NOVA_VST3_BACKEND"),
+        "component" => native_backend("NOVA_AU_BACKEND"),
+        _ => false,
     };
-    let native = std::env::var_os(variable).is_some_and(|backend| backend == "native");
     bundle_of(project, name, extension, native)
+}
+
+/// Whether the tests take a format's native build: unless `variable` (`NOVA_VST3_BACKEND`
+/// or `NOVA_AU_BACKEND`) is `wrapper`.
+pub(crate) fn native_backend(variable: &str) -> bool {
+    std::env::var_os(variable).is_none_or(|backend| backend != "wrapper")
 }
 
 /// Where `nova build` put the examples' bundles: `NOVA_PLUGINS_DIR`, else
@@ -434,8 +440,7 @@ pub(crate) fn native_bundle(project: &str, name: &str, extension: &str) -> Optio
             _ => ("VST3", "vst3"),
         };
         eprintln!(
-            "SKIP: no native {format} of {project}: run `nova build -p nova_{} -t {target} \
-             --backend {target}=native`",
+            "SKIP: no native {format} of {project}: run `nova build -p nova_{} -t {target}`",
             project.replace('-', "_")
         );
     }
@@ -455,8 +460,12 @@ pub(crate) fn bundle_of(
     if path.exists() {
         return Some(path);
     }
+    let backend = match (native, extension) {
+        (false, "vst3" | "component") => " --backend vst3=wrapper,au=wrapper",
+        _ => "",
+    };
     let message = format!(
-        "{} not built: run `nova build` in examples/{project} (release VST3/AU bundles)",
+        "{} not built: run `nova build --release{backend}` in examples/{project}",
         path.display()
     );
     if std::env::var_os("NOVA_REQUIRE_WRAPPED_PLUGINS").is_some_and(|v| v == "1") {

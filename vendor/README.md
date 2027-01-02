@@ -68,11 +68,11 @@ its fixes vendored and doesn't submit them upstream.
 
 Every `vst3/*` row below, the VST3 parts of `host/audio-ports`, and the Nova-only VST3
 rows (short titles, function names, automation state, remap, default-inactive buses,
-`IParameterFinder`, attach before `getSize`) are reimplemented in Rust by `crates/nova_vst3`
-for `nova build --backend vst3=native`, and checked against both builds by the same
-regression host (`cargo xtask test-wrapper --backend vst3=native`) and
-`crates/nova_plugin_host/tests/vst3_parity.rs`. The patches stay because the wrapper is the
-default VST3 backend. `vst3/preset-list-wait` has no native counterpart: the native program
+`IParameterFinder`, attach before `getSize`) are reimplemented in Rust by `crates/nova_vst3`,
+the default VST3 backend, and checked against both builds by the same regression host
+(`cargo xtask test-wrapper`, and `--backend vst3=wrapper` for the wrapper's) and
+`crates/nova_plugin_host/tests/vst3_parity.rs`. The patches stay because the wrapper is
+still a VST3 backend (`backends = { vst3 = "wrapper" }`). `vst3/preset-list-wait` has no native counterpart: the native program
 list is static.
 
 ### The native AU backend and these patches
@@ -82,11 +82,11 @@ Every `auv2/*` row below, the AU parts of `host/audio-ports`, the inherited AU r
 parameter, `SupportedNumChannels` from the main buses, the editor living as long as its
 view, `AUHostIdentifier` written late) and the Nova-only AU rows (`-setFrame:` through
 `adjust_size`, `IsGlobalMeta`, the dispose that waits for the main thread only with an
-editor open, the reported tail) are reimplemented in Rust by `crates/nova_auv2` for `nova
-build --backend au=native`, without the AudioUnitSDK. The same AU regression hosts check
-both builds (`cargo xtask test-wrapper --backend au=native`), as does
-`crates/nova_plugin_host/tests/au_parity.rs`. The patches stay because the wrapper is the
-default AU backend. `auv2/ausdk-have-midi2` has no native counterpart (no SDK macro to
+editor open, the reported tail) are reimplemented in Rust by `crates/nova_auv2`, the
+default AU backend, without the AudioUnitSDK. The same AU regression hosts check both
+builds (`cargo xtask test-wrapper`, and `--backend au=wrapper` for the wrapper's), as does
+`crates/nova_plugin_host/tests/au_parity.rs`. The patches stay because the wrapper is still
+an AU backend (`backends = { au = "wrapper" }`). `auv2/ausdk-have-midi2` has no native counterpart (no SDK macro to
 set).
 
 ### General fixes (unmarked)

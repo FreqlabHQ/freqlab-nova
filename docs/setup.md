@@ -6,8 +6,9 @@
   `wasm32-unknown-unknown` target that `nova web` uses.
 - Node 22.12 or newer, and pnpm 10.
 - CMake 3.21 or newer and a C++ toolchain: Xcode or its Command Line Tools on macOS,
-  Visual Studio 2022 with the C++ build tools on Windows, GCC or Clang on Linux. CLAP
-  builds don't need them.
+  Visual Studio 2022 with the C++ build tools on Windows, GCC or Clang on Linux. Only
+  clap-wrapper builds (AAX, or a format set to `"wrapper"`) and the VST3 validator need
+  them.
 - On Linux (beta), the development packages for GTK 3, WebKitGTK 4.1, X11 and the audio
   APIs. On Debian or Ubuntu:
 

@@ -4,8 +4,7 @@
 //!
 //! Its own test binary: AudioToolbox keeps one component per description in a process,
 //! and these are the native builds. Uses the native AU bundles that are there (`nova
-//! build -p <package> -t au --backend au=native`, release or debug) and skips, with a
-//! note, what isn't.
+//! build -p <package> -t au`, release or debug) and skips, with a note, what isn't.
 
 #![allow(
     clippy::print_stderr,

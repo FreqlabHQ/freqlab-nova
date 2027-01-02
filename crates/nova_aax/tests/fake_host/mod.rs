@@ -53,8 +53,8 @@ pub(crate) fn bundle(project: &str, name: &str, extension: &str, native: bool) -
         },
         backend = match (native, extension) {
             (true, "aaxplugin") => " --backend aax=native",
-            (true, _) => " --backend vst3=native",
-            (false, _) => "",
+            (false, "aaxplugin") | (true, _) => "",
+            (false, _) => " --backend vst3=wrapper",
         },
     );
 }

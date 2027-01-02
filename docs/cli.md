@@ -85,7 +85,7 @@ flags, which are the same as `cargo xtask`'s:
 | --- | --- | --- |
 | `-p, --package` | all | The plugin package. Defaults to the workspace's only one |
 | `-a, --all` | all but `launch` | Every plugin package in the workspace |
-| `-t, --target` | build, validate, install, uninstall | Formats, comma-separated: `clap`, `vst3`, `au`, `aax`. `build` also takes `standalone` and `auv3`. Only `clap` builds without CMake |
+| `-t, --target` | build, validate, install, uninstall | Formats, comma-separated: `clap`, `vst3`, `au`, `aax`. `build` also takes `standalone` and `auv3`. Only clap-wrapper builds need CMake |
 | `--release` | build, validate, install, launch | An optimized, stripped build with the editor embedded. Debug builds load the editor from `nova dev` |
 | `--symbols` | build | With `--release`, also write debug symbols beside each bundle for crash reports (`.dSYM`, `.debug` or the PDB) |
 | `--backend fmt=native\|wrapper,...` | build, validate, install, launch | Override [`[build] backends`](plugin-toml.md#build) for `vst3`, `au`, `standalone` or `aax` |
@@ -102,8 +102,10 @@ flags, which are the same as `cargo xtask`'s:
 | `--no-pluginval` | validate | Skip pluginval |
 | `--skip-gui-tests` | validate | Skip validator tests that open the editor |
 
-Native backends don't need CMake. Their bundles go to `nova/plugins/<profile>/native/`,
-next to the wrapper builds. `-t auv3` builds the AUv3 app extension inside its container
+VST3, AU and the standalone app build with Nova's native backends unless plugin.toml or
+`--backend` picks `wrapper`; AAX builds with clap-wrapper unless it picks `native`. Native
+builds don't need CMake. Their bundles go to `nova/plugins/<profile>/native/`, next to the
+wrapper builds. `-t auv3` builds the AUv3 app extension inside its container
 app. It's never built by default and needs `"au"` in `formats`.
 
 ### Render

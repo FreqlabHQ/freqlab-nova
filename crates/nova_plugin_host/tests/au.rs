@@ -535,7 +535,7 @@ fn only_the_native_au_takes_64_bit_formats_and_renders_them_unrounded() {
     // wrapper's AU takes Float32 only, so the host converts at its end. At the default
     // full width, equal channels come out as they went in.
     let Some(path) = widener_bundle() else { return };
-    let native = std::env::var_os("NOVA_AU_BACKEND").is_some_and(|backend| backend == "native");
+    let native = common::native_backend("NOVA_AU_BACKEND");
     let mut widener = AuInstance::from_bundle(&path, None).unwrap();
     assert_eq!(widener.supports_double_precision(), native);
     if native {

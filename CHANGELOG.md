@@ -83,6 +83,12 @@ Notable changes to Freqlab Nova, in the format of
   that moves drives the macro being learnt, on the audio thread, and the host hears the
   macro move. The bindings are saved with the rack.
 
+### Changed
+
+- Nova's native backends now build VST3, AU and the standalone app by default.
+  `[build] backends = { vst3 = "wrapper", au = "wrapper", standalone = "wrapper" }` or
+  `--backend vst3=wrapper` opts back into clap-wrapper. AAX still defaults to the wrapper.
+
 ### Fixed
 
 - Switching the editor's view or zoom no longer marks the project changed, so a host

@@ -5,7 +5,7 @@
 #
 # Two lanes. Every pull request and push to `main` runs the fast lane: every job but the
 # full lane's, about 25 minutes. The full lane adds the macOS and Windows plugin builds
-# with their validators and the native VST3 and AU backends, which take over an hour: it
+# with their validators and the clap-wrapper VST3 and AU builds, which take over an hour: it
 # runs nightly on `main`, when run by hand, and on a pull request labelled `full-ci` (give
 # that label to changes to the wrapper, a format backend or the build tooling).
 
@@ -293,7 +293,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: linux-vst3
-          path: target/nova-plugins/*/nova/plugins/release/*.vst3
+          path: target/nova-plugins/*/nova/plugins/release/native/*.vst3
       - name: Upload validation reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -332,7 +332,7 @@ jobs:
       - name: pluginval (strictness 5 and 10, no editor tests)
         run: |
           shopt -s nullglob
-          bundles=(vst3/*/nova/plugins/release/*.vst3)
+          bundles=(vst3/*/nova/plugins/release/native/*.vst3)
           [[ ${#bundles[@]} -gt 0 ]] || { echo "::error::no VST3 bundles"; exit 1; }
           for bundle in "${bundles[@]}"; do
             for level in 5 10; do
@@ -488,6 +488,14 @@ jobs:
       # pluginval skips its editor tests here; run them locally.
       - name: Validate every plugin
         run: cargo xtask validate --all --release --skip-gui-tests --target=${{ matrix.validate }}
+      - name: auval -strict against the installed native AUs
+        if: runner.os == 'macOS'
+        run: |
+          status=0
+          for unit in "aufx NvGn Frql" "aumu NvSy Frql" "aumi NvAr Frql" "aufx NvDk Frql" "aufx NvLp Frql" "aufx NvDv Frql" "aufx NvWd Frql"; do
+            auval -strict -v $unit || status=1
+          done
+          exit $status
       # nova_plugin_host hosting Nova's own VST3 (and on macOS AU) builds from the step
       # above. The Rust job runs these tests too but skips them without bundles; here a
       # missing bundle is a failure.
@@ -496,13 +504,14 @@ jobs:
           NOVA_REQUIRE_WRAPPED_PLUGINS: "1"
         run: cargo test --locked -p nova_plugin_host --features vst3-test-support --test vst3 --test au
       # The editor tests through the same VST3 and AU builds: an editor's drag and glide
-      # reach the host as gestures through the wrapper too.
+      # reach the host as gestures through the format backends too.
       - name: Editor tests against the built VST3 and AU bundles
         if: runner.os == 'macOS'
         env:
           NOVA_REQUIRE_WRAPPED_PLUGINS: "1"
         run: cargo test --locked -p nova_plugin_host --features vst3-test-support --test editor
-      - name: Wrapper regression hosts
+      # clap-wrapper's regression hosts against the native AU, VST3 and standalone app.
+      - name: Regression hosts
         if: runner.os == 'macOS'
         timeout-minutes: 10
         run: |
@@ -517,9 +526,9 @@ jobs:
           path: target/nova-plugins/*/validation/
           if-no-files-found: ignore
 
-  # The native VST3 backend beside the wrapper builds. Full lane.
-  vst3-native:
-    name: Native VST3 (${{ matrix.os }})
+  # The clap-wrapper VST3 and standalone app beside the native builds. Full lane.
+  vst3-wrapper:
+    name: Wrapper VST3 (${{ matrix.os }})
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     runs-on: ${{ matrix.os }}
     needs: [rust, ui]
@@ -545,53 +554,55 @@ jobs:
           cache: pnpm
       - name: Linux packages
         if: runner.os == 'Linux'
-        # gtkmm: the VST3 SDK's validator builds with its hosting samples.
-        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libgtkmm-3.0-dev libwebkit2gtk-4.1-dev xvfb
+        # gtkmm: the VST3 SDK's validator builds with its hosting samples. ALSA, JACK and
+        # PipeWire: the standalone app's audio backends.
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libgtkmm-3.0-dev libwebkit2gtk-4.1-dev libasound2-dev libjack-jackd2-dev libpipewire-0.3-dev xvfb
       - name: Install UI dependencies
         run: pnpm install --frozen-lockfile
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: vst3-native-${{ matrix.os }}
+          key: vst3-wrapper-${{ matrix.os }}
           cache-targets: false
       - name: Cargo fetch
         run: bash .github/scripts/retry.sh cargo fetch --locked
-      # Both VST3 builds of each example: the parity tests compare them. The regression
-      # hosts on macOS also load the AU.
+      # Both VST3 builds of each example: the parity tests compare them. The wrapper's
+      # standalone app is built too, and the regression hosts on macOS also load the
+      # wrapper's AU.
       - name: Build the native and the wrapper VST3
         run: |
-          targets=vst3
-          if [[ "$RUNNER_OS" == "macOS" ]]; then targets=vst3,au; fi
+          targets=vst3,standalone
+          if [[ "$RUNNER_OS" == "macOS" ]]; then targets=vst3,au,standalone; fi
           for package in $PACKAGES; do
-            cargo xtask build -p "$package" --release --target=vst3 --backend vst3=native
-            cargo xtask build -p "$package" --release --target=$targets
+            cargo xtask build -p "$package" --release --target=vst3
+            cargo xtask build -p "$package" --release --target=$targets --backend vst3=wrapper,au=wrapper,standalone=wrapper
           done
-      - name: Validate the native VST3 (Steinberg's validator, pluginval 5 and 10)
+      - name: Validate the wrapper VST3 (Steinberg's validator, pluginval 5 and 10)
         run: |
           status=0
           for package in $PACKAGES; do
             if [[ "$RUNNER_OS" == "Linux" ]]; then
-              xvfb-run -a cargo xtask validate -p "$package" --release --skip-gui-tests --target=vst3 --backend vst3=native || status=1
+              xvfb-run -a cargo xtask validate -p "$package" --release --skip-gui-tests --target=vst3 --backend vst3=wrapper || status=1
             else
-              cargo xtask validate -p "$package" --release --skip-gui-tests --target=vst3 --backend vst3=native || status=1
+              cargo xtask validate -p "$package" --release --skip-gui-tests --target=vst3 --backend vst3=wrapper || status=1
             fi
           done
           exit $status
-      - name: Hosting and parity tests against the native VST3
+      - name: Hosting and parity tests against the wrapper VST3
         env:
-          NOVA_VST3_BACKEND: native
+          NOVA_VST3_BACKEND: wrapper
           NOVA_REQUIRE_WRAPPED_PLUGINS: "1"
         run: cargo test --locked -p nova_plugin_host --features vst3-test-support --test vst3 --test vst3_parity
-      - name: VST3 regression host against the native VST3
+      - name: Regression hosts against the wrapper VST3 and standalone app
         if: runner.os != 'Linux'
         timeout-minutes: 15
         run: |
           for example in "gain:Nova Gain" "synth:Nova Synth" "arp:Nova Arp" "ducker:Nova Ducker" "latency-probe:Nova Latency Probe" "drive:Nova Drive"; do
-            cargo xtask test-wrapper --backend vst3=native --artifact-dir "${example%%:*}" --bundle "${example#*:}"
+            cargo xtask test-wrapper --backend vst3=wrapper,au=wrapper,standalone=wrapper --artifact-dir "${example%%:*}" --bundle "${example#*:}"
           done
 
-  # Manual only (workflow_dispatch), like vst3-native: macOS runners cost the most.
-  au-native:
-    name: Native AU v2 (${{ matrix.os }})
+  # The clap-wrapper AU beside the native one. Full lane; macOS runners cost the most.
+  au-wrapper:
+    name: Wrapper AU v2 (${{ matrix.os }})
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     runs-on: ${{ matrix.os }}
     needs: [rust, ui]
@@ -616,7 +627,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: au-native-${{ matrix.os }}
+          key: au-wrapper-${{ matrix.os }}
           cache-targets: false
       - name: Cargo fetch
         run: bash .github/scripts/retry.sh cargo fetch --locked
@@ -625,33 +636,26 @@ jobs:
       - name: Build the native and the wrapper AU
         run: |
           for package in $PACKAGES; do
-            cargo xtask build -p "$package" --release --target=au --backend au=native
-            cargo xtask build -p "$package" --release --target=vst3,au
+            cargo xtask build -p "$package" --release --target=au
+            cargo xtask build -p "$package" --release --target=vst3,au --backend vst3=wrapper,au=wrapper
           done
-      - name: Validate the native AU (auval, pluginval 5 and 10)
+      - name: Validate the wrapper AU (auval, pluginval 5 and 10)
         run: |
           status=0
           for package in $PACKAGES; do
-            cargo xtask validate -p "$package" --release --skip-gui-tests --target=au --backend au=native || status=1
+            cargo xtask validate -p "$package" --release --skip-gui-tests --target=au --backend au=wrapper || status=1
           done
           exit $status
-      - name: auval -strict against the installed native AUs
-        run: |
-          status=0
-          for unit in "aufx NvGn Frql" "aumu NvSy Frql" "aumi NvAr Frql" "aufx NvDk Frql" "aufx NvLp Frql" "aufx NvDv Frql" "aufx NvWd Frql"; do
-            auval -strict -v $unit || status=1
-          done
-          exit $status
-      - name: Hosting and parity tests against the native AU
+      - name: Hosting and parity tests against the wrapper AU
         env:
-          NOVA_AU_BACKEND: native
+          NOVA_AU_BACKEND: wrapper
           NOVA_REQUIRE_WRAPPED_PLUGINS: "1"
         run: cargo test --locked -p nova_plugin_host --test au --test au_parity
-      - name: AU regression hosts against the native AU
+      - name: AU regression hosts against the wrapper AU
         timeout-minutes: 15
         run: |
           for example in "gain:Nova Gain" "synth:Nova Synth" "arp:Nova Arp" "ducker:Nova Ducker" "latency-probe:Nova Latency Probe" "drive:Nova Drive"; do
-            cargo xtask test-wrapper --backend au=native --artifact-dir "${example%%:*}" --bundle "${example#*:}"
+            cargo xtask test-wrapper --backend vst3=wrapper,au=wrapper --artifact-dir "${example%%:*}" --bundle "${example#*:}"
           done
 
   # Opt-in: set the repository variable AAX_VALIDATION to "true" and provide the archive

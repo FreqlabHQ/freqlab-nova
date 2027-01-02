@@ -3,8 +3,8 @@
 //! preset files): each loads, the state the plugin then saves holds the preset's values,
 //! and the controller shows them. A file of another class is refused.
 //!
-//! Uses the native VST3 bundles that are there (`nova build -p <package> -t vst3
-//! --backend vst3=native`, release or debug) and skips, with a note, what isn't.
+//! Uses the native VST3 bundles that are there (`nova build -p <package> -t vst3`, release
+//! or debug) and skips, with a note, what isn't.
 
 #![expect(
     clippy::unwrap_used,

@@ -16,8 +16,8 @@
 //! aax_plugin_ids = { stereo = "NvGS", mono = "NvGM", "5.1" = "NvG5" }
 //! ```
 //!
-//! (Ducker: a `stereo` ID), then `nova build -t clap,vst3,aax --backend
-//! vst3=native,aax=native` in the example.
+//! (Ducker: a `stereo` ID), then `nova build -t clap,vst3,aax --backend aax=native` in the
+//! example.
 
 #![allow(
     clippy::mod_module_files,

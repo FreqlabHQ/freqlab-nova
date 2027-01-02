@@ -120,13 +120,13 @@ pub struct MacosBuild {
 }
 
 /// What builds a format: Nova's own Rust backend, or clap-wrapper around the CLAP build.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Deserialize)]
+/// The default differs by format; see [`Backends`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Backend {
     /// `"native"`: Nova's own Rust backend for the format, with no CMake or C++ step.
     Native,
-    /// `"wrapper"`: clap-wrapper around the CLAP build. The default.
-    #[default]
+    /// `"wrapper"`: clap-wrapper around the CLAP build.
     Wrapper,
 }
 
@@ -163,24 +163,34 @@ pub enum Auv3Backend {
 }
 
 /// plugin.toml `[build] backends`: the backend of each format that has a choice.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// A key left out takes its value from [`Backends::default`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Backends {
-    /// `vst3`: what builds the VST3 bundle. Default `"wrapper"`.
-    #[serde(default)]
+    /// `vst3`: what builds the VST3 bundle. Default `"native"`.
     pub vst3: Backend,
-    /// `au`: what builds the AU v2 component (macOS). Default `"wrapper"`.
-    #[serde(default)]
+    /// `au`: what builds the AU v2 component (macOS). Default `"native"`.
     pub au: Backend,
-    /// `standalone`: what builds the standalone application. Default `"wrapper"`.
-    #[serde(default)]
+    /// `standalone`: what builds the standalone application. Default `"native"`.
     pub standalone: Backend,
-    /// `"native"` builds Nova's own AAX backend, which needs the AAX SDK at build time.
-    #[serde(default)]
+    /// `aax`: what builds the AAX bundle. Default `"wrapper"`; `"native"` builds Nova's own
+    /// AAX backend, which needs the AAX SDK at build time.
     pub aax: Backend,
     /// Accepted for symmetry with the other formats; `"native"` is the only value.
-    #[serde(default)]
     pub auv3: Auv3Backend,
+}
+
+impl Default for Backends {
+    /// What an absent `[build] backends` means.
+    fn default() -> Self {
+        Self {
+            vst3: Backend::Native,
+            au: Backend::Native,
+            standalone: Backend::Native,
+            aax: Backend::Wrapper,
+            auv3: Auv3Backend::Native,
+        }
+    }
 }
 
 /// The Objective-C class name prefix of a bundle's AUv3 (its unit and view controller
@@ -559,6 +569,25 @@ mod tests {
         assert_eq!(backends.auv3, Auv3Backend::Native);
         let error = toml::from_str::<Backends>("auv3 = \"wrapper\"").unwrap_err();
         assert!(error.to_string().contains("native"), "{error}");
+    }
+
+    #[test]
+    fn vst3_au_and_standalone_default_to_native_and_take_the_wrapper() {
+        let absent: Backends = toml::from_str("").unwrap();
+        assert_eq!(absent, Backends::default());
+        assert_eq!(
+            (absent.vst3, absent.au, absent.standalone),
+            (Backend::Native, Backend::Native, Backend::Native)
+        );
+        let backends: Backends =
+            toml::from_str("vst3 = \"wrapper\"\nau = \"wrapper\"\nstandalone = \"wrapper\"")
+                .unwrap();
+        assert_eq!(
+            (backends.vst3, backends.au, backends.standalone),
+            (Backend::Wrapper, Backend::Wrapper, Backend::Wrapper)
+        );
+        let build: nova_schema::BuildSection = toml::from_str("").unwrap();
+        assert_eq!(build.backends, Backends::default());
     }
 
     #[test]
