@@ -7,7 +7,7 @@ use std::path::Path;
 use nova_graph::Node;
 
 pub use self::in_process::InProcessPlugin;
-use crate::description::{PluginDescription, PluginFormat};
+use crate::description::{NotePorts, PluginDescription, PluginFormat};
 use crate::error::HostError;
 use crate::extensions::{
     MenuChoice, MenuItem, NoteName, PopupMenu, PortRequest, PortShapes, RemoteControlsPage,
@@ -88,6 +88,11 @@ pub trait HostedPlugin {
     fn configure_ports(&mut self, requests: &[PortRequest]) -> Result<(), HostError>;
     /// Every audio port's channel count and layout, read from the plugin on each call.
     fn port_shapes(&self) -> PortShapes;
+    /// The note ports and the dialects they take and send, read from the plugin on each
+    /// call (after [`HostRequest::NotePortsRescan`], say): CLAP's note ports, VST3's event
+    /// buses (CLAP-style notes and MIDI), an Audio Unit's MIDI (with MPE or MIDI 2.0 when
+    /// it takes them), LV2's MIDI atom ports.
+    fn note_ports(&self) -> NotePorts;
     /// Renders offline (faster or slower than real time, where the plugin may use costlier
     /// algorithms) or in real time, from now on. A VST3 plugin takes the mode when it is
     /// activated, so while active it applies from the next activation; out of process,
@@ -267,6 +272,23 @@ impl HostedPlugin for ClapInstance {
     fn port_shapes(&self) -> PortShapes {
         ClapInstance::port_shapes(self)
     }
+    fn note_ports(&self) -> NotePorts {
+        let (inputs, outputs) = (
+            ClapInstance::note_ports(self, true),
+            ClapInstance::note_ports(self, false),
+        );
+        let dialects = |ports: &[crate::NotePortInfo]| {
+            ports
+                .iter()
+                .fold(0, |all, port| all | port.supported_dialects)
+        };
+        NotePorts {
+            inputs: inputs.len() as u32,
+            outputs: outputs.len() as u32,
+            dialects_in: dialects(&inputs),
+            dialects_out: dialects(&outputs),
+        }
+    }
     fn set_offline(&mut self, offline: bool) -> Result<(), HostError> {
         // A plugin without the render extension has nothing to be told.
         if self
@@ -389,6 +411,9 @@ impl HostedPlugin for crate::vst3::Vst3Instance {
     fn port_shapes(&self) -> PortShapes {
         crate::vst3::Vst3Instance::port_shapes(self)
     }
+    fn note_ports(&self) -> NotePorts {
+        crate::vst3::Vst3Instance::note_ports(self)
+    }
     fn set_offline(&mut self, offline: bool) -> Result<(), HostError> {
         crate::vst3::Vst3Instance::set_offline(self, offline);
         Ok(())
@@ -487,6 +512,9 @@ impl HostedPlugin for crate::au::AuInstance {
     }
     fn port_shapes(&self) -> PortShapes {
         crate::au::AuInstance::port_shapes(self)
+    }
+    fn note_ports(&self) -> NotePorts {
+        crate::au::AuInstance::note_ports(self)
     }
     fn set_offline(&mut self, offline: bool) -> Result<(), HostError> {
         crate::error::accepted(

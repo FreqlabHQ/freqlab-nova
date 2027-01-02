@@ -140,6 +140,18 @@ impl EditorWindow {
         });
     }
 
+    /// Hides the window while this application isn't the active one, and shows it again
+    /// when it is (`hidesOnDeactivate`): a floating editor then doesn't stay above other
+    /// applications' windows while the host is in the background.
+    pub fn set_hides_on_deactivate(&self, hides: bool) {
+        self.window.setHidesOnDeactivate(hides);
+    }
+
+    /// Whether [`set_hides_on_deactivate`](Self::set_hides_on_deactivate) is on.
+    pub fn hides_on_deactivate(&self) -> bool {
+        self.window.hidesOnDeactivate()
+    }
+
     /// False once the user closed it.
     pub fn is_open(&self) -> bool {
         !self.shown.get() || self.window.isVisible()

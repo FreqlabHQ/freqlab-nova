@@ -81,27 +81,15 @@ fn describe(plugin: &world::Plugin, index: u32, modified: Option<u64>) -> Plugin
             .map(|bus| bus.ports.len() as u32)
             .collect::<Vec<_>>()
     };
-    let midi = |kind: &PortKind| matches!(kind, PortKind::Atom { midi: true, .. });
     let control = |kind: &PortKind| *kind == PortKind::Control;
-    // LV2 carries MIDI 1.0 only: the host translates other notes into it.
-    let dialects = |ports: u32| {
-        if ports > 0 {
-            clap_sys::ext::note_ports::CLAP_NOTE_DIALECT_MIDI
-        } else {
-            0
-        }
-    };
-    let (note_inputs, note_outputs) = (
-        count(midi, Direction::Input),
-        count(midi, Direction::Output),
-    );
+    let notes = note_ports(plugin);
     let ports = PortSummary {
         audio_inputs: buses(Direction::Input),
         audio_outputs: buses(Direction::Output),
-        note_inputs,
-        note_outputs,
-        note_dialects_in: dialects(note_inputs),
-        note_dialects_out: dialects(note_outputs),
+        note_inputs: notes.inputs,
+        note_outputs: notes.outputs,
+        note_dialects_in: notes.dialects_in,
+        note_dialects_out: notes.dialects_out,
         params: count(control, Direction::Input),
         has_gui: ui::any(plugin),
         has_state: true,
@@ -123,6 +111,22 @@ fn describe(plugin: &world::Plugin, index: u32, modified: Option<u64>) -> Plugin
         modified,
         ports: Some(ports),
     }
+}
+
+/// The atom ports that carry MIDI, each way: LV2 carries MIDI 1.0 only (the host
+/// translates other notes into it).
+fn note_ports(plugin: &world::Plugin) -> crate::NotePorts {
+    let count = |direction| {
+        plugin
+            .ports
+            .iter()
+            .filter(|port| {
+                matches!(port.kind, PortKind::Atom { midi: true, .. })
+                    && port.direction == direction
+            })
+            .count() as u32
+    };
+    crate::NotePorts::midi(count(Direction::Input), count(Direction::Output))
 }
 
 /// The plugin's kind in CLAP's feature words, from its LV2 classes and ports (its audio
@@ -239,6 +243,9 @@ impl HostedPlugin for Lv2Instance {
     }
     fn port_shapes(&self) -> PortShapes {
         Lv2Instance::port_shapes(self)
+    }
+    fn note_ports(&self) -> crate::NotePorts {
+        note_ports(self.plugin())
     }
     fn set_offline(&mut self, offline: bool) -> Result<(), HostError> {
         Lv2Instance::set_offline(self, offline)

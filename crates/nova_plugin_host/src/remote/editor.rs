@@ -47,9 +47,11 @@ impl RemotePlugin {
         inner.call(Request::CloseEditor, &[]).map(drop)
     }
 
-    /// Embeds the editor in the host's X11 window `parent` (Linux: an X11 window can be
-    /// the child of another process's); returns its size. An editor already open is
-    /// closed first.
+    /// Embeds the editor in the host's window `parent` (an X11 window on Linux, an HWND
+    /// on Windows: either can be the parent of another process's window); returns its size.
+    /// On Windows the helper's window in the host's takes the keyboard when clicked, and
+    /// the two processes' input is handled together (see the module). An editor already
+    /// open is closed first.
     ///
     /// # Errors
     ///

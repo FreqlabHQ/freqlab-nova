@@ -77,6 +77,39 @@ pub struct PortSummary {
     pub has_state: bool,
 }
 
+/// A plugin's note (MIDI) ports as they are now, and the note dialects
+/// (`CLAP_NOTE_DIALECT_*`) any of them takes or sends, as [`PortSummary`] has them at scan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct NotePorts {
+    /// Note input ports.
+    pub inputs: u32,
+    /// Note output ports.
+    pub outputs: u32,
+    /// The dialects the inputs take.
+    pub dialects_in: u32,
+    /// The dialects the outputs send.
+    pub dialects_out: u32,
+}
+
+impl NotePorts {
+    /// With MIDI 1.0 as the dialect each way a port goes (formats that carry it alone).
+    pub(crate) fn midi(inputs: u32, outputs: u32) -> Self {
+        let midi = |ports: u32| {
+            if ports > 0 {
+                clap_sys::ext::note_ports::CLAP_NOTE_DIALECT_MIDI
+            } else {
+                0
+            }
+        };
+        Self {
+            inputs,
+            outputs,
+            dialects_in: midi(inputs),
+            dialects_out: midi(outputs),
+        }
+    }
+}
+
 /// One plugin in a file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginDescription {

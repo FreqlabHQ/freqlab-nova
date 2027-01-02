@@ -69,6 +69,9 @@ struct Child {
     windowed: bool,
     /// The editor is open in the host's window ([`Request::EmbedEditor`]).
     embedded: bool,
+    /// The helper's window in the host's that the embedded editor is in (Windows).
+    #[cfg(windows)]
+    container: Option<super::embed_win::Container>,
 }
 
 /// The channel the host handed down: its socket at [`CHANNEL_FD`].
@@ -111,6 +114,8 @@ pub(crate) fn run() -> i32 {
         #[cfg(any(target_os = "macos", windows))]
         windowed: false,
         embedded: false,
+        #[cfg(windows)]
+        container: None,
     };
     let mut idled = Instant::now();
     loop {
@@ -302,6 +307,10 @@ impl Child {
                 let loaded = self.loaded_mut()?;
                 loaded.set_editor_size(width, height)?;
                 let (width, height) = loaded.editor_size().unwrap_or((width, height));
+                #[cfg(windows)]
+                if let Some(container) = &self.container {
+                    container.resize(width, height);
+                }
                 done(Reply::Editor { width, height })
             }
             Request::AdjustEditorSize { width, height } => {
@@ -360,6 +369,7 @@ impl Child {
                 done(Reply::Done)
             }
             Request::PortShapes => done(Reply::Shapes(self.plugin()?.port_shapes())),
+            Request::NotePorts => done(Reply::NotePorts(self.plugin()?.note_ports())),
             Request::Activate {
                 sample_rate,
                 max_block,
@@ -515,8 +525,36 @@ impl Child {
         ))
     }
 
+    /// Opens the editor in a window of the helper's made a child of the host's HWND
+    /// `parent` (see [`embed_win`](super::embed_win)).
+    #[cfg(windows)]
+    fn embed_editor(&mut self, parent: u64) -> Result<(Reply, Vec<u8>), HostError> {
+        self.close_editor();
+        let container = super::embed_win::Container::new(parent)?;
+        let loaded = self.loaded_mut()?;
+        let (width, height) = loaded.open_editor(container.parent())?;
+        let hints = loaded.editor_resize_hints();
+        let own_window = loaded.editor_has_own_window();
+        self.embedded = true;
+        // Its windows are this thread's: their messages are handled between requests.
+        self.windowed = true;
+        if own_window {
+            return Ok((Reply::OwnWindow, Vec::new()));
+        }
+        container.resize(width, height);
+        self.container = Some(container);
+        Ok((
+            Reply::Embedded {
+                width,
+                height,
+                hints,
+            },
+            Vec::new(),
+        ))
+    }
+
     /// Elsewhere another process's window can't be an editor's parent.
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", windows)))]
     fn embed_editor(&mut self, _parent: u64) -> Result<(Reply, Vec<u8>), HostError> {
         Err(HostError::Unsupported(
             "embedding a remote editor on this platform",
@@ -529,6 +567,9 @@ impl Child {
         {
             loaded.close_editor();
         }
+        // The editor is gone from it: the container goes.
+        #[cfg(windows)]
+        drop(self.container.take());
         #[cfg(any(target_os = "macos", windows))]
         if let Some(window) = self.editor.take() {
             if let Some(loaded) = &mut self.loaded {
@@ -545,6 +586,15 @@ impl Child {
             return;
         };
         let requests = loaded.hosted_mut().poll();
+        // An embedded editor's container follows the size the editor asked for.
+        #[cfg(windows)]
+        if let Some(container) = &self.container {
+            for request in &requests {
+                if let crate::HostRequest::GuiResize { width, height } = request {
+                    container.resize(*width, *height);
+                }
+            }
+        }
         #[cfg(any(target_os = "macos", windows))]
         if let Some(window) = &self.editor {
             for request in &requests {

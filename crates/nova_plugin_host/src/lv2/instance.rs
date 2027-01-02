@@ -291,6 +291,11 @@ impl Lv2Instance {
         Ok(instance)
     }
 
+    /// The plugin as its bundle describes it.
+    pub(crate) fn plugin(&self) -> &Plugin {
+        &self.plugin
+    }
+
     /// The plugin's URI.
     pub fn uri(&self) -> &str {
         &self.plugin.uri

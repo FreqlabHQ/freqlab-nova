@@ -88,6 +88,18 @@ impl AuInstance {
         u32::try_from(count).unwrap_or(0)
     }
 
+    /// Its MIDI input (for a unit of a kind that takes MIDI) and outputs, with
+    /// [`note_dialects`](Self::note_dialects).
+    pub fn note_ports(&self) -> crate::NotePorts {
+        let (dialects_in, dialects_out) = self.note_dialects();
+        crate::NotePorts {
+            inputs: u32::from(self.info().description.takes_midi()),
+            outputs: self.midi_outputs().min(1),
+            dialects_in,
+            dialects_out,
+        }
+    }
+
     /// The note dialects (`CLAP_NOTE_DIALECT_*`) the unit takes and sends: MIDI 1.0 for a
     /// unit that takes MIDI, MPE when it says it supports it, and MIDI 2.0 when MIDI 2.0
     /// is its protocol and this macOS can hand it packets.

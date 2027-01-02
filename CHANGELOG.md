@@ -322,6 +322,14 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   time: the host's changes and the plugin's are there at once, and after automation or a
   state change the helper's next poll brings the values back, so reading one doesn't
   wait on a busy helper.
+- `HostedPlugin::note_ports`: a plugin's note ports and their dialects as they are now, in
+  every format and through the helper (after a note-port rescan, say).
+- On Windows the helper embeds an out-of-process editor in the host's window
+  (`RemotePlugin::embed_editor` with an HWND), in a window of its own that takes the
+  keyboard when clicked. The two processes' input is then handled together: a plugin
+  that stops answering stalls the host's window until the hang timeout ends the helper.
+- `EditorWindow::set_hides_on_deactivate` (macOS): a floating editor window hides while
+  the host is in the background.
 
 [Unreleased]: https://github.com/FreqlabHQ/freqlab-nova/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/FreqlabHQ/freqlab-nova/releases/tag/v0.1.0

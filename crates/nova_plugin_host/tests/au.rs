@@ -582,6 +582,9 @@ fn apples_synth_takes_midi_2_packets_and_says_which_dialects_it_takes() {
         synth.midi_protocol() == Some(MidiProtocol::Midi2)
     );
     assert_eq!((synth.midi_outputs(), dialects_out), (0, 0));
+    let ports = nova_plugin_host::HostedPlugin::note_ports(&synth);
+    assert_eq!((ports.inputs, ports.outputs), (1, 0));
+    assert_eq!((ports.dialects_in, ports.dialects_out), (dialects_in, 0));
     let outputs: usize = synth.bus_channels(false).iter().map(|&c| c as usize).sum();
     let mut processor = synth.activate(48_000.0, BLOCK as u32).unwrap();
     let mut output = vec![vec![0.0_f32; BLOCK]; outputs];

@@ -28,6 +28,8 @@ pub(crate) enum Request {
     ConfigurePorts(Vec<PortRequest>),
     /// Every audio port's channels and layout.
     PortShapes,
+    /// The note ports and their dialects ([`Reply::NotePorts`]).
+    NotePorts,
     /// Offline or realtime rendering, from now on.
     SetOffline(bool),
     /// Activates the plugin; the reply says what audio region to make.
@@ -127,6 +129,7 @@ impl Request {
             Self::LoadState => "load_state",
             Self::ConfigurePorts(_) => "configure_ports",
             Self::PortShapes => "port_shapes",
+            Self::NotePorts => "note_ports",
             Self::SetOffline(_) => "set_offline",
             Self::Activate { .. } => "activate",
             Self::Attach => "attach",
@@ -183,6 +186,7 @@ pub(crate) enum Reply {
     },
     /// The audio ports as they are now.
     Shapes(PortShapes),
+    NotePorts(crate::NotePorts),
     Editor {
         width: u32,
         height: u32,

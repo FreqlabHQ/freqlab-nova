@@ -101,6 +101,13 @@ impl HostedPlugin for RemotePlugin {
         })
         .unwrap_or_default()
     }
+    fn note_ports(&self) -> crate::NotePorts {
+        self.ask(Request::NotePorts, |reply| match reply {
+            Reply::NotePorts(ports) => Some(ports),
+            _ => None,
+        })
+        .unwrap_or_default()
+    }
     fn set_offline(&mut self, offline: bool) -> Result<(), HostError> {
         RemotePlugin::set_offline(self, offline)
     }

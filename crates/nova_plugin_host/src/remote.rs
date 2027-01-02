@@ -20,17 +20,21 @@
 //!   [`HostRequest::Crashed`]; with [`OnCrash::Restart`] a new helper is started with the
 //!   last state, parameters, port layouts and activation, on the same shared memory, so
 //!   the node in the graph keeps working ([`HostRequest::Restarted`]).
-//! - **Editor**: on macOS and Windows the helper opens the plugin's editor in a window of
-//!   its own ([`RemotePlugin::open_editor`]): AppKit can't put one process's view inside
-//!   another process's window without private API, and on Windows doing so ties the two
-//!   processes' input together, so a hung plugin would freeze the host's window. On Linux
-//!   it embeds in the host's X11 window ([`RemotePlugin::embed_editor`]).
+//! - **Editor**: the helper opens the plugin's editor in a window of its own
+//!   ([`RemotePlugin::open_editor`], macOS and Windows), or embeds it in the host's window
+//!   ([`RemotePlugin::embed_editor`]: an X11 window on Linux, an HWND on Windows). AppKit
+//!   can't put one process's view inside another process's window without private API. On
+//!   Windows an embedded editor ties the two processes' input together: a plugin that stops
+//!   answering stalls the host's window until the hang timeout ends the helper, which a
+//!   floating editor never does.
 
 pub(crate) mod block;
 mod budget;
 mod cache;
 pub(crate) mod child;
 mod editor;
+#[cfg(windows)]
+mod embed_win;
 mod hosted;
 mod options;
 mod poll;

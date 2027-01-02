@@ -88,6 +88,14 @@ fn main() {
         "nothing is watched once it closed"
     );
     println!("test a_size_an_au_view_takes_by_itself_is_a_resize_request ... ok");
+
+    // A floating editor window can hide while the host is in the background.
+    let floating = nova_plugin_host::editor_window::EditorWindow::new("Floating").unwrap();
+    assert!(!floating.hides_on_deactivate());
+    floating.set_hides_on_deactivate(true);
+    assert!(floating.hides_on_deactivate());
+    floating.close();
+    println!("test a_floating_window_hides_while_the_host_is_in_the_background ... ok");
 }
 
 #[cfg(not(target_os = "macos"))]

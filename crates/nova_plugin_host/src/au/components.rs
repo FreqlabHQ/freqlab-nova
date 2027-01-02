@@ -486,14 +486,14 @@ pub fn scan_bundle(path: &Path, instantiate: bool) -> Result<Vec<PluginDescripti
                 })
                 .flatten()
                 .map(|instance| {
-                    let (dialects_in, dialects_out) = instance.note_dialects();
+                    let notes = instance.note_ports();
                     PortSummary {
                         audio_inputs: instance.bus_channels(true),
                         audio_outputs: instance.bus_channels(false),
-                        note_inputs: u32::from(info.description.takes_midi()),
-                        note_outputs: instance.midi_outputs().min(1),
-                        note_dialects_in: dialects_in,
-                        note_dialects_out: dialects_out,
+                        note_inputs: notes.inputs,
+                        note_outputs: notes.outputs,
+                        note_dialects_in: notes.dialects_in,
+                        note_dialects_out: notes.dialects_out,
                         params: instance.params().len() as u32,
                         has_gui: instance.has_gui(),
                         has_state: true,

@@ -10,6 +10,10 @@
     clippy::mod_module_files,
     reason = "a module test binaries share has to be a `mod.rs`; clippy exempts tests/ only outside a workspace"
 )]
+#![allow(
+    clippy::undocumented_unsafe_blocks,
+    reason = "test-only FFI calls, not documented one by one"
+)]
 #![cfg(any(unix, windows))]
 
 mod common;
@@ -82,6 +86,10 @@ fn a_remote_instrument_answers_as_the_same_one_in_process() {
         ["Tone", "Envelope"]
     );
     assert!(remote.note_names().is_empty());
+    // Its note ports, as the same plugin in process says them.
+    let notes = remote.note_ports();
+    assert_eq!(notes, HostedPlugin::note_ports(&local));
+    assert!(notes.inputs > 0 && notes.dialects_in != 0, "{notes:?}");
     let node = remote.activate(48_000.0, 256).unwrap();
     let voices = remote.voice_info().unwrap();
     assert_eq!(voices.voice_capacity, 16);
@@ -185,4 +193,95 @@ fn a_remote_value_is_read_on_the_hosts_side_and_follows_automation() {
     }
     assert_eq!(remote.param_value(level), Some(0.75), "was {before}");
     drop(node);
+}
+
+/// Windows: the helper embeds the editor in a window of the host's, as a child window of
+/// its own that the editor goes in, sized with it and gone when it closes.
+#[cfg(windows)]
+#[test]
+fn a_remote_editor_embeds_in_the_hosts_window_on_windows() {
+    use windows_sys::Win32::Foundation::{HWND, RECT};
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GW_CHILD, GetWindow,
+        GetWindowRect, MSG, PM_REMOVE, PeekMessageW, RegisterClassW, TranslateMessage, WNDCLASSW,
+        WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
+    };
+
+    // The host's window: hidden, with its messages handled between calls.
+    let class: Vec<u16> = "NovaEmbedTestHost\0".encode_utf16().collect();
+    let window: HWND = unsafe {
+        let wndclass = WNDCLASSW {
+            style: 0,
+            lpfnWndProc: Some(DefWindowProcW),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: GetModuleHandleW(std::ptr::null()),
+            hIcon: std::ptr::null_mut(),
+            hCursor: std::ptr::null_mut(),
+            hbrBackground: std::ptr::null_mut(),
+            lpszMenuName: std::ptr::null(),
+            lpszClassName: class.as_ptr(),
+        };
+        RegisterClassW(&wndclass);
+        CreateWindowExW(
+            0,
+            class.as_ptr(),
+            class.as_ptr(),
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            0,
+            0,
+            900,
+            700,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            GetModuleHandleW(std::ptr::null()),
+            std::ptr::null(),
+        )
+    };
+    assert!(!window.is_null());
+    let pump = || unsafe {
+        let mut message: MSG = std::mem::zeroed();
+        while PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+    };
+    let child_size = || unsafe {
+        let child = GetWindow(window, GW_CHILD);
+        (!child.is_null()).then(|| {
+            let mut rect: RECT = std::mem::zeroed();
+            GetWindowRect(child, &mut rect);
+            (
+                (rect.right - rect.left) as u32,
+                (rect.bottom - rect.top) as u32,
+            )
+        })
+    };
+
+    let dir = common::scratch("remote-extras-embed-win");
+    let (bundle, _) = common::lv2_gain(&dir, "");
+    let description = scan_file(&bundle, false).unwrap().remove(0);
+    let mut remote = RemotePlugin::load(&description, &HostInfo::default(), options()).unwrap();
+    assert!(remote.has_gui());
+    let (width, height) = remote.embed_editor(window as u64).unwrap();
+    pump();
+    assert_eq!((width, height), (320, 200), "the size the UI asked for");
+    assert!(!remote.editor_has_own_window());
+    assert_eq!(
+        child_size(),
+        Some((320, 200)),
+        "the helper's window is in the host's"
+    );
+    assert_eq!(
+        remote.set_embedded_editor_size(640, 400).unwrap(),
+        (640, 400)
+    );
+    pump();
+    assert_eq!(child_size(), Some((640, 400)));
+    remote.close_editor().unwrap();
+    pump();
+    assert_eq!(child_size(), None, "gone with the editor");
+    drop(remote);
+    unsafe { DestroyWindow(window) };
 }

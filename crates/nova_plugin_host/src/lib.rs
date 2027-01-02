@@ -84,7 +84,9 @@ mod threads;
 #[cfg(feature = "vst3")]
 pub mod vst3;
 
-pub use description::{Category, PluginDescription, PluginFormat, PortSummary, modified_time};
+pub use description::{
+    Category, NotePorts, PluginDescription, PluginFormat, PortSummary, modified_time,
+};
 pub use error::{CrashInfo, HostError, Misbehavior, ScanError, os_status_text};
 pub use extensions::{
     AudioPortsConfig, AutomationState, MenuChoice, MenuItem, NoteName, PopupMenu, PortLayout,
