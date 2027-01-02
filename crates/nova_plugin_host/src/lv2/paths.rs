@@ -126,7 +126,7 @@ pub(crate) fn folder_for(plugin_uri: &str) -> PathBuf {
 /// either a path on a drive (`C:\...`, `\\?\C:\...`) or a relative one. Paths from a
 /// state or a preset are checked before a plugin is handed them.
 pub(crate) fn is_local(path: &str) -> bool {
-    let here = !path.contains('\0') && !names_elsewhere(path);
+    let here = !path.contains('\0') && !names_elsewhere(path.as_bytes());
     #[cfg(windows)]
     {
         use std::path::Prefix;
@@ -143,25 +143,37 @@ pub(crate) fn is_local(path: &str) -> bool {
     here
 }
 
-/// Whether text reads as a path or file URI that would have the system reach out to
+/// Whether a value reads as a path or file URI that would have the system reach out to
 /// another machine or a device: a network share (`//server/share`, `\\server\share`), an
-/// NT path (`\??\UNC\...`), or a `file:` URI naming a host. Checked on every value a
-/// state or a preset gives a plugin, whatever its type: a plugin may take a string for a
-/// path.
-pub(crate) fn names_elsewhere(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    let separator = |byte: u8| byte == b'/' || byte == b'\\';
-    if bytes.len() >= 2 && separator(bytes[0]) && separator(bytes[1]) {
+/// NT path (`\??\UNC\...`), or a `file:` URI naming a host or, once decoded, one of those.
+/// The value is read as a plugin reads text: up to its first NUL, as bytes.
+///
+/// Checked on every value a state or a preset gives a plugin, whatever its type, since a
+/// plugin may take a string for a path. What a plugin keeps inside values of its own
+/// format (a chunk, an object) is its own to read, as with any plugin format's state.
+pub(crate) fn names_elsewhere(value: &[u8]) -> bool {
+    let value = value.split(|byte| *byte == 0).next().unwrap_or_default();
+    let separator = |byte: &u8| *byte == b'/' || *byte == b'\\';
+    let starts = |prefix: &[u8]| value.starts_with(prefix);
+    if value.len() >= 2 && separator(&value[0]) && separator(&value[1]) {
         return true;
     }
-    if text.starts_with("\\??\\") || text.starts_with("/??/") {
+    if starts(b"\\??\\") || starts(b"/??/") {
         return true;
     }
-    let lower = text.get(..7).map(str::to_ascii_lowercase);
-    if lower.as_deref() == Some("file://") {
-        let host = &text[7..];
-        let local = host.starts_with('/') || host.to_ascii_lowercase().starts_with("localhost/");
-        return !local;
+    if value.len() >= 5 && value[..5].eq_ignore_ascii_case(b"file:") {
+        // Only a `file:` URI this host reads as a file here (no host, or `localhost`),
+        // and whose path isn't itself one of the above.
+        let Ok(text) = std::str::from_utf8(value) else {
+            return true;
+        };
+        let uri = format!("file:{}", &text[5..]);
+        return match super::store::file_uri_to_path(&uri) {
+            Some(path) => path
+                .to_str()
+                .is_none_or(|path| names_elsewhere(path.as_bytes())),
+            None => true,
+        };
     }
     false
 }
@@ -329,8 +341,13 @@ mod tests {
             "\\??\\pipe\\x",
             "file://server/share/kick.wav",
             "FILE://server/x",
+            "file:////server/share/x",
+            "file://localhost//server/share/x",
+            "file:///%2F%2Fserver/share/x",
+            "file://%5C%5Cserver/x",
+            "file:relative",
         ] {
-            assert!(names_elsewhere(elsewhere), "{elsewhere}");
+            assert!(names_elsewhere(elsewhere.as_bytes()), "{elsewhere}");
             assert!(!is_local(elsewhere), "{elsewhere}");
         }
         for here in [
@@ -339,9 +356,12 @@ mod tests {
             "take/one.wav",
             "hello",
         ] {
-            assert!(!names_elsewhere(here), "{here}");
+            assert!(!names_elsewhere(here.as_bytes()), "{here}");
         }
         assert!(is_local("take/one.wav"));
+        assert!(!names_elsewhere(b"\xff\xfe//x"), "not at the start");
+        assert!(names_elsewhere(b"//server\0ignored"), "read up to its NUL");
+        assert!(!names_elsewhere(b"fine\0//after"), "read up to its NUL");
         #[cfg(windows)]
         {
             assert!(is_local("C:\\Samples\\kick.wav"));
