@@ -268,7 +268,8 @@ pub(crate) fn is_local_absolute(path: &Path) -> bool {
 /// waits for the shell only. `xdg-open` can stay for as long as the program it started
 /// runs (its generic fallback runs it in the foreground), so nothing of this library waits
 /// for it: once the shell is gone it belongs to init, which reaps it.
-#[cfg(all(unix, any(test, not(target_os = "macos"))))]
+/// Used outside Linux only by the editor's own tests.
+#[cfg(all(unix, any(not(target_os = "macos"), all(test, feature = "editor"))))]
 pub(crate) fn run_detached(program: &str, argument: &std::ffi::OsStr) -> Result<(), String> {
     // The program and its argument are the script's parameters, never part of its text.
     const SCRIPT: &str = r#"command -v "$1" >/dev/null || exit 127; "$1" "$2" >/dev/null 2>&1 &"#;
