@@ -144,6 +144,9 @@ impl Editor {
         {
             log::info!("lv2: the editor takes no scale from the host ({error}); it finds its own");
         }
+        if let Some(title) = &opening.title {
+            main_thread.suggest_title(title);
+        }
         if attach_editor("lv2", gui, window, |query| query.get_size().ok()).is_err() {
             main_thread.destroy();
             return None;
@@ -172,6 +175,11 @@ impl Editor {
         }
         if let Some(title) = &opening.title {
             main_thread.suggest_title(title);
+        }
+        if let Some(window) = opening.transient.and_then(transient_window)
+            && let Err(error) = main_thread.set_transient(window)
+        {
+            log::info!("lv2: the editor's window can't stay above the host's ({error})");
         }
         if let Err(error) = main_thread.show() {
             log::warn!("lv2: showing the editor failed: {error}");
@@ -385,6 +393,16 @@ impl Editor {
             };
             notify.push(time, object, message.encode(&self.urids).as_bytes());
         }
+    }
+}
+
+/// The window `ui:transientWindowId` names, for a floating editor to stay above: an X11
+/// window or an `HWND`. On macOS it names no view, so there is none.
+fn transient_window(id: i64) -> Option<HostWindow> {
+    match PLATFORM_GUI_API {
+        GuiApi::X11 => HostWindow::x11(id as u64),
+        GuiApi::Win32 => HostWindow::win32(id as usize as *mut std::ffi::c_void),
+        _ => None,
     }
 }
 
