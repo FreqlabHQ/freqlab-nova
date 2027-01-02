@@ -75,11 +75,14 @@ mod plugin_presets;
 mod presets;
 mod processor;
 mod quirks;
+mod realtime;
 #[cfg(any(unix, windows))]
 pub mod remote;
 mod scan;
 mod strings;
 mod tail;
+#[cfg(any(unix, windows))]
+mod thread_pool;
 mod threads;
 #[cfg(feature = "vst3")]
 pub mod vst3;
@@ -124,4 +127,6 @@ pub use scan::{
 pub use tail::{
     DEFAULT_TAIL_SECONDS, SILENCE_WINDOW_SECONDS, SILENT_LEVEL, TailWatch, default_tail, is_silent,
 };
+#[cfg(any(unix, windows))]
+pub use thread_pool::{set_thread_pool_workgroup, thread_pool_workers};
 pub use threads::{ThreadRule, ThreadViolation};

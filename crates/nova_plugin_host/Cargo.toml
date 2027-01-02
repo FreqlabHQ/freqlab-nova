@@ -42,6 +42,8 @@ nova_files = { workspace = true }
 nova_graph = { workspace = true }
 # MIDI conversions for the VST3 and AU processors: with `vst3`, and always on macOS.
 nova_midi = { workspace = true }
+# The audio workgroup the thread pool's workers join.
+nova_plugin_api = { workspace = true }
 # How VST3 speaker arrangements and AU channel layouts spell a port's speakers: the same
 # table Nova's plugin backends use, so a layout asked for here is one they offer.
 nova_speakers = { workspace = true }

@@ -652,9 +652,10 @@ impl Child {
 /// node on it and hands it back. Returns the node when the host stops it.
 fn serve(block: &Block, mut node: Box<dyn Node>, sample_rate: f64) -> Box<dyn Node> {
     let layout = block.layout();
-    realtime::promote(Duration::from_secs_f64(
-        layout.max_block as f64 / sample_rate,
-    ));
+    crate::realtime::promote(
+        Duration::from_secs_f64(layout.max_block as f64 / sample_rate),
+        "remote audio",
+    );
     let control = block.control();
     let signals = block.signals();
     let mut inputs = vec![vec![0.0_f32; layout.max_block]; layout.inputs];
@@ -717,87 +718,6 @@ fn serve(block: &Block, mut node: Box<dyn Node>, sample_rate: f64) -> Box<dyn No
     }
     control.ready.store(0, Ordering::Release);
     node
-}
-
-mod realtime {
-    use std::time::Duration;
-
-    /// Asks the scheduler to treat this thread as an audio thread with `period` between
-    /// blocks (best effort: a failure leaves it a normal thread).
-    #[cfg(target_os = "macos")]
-    #[expect(
-        deprecated,
-        reason = "libc points at the mach2 crate for these; the calls are stable"
-    )]
-    pub(super) fn promote(period: Duration) {
-        let mut timebase = libc::mach_timebase_info { numer: 0, denom: 0 };
-        // SAFETY: an out-struct.
-        if unsafe { libc::mach_timebase_info(&mut timebase) } != 0 || timebase.numer == 0 {
-            return;
-        }
-        let ticks = |time: Duration| {
-            (time.as_nanos() as u64 * u64::from(timebase.denom) / u64::from(timebase.numer))
-                .min(u64::from(u32::MAX)) as u32
-        };
-        // Set up like CoreAudio's own IO threads: computation up to half the period, and
-        // the whole period as the constraint.
-        let period = period.clamp(Duration::from_micros(500), Duration::from_millis(100));
-        let mut policy = libc::thread_time_constraint_policy {
-            period: ticks(period),
-            computation: ticks(period / 2),
-            constraint: ticks(period),
-            preemptible: 1,
-        };
-        // SAFETY: this thread's own port and a policy of the declared size.
-        let result = unsafe {
-            libc::thread_policy_set(
-                libc::pthread_mach_thread_np(libc::pthread_self()),
-                libc::THREAD_TIME_CONSTRAINT_POLICY as libc::thread_policy_flavor_t,
-                &mut policy as *mut _ as libc::thread_policy_t,
-                libc::THREAD_TIME_CONSTRAINT_POLICY_COUNT,
-            )
-        };
-        if result != 0 {
-            log::debug!(
-                target: "nova_plugin_host::remote",
-                "couldn't make the remote audio thread real-time ({result})"
-            );
-        }
-    }
-
-    /// Windows: the thread joins MMCSS's "Pro Audio" task, as audio drivers' threads do
-    /// (best effort: without it, it stays a normal thread). The registration lasts as long
-    /// as the thread.
-    #[cfg(windows)]
-    pub(super) fn promote(_period: Duration) {
-        use windows_sys::Win32::System::Threading::AvSetMmThreadCharacteristicsW;
-        let task: Vec<u16> = "Pro Audio".encode_utf16().chain(Some(0)).collect();
-        let mut index = 0;
-        // SAFETY: a NUL-terminated task name and an out-value.
-        let registered = unsafe { AvSetMmThreadCharacteristicsW(task.as_ptr(), &mut index) };
-        if registered.is_null() {
-            log::debug!(
-                target: "nova_plugin_host::remote",
-                "couldn't make the remote audio thread real-time ({})",
-                std::io::Error::last_os_error()
-            );
-        }
-    }
-
-    #[cfg(not(any(target_os = "macos", windows)))]
-    pub(super) fn promote(_period: Duration) {
-        let param = libc::sched_param { sched_priority: 70 };
-        // SAFETY: this thread; refused without the privilege (rtkit or limits), which
-        // leaves it a normal thread.
-        let result =
-            unsafe { libc::pthread_setschedparam(libc::pthread_self(), libc::SCHED_FIFO, &param) };
-        if result != 0 {
-            log::debug!(
-                target: "nova_plugin_host::remote",
-                "couldn't make the remote audio thread real-time ({result})"
-            );
-        }
-    }
 }
 
 #[cfg(test)]

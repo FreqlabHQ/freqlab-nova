@@ -3377,6 +3377,7 @@ dependencies = [
  "nova_graph",
  "nova_ipc",
  "nova_midi",
+ "nova_plugin_api",
  "nova_speakers",
  "nova_sync",
  "objc2 0.6.4",

@@ -358,11 +358,13 @@ fn reentrant_requests_neither_recurse_nor_loop() {
     let mut processor = plugin.activate(48_000.0, 1, 64).unwrap();
     run(&mut processor, 1);
     let after = counters(&binary);
-    assert_eq!(after.tasks_run - before.tasks_run, 2, "both tasks ran");
+    // Each task's request for two more runs serially; each of those asks again and is
+    // refused.
+    assert_eq!(after.tasks_run - before.tasks_run, 2 + 4, "tasks run");
     assert_eq!(
         after.nested_exec_refused - before.nested_exec_refused,
-        2,
-        "each task's request for more was refused"
+        4,
+        "the requests of tasks inside tasks were refused"
     );
     // The plugin asks for a main-thread callback from inside each (and once from init):
     // one runs per poll, however often it asks.

@@ -65,6 +65,9 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
 - Hosting: a hosted plugin can be told to render offline in every format
   (`HostedPlugin::set_offline`), and the rack passes the host's render mode on, so an
   offline bounce waits for an out-of-process plugin's every block.
+- Hosting: a CLAP plugin's thread-pool tasks run in parallel, on real-time workers shared
+  by the process (the helper's, out of process) beside the audio thread, where they ran
+  one after another. The rack passes its host's audio workgroup to them (macOS).
 - New projects' editor pages show a loading indicator, plain HTML and CSS in
   `index.html`, from the first frame until the editor's first render replaces it.
 - An editor that can't open (an OpenGL editor on a machine without the graphics it needs,
