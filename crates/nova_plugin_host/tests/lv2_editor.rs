@@ -37,9 +37,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use nova_graph::{EventBuffer, Node, ProcessContext};
-use nova_plugin_host::{
-    FormatInstance, HostRequest, InProcessPlugin, PluginDescription, scan_file,
-};
+use nova_plugin_host::{FormatInstance, InProcessPlugin, PluginDescription, scan_file};
 
 const RATE: f64 = 48_000.0;
 const BLOCK: usize = 256;
@@ -53,17 +51,6 @@ fn native_gain(dir: &std::path::Path) -> (PathBuf, PluginDescription) {
         "the Turtle lists the UI"
     );
     (bundle, description)
-}
-
-/// The gain parameter's ID.
-fn gain_id(plugin: &InProcessPlugin) -> u32 {
-    plugin
-        .hosted()
-        .params()
-        .into_iter()
-        .find(|param| param.name == "Gain")
-        .expect("the gain parameter")
-        .id
 }
 
 /// Withholds `instance-access` from the UIs the plugin opens from now on.
@@ -116,7 +103,20 @@ mod macos {
     use objc2::rc::Retained;
     use objc2_app_kit::NSView;
 
+    use nova_plugin_host::HostRequest;
+
     use super::*;
+
+    /// The gain parameter's ID.
+    fn gain_id(plugin: &InProcessPlugin) -> u32 {
+        plugin
+            .hosted()
+            .params()
+            .into_iter()
+            .find(|param| param.name == "Gain")
+            .expect("the gain parameter")
+            .id
+    }
 
     pub(super) fn main() {
         let mtm = MainThreadMarker::new().expect("the test runs on the main thread");
