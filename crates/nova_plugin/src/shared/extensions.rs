@@ -767,6 +767,8 @@ fn describe(assignment: crate::MidiAssignment) -> String {
         MidiController::ChannelPressure => "Channel Pressure".into(),
         MidiController::ProgramChange => "Program Change".into(),
         MidiController::PolyPressure => "Poly Pressure".into(),
+        MidiController::Registered { bank, index } => format!("Registered {bank}:{index}"),
+        MidiController::Assignable { bank, index } => format!("Assignable {bank}:{index}"),
     };
     match assignment.channel {
         Some(channel) => format!("{controller} on channel {}", channel + 1),

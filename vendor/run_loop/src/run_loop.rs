@@ -822,8 +822,8 @@ impl RunLoopLocal {
         self.run_loop.inner.platform_run_loop.dispatch()
     }
 
-    /// An `eventfd` that becomes readable when work is queued (a post from another thread,
-    /// a new timer, a stop request) and stays readable until [`dispatch`](Self::dispatch).
+    /// A socket that becomes readable when work is queued (a post from another thread, a
+    /// new timer, a stop request) and stays readable until [`dispatch`](Self::dispatch).
     ///
     /// The fd closes when the last [`RunLoopGuard`] is released: unregister it from the
     /// host first.

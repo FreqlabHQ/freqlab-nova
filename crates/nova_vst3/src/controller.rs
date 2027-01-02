@@ -38,7 +38,7 @@ use crate::sdk::IGainReductionInfoTrait;
 use crate::text::{copy_utf16, read_c, read_utf16};
 
 mod class;
-mod midi;
+pub(crate) mod midi;
 mod notes;
 mod remote;
 mod units;

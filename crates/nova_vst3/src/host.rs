@@ -1,13 +1,14 @@
 //! The host as the plugin core sees it: one proxy per instance implementing every `Host*`
-//! trait over the controller's `IComponentHandler`, the host's `ITransportControl`, the
-//! view's `IPlugFrame` and the main thread's idle tick.
+//! trait over the controller's `IComponentHandler` (and the interfaces that extend it:
+//! bus activation, `IProgress`), the host's `ITransportControl`, the view's `IPlugFrame`
+//! and the main thread's idle tick.
 //!
 //! Calls that VST3 only allows on the UI thread (`restartComponent`, `performEdit`,
 //! `resizeView`) are made at once from the UI thread and otherwise recorded for the next
 //! idle tick, never from `setActive` or `process`.
 //!
 //! The requests the core lets a plugin raise from any thread (`request_flush`,
-//! `request_restart`, `request_callback`) only set a flag in the [`Requests`] the proxy
+//! `request_restart`, `request_callback`, `progress`) only set a flag in the [`Requests`] the proxy
 //! shares with its instance. They never take a reference to the instance, so a worker
 //! thread can't end up holding the last one and tear the plugin down off the UI thread.
 
@@ -18,7 +19,7 @@ use nova_plugin_api::{
     AudioPortsRescanFlags, CallbackGate, GuiSize, HostAudioPorts, HostGui, HostLifecycle,
     HostNotePorts, HostParams, HostRunLoop, HostState, HostTail, NoteDialects,
     NotePortsRescanFlags, ParamClearFlags, ParamRescanFlags, PluginError, PluginResult,
-    PosixFdFlags, TrackInfo, TransportRequest,
+    PosixFdFlags, ProgressKind, TrackInfo, TransportRequest,
 };
 
 use crate::instance::{Instance, Requests};
@@ -97,6 +98,11 @@ impl HostState for HostProxy {
     fn presets_changed(&self) {
         self.requests.presets_changed.store(true, Ordering::Release);
     }
+
+    fn progress(&self, kind: ProgressKind, fraction: Option<f64>) {
+        use crate::instance::progress::{encode, slot};
+        self.requests.progress[slot(kind)].store(encode(fraction), Ordering::Release);
+    }
 }
 
 impl HostAudioPorts for HostProxy {
@@ -106,6 +112,12 @@ impl HostAudioPorts for HostProxy {
 
     fn rescan(&self, flags: AudioPortsRescanFlags) {
         self.with((), |instance| instance.rescan_audio_ports(flags));
+    }
+
+    fn request_bus_active(&self, is_input: bool, index: u32, active: bool) -> bool {
+        self.with(false, |instance| {
+            instance.request_bus_active(is_input, index, active)
+        })
     }
 }
 

@@ -460,6 +460,9 @@ impl HostedPlugin for crate::vst3::Vst3Instance {
     fn text_to_param(&self, id: u32, text: &str) -> Option<f64> {
         crate::vst3::Vst3Instance::text_to_param(self, id, text)
     }
+    fn note_names(&self) -> Vec<NoteName> {
+        crate::vst3::Vst3Instance::note_names(self)
+    }
     fn tail(&self, _sample_rate: f64) -> Option<Tail> {
         crate::vst3::Vst3Instance::tail(self)
     }

@@ -465,11 +465,16 @@ impl Vst3Instance {
         accepted(ok, "PresetFile::loadPreset")
     }
 
-    /// The root unit's programs (factory presets, as Nova's VST3 builds list them).
+    /// The root unit's programs (factory presets, as Nova's VST3 builds list them); none
+    /// when no program-change parameter selects them (a list that only carries key names,
+    /// [`note_names`](Self::note_names)).
     pub fn programs(&self) -> Vec<String> {
         let mut list = 0;
         // SAFETY: a live plugin.
         let count = unsafe { nova_vst3_program_count(self.raw(), &mut list) };
+        if count <= 0 || self.program_param(list).is_none() {
+            return Vec::new();
+        }
         self.program_names(list, count)
     }
 
@@ -686,6 +691,11 @@ impl Vst3Instance {
         // SAFETY: a live plugin on the main thread; the call takes no pointers.
         if unsafe { nova_vst3_take_dirty(self.raw()) } {
             requests.push(HostRequest::StateDirty);
+        }
+        // SAFETY: as above.
+        if unsafe { nova_vst3_take_program_list_changed(self.raw()) } {
+            // Program names or the keys' names (`IUnitHandler::notifyProgramListChange`).
+            requests.push(HostRequest::NoteNamesChanged);
         }
         let (mut id, mut value, mut kind) = (0, 0.0, 0);
         // SAFETY: a live plugin on the main thread; `id`, `value` and `kind` are locals the shim

@@ -2,6 +2,7 @@ use super::ump_output;
 use crate::engine::buffers::DryDelay;
 
 mod drops;
+mod midi2;
 mod output;
 mod precision;
 

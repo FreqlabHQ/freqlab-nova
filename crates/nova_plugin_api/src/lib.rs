@@ -111,7 +111,7 @@ pub use fault::ProcessorFault;
 pub use host::{
     AudioPortsRescanFlags, CallbackGate, GuiSizeUnit, HostAudioPorts, HostGui, HostLifecycle,
     HostNotePorts, HostParams, HostRunLoop, HostState, HostTail, NotePortsRescanFlags,
-    ParamClearFlags, ParamRescanFlags, TransportRequest,
+    ParamClearFlags, ParamRescanFlags, ProgressKind, TransportRequest,
 };
 pub use nova_host_context::{
     DetectedHost, HostContext, HostFamily, HostVersion, LoadedFormat, SystemContext,

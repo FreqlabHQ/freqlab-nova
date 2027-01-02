@@ -60,6 +60,7 @@ use crate::view::ViewShared;
 
 mod lifecycle;
 mod presets;
+pub(crate) mod progress;
 mod requests;
 mod state;
 mod tick;
@@ -265,6 +266,9 @@ pub(crate) struct Requests {
     /// The host has called `setProcessing` since the last activation
     /// (`quirks::process_implies_set_processing`).
     pub(crate) processing_told: AtomicBool,
+    /// The core's progress per kind (`progress::slot`): a fraction's bits, or
+    /// `progress::NO_PROGRESS`.
+    pub(crate) progress: [AtomicU64; 2],
 }
 
 /// No resize waits in [`Requests::resize`]: no size has both halves all ones.
@@ -286,6 +290,7 @@ impl Requests {
             processing_stopped: AtomicBool::new(false),
             process_called: AtomicBool::new(false),
             processing_told: AtomicBool::new(false),
+            progress: progress::idle(),
         }
     }
 }
@@ -346,6 +351,8 @@ pub(crate) struct Ui {
     pub(crate) restoring_state: bool,
     pub(crate) timers: Vec<Timer>,
     pub(crate) fds: Vec<Fd>,
+    /// The operations the host shows progress for, by `progress::slot`.
+    pub(crate) progress: [Option<progress::Shown>; 2],
 }
 
 pub(crate) struct Instance {
@@ -420,6 +427,7 @@ fn table_sources<'a>(
                     .chain(user_presets.iter().map(|preset| preset.name.clone()))
                     .collect()
             }),
+        note_names: caps.note_name.is_some(),
         mpe: caps.input_dialects().contains(NoteDialects::MIDI_MPE),
         page_order: caps
             .remote_controls
@@ -572,6 +580,7 @@ impl Instance {
                 restoring_state: false,
                 timers: Vec::new(),
                 fds: Vec::new(),
+                progress: [None; 2],
             }),
             requests,
             edits: SpscRing::new(EDIT_QUEUE),

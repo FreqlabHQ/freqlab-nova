@@ -60,7 +60,7 @@
 //!
 //! [[midi_map]]               # a controller that moves a parameter
 //! param = "cutoff"
-//! controller = "cc74"        # or "pitch-bend", "channel-pressure"
+//! controller = "cc74"        # or "pitch-bend", "channel-pressure", "registered-0-5"
 //! channel = 0                # every channel when absent
 //! ```
 
@@ -70,6 +70,7 @@ use std::path::Path;
 use serde::Deserialize;
 
 pub use audio::{AudioSection, BusConfigDecl, BusDecl, BusDirection, IoConfigDecl, IoConfigSpec};
+pub use midi_map::{MidiControllerDecl, MidiMapDecl};
 pub use remote_pages::{
     PAGE_SIZE, PresetsSection, RemoteControlDecl, RemoteControlTable, RemotePageDecl,
     ResolvedControl, ResolvedPage,
@@ -169,48 +170,6 @@ pub struct KeyswitchDecl {
     /// The range's last key when a range of keys selects it (a key-range switch).
     #[serde(default)]
     pub key_max: Option<u8>,
-}
-
-/// A MIDI controller that moves a parameter (`[[midi_map]]`). Inside the plugin for CLAP
-/// and AU hosts' MIDI; VST3 hosts are told the mapping (`IMidiMapping`) and send the
-/// parameter instead.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MidiMapDecl {
-    /// The parameter's key.
-    pub param: String,
-    /// `"cc0"` .. `"cc127"`, `"pitch-bend"` or `"channel-pressure"`.
-    pub controller: String,
-    /// 0..=15; every channel when absent.
-    #[serde(default)]
-    pub channel: Option<u8>,
-}
-
-/// A controller a `[[midi_map]]` names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum MidiControllerDecl {
-    /// `"cc0"` .. `"cc127"`: a control change, by controller number (0..=127).
-    Cc(u8),
-    /// `"pitch-bend"`: the channel's pitch wheel.
-    PitchBend,
-    /// `"channel-pressure"`: channel (mono) aftertouch.
-    ChannelPressure,
-}
-
-impl MidiControllerDecl {
-    /// Reads a `[[midi_map]] controller` value. `None` for anything but `cc0` .. `cc127`,
-    /// `pitch-bend` or `channel-pressure`.
-    pub fn parse(text: &str) -> Option<Self> {
-        match text {
-            "pitch-bend" => Some(Self::PitchBend),
-            "channel-pressure" => Some(Self::ChannelPressure),
-            cc => cc
-                .strip_prefix("cc")
-                .and_then(|number| number.parse::<u8>().ok())
-                .filter(|number| *number < 128)
-                .map(Self::Cc),
-        }
-    }
 }
 
 /// A name the host shows for one key, e.g. a drum map entry (CLAP note-name).
@@ -1005,6 +964,7 @@ impl NovaManifest {
 }
 
 mod audio;
+mod midi_map;
 mod plugin_manifest;
 mod remote_pages;
 mod resolve;

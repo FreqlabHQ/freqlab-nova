@@ -484,8 +484,8 @@ pub(crate) fn merge_track_info(previous: Option<TrackInfo>, update: TrackInfo) -
 }
 
 /// **Ardour's run loop services only socket fds.** It takes the plugin's fds through
-/// `IRunLoop` but watches only sockets, so a plugin that waits on an eventfd or a pipe (its
-/// editor's run loop wakes through an eventfd) would stall until something else ran it.
+/// `IRunLoop` but watches only sockets, so a plugin that waits on an eventfd or a pipe would
+/// stall until something else ran it (Nova's own run loop wakes through a socket for this).
 /// The idle tick polls every fd the host doesn't watch: those that aren't sockets, and all
 /// of them while no host run loop took them (no editor open).
 ///

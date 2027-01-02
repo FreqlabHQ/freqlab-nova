@@ -5,8 +5,10 @@
 //! loops, and initialising GTK inside a GTK2 host breaks it. So this backend uses no GLib or
 //! GTK. Work is queued here and run by [`PlatformRunLoop::dispatch`] on the run loop thread:
 //!
-//! - an `eventfd` ([`PlatformRunLoop::wake_fd`]) becomes readable whenever work is queued
-//!   (a cross-thread send, a new timer, a stop request), so a host can watch it;
+//! - a socket ([`PlatformRunLoop::wake_fd`]) becomes readable whenever work is queued (a
+//!   cross-thread send, a new timer, a stop request), so a host can watch it. It is one end
+//!   of a socket pair rather than an eventfd because some hosts' run loops service only
+//!   socket fds (Ardour's VST3 `IRunLoop`);
 //! - `dispatch` runs queued callbacks and due timers and returns the time until the next
 //!   timer, so a host-driven caller knows when to come back.
 //!
@@ -49,45 +51,64 @@ impl PollSession {
     }
 }
 
-/// The non-blocking, close-on-exec eventfd that signals queued work.
-struct WakeFd(OwnedFd);
+/// [Freqlab Nova] The non-blocking, close-on-exec socket pair that signals queued work:
+/// a byte written to one end makes the other, the wake fd, readable. A socket rather than
+/// an eventfd because some hosts' run loops watch only sockets (Ardour's VST3 `IRunLoop`).
+struct WakeFd {
+    /// The end hosts watch.
+    read: OwnedFd,
+    write: OwnedFd,
+}
 
 impl WakeFd {
     fn new() -> io::Result<Self> {
-        // SAFETY: eventfd has no memory preconditions; the result is checked.
-        let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
-        if fd < 0 {
+        let mut pair = [0; 2];
+        let kind = libc::SOCK_STREAM | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC;
+        // SAFETY: `pair` holds the two fds socketpair writes; the result is checked.
+        if unsafe { libc::socketpair(libc::AF_UNIX, kind, 0, pair.as_mut_ptr()) } != 0 {
             return Err(io::Error::last_os_error());
         }
-        // SAFETY: `fd` is a new descriptor that nothing else owns.
-        Ok(Self(unsafe { OwnedFd::from_raw_fd(fd) }))
+        // SAFETY: two new descriptors that nothing else owns.
+        let (read, write) =
+            unsafe { (OwnedFd::from_raw_fd(pair[0]), OwnedFd::from_raw_fd(pair[1])) };
+        Ok(Self { read, write })
     }
 
-    /// Makes the fd readable. Never blocks: a saturated counter is still readable.
+    /// Makes the wake fd readable. Never blocks: with the socket's buffer full, it is
+    /// readable already.
     fn signal(&self) {
-        let one: u64 = 1;
-        // SAFETY: writes 8 bytes from a live u64 to an fd this struct owns.
+        let one = 1_u8;
+        // SAFETY: sends 1 byte from a live u8 on a socket this struct owns; MSG_NOSIGNAL:
+        // never SIGPIPE, though the other end lives as long as this one.
         let _ = unsafe {
-            libc::write(
-                self.0.as_raw_fd(),
-                (&one as *const u64).cast(),
-                std::mem::size_of::<u64>(),
+            libc::send(
+                self.write.as_raw_fd(),
+                (&one as *const u8).cast(),
+                1,
+                libc::MSG_NOSIGNAL,
             )
         };
     }
 
-    /// Resets the counter so a level-triggered watcher stops reporting the fd readable.
+    /// Reads every pending byte so a level-triggered watcher stops reporting the fd
+    /// readable.
     fn drain(&self) {
-        let mut value: u64 = 0;
-        // SAFETY: reads 8 bytes into a live u64 from an fd this struct owns; a non-blocking
-        // read of an unsignalled eventfd fails with EAGAIN, which is fine.
-        let _ = unsafe {
-            libc::read(
-                self.0.as_raw_fd(),
-                (&mut value as *mut u64).cast(),
-                std::mem::size_of::<u64>(),
-            )
-        };
+        let mut buffer = [0_u8; 64];
+        loop {
+            // SAFETY: reads into a live buffer of its length from a socket this struct
+            // owns; a non-blocking read with nothing pending fails with EAGAIN.
+            let read = unsafe {
+                libc::recv(
+                    self.read.as_raw_fd(),
+                    buffer.as_mut_ptr().cast(),
+                    buffer.len(),
+                    0,
+                )
+            };
+            if read < buffer.len() as isize {
+                break;
+            }
+        }
     }
 
     /// Waits until the fd is readable or `timeout` passes (`None`: no limit).
@@ -101,7 +122,7 @@ impl WakeFd {
             None => -1,
         };
         let mut pollfd = libc::pollfd {
-            fd: self.0.as_raw_fd(),
+            fd: self.read.as_raw_fd(),
             events: libc::POLLIN,
             revents: 0,
         };
@@ -141,7 +162,7 @@ impl PlatformRunLoop {
     pub(crate) fn new() -> Self {
         let wake = WakeFd::new().unwrap_or_else(|error| {
             // Only fd exhaustion gets here; without a wake fd the run loop can't work.
-            let message = format!("run loop: eventfd failed: {error}");
+            let message = format!("run loop: socketpair failed: {error}");
             log::error!("{message}");
             panic!("{message}");
         });
@@ -164,7 +185,7 @@ impl PlatformRunLoop {
     /// hold it weakly): unregister it from the host before the last `RunLoopGuard` is
     /// released.
     pub(crate) fn wake_fd(&self) -> RawFd {
-        self.shared.wake.0.as_raw_fd()
+        self.shared.wake.read.as_raw_fd()
     }
 
     /// Runs queued callbacks, then the timers that were due when it started, and returns the
@@ -385,6 +406,27 @@ mod tests {
         assert_eq!(run_loop.dispatch(), None);
         assert_eq!(ran.load(Ordering::SeqCst), 1);
         assert!(!is_readable(run_loop.wake_fd()));
+    }
+
+    #[test]
+    fn the_wake_fd_is_a_socket_and_stays_readable_however_often_it_is_signalled() {
+        let run_loop = PlatformRunLoop::new();
+        let fd = run_loop.wake_fd();
+        // SAFETY: `fstat` writes only into `stat`.
+        let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+        // SAFETY: as above, for a live fd.
+        assert_eq!(unsafe { libc::fstat(fd, &mut stat) }, 0);
+        assert_eq!(stat.st_mode & libc::S_IFMT, libc::S_IFSOCK);
+        // More signals than the socket's buffer holds: none blocks, and one dispatch
+        // empties it.
+        let sender = run_loop.new_sender();
+        for _ in 0..100_000 {
+            run_loop.shared.wake.signal();
+        }
+        assert!(sender.send(|| {}));
+        assert!(is_readable(fd));
+        run_loop.dispatch();
+        assert!(!is_readable(fd));
     }
 
     #[test]

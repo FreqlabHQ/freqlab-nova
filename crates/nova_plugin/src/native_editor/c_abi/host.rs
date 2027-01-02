@@ -101,6 +101,8 @@ impl HostBlock {
                 request_reload,
                 param_menu,
                 perform_param_menu,
+                bus_config,
+                request_bus_config,
             },
             context,
             strings,
@@ -670,5 +672,27 @@ unsafe extern "C" fn perform_param_menu(host: HostPtr, index: u32, action: u32) 
         block
             .param(index)
             .is_some_and(|index| block.context.perform_param_menu(index, action))
+    })
+}
+
+unsafe extern "C" fn bus_config(host: HostPtr, buffer: *mut c_char, capacity: usize) -> usize {
+    // SAFETY: Nova's host, passed back by the editor.
+    let Some(block) = (unsafe { host_block(host) }) else {
+        return 0;
+    };
+    guard("nova_editor_host bus_config", 0, || {
+        let json = block.context.shared().bus_config_json().to_string();
+        // SAFETY: the editor's buffer of `capacity` bytes.
+        unsafe { copy_out(&json, buffer, capacity) }
+    })
+}
+
+unsafe extern "C" fn request_bus_config(host: HostPtr, index: u32) -> bool {
+    // SAFETY: Nova's host, passed back by the editor.
+    let Some(block) = (unsafe { host_block(host) }) else {
+        return false;
+    };
+    guard("nova_editor_host request_bus_config", false, || {
+        block.context.request_bus_config(index as usize)
     })
 }

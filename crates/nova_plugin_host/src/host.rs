@@ -141,7 +141,8 @@ pub enum HostRequest {
     /// The plugin suggests showing this remote-control page.
     RemoteControlsSuggestPage(u32),
     /// The note names changed (read them again with
-    /// [`ClapInstance::note_names`](crate::ClapInstance::note_names)).
+    /// [`ClapInstance::note_names`](crate::ClapInstance::note_names), or a VST3's with
+    /// `Vst3Instance::note_names`, which a program list change announces too).
     NoteNamesChanged,
     /// The voice count or capacity changed (read it again with
     /// [`ClapInstance::voice_info`](crate::ClapInstance::voice_info)).

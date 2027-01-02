@@ -277,6 +277,12 @@ impl Shared {
             serde_json::Value::Object(map) => map,
             _ => DataMap::new(),
         };
+        if !data.is_empty() && self.active.sample_rate() > 0.0 {
+            // Prepared on the worker, which says when it's done.
+            self.host
+                .state
+                .progress(nova_plugin_api::ProgressKind::StateLoad, Some(0.0));
+        }
         self.set_data(data, true);
         if mode == Restore::Preset {
             self.gestures

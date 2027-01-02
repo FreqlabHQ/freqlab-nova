@@ -1,5 +1,0 @@
-# Deliberate exceptions to the repository's source rules (`cargo xtask quality`).
-
-[[file_length.allow]]
-path = "src/nova_schema.rs"
-reason = "The whole plugin.toml schema in one place: every section's types sit beside each other so the manifest reads top to bottom as the file it describes, one line past the limit."

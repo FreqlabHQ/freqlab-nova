@@ -17,6 +17,9 @@ use vst3::Steinberg::Vst::ParameterInfo_::ParameterFlags_::{
 
 const MIDI_PROXY_FIRST_ID: u32 = 0x00b0_0000;
 const PRESET_SELECTOR_FIRST_ID: u32 = 0x00c0_0000;
+/// The ID of the program list that carries a plugin's key names when it has no other
+/// (`ProgramList::Notes`). Program lists aren't parameters; this one has none.
+const NOTE_LIST_ID: i32 = 0x00d0_0000;
 /// VST3's controller numbers: CC 0..=127, aftertouch, pitch bend.
 pub(crate) const CONTROLLERS: usize = ControllerNumbers_::kCountCtrlNumber as usize;
 pub(crate) const PROGRAM_CHANGE: i16 = ControllerNumbers_::kCtrlProgramChange as i16;
@@ -108,12 +111,16 @@ pub(crate) enum ProgramList {
     MidiChannel { id: i32, channel: u8 },
     /// The plugin's factory presets.
     Presets { id: i32, names: Vec<String> },
+    /// The keys' names alone, for a plugin with names and no other list: VST3 hosts read
+    /// key names (a drum map) from a program list. One program, selected by no parameter.
+    Notes,
 }
 
 impl ProgramList {
     pub(crate) fn id(&self) -> i32 {
         match self {
             Self::MidiChannel { id, .. } | Self::Presets { id, .. } => *id,
+            Self::Notes => NOTE_LIST_ID,
         }
     }
 
@@ -121,6 +128,7 @@ impl ProgramList {
         match self {
             Self::MidiChannel { .. } => "Program Changes",
             Self::Presets { .. } => "Presets",
+            Self::Notes => "Notes",
         }
     }
 
@@ -128,6 +136,7 @@ impl ProgramList {
         match self {
             Self::MidiChannel { .. } => 128,
             Self::Presets { names, .. } => names.len() as i32,
+            Self::Notes => 1,
         }
     }
 
@@ -139,6 +148,7 @@ impl ProgramList {
             Self::Presets { names, .. } => usize::try_from(index)
                 .ok()
                 .and_then(|index| names.get(index).cloned()),
+            Self::Notes => (index == 0).then(|| "Default".to_string()),
         }
     }
 }
@@ -152,6 +162,8 @@ pub(crate) struct TableSources<'a> {
     /// The plugin loads presets, and these are their names: the factory presets, then the
     /// user's.
     pub(crate) presets: Option<Vec<String>>,
+    /// The plugin names keys: they need a program list, made for them if there is none.
+    pub(crate) note_names: bool,
     pub(crate) mpe: bool,
     /// Parameter IDs in the order of the plugin's remote-control pages, listed first
     /// (`quirks::list_pages_first`).
@@ -219,6 +231,10 @@ impl ParamTable {
         }
         if let Some(presets) = &sources.presets {
             table.add_preset_selector(presets);
+        }
+        if sources.note_names && table.program_lists.is_empty() {
+            table.units[0].program_list = NOTE_LIST_ID;
+            table.program_lists.push(ProgramList::Notes);
         }
         table
     }
@@ -341,7 +357,7 @@ impl ParamTable {
     pub(crate) fn midi_channel_of_list(&self, id: i32) -> Option<u8> {
         match self.program_list(id)? {
             ProgramList::MidiChannel { channel, .. } => Some(*channel),
-            ProgramList::Presets { .. } => None,
+            ProgramList::Presets { .. } | ProgramList::Notes => None,
         }
     }
 
@@ -635,6 +651,7 @@ pub(crate) mod tests {
             midi_proxies: false,
             midi_channels: 1,
             presets: None,
+            note_names: false,
             mpe: false,
             page_order: Vec::new(),
         })
@@ -651,6 +668,7 @@ pub(crate) mod tests {
             midi_proxies: midi,
             midi_channels: 1,
             presets: presets.then(preset_names),
+            note_names: false,
             mpe: false,
             page_order,
         })
@@ -730,6 +748,7 @@ pub(crate) mod tests {
                 midi_proxies: true,
                 midi_channels: channels,
                 presets: Some(preset_names()),
+                note_names: false,
                 mpe: false,
                 page_order: Vec::new(),
             })
@@ -826,5 +845,30 @@ pub(crate) mod tests {
         let proxy = table(true, false);
         let proxy = proxy.get(proxy.midi_proxy(0, 1).unwrap()).unwrap();
         assert_eq!(proxy.flags & kCanAutomate as i32, 0);
+    }
+
+    #[test]
+    fn key_names_get_a_list_of_their_own_only_without_another() {
+        let params = Params(Vec::new());
+        let sources = |midi_proxies: bool, presets: bool| TableSources {
+            params: &params,
+            midi_proxies,
+            midi_channels: 1,
+            presets: presets.then(preset_names),
+            note_names: true,
+            mpe: false,
+            page_order: Vec::new(),
+        };
+        let alone = ParamTable::build(&sources(false, false));
+        assert_eq!(alone.units()[0].program_list, NOTE_LIST_ID);
+        let list = alone.program_list(NOTE_LIST_ID).unwrap();
+        assert_eq!((list.name(), list.count()), ("Notes", 1));
+        assert_eq!(list.program_name(0).as_deref(), Some("Default"));
+        assert_eq!(alone.midi_channel_of_list(NOTE_LIST_ID), None);
+        assert!(alone.selector().is_none(), "selected by no parameter");
+        for (midi, presets) in [(true, false), (false, true)] {
+            let table = ParamTable::build(&sources(midi, presets));
+            assert!(table.program_list(NOTE_LIST_ID).is_none());
+        }
     }
 }

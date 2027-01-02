@@ -562,7 +562,8 @@ impl NovaManifest {
             }
             let Some(controller) = MidiControllerDecl::parse(&map.controller) else {
                 return Err(in_map(format_args!(
-                    "controller {:?} must be cc0..cc127, pitch-bend or channel-pressure",
+                    "controller {:?} must be cc0..cc127, pitch-bend, channel-pressure, \
+                     registered-B-I or assignable-B-I (B, I 0..=127)",
                     map.controller
                 )));
             };

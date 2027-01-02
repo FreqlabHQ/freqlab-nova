@@ -314,6 +314,19 @@ unsafe extern "C" {
         index: i32,
         out: *mut Text,
     ) -> bool;
+    pub(crate) fn nova_vst3_take_program_list_changed(plugin: *mut NovaVst3Plugin) -> bool;
+    pub(crate) fn nova_vst3_has_pitch_names(
+        plugin: *mut NovaVst3Plugin,
+        list_id: i32,
+        program: i32,
+    ) -> bool;
+    pub(crate) fn nova_vst3_pitch_name(
+        plugin: *mut NovaVst3Plugin,
+        list_id: i32,
+        program: i32,
+        pitch: i16,
+        out: *mut Text,
+    ) -> bool;
     pub(crate) fn nova_vst3_program_param(
         plugin: *mut NovaVst3Plugin,
         list_id: i32,

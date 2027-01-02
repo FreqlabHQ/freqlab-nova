@@ -619,3 +619,34 @@ fn the_host_gives_novas_own_parameter_menu_as_json() {
         assert!(!(table.perform_param_menu)(host, 999, 7));
     }
 }
+
+#[test]
+fn the_host_gives_and_asks_for_bus_sets() {
+    let (shared, context) = super::super::tests::context_for(&super::super::tests::BUS_SETS);
+    let block = HostHandle::new(context);
+    let host = block.as_ptr();
+    // SAFETY: the handle's own table, alive while `block` is.
+    let table = unsafe { &*host };
+    let mut buffer = [0 as c_char; 128];
+    // SAFETY: the host's function with its own host and a buffer of the size given.
+    let length = unsafe { (table.bus_config)(host, buffer.as_mut_ptr(), buffer.len()) };
+    assert!(length < buffer.len());
+    // SAFETY: NUL-terminated by `bus_config`.
+    let text = unsafe { CStr::from_ptr(buffer.as_ptr()) }.to_str().unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(text).unwrap(),
+        serde_json::json!({ "index": 0, "names": ["Stereo", "With side-chain"] })
+    );
+    // SAFETY: as above.
+    unsafe {
+        assert!(!(table.request_bus_config)(host, 2));
+        assert!((table.request_bus_config)(host, 1));
+    }
+    assert_eq!(
+        shared
+            .ports
+            .bus_config_request
+            .load(std::sync::atomic::Ordering::Acquire),
+        2
+    );
+}

@@ -60,6 +60,7 @@ impl Instance {
         {
             view.request_resize((resize >> 32) as u32, resize as u32);
         }
+        self.sync_progress();
         if !crate::idle::has_host_timers(self) {
             self.fire_timers();
         }

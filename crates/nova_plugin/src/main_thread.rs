@@ -138,6 +138,9 @@ pub struct MainContext<'a> {
     pub(crate) bus_config_request: &'a std::sync::atomic::AtomicU32,
     pub(crate) bus_config: u32,
     pub(crate) bus_config_count: usize,
+    /// Asks the host to switch an extra bus on or off ([`MainContext::request_aux_bus_active`]).
+    pub(crate) request_aux_active: &'a dyn Fn(bool, usize, bool) -> bool,
+    pub(crate) host_state: &'a dyn nova_plugin_api::HostState,
     pub(crate) track: Option<crate::TrackInfo>,
     pub(crate) midi_map: &'a crate::midi_map::MidiMap,
     pub(crate) midi_learn: bool,
@@ -329,6 +332,34 @@ impl MainContext<'_> {
         self.bus_config_request
             .store(index as u32 + 1, Ordering::Release);
         true
+    }
+
+    /// Asks the host to switch extra bus `bus` of the inputs or outputs
+    /// (`nova_generated::bus` order) on or off, as the user would on the track: a
+    /// side-chain the plugin needs now. True when the host took the request (VST3
+    /// `requestBusActivation`); the switch itself arrives as the host's always does
+    /// ([`Block::is_aux_input_active`](crate::Block::is_aux_input_active)). False for a
+    /// bus the selected bus set gives no port, and in CLAP, AU, AAX and the standalone,
+    /// which have no such request (the standalone's buses follow its routing).
+    pub fn request_aux_bus_active(&mut self, is_input: bool, bus: usize, active: bool) -> bool {
+        (self.request_aux_active)(is_input, bus, active)
+    }
+
+    /// Shows how far work the user started is, 0 to 1 (clamped), where the host shows
+    /// progress (VST3 `IProgress`); `None` when it's over. For a
+    /// [`Job`](crate::threads::Job): report its
+    /// [`progress`](crate::threads::Job::progress) from [`MainThread::idle`], and `None`
+    /// once it finished. Hosts without progress show nothing.
+    pub fn report_progress(&mut self, fraction: Option<f32>) {
+        let fraction = fraction.map(|fraction| {
+            if fraction.is_nan() {
+                0.0
+            } else {
+                f64::from(fraction.clamp(0.0, 1.0))
+            }
+        });
+        self.host_state
+            .progress(nova_plugin_api::ProgressKind::Task, fraction);
     }
 }
 

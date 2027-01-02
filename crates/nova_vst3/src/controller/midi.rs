@@ -1,6 +1,7 @@
 //! `IMidiMapping`, `IMidiMapping2`, `IMidiLearn` and `IMidiLearn2`: MIDI controllers as
-//! parameters. A MIDI 2.0 host reads every assignment at once through `IMidiMapping2`;
-//! others ask controller by controller. Both answer from [`Assignments`].
+//! parameters. A MIDI 2.0 host reads every assignment at once through `IMidiMapping2`,
+//! registered and assignable controllers included; others ask controller by controller.
+//! Both answer from [`Assignments`].
 
 use vst3::Steinberg::Vst::BusDirections_::kInput;
 use vst3::Steinberg::Vst::{
@@ -16,7 +17,8 @@ use crate::instance::Instance;
 use crate::params::{CONTROLLERS, ParamTable};
 use crate::sdk::{
     IMidiLearn2Trait, IMidiMapping2Trait, Midi1ControllerParamIDAssignment,
-    Midi1ControllerParamIDAssignmentList, Midi2Controller, Midi2ControllerParamIDAssignmentList,
+    Midi1ControllerParamIDAssignmentList, Midi2Controller, Midi2ControllerParamIDAssignment,
+    Midi2ControllerParamIDAssignmentList,
 };
 
 /// VST3's controller number as the core's.
@@ -29,6 +31,29 @@ fn controller_of(number: CtrlNumber) -> Option<MidiController> {
         n if n == kCtrlProgramChange as CtrlNumber => MidiController::ProgramChange,
         n if n == kCtrlPolyPressure as CtrlNumber => MidiController::PolyPressure,
         _ => return None,
+    })
+}
+
+/// A MIDI 2.0 registered or assignable controller as the core's.
+pub(crate) fn midi2_controller_of(controller: Midi2Controller) -> MidiController {
+    let (bank, index) = (controller.byte1 & 0x7f, controller.byte2 & 0x7f);
+    if controller.byte1 & 0x80 != 0 {
+        MidiController::Registered { bank, index }
+    } else {
+        MidiController::Assignable { bank, index }
+    }
+}
+
+/// The core's MIDI 2.0 controller as VST3's; `None` for a MIDI 1.0 one.
+pub(crate) fn midi2_controller(controller: MidiController) -> Option<Midi2Controller> {
+    let (registered, bank, index) = match controller {
+        MidiController::Registered { bank, index } => (0x80, bank, index),
+        MidiController::Assignable { bank, index } => (0, bank, index),
+        _ => return None,
+    };
+    Some(Midi2Controller {
+        byte1: registered | (bank & 0x7f),
+        byte2: index & 0x7f,
     })
 }
 
@@ -56,23 +81,29 @@ impl<'a> Assignments<'a> {
         }
     }
 
+    /// The parameter the plugin maps `controller` on `channel` of event bus `bus` to.
+    fn mapped(&self, bus: int32, channel: int16, controller: MidiController) -> Option<ParamID> {
+        if !(0..16).contains(&channel) {
+            return None;
+        }
+        let port = *usize::try_from(bus)
+            .ok()
+            .and_then(|bus| self.ports.get(bus))?;
+        let mapping = self.instance.caps.midi_mapping.as_ref()?;
+        // A plugin that maps controllers itself answers for any of its note inputs.
+        let param = mapping.controller_param(port, channel as u8, controller)?;
+        Some(param & nova_plugin_api::PARAM_ID_MASK)
+    }
+
     /// The parameter `number` on `channel` of event bus `bus` moves.
     fn param(&self, bus: int32, channel: int16, number: CtrlNumber) -> Option<ParamID> {
         if !(0..16).contains(&channel) {
             return None;
         }
-        let port = usize::try_from(bus)
-            .ok()
-            .and_then(|bus| self.ports.get(bus))
-            .copied();
-        // A plugin that maps controllers itself answers for any of its note inputs.
-        if let (Some(mapping), Some(controller), Some(port)) = (
-            self.instance.caps.midi_mapping.as_ref(),
-            controller_of(number),
-            port,
-        ) && let Some(param) = mapping.controller_param(port, channel as u8, controller)
+        if let Some(param) =
+            controller_of(number).and_then(|controller| self.mapped(bus, channel, controller))
         {
-            return Some(param & nova_plugin_api::PARAM_ID_MASK);
+            return Some(param);
         }
         // The proxies belong to the first event bus, as in the wrapper builds.
         if bus != 0 {
@@ -82,6 +113,44 @@ impl<'a> Assignments<'a> {
             .ok()
             .filter(|&number| number < CONTROLLERS)
             .and_then(|number| self.table.midi_proxy(channel as usize, number))
+    }
+
+    /// Every MIDI 2.0 assignment, bus by bus, channel by channel: what
+    /// [`mapped`](Self::mapped) answers for each registered or assignable controller the
+    /// plugin maps on some channel.
+    fn all_midi2(&self) -> Vec<Midi2ControllerParamIDAssignment> {
+        let Some(mapping) = self.instance.caps.midi_mapping.as_ref() else {
+            return Vec::new();
+        };
+        let mut controllers: Vec<MidiController> = mapping
+            .mappings()
+            .into_iter()
+            .map(|mapped| mapped.controller)
+            .filter(|controller| controller.is_midi2())
+            .collect();
+        controllers.sort_by_key(|&controller| {
+            midi2_controller(controller).map(|vst3| (vst3.byte1, vst3.byte2))
+        });
+        controllers.dedup();
+        let mut all = Vec::new();
+        for bus in 0..self.ports.len() as int32 {
+            for channel in 0..16 {
+                for &controller in &controllers {
+                    if let (Some(id), Some(vst3)) = (
+                        self.mapped(bus, channel, controller),
+                        midi2_controller(controller),
+                    ) {
+                        all.push(Midi2ControllerParamIDAssignment {
+                            pId: id,
+                            busIndex: bus,
+                            channel: channel as u8,
+                            controller: vst3,
+                        });
+                    }
+                }
+            }
+        }
+        all
     }
 
     /// Every assignment, bus by bus, channel by channel: what [`param`](Self::param)
@@ -135,25 +204,49 @@ impl<const O: u8> IMidiMappingTrait for ControllerObject<O> {
     }
 }
 
-/// The core maps MIDI 1.0 controllers only: no MIDI 2.0 assignments.
 impl<const O: u8> IMidiMapping2Trait for ControllerObject<O> {
-    unsafe fn getNumMidi2ControllerAssignments(&self, _direction: BusDirections) -> uint32 {
+    unsafe fn getNumMidi2ControllerAssignments(&self, direction: BusDirections) -> uint32 {
         guard(
             "vst3 IMidiMapping2::getNumMidi2ControllerAssignments",
             0,
-            || 0,
+            || match self.instance() {
+                Some(instance) if direction == kInput as BusDirections => {
+                    Assignments::of(&instance).all_midi2().len() as uint32
+                }
+                _ => 0,
+            },
         )
     }
 
     unsafe fn getMidi2ControllerAssignments(
         &self,
-        _direction: BusDirections,
-        _list: *const Midi2ControllerParamIDAssignmentList,
+        direction: BusDirections,
+        list: *const Midi2ControllerParamIDAssignmentList,
     ) -> tresult {
         guard(
             "vst3 IMidiMapping2::getMidi2ControllerAssignments",
             kResultFalse,
-            || kResultFalse,
+            || {
+                // SAFETY: the host's list for the call, or null.
+                let Some(list) = (unsafe { list.as_ref() }) else {
+                    return kInvalidArgument;
+                };
+                if list.map.is_null() && list.count > 0 {
+                    return kInvalidArgument;
+                }
+                let Some(instance) = self.instance() else {
+                    return kResultFalse;
+                };
+                if direction != kInput as BusDirections {
+                    return kResultTrue;
+                }
+                let all = Assignments::of(&instance).all_midi2();
+                for (at, assignment) in all.into_iter().take(list.count as usize).enumerate() {
+                    // SAFETY: the host allocated `count` entries at `map`.
+                    unsafe { list.map.add(at).write(assignment) };
+                }
+                kResultTrue
+            },
         )
     }
 
@@ -205,12 +298,11 @@ impl<const O: u8> IMidiMapping2Trait for ControllerObject<O> {
 
 impl<const O: u8> ControllerObject<O> {
     /// A controller the user moved, for the plugin's MIDI learn.
-    fn learn(&self, bus: int32, channel: int16, number: CtrlNumber) -> tresult {
+    fn learn(&self, bus: int32, channel: int16, controller: Option<MidiController>) -> tresult {
         let Some(instance) = self.instance() else {
             return kResultFalse;
         };
-        let (Some(learn), Some(controller)) =
-            (instance.caps.midi_learn.as_ref(), controller_of(number))
+        let (Some(learn), Some(controller)) = (instance.caps.midi_learn.as_ref(), controller)
         else {
             return kResultFalse;
         };
@@ -243,23 +335,25 @@ impl<const O: u8> IMidiLearnTrait for ControllerObject<O> {
         guard(
             "vst3 IMidiLearn::onLiveMIDIControllerInput",
             kResultFalse,
-            || self.learn(bus, channel, number),
+            || self.learn(bus, channel, controller_of(number)),
         )
     }
 }
 
-/// The core learns MIDI 1.0 controllers only.
 impl<const O: u8> IMidiLearn2Trait for ControllerObject<O> {
     unsafe fn onLiveMidi2ControllerInput(
         &self,
-        _bus: int32,
-        _channel: u8,
-        _controller: Midi2Controller,
+        bus: int32,
+        channel: u8,
+        controller: Midi2Controller,
     ) -> tresult {
         guard(
             "vst3 IMidiLearn2::onLiveMidi2ControllerInput",
             kResultFalse,
-            || kResultFalse,
+            || {
+                let controller = midi2_controller_of(controller);
+                self.learn(bus, int16::from(channel), Some(controller))
+            },
         )
     }
 
@@ -272,7 +366,7 @@ impl<const O: u8> IMidiLearn2Trait for ControllerObject<O> {
         guard(
             "vst3 IMidiLearn2::onLiveMidi1ControllerInput",
             kResultFalse,
-            || self.learn(bus, int16::from(channel), number),
+            || self.learn(bus, int16::from(channel), controller_of(number)),
         )
     }
 }

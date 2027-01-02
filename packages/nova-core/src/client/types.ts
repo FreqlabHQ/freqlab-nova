@@ -494,7 +494,8 @@ export type MidiMap = {
     key: string;
     /** 0..15, or `null` for every channel. */
     channel: number | null;
-    /** `"cc74"`, `"pitch-bend"` or `"channel-pressure"`. */
+    /** `"cc74"`, `"pitch-bend"`, `"channel-pressure"`, or a MIDI 2.0 controller,
+     * `"registered-0-5"` or `"assignable-1-20"` (bank, then index). */
     controller: string;
   }[];
 };
