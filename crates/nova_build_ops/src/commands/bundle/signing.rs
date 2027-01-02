@@ -12,7 +12,7 @@ use crate::process::Run;
 use crate::process::split_command_line;
 use crate::targets::{Platform, PluginFormat};
 
-const PACE_HINT: &str = "Pro Tools release builds load only PACE-signed AAX (set NOVA_PACE_WRAPTOOL, NOVA_PACE_ACCOUNT, NOVA_PACE_WCGUID, and on Windows NOVA_PACE_KEYFILE and NOVA_PACE_KEYPASSWORD)";
+const PACE_HINT: &str = "Pro Tools release builds load only PACE-signed AAX (set NOVA_PACE_WRAPTOOL, NOVA_PACE_ACCOUNT, NOVA_PACE_WCGUID, and on Windows NOVA_PACE_SIGNID, or NOVA_PACE_KEYFILE and NOVA_PACE_KEYPASSWORD)";
 
 /// The macOS identities and notary profile set in the environment.
 pub(crate) struct MacosCredentials {
@@ -150,15 +150,32 @@ fn sign_macos_aax(path: &Path, identity: Option<&str>) -> Result<String> {
     }
 }
 
-/// An AAX on Windows. With PACE configured, wraptool wraps it and signs it with the
-/// Authenticode certificate in `NOVA_PACE_KEYFILE`. Without, it still gets the signature
-/// the other formats get from `NOVA_WINDOWS_SIGN_COMMAND`.
+/// An AAX on Windows. With PACE configured, the code nested in it (the plugin-hosting
+/// helper, libraries among its resources) is signed with `NOVA_WINDOWS_SIGN_COMMAND`
+/// first, then wraptool wraps it and signs it with the Authenticode certificate
+/// [`WindowsKey`] names. Without PACE, it still gets the signature the other formats get
+/// from `NOVA_WINDOWS_SIGN_COMMAND`.
 fn sign_windows_aax(path: &Path) -> Result<String> {
     if let Some(pace) = PaceTool::from_env() {
-        let key = WindowsKey::from_env().ok_or(
-            "NOVA_PACE_WRAPTOOL is set, but wraptool signs an AAX on Windows with an Authenticode certificate: set NOVA_PACE_KEYFILE to its .pfx and NOVA_PACE_KEYPASSWORD to its password",
+        let key = WindowsKey::from_env()?.ok_or(
+            "NOVA_PACE_WRAPTOOL is set, but wraptool signs an AAX on Windows with an Authenticode certificate: set NOVA_PACE_SIGNID to its thumbprint in the certificate store (a token, HSM or cloud-signing certificate), or NOVA_PACE_KEYFILE to its .pfx and NOVA_PACE_KEYPASSWORD to its password",
         )?;
-        return pace.sign(path, &Key::Windows(key));
+        let nested: Vec<_> = files_in(path)?
+            .into_iter()
+            .filter(|file| is_nested_windows_code(file))
+            .collect();
+        let signer = WindowsSigner::from_env()?;
+        if let Some(signer) = &signer {
+            for file in &nested {
+                signer.sign_file(file)?;
+            }
+        }
+        let signed = pace.sign(path, &Key::Windows(key))?;
+        return Ok(if nested.is_empty() || signer.is_some() {
+            signed
+        } else {
+            format!("{signed}; the code inside it is unsigned (set {WINDOWS_SIGN_COMMAND})")
+        });
     }
     match WindowsSigner::from_env()? {
         Some(signer) => {
@@ -174,22 +191,56 @@ struct PaceTool {
     wraptool: String,
     account: String,
     wcguid: String,
+    /// `NOVA_PACE_EXTRA_SIGNING_OPTIONS`: passed to the platform's signing tool through
+    /// wraptool's `--extrasigningoptions`.
+    extra_signing_options: Option<String>,
 }
 
 /// The Authenticode certificate wraptool signs a Windows AAX with.
-struct WindowsKey {
-    /// `NOVA_PACE_KEYFILE`: the certificate's .pfx.
-    keyfile: String,
-    /// `NOVA_PACE_KEYPASSWORD`.
-    password: String,
+enum WindowsKey {
+    /// A certificate in the Windows certificate store, where tokens, HSMs and cloud
+    /// signing services put theirs.
+    Store {
+        /// `NOVA_PACE_SIGNID`: the certificate's thumbprint.
+        signid: String,
+        /// `NOVA_PACE_SIGNTOOL`: the `signtool.exe` wraptool runs, when it doesn't find one.
+        signtool: Option<String>,
+    },
+    /// A `.pfx` file.
+    File {
+        /// `NOVA_PACE_KEYFILE`.
+        keyfile: String,
+        /// `NOVA_PACE_KEYPASSWORD`.
+        password: String,
+    },
 }
 
 impl WindowsKey {
-    fn from_env() -> Option<Self> {
-        Some(Self {
-            keyfile: env("NOVA_PACE_KEYFILE")?,
-            password: env("NOVA_PACE_KEYPASSWORD")?,
-        })
+    fn from_env() -> Result<Option<Self>> {
+        Self::from_values(
+            env("NOVA_PACE_SIGNID"),
+            env("NOVA_PACE_SIGNTOOL"),
+            env("NOVA_PACE_KEYFILE"),
+            env("NOVA_PACE_KEYPASSWORD"),
+        )
+    }
+
+    /// The key the variables name; `None` when they name none.
+    fn from_values(
+        signid: Option<String>,
+        signtool: Option<String>,
+        keyfile: Option<String>,
+        password: Option<String>,
+    ) -> Result<Option<Self>> {
+        match (signid, keyfile, password) {
+            (Some(_), Some(_), _) => Err(
+                "set NOVA_PACE_SIGNID or NOVA_PACE_KEYFILE, not both: wraptool signs with one certificate".into(),
+            ),
+            (Some(signid), None, _) => Ok(Some(Self::Store { signid, signtool })),
+            (None, Some(keyfile), Some(password)) => Ok(Some(Self::File { keyfile, password })),
+            (None, Some(_), None) => Err("NOVA_PACE_KEYFILE is set without NOVA_PACE_KEYPASSWORD".into()),
+            (None, None, _) => Ok(None),
+        }
     }
 }
 
@@ -206,6 +257,7 @@ impl PaceTool {
             wraptool: env("NOVA_PACE_WRAPTOOL")?,
             account: env("NOVA_PACE_ACCOUNT")?,
             wcguid: env("NOVA_PACE_WCGUID")?,
+            extra_signing_options: env("NOVA_PACE_EXTRA_SIGNING_OPTIONS"),
         })
     }
 
@@ -220,18 +272,27 @@ impl PaceTool {
                 command.args(["--signid", identity]);
             }
             Key::Macos(None) => {}
-            Key::Windows(key) => {
-                command
-                    .args(["--keyfile", &key.keyfile])
-                    .args(["--keypassword", &key.password]);
+            Key::Windows(WindowsKey::Store { signid, signtool }) => {
+                command.args(["--signid", signid]);
+                if let Some(signtool) = signtool {
+                    command.args(["--signtool", signtool]);
+                }
             }
+            Key::Windows(WindowsKey::File { keyfile, password }) => {
+                command
+                    .args(["--keyfile", keyfile])
+                    .args(["--keypassword", password]);
+            }
+        }
+        if let Some(options) = &self.extra_signing_options {
+            command.args(["--extrasigningoptions", options]);
         }
         command.arg("--in").arg(path).arg("--out").arg(path);
         command
     }
 
     fn sign(&self, path: &Path, key: &Key<'_>) -> Result<String> {
-        // Account, wrap-config GUID, key file and password stay out of the log.
+        // Account, wrap-config GUID, certificate and password stay out of the log.
         Run::new(&mut self.command(path, key))
             .shown_as(format!(
                 "$NOVA_PACE_WRAPTOOL sign --account … --wcguid … --in {}",
@@ -308,6 +369,15 @@ fn is_windows_code(file: &Path) -> bool {
     })
 }
 
+/// Code inside a Windows AAX other than the plugin binary, which wraptool signs: it must
+/// be signed before wrapping.
+fn is_nested_windows_code(file: &Path) -> bool {
+    is_windows_code(file)
+        && file
+            .extension()
+            .is_none_or(|extension| extension != "aaxplugin")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -363,6 +433,7 @@ mod tests {
             wraptool: "wraptool".into(),
             account: "account".into(),
             wcguid: "guid".into(),
+            extra_signing_options: None,
         };
         let path = Path::new("Nova Gain.aaxplugin");
         let args = |key: &Key<'_>| {
@@ -385,7 +456,7 @@ mod tests {
             "--out",
             "Nova Gain.aaxplugin",
         ];
-        let windows = Key::Windows(WindowsKey {
+        let windows = Key::Windows(WindowsKey::File {
             keyfile: r"C:\certs\code.pfx".into(),
             password: "secret".into(),
         });
@@ -404,6 +475,93 @@ mod tests {
         .concat();
         assert_eq!(args(&Key::Macos(Some("Developer ID Application: X"))), mac);
         assert_eq!(args(&Key::Macos(None)), [&common[..], &inout].concat());
+    }
+
+    #[test]
+    fn wraptool_signs_a_windows_aax_with_a_certificate_from_the_store() {
+        let pace = PaceTool {
+            wraptool: "wraptool".into(),
+            account: "account".into(),
+            wcguid: "guid".into(),
+            extra_signing_options: Some("digest_sha256".into()),
+        };
+        let args = |key: WindowsKey| {
+            pace.command(Path::new("Gain.aaxplugin"), &Key::Windows(key))
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+        let common = [
+            "sign",
+            "--verbose",
+            "--account",
+            "account",
+            "--wcguid",
+            "guid",
+        ];
+        let tail = [
+            "--extrasigningoptions",
+            "digest_sha256",
+            "--in",
+            "Gain.aaxplugin",
+            "--out",
+            "Gain.aaxplugin",
+        ];
+        let store = WindowsKey::Store {
+            signid: "0123abcd".into(),
+            signtool: Some(r"C:\SDK\signtool.exe".into()),
+        };
+        assert_eq!(
+            args(store),
+            [
+                &common[..],
+                &["--signid", "0123abcd", "--signtool", r"C:\SDK\signtool.exe"],
+                &tail,
+            ]
+            .concat()
+        );
+        let bare = WindowsKey::Store {
+            signid: "0123abcd".into(),
+            signtool: None,
+        };
+        assert_eq!(
+            args(bare),
+            [&common[..], &["--signid", "0123abcd"], &tail].concat()
+        );
+    }
+
+    #[test]
+    fn the_windows_pace_key_is_a_store_certificate_or_a_key_file_not_both() {
+        let set = |value: &str| Some(value.to_string());
+        let key = |signid, keyfile, password| {
+            WindowsKey::from_values(signid, None, keyfile, password).map(|key| match key {
+                Some(WindowsKey::Store { .. }) => "store",
+                Some(WindowsKey::File { .. }) => "file",
+                None => "none",
+            })
+        };
+        assert_eq!(key(set("0123abcd"), None, None).unwrap(), "store");
+        assert_eq!(key(None, set("code.pfx"), set("pw")).unwrap(), "file");
+        assert_eq!(key(None, None, None).unwrap(), "none");
+        assert!(key(set("0123abcd"), set("code.pfx"), set("pw")).is_err());
+        let error = key(None, set("code.pfx"), None).unwrap_err().to_string();
+        assert!(error.contains("NOVA_PACE_KEYPASSWORD"), "{error}");
+        // No error names a value.
+        assert!(!error.contains("code.pfx"), "{error}");
+    }
+
+    #[test]
+    fn the_code_inside_a_windows_aax_is_signed_before_wraptool_signs_the_plugin() {
+        for nested in [
+            r"Gain.aaxplugin\Contents\Helpers\Gain Plugin Host.exe",
+            r"Gain.aaxplugin\Contents\Resources\lib.dll",
+        ] {
+            assert!(is_nested_windows_code(Path::new(nested)), "{nested}");
+        }
+        assert!(!is_nested_windows_code(Path::new(
+            r"Gain.aaxplugin\Contents\x64\Gain.aaxplugin"
+        )));
+        assert!(!is_nested_windows_code(Path::new("moduleinfo.json")));
     }
 
     #[test]
