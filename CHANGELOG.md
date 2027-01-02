@@ -171,7 +171,8 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   whose plugin once the macros drive more than one slot (`3: Cutoff (Serum)`).
 - LV2 hosting: plugins are found from their bundles' Turtle files (read by Nova itself,
   no system libraries) and run in process or out, with their control ports and numeric
-  patch parameters as parameters (set and automated), MIDI in and out, the host's
+  patch parameters as parameters (set and automated, with the labels and units the
+  plugin gives for their values), MIDI in and out, the host's
   transport (tempo, metre and position, for tempo-synced plugins), CV ports as buses of their own after
   the audio ones, the latency they report, their state (files named through the path
   features), their worker, their log, their presets (their own bundle's and the user's

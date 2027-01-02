@@ -220,3 +220,28 @@ fn older_latency_ports_rate_relative_ranges_and_poorly_described_ports_are_read(
     let refused = super::super::instance::loadable(plugin).unwrap_err();
     assert!(refused.contains("incompletely"), "{refused}");
 }
+
+#[test]
+fn a_port_names_values_and_gives_its_unit() {
+    let dir = PrivateTempDir::new("nova-lv2-units").unwrap();
+    let description = amp_ttl(1).replace(
+        "lv2:portProperty pprops:logarithmic",
+        "lv2:portProperty pprops:logarithmic ;
+        <http://lv2plug.in/ns/extensions/units#unit> <http://lv2plug.in/ns/extensions/units#db> ;
+        lv2:scalePoint [ <http://www.w3.org/2000/01/rdf-schema#label> \"Unity\" ;
+            <http://www.w3.org/1999/02/22-rdf-syntax-ns#value> 0.0 ]",
+    );
+    let amp = bundle(dir.path(), "amp.lv2", MANIFEST, &description);
+    let plugins = bundle_plugins(&amp);
+    let gain = &plugins[0].ports[2];
+    assert_eq!(gain.unit.as_deref(), Some("dB"));
+    assert_eq!(gain.scale_points, [(0.0, "Unity".to_owned())]);
+    assert_eq!(
+        super::super::units::text(gain, 0.0).as_deref(),
+        Some("Unity")
+    );
+    assert_eq!(
+        super::super::units::text(gain, -6.0).as_deref(),
+        Some("-6.00 dB")
+    );
+}

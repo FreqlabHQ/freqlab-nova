@@ -56,6 +56,10 @@ pub(crate) struct Port {
     pub(crate) designation: Option<String>,
     /// The smallest buffer an atom port needs (`resize-port:minimumSize`), in bytes.
     pub(crate) minimum_size: Option<u32>,
+    /// Values it names (`lv2:scalePoint`): the value and its label.
+    pub(crate) scale_points: Vec<(f32, String)>,
+    /// Its unit's symbol (`units:unit`), such as `dB`.
+    pub(crate) unit: Option<String>,
 }
 
 /// Audio or CV ports the host takes as one bus, a channel each.
@@ -453,6 +457,17 @@ fn describe_port(store: &Store, port: &Node) -> Option<Port> {
             .and_then(Node::number)
             .filter(|size| *size > 0.0)
             .map(|size| size.min(f64::from(u32::MAX)) as u32),
+        scale_points: store
+            .objects(port, lv2::SCALE_POINT)
+            .filter_map(|point| {
+                let value = store.object(point, rdf::VALUE)?.number()?;
+                let label = store.object(point, rdfs_label::LABEL)?.literal()?;
+                Some((value as f32, label.to_owned()))
+            })
+            .collect(),
+        unit: store
+            .object(port, super::units::UNIT)
+            .and_then(|unit| super::units::symbol(store, unit)),
     })
 }
 

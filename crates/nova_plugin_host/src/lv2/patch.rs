@@ -479,6 +479,8 @@ mod tests {
             sidechain: false,
             designation: None,
             minimum_size: None,
+            scale_points: Vec::new(),
+            unit: None,
         }
     }
 

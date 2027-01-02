@@ -2,6 +2,7 @@
 
 pub(crate) mod rdf {
     pub(crate) const TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
+    pub(crate) const VALUE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#value";
 }
 
 pub(crate) mod rdfs {
@@ -47,6 +48,7 @@ pub(crate) mod lv2 {
     pub(crate) const LATENCY: &str = "http://lv2plug.in/ns/lv2core#latency";
     pub(crate) const REPORTS_LATENCY: &str = "http://lv2plug.in/ns/lv2core#reportsLatency";
     pub(crate) const SAMPLE_RATE: &str = "http://lv2plug.in/ns/lv2core#sampleRate";
+    pub(crate) const SCALE_POINT: &str = "http://lv2plug.in/ns/lv2core#scalePoint";
 }
 
 pub(crate) mod props {

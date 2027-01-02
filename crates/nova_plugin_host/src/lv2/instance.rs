@@ -337,6 +337,12 @@ impl Lv2Instance {
         self.shared.value(id).map(f64::from)
     }
 
+    /// A port parameter's value as text: the label of a value the port names, or the
+    /// number with its unit (`None` for a port with neither, or a patch parameter).
+    pub fn param_to_text(&self, id: u32, value: f64) -> Option<String> {
+        super::units::text(self.parameter(id)?, value as f32)
+    }
+
     fn parameter(&self, id: u32) -> Option<&world::Port> {
         self.plugin
             .ports

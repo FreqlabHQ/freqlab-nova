@@ -17,6 +17,7 @@ mod state;
 mod store;
 mod time;
 mod ui;
+mod units;
 mod uris;
 mod worker;
 mod world;
@@ -193,8 +194,8 @@ impl HostedPlugin for Lv2Instance {
     fn set_param(&mut self, id: u32, value: f64) -> Result<(), HostError> {
         Lv2Instance::set_param(self, id, value)
     }
-    fn param_to_text(&self, _id: u32, _value: f64) -> Option<String> {
-        None
+    fn param_to_text(&self, id: u32, value: f64) -> Option<String> {
+        Lv2Instance::param_to_text(self, id, value)
     }
     fn save_state(&self) -> Result<Vec<u8>, HostError> {
         Lv2Instance::save_state(self)
