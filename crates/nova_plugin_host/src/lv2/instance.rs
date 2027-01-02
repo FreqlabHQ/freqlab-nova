@@ -21,18 +21,19 @@ use super::logging::Log;
 use super::node::Lv2Node;
 use super::patch::{self, Patch};
 use super::paths::{self, Paths};
-use super::presets;
 use super::state::{self, Property};
 use super::ui;
 use super::uris::lv2;
 use super::worker::Worker;
 use super::world::{self, Direction, Plugin, PortKind};
+use super::{preset_save, presets};
 use crate::error::HostError;
 use crate::extensions::PortShapes;
+use crate::fault::{DEFAULT_STALL_TIMEOUT, FaultState};
 use crate::host::HostRequest;
-use crate::params::ParamInfo;
 
 mod editor;
+mod params;
 
 /// The rate and block size an instance is made with before the host activates it.
 const FIRST_RATE: f64 = 48_000.0;
@@ -42,10 +43,6 @@ const CHANGES: usize = 1024;
 /// Atom messages in flight between the plugin and its editor, each way, and their bytes.
 pub(crate) const MESSAGES: usize = 256;
 pub(crate) const MESSAGE_BYTES: usize = 256 * 1024;
-/// `CLAP_PARAM_IS_STEPPED`, `CLAP_PARAM_IS_HIDDEN`, `CLAP_PARAM_IS_ENUM`.
-const STEPPED: u32 = 1 << 0;
-const HIDDEN: u32 = 1 << 2;
-const ENUM: u32 = 1 << 16;
 /// `lv2:freeWheeling`: an input port set to 1 while the host renders offline.
 const FREE_WHEELING: &str = "http://lv2plug.in/ns/lv2core#freeWheeling";
 
@@ -151,6 +148,10 @@ pub(crate) struct Shared {
     /// The host reads what the plugin sends (an editor is open, or it has patch
     /// parameters): the node queues it in `from_plugin`.
     pub(crate) listening: AtomicBool,
+    /// The plugin sent `state:StateChanged` since the last poll.
+    pub(crate) state_changed: AtomicBool,
+    /// What the node caught the plugin doing wrong.
+    pub(crate) faults: FaultState,
 }
 
 impl Shared {
@@ -197,6 +198,8 @@ pub struct Lv2Instance {
     /// The presets as last listed, for loading one without reading every preset bundle
     /// again.
     presets: RefCell<Vec<presets::Lv2Preset>>,
+    /// Where presets the user saves go.
+    preset_folder: Option<std::path::PathBuf>,
 }
 
 /// An instance's state: its control values by port symbol (ports come and go between
@@ -261,6 +264,8 @@ impl Lv2Instance {
             to_plugin: FrameRing::new(MESSAGES, MESSAGE_BYTES),
             from_plugin: FrameRing::new(MESSAGES, MESSAGE_BYTES),
             listening: AtomicBool::new(false),
+            state_changed: AtomicBool::new(false),
+            faults: FaultState::new(),
         });
         let patch = Patch::new(&plugin);
         let mut instance = Self {
@@ -279,10 +284,16 @@ impl Lv2Instance {
             editor_scale: 1.0,
             pending: Vec::new(),
             presets: RefCell::default(),
+            preset_folder: preset_save::user_folder(),
         };
         instance.write_controls();
         instance.listen();
         Ok(instance)
+    }
+
+    /// The plugin as its bundle describes it.
+    pub(crate) fn plugin(&self) -> &Plugin {
+        &self.plugin
     }
 
     /// The plugin's URI.
@@ -293,94 +304,6 @@ impl Lv2Instance {
     /// The plugin's name.
     pub fn name(&self) -> &str {
         &self.plugin.name
-    }
-
-    /// The control input ports, as parameters (the port index is the ID).
-    pub fn params(&self) -> Vec<ParamInfo> {
-        self.plugin
-            .ports
-            .iter()
-            .filter(|port| is_parameter(port))
-            .map(|port| {
-                let rate = self.made_for.0;
-                let (min, max) = range(port, rate);
-                let mut flags = 0;
-                if stepped(port) {
-                    flags |= STEPPED;
-                }
-                if port.enumeration {
-                    flags |= ENUM;
-                }
-                if port.hidden {
-                    flags |= HIDDEN;
-                }
-                ParamInfo {
-                    id: port.index,
-                    name: port.name.clone(),
-                    module: String::new(),
-                    min: f64::from(min),
-                    max: f64::from(max),
-                    default: f64::from(initial(port, rate)),
-                    flags,
-                }
-            })
-            .chain(self.patch.infos())
-            .collect()
-    }
-
-    /// A parameter's value (`None` for a port that isn't one).
-    pub fn param_value(&self, id: u32) -> Option<f64> {
-        if self.patch.has(id) {
-            return self.patch.value(id);
-        }
-        self.parameter(id)?;
-        self.shared.value(id).map(f64::from)
-    }
-
-    /// A port parameter's value as text: the label of a value the port names, or the
-    /// number with its unit (`None` for a port with neither, or a patch parameter).
-    pub fn param_to_text(&self, id: u32, value: f64) -> Option<String> {
-        super::units::text(self.parameter(id)?, value as f32)
-    }
-
-    fn parameter(&self, id: u32) -> Option<&world::Port> {
-        self.plugin
-            .ports
-            .iter()
-            .find(|port| port.index == id && is_parameter(port))
-    }
-
-    /// Sets a parameter: at the running instance's next block, or at once while inactive.
-    ///
-    /// # Errors
-    ///
-    /// [`HostError::InvalidArgument`] for a port that isn't a parameter or a value that
-    /// isn't a number; [`HostError::Refused`] for a patch parameter the plugin only
-    /// reports, or when the plugin's message queue is full.
-    pub fn set_param(&mut self, id: u32, value: f64) -> Result<(), HostError> {
-        if !value.is_finite() {
-            return Err(HostError::InvalidArgument(format!("{value} for port {id}")));
-        }
-        if self.patch.has(id) {
-            let message = self
-                .patch
-                .set(id, value)
-                .ok_or(HostError::Refused("a parameter the plugin only reports"))?;
-            return self.send(message);
-        }
-        let port = self
-            .parameter(id)
-            .ok_or_else(|| HostError::InvalidArgument(format!("no parameter {id}")))?;
-        let (min, max) = range(port, self.made_for.0);
-        let mut value = (value as f32).clamp(min, max);
-        if stepped(port) {
-            value = value.round();
-        }
-        if let Some(slot) = self.shared.values.get(id as usize) {
-            slot.store(value.to_bits(), Ordering::Release);
-        }
-        self.apply(id, value);
-        Ok(())
     }
 
     /// The control values by symbol and the properties the plugin's state interface stores.
@@ -452,11 +375,78 @@ impl Lv2Instance {
     }
 
     fn find_presets(&self) -> Vec<presets::Lv2Preset> {
-        presets::find(
-            &self.plugin.uri,
-            &self.plugin.bundle,
-            &super::lv2_search_paths(),
-        )
+        let mut folders = super::lv2_search_paths();
+        if let Some(folder) = &self.preset_folder
+            && !folders.contains(folder)
+        {
+            folders.push(folder.clone());
+        }
+        presets::find(&self.plugin.uri, &self.plugin.bundle, &folders)
+    }
+
+    /// Where presets the user saves go: the user's LV2 folder (`~/.lv2`, `%APPDATA%\LV2`
+    /// on Windows) unless set; `None` without a home folder.
+    pub fn preset_folder(&self) -> Option<&std::path::Path> {
+        self.preset_folder.as_deref()
+    }
+
+    /// Saves presets in `folder` from now on (and lists those in it).
+    pub fn set_preset_folder(&mut self, folder: std::path::PathBuf) {
+        self.preset_folder = Some(folder);
+    }
+
+    /// Saves the control values and the plugin's state as a preset named `name`, in a
+    /// preset bundle of its own in [`preset_folder`](Self::preset_folder) (replacing one of
+    /// this plugin's of that name), as other LV2 hosts save them.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::Unsupported`] without a folder; [`HostError::InvalidArgument`] for a
+    /// name with nothing to name a file by; [`HostError::State`] when it can't be written.
+    pub fn save_preset(&mut self, name: &str) -> Result<crate::PluginPreset, HostError> {
+        let folder = self.preset_folder.clone().ok_or(HostError::Unsupported(
+            "saving presets without a home folder",
+        ))?;
+        let values: Vec<(String, f32)> = self
+            .plugin
+            .ports
+            .iter()
+            .filter(|port| is_parameter(port))
+            .filter_map(|port| Some((port.symbol.clone(), self.shared.value(port.index)?)))
+            .collect();
+        let properties =
+            state::save_properties(self.descriptor(), self.handle, &self.state_features());
+        let uri = preset_save::write(
+            &folder,
+            &preset_save::Saved {
+                plugin_uri: &self.plugin.uri,
+                plugin_name: &self.plugin.name,
+                name: name.trim(),
+                values: &values,
+                properties: &properties,
+            },
+        )?;
+        let listed = self.presets();
+        listed
+            .into_iter()
+            .find(|preset| preset.preset == crate::PresetRef::Lv2 { uri: uri.clone() })
+            .ok_or_else(|| HostError::State(format!("the saved preset isn't found at {uri}")))
+    }
+
+    /// Deletes a preset [`save_preset`](Self::save_preset) made: its bundle, directly in
+    /// [`preset_folder`](Self::preset_folder), when that holds the preset and nothing else.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::Unsupported`] for another preset (the plugin's own, another plugin's,
+    /// or one in a bundle of more); [`HostError::State`] when it can't be removed.
+    pub fn delete_preset(&mut self, uri: &str) -> Result<(), HostError> {
+        let folder = self.preset_folder.as_deref().ok_or(HostError::Unsupported(
+            "deleting presets without a home folder",
+        ))?;
+        preset_save::delete(folder, &self.plugin.uri, uri)?;
+        self.presets.borrow_mut().retain(|preset| preset.uri != uri);
+        Ok(())
     }
 
     /// Loads the preset `uri` names: its port values by symbol, then the plugin's own
@@ -561,6 +551,8 @@ impl Lv2Instance {
         // Changes queued for a node that went before its next block: the values have them.
         while self.shared.changes.pop().is_some() {}
         self.shared.resync.store(false, Ordering::Release);
+        // A plugin that wrote past a buffer is called again once activated again.
+        self.shared.faults.reset_overrun();
         self.write_controls();
         self.shared.running.store(true, Ordering::Release);
         self.reported_latency = Some(self.latency());
@@ -602,6 +594,12 @@ impl Lv2Instance {
         }
         self.read_messages(&mut requests);
         self.poll_editor(&mut requests);
+        if self.shared.state_changed.swap(false, Ordering::AcqRel) {
+            requests.push(HostRequest::StateDirty);
+        }
+        self.shared
+            .faults
+            .report(&self.plugin.name, DEFAULT_STALL_TIMEOUT, &mut requests);
         self.log.flush(&self.plugin.name);
         requests
     }

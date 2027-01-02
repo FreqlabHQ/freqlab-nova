@@ -224,7 +224,7 @@ pub enum ContextMenuTarget {
 }
 
 /// What the host tells a plugin about the track it sits on (CLAP `track-info`).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct TrackInfo {
     /// The track's name, if it has one.
     pub name: Option<String>,

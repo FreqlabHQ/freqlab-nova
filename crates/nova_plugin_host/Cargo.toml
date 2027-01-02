@@ -58,7 +58,7 @@ nova_ipc = { workspace = true }
 # The helper watches its host's process, ends itself without running a stuck plugin's exit
 # handlers, and shows editors in windows of its own.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 # The size of an LV2 editor's X11 window, for one that doesn't say.
 [target.'cfg(not(any(target_os = "macos", windows)))'.dependencies]
@@ -132,6 +132,11 @@ harness = false
 
 [[test]]
 name = "auv3_parity"
+harness = false
+
+# An Audio Unit's editor is a Cocoa view: on the main thread, without libtest's harness.
+[[test]]
+name = "au_editor"
 harness = false
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]

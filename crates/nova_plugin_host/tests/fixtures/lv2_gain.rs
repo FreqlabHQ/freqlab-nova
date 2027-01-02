@@ -8,6 +8,8 @@
 //! output; a `patch:Set` of it on `control` sets it. Its state interface stores how many blocks it ran,
 //! and its first block schedules work whose answer a test hook reports. It takes the
 //! host's transport on `control` (`time:Position`), and a test hook reports what it heard.
+//! Test hooks make its next block announce a state change (`state:StateChanged` on
+//! `notify`) or output NaN.
 
 #![allow(clippy::missing_safety_doc)]
 
@@ -60,6 +62,8 @@ struct Gain {
     patch: [u32; 6],
     /// `time:Position`, `time:beatsPerMinute`, `time:speed`.
     time: [u32; 3],
+    /// `state:StateChanged`.
+    state_changed: u32,
     line: Vec<f32>,
     write: usize,
     runs: i32,
@@ -206,6 +210,7 @@ unsafe extern "C" fn instantiate(
             c"http://lv2plug.in/ns/ext/time#speed",
         ]
         .map(|uri| ((*map).map)((*map).handle, uri.as_ptr())),
+        state_changed: ((*map).map)((*map).handle, c"http://lv2plug.in/ns/ext/state#StateChanged".as_ptr()),
         line: vec![0.0; MAX_DELAY],
         write: 0,
         runs: 0,
@@ -239,6 +244,11 @@ unsafe extern "C" fn run(handle: *mut c_void, frames: u32) {
         }
         hear_positions(gain.patch[0], &gain.time, control.cast());
         echo(gain.sequence, control.cast(), notify.cast());
+        if TOUCH_STATE.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            let mut body = [0_u32; 2];
+            body[1] = gain.state_changed;
+            append(notify.cast(), gain.patch[0], &body);
+        }
     }
     gain.runs += 1;
     if gain.runs == 1 && !gain.schedule.is_null() {
@@ -255,6 +265,38 @@ unsafe extern "C" fn run(handle: *mut c_void, frames: u32) {
         *output.add(frame) = gain.line[read] * *factor * gain.trim;
         gain.write = (gain.write + 1) % MAX_DELAY;
     }
+    if SPEW_NAN.load(std::sync::atomic::Ordering::Relaxed) {
+        *output = f32::NAN;
+    }
+}
+
+static TOUCH_STATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static SPEW_NAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Test hook: the next block sends `state:StateChanged` on `notify`.
+#[no_mangle]
+pub extern "C" fn nova_fixture_touch_state() {
+    TOUCH_STATE.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Test hook: every block's first output sample is NaN while `on`.
+#[no_mangle]
+pub extern "C" fn nova_fixture_spew_nan(on: bool) {
+    SPEW_NAN.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Appends an object (`body`: subject and type words) at frame 0 to the sequence the
+/// plugin wrote at `output`, if it fits.
+unsafe fn append(output: *mut u8, object: u32, body: &[u32; 2]) {
+    let word = |at: *const u8| (at as *const u32).read_unaligned();
+    let end = 8 + word(output) as usize;
+    let at = end;
+    (output.add(at) as *mut u64).write_unaligned(0);
+    (output.add(at + 8) as *mut u32).write_unaligned(8);
+    (output.add(at + 12) as *mut u32).write_unaligned(object);
+    (output.add(at + 16) as *mut u32).write_unaligned(body[0]);
+    (output.add(at + 20) as *mut u32).write_unaligned(body[1]);
+    (output as *mut u32).write_unaligned((at + 24 - 8) as u32);
 }
 
 /// The last `#trim` a `patch:Set` in the sequence at `input` sets.

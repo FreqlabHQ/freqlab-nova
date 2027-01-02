@@ -350,6 +350,8 @@ impl Vst3Processor {
             set(TRANSPORT_TIME_SIGNATURE, t.time_signature.is_some());
             set(TRANSPORT_BAR, t.bar_start_beats.is_some());
             set(TRANSPORT_LOOP, t.loop_beats.is_some());
+            let project_samples = project_samples(t, self.sample_rate, offset);
+            set(TRANSPORT_SAMPLES, project_samples.is_some());
             let (numerator, denominator) = t.time_signature.unwrap_or((4, 4));
             let (loop_start, loop_end) = t.loop_beats.unwrap_or((0.0, 0.0));
             NovaVst3Transport {
@@ -364,6 +366,7 @@ impl Vst3Processor {
                 numerator: i32::from(numerator),
                 denominator: i32::from(denominator),
                 valid,
+                project_samples: project_samples.unwrap_or(0),
             }
         });
         let mut process = NovaVst3Process {
@@ -571,6 +574,19 @@ impl Node for Vst3Processor {
         // is an audio-thread call between blocks, as this one is.
         unsafe { nova_vst3_reset(self.plugin.raw) };
     }
+}
+
+/// The song position in samples where a piece of a block starts, `offset` frames into it
+/// (`projectTimeSamples`); `None` when the host gives no position.
+pub(super) fn project_samples(
+    transport: &Transport,
+    sample_rate: f64,
+    offset: usize,
+) -> Option<i64> {
+    let start = transport.position_seconds? * sample_rate;
+    start
+        .is_finite()
+        .then(|| start.round() as i64 + offset as i64)
 }
 
 #[cfg(test)]

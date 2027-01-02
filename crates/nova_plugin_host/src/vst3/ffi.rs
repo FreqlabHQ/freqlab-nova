@@ -93,6 +93,7 @@ pub(crate) const TRANSPORT_BEATS: u32 = 2;
 pub(crate) const TRANSPORT_TIME_SIGNATURE: u32 = 4;
 pub(crate) const TRANSPORT_BAR: u32 = 8;
 pub(crate) const TRANSPORT_LOOP: u32 = 16;
+pub(crate) const TRANSPORT_SAMPLES: u32 = 32;
 
 /// The kind [`nova_vst3_pop_edit`] gives an edit, as the shim's `kEdit*`.
 pub(crate) const EDIT_VALUE: i32 = 0;
@@ -155,6 +156,8 @@ pub(crate) struct NovaVst3Transport {
     pub(crate) numerator: i32,
     pub(crate) denominator: i32,
     pub(crate) valid: u32,
+    /// The song position in samples (`projectTimeSamples`).
+    pub(crate) project_samples: i64,
 }
 
 #[repr(C)]
@@ -341,6 +344,12 @@ unsafe extern "C" {
         height: *mut i32,
     ) -> bool;
     pub(crate) fn nova_vst3_view_can_resize(plugin: *mut NovaVst3Plugin) -> bool;
+    pub(crate) fn nova_vst3_view_check_size(
+        plugin: *mut NovaVst3Plugin,
+        width: *mut i32,
+        height: *mut i32,
+    ) -> bool;
+    pub(crate) fn nova_vst3_view_set_scale(plugin: *mut NovaVst3Plugin, scale: f32) -> bool;
     pub(crate) fn nova_vst3_view_resize(
         plugin: *mut NovaVst3Plugin,
         width: i32,

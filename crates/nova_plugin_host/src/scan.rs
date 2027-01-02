@@ -134,30 +134,27 @@ fn scan_clap(path: &Path, instantiate: bool) -> Result<Vec<PluginDescription>, S
                     created_for_ports(path, &descriptor.name, created)
                 })
                 .flatten()
-                .map(|instance| PortSummary {
-                    audio_inputs: instance
-                        .audio_ports(true)
-                        .iter()
-                        .map(|port| port.channels)
-                        .collect(),
-                    audio_outputs: instance
-                        .audio_ports(false)
-                        .iter()
-                        .map(|port| port.channels)
-                        .collect(),
-                    note_inputs: instance.note_ports(true).len() as u32,
-                    note_outputs: instance.note_ports(false).len() as u32,
-                    note_dialects_in: instance
-                        .note_ports(true)
-                        .iter()
-                        .fold(0, |all, port| all | port.supported_dialects),
-                    note_dialects_out: instance
-                        .note_ports(false)
-                        .iter()
-                        .fold(0, |all, port| all | port.supported_dialects),
-                    params: instance.params().len() as u32,
-                    has_gui: instance.has_gui(),
-                    has_state: instance.has_state(),
+                .map(|instance| {
+                    let notes = crate::HostedPlugin::note_ports(&instance);
+                    PortSummary {
+                        audio_inputs: instance
+                            .audio_ports(true)
+                            .iter()
+                            .map(|port| port.channels)
+                            .collect(),
+                        audio_outputs: instance
+                            .audio_ports(false)
+                            .iter()
+                            .map(|port| port.channels)
+                            .collect(),
+                        note_inputs: notes.inputs,
+                        note_outputs: notes.outputs,
+                        note_dialects_in: notes.dialects_in,
+                        note_dialects_out: notes.dialects_out,
+                        params: instance.params().len() as u32,
+                        has_gui: instance.has_gui(),
+                        has_state: instance.has_state(),
+                    }
                 });
             let (major, minor, revision) = descriptor.clap_version;
             Ok(PluginDescription {

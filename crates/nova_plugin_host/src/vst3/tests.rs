@@ -112,3 +112,25 @@ fn layouts_vst3_cant_express_are_refused() {
     ));
     refused(request(65, PortLayout::Channels));
 }
+
+#[test]
+fn the_song_position_in_samples_comes_from_the_hosts_position() {
+    use super::processor::project_samples;
+    let at = |seconds| Transport {
+        position_seconds: Some(seconds),
+        ..Transport::default()
+    };
+    assert_eq!(project_samples(&at(2.0), 48_000.0, 0), Some(96_000));
+    assert_eq!(
+        project_samples(&at(2.0), 48_000.0, 64),
+        Some(96_064),
+        "a later piece"
+    );
+    assert_eq!(
+        project_samples(&at(-0.5), 48_000.0, 0),
+        Some(-24_000),
+        "a pre-roll"
+    );
+    assert_eq!(project_samples(&Transport::default(), 48_000.0, 0), None);
+    assert_eq!(project_samples(&at(f64::NAN), 48_000.0, 0), None);
+}

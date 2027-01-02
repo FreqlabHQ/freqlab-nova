@@ -60,8 +60,10 @@ pub struct PortSummary {
     pub note_inputs: u32,
     /// Number of note (MIDI/event) output ports.
     pub note_outputs: u32,
-    /// The note dialects (`CLAP_NOTE_DIALECT_*`) any input note port takes; 0 when unknown
-    /// (formats other than CLAP, whose hosts translate events themselves).
+    /// The note dialects (`CLAP_NOTE_DIALECT_*`) any input note port takes, in every
+    /// format: VST3's notes are CLAP's plus MIDI, an Audio Unit's MIDI (with MPE or MIDI
+    /// 2.0 when it takes them), LV2's MIDI. 0 when unknown (a list scanned before they
+    /// were known).
     #[serde(default)]
     pub note_dialects_in: u32,
     /// The note dialects any output note port sends.
@@ -73,6 +75,39 @@ pub struct PortSummary {
     pub has_gui: bool,
     /// Whether the plugin can save and load state (always true for VST3).
     pub has_state: bool,
+}
+
+/// A plugin's note (MIDI) ports as they are now, and the note dialects
+/// (`CLAP_NOTE_DIALECT_*`) any of them takes or sends, as [`PortSummary`] has them at scan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct NotePorts {
+    /// Note input ports.
+    pub inputs: u32,
+    /// Note output ports.
+    pub outputs: u32,
+    /// The dialects the inputs take.
+    pub dialects_in: u32,
+    /// The dialects the outputs send.
+    pub dialects_out: u32,
+}
+
+impl NotePorts {
+    /// With MIDI 1.0 as the dialect each way a port goes (formats that carry it alone).
+    pub(crate) fn midi(inputs: u32, outputs: u32) -> Self {
+        let midi = |ports: u32| {
+            if ports > 0 {
+                clap_sys::ext::note_ports::CLAP_NOTE_DIALECT_MIDI
+            } else {
+                0
+            }
+        };
+        Self {
+            inputs,
+            outputs,
+            dialects_in: midi(inputs),
+            dialects_out: midi(outputs),
+        }
+    }
 }
 
 /// One plugin in a file.

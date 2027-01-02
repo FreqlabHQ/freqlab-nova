@@ -3,8 +3,10 @@
 
 use super::*;
 
-/// Properties whose changes the host listens for, and the flag each sets.
-pub(super) const LISTENED: [(u32, u32); 6] = [
+/// Properties whose changes the host listens for, and the flag each sets. A unit says its
+/// state changed (in its own editor, say) by notifying `ClassInfo`.
+pub(super) const LISTENED: [(u32, u32); 7] = [
+    (kAudioUnitProperty_ClassInfo, changed::STATE),
     (kAudioUnitProperty_Latency, changed::LATENCY),
     (kAudioUnitProperty_TailTime, changed::TAIL),
     (kAudioUnitProperty_ParameterList, changed::PARAMETERS),
@@ -19,6 +21,7 @@ pub(super) mod changed {
     pub(in crate::au) const PARAMETERS: u32 = 4;
     pub(in crate::au) const PRESET: u32 = 8;
     pub(in crate::au) const FORMAT: u32 = 16;
+    pub(in crate::au) const STATE: u32 = 32;
 }
 
 /// A property listener: records which properties changed (any thread), for `poll`.

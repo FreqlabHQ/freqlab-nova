@@ -468,6 +468,10 @@ fn the_plugins_own_ui_opens_in_the_hosts_window_and_sets_its_parameters() {
             }
         ]
     );
+    // It takes sizes (ui:resize) and doesn't say it has one: the host resizes it freely.
+    let hints = plugin.editor_resize_hints().unwrap();
+    assert!(hints.horizontal && hints.vertical);
+    assert_eq!(plugin.adjust_editor_size(640, 400), (640, 400));
     plugin.set_editor_size(640, 400).unwrap();
     unsafe { seen(&mut given, &mut gain, &mut resized) };
     assert_eq!(resized, 640 << 16 | 400);
@@ -667,4 +671,183 @@ fn a_gtk_ui_opens_out_of_process_in_the_hosts_x11_window() {
         xlib::XDestroyWindow(display, window);
         xlib::XCloseDisplay(display);
     }
+}
+
+/// The fixture's test hook `name`, taking `A`, from the library the host loaded.
+#[allow(
+    clippy::unwrap_used,
+    reason = "a test helper fails by panicking, as the tests calling it do"
+)]
+fn hook<A>(binary: &std::path::Path, name: &[u8], argument: A) {
+    // SAFETY: the fixture's test hooks, from the library the host already loaded.
+    let library = unsafe { libloading::Library::new(binary) }.unwrap();
+    let call: libloading::Symbol<unsafe extern "C" fn(A)> = unsafe { library.get(name) }.unwrap();
+    unsafe { call(argument) };
+}
+
+#[test]
+fn automation_inside_a_block_takes_effect_at_its_frame() {
+    use nova_graph::{Event, EventKind, NoteTarget};
+
+    let dir = common::scratch("lv2-sample-accurate");
+    let (bundle, _) = common::lv2_gain(&dir, "");
+    let description = scan_file(&bundle, false).unwrap().remove(0);
+    let mut plugin = create_instance(&description, &Default::default()).unwrap();
+    let mut node = plugin.activate(48_000.0, BLOCK as u32).unwrap();
+    let mut events_in = EventBuffer::default();
+    for (time, param_id, value) in [
+        (20, GAIN, 0.5),
+        (30, TRIM, 0.5),
+        (40, GAIN, 2.0),
+        // Past the block: for the next one.
+        (BLOCK as u32, DELAY, 7.0),
+    ] {
+        events_in.push(Event {
+            time,
+            kind: EventKind::ParamValue {
+                param_id,
+                note: NoteTarget::ALL,
+                value,
+            },
+        });
+    }
+    let inputs = vec![vec![1.0; BLOCK]];
+    let mut outputs = vec![vec![0.0; BLOCK]];
+    let mut events_out = EventBuffer::default();
+    let mut context = ProcessContext::new(
+        BLOCK,
+        &inputs,
+        &mut outputs,
+        &events_in,
+        &mut events_out,
+        None,
+    );
+    node.process(&mut context);
+    let out = &outputs[0];
+    assert!(out[..20].iter().all(|x| *x == 1.0), "{out:?}");
+    assert!(out[20..30].iter().all(|x| *x == 0.5), "{out:?}");
+    assert!(
+        out[30..40].iter().all(|x| *x == 0.25),
+        "the trim too: {out:?}"
+    );
+    assert!(out[40..].iter().all(|x| *x == 1.0), "{out:?}");
+    assert_eq!(plugin.param_value(GAIN), Some(2.0));
+    assert_eq!(plugin.param_value(DELAY), Some(7.0), "not lost");
+}
+
+#[test]
+fn a_state_change_the_plugin_announces_marks_the_state_dirty() {
+    let dir = common::scratch("lv2-state-changed");
+    let (bundle, binary) = common::lv2_gain(&dir, "");
+    let description = scan_file(&bundle, false).unwrap().remove(0);
+    let mut plugin = create_instance(&description, &Default::default()).unwrap();
+    let mut node = plugin.activate(48_000.0, BLOCK as u32).unwrap();
+    run(node.as_mut(), &impulse());
+    assert!(!plugin.poll().contains(&HostRequest::StateDirty));
+    hook(&binary, b"nova_fixture_touch_state\0", ());
+    run(node.as_mut(), &impulse());
+    assert!(plugin.poll().contains(&HostRequest::StateDirty));
+    assert!(!plugin.poll().contains(&HostRequest::StateDirty), "once");
+}
+
+#[test]
+fn nan_output_is_silenced_and_reported_as_the_other_formats_do() {
+    let dir = common::scratch("lv2-nan");
+    let (bundle, binary) = common::lv2_gain(&dir, "");
+    let description = scan_file(&bundle, false).unwrap().remove(0);
+    let mut plugin = create_instance(&description, &Default::default()).unwrap();
+    let mut node = plugin.activate(48_000.0, BLOCK as u32).unwrap();
+    hook(&binary, b"nova_fixture_spew_nan\0", true);
+    let out = run(node.as_mut(), &impulse());
+    hook(&binary, b"nova_fixture_spew_nan\0", false);
+    assert!(out.iter().all(|x| *x == 0.0), "{out:?}");
+    let requests = plugin.poll();
+    assert!(
+        requests.contains(&HostRequest::Fault(
+            nova_plugin_host::PluginFault::NonFiniteOutput { blocks: 1 }
+        )),
+        "{requests:?}"
+    );
+    assert_eq!(run(node.as_mut(), &impulse())[0], 1.0, "called on after");
+}
+
+#[test]
+fn an_lv2_plugin_has_the_default_tail_as_an_estimate() {
+    let dir = common::scratch("lv2-tail");
+    let (bundle, _) = common::lv2_gain(&dir, "");
+    let description = scan_file(&bundle, false).unwrap().remove(0);
+    let plugin = create_instance(&description, &Default::default()).unwrap();
+    assert_eq!(
+        plugin.tail(48_000.0),
+        Some(nova_plugin_host::Tail::Samples(96_000))
+    );
+    assert!(plugin.tail_is_estimate());
+}
+
+#[test]
+fn typed_text_becomes_a_value_through_the_ports_description() {
+    let dir = common::scratch("lv2-text");
+    let (bundle, _) = common::lv2_gain(&dir, "");
+    let description = scan_file(&bundle, false).unwrap().remove(0);
+    let plugin = create_instance(&description, &Default::default()).unwrap();
+    assert_eq!(plugin.text_to_param(DELAY, " 12 "), Some(12.0));
+    assert_eq!(plugin.text_to_param(GAIN, "0.5"), Some(0.5));
+    assert_eq!(plugin.text_to_param(TRIM, "0.25"), Some(0.25));
+    assert_eq!(plugin.text_to_param(GAIN, "loud"), None);
+    assert_eq!(plugin.text_to_param(4, "1"), None, "the latency output");
+    let gain = plugin
+        .params()
+        .into_iter()
+        .find(|param| param.id == GAIN)
+        .unwrap();
+    assert!(gain.is_automatable());
+}
+
+#[test]
+fn a_ui_that_says_it_has_one_size_keeps_it() {
+    use nova_plugin_host::InProcessPlugin;
+    let dir = common::scratch("lv2-ui-fixed");
+    let (bundle, _) = common::lv2_gain(
+        &dir,
+        "<urn:nova:test:lv2-gain#ui> lv2:optionalFeature \
+         <http://lv2plug.in/ns/extensions/ui#fixedSize> .",
+    );
+    let description = scan_file(&bundle, false).unwrap().remove(0);
+    let mut plugin = InProcessPlugin::load(&description, &Default::default()).unwrap();
+    assert_eq!(plugin.open_editor(parent()).unwrap(), (320, 200));
+    assert_eq!(plugin.editor_resize_hints(), None);
+    assert_eq!(
+        plugin.adjust_editor_size(640, 400),
+        (320, 200),
+        "its own size"
+    );
+    plugin.close_editor();
+}
+
+#[test]
+fn a_preset_the_user_saves_is_listed_loaded_and_deleted() {
+    use nova_plugin_host::{FormatInstance, PresetRef};
+    let dir = common::scratch("lv2-save-preset");
+    let (bundle, _) = common::lv2_gain(&dir, "");
+    let description = scan_file(&bundle, false).unwrap().remove(0);
+    let FormatInstance::Lv2(mut plugin) =
+        FormatInstance::load(&description, &Default::default()).unwrap()
+    else {
+        panic!("an LV2 instance")
+    };
+    plugin.set_preset_folder(dir.join("user"));
+    assert!(nova_plugin_host::HostedPlugin::can_save_presets(&plugin));
+    plugin.set_param(GAIN, 0.75).unwrap();
+    let saved = plugin.save_preset("Quiet").unwrap();
+    assert_eq!((saved.name.as_str(), saved.factory), ("Quiet", false));
+    assert!(plugin.presets().contains(&saved));
+    plugin.set_param(GAIN, 1.5).unwrap();
+    let PresetRef::Lv2 { uri } = &saved.preset else {
+        panic!("{saved:?}")
+    };
+    plugin.load_preset(uri).unwrap();
+    assert_eq!(plugin.param_value(GAIN), Some(0.75));
+    plugin.delete_preset(uri).unwrap();
+    assert!(!plugin.presets().contains(&saved));
+    assert!(plugin.delete_preset(uri).is_err(), "gone");
 }

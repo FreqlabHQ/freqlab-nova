@@ -398,6 +398,52 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   little more at most. The host is told a two-second tail for it (`slot::DEFAULT_TAIL`,
   `Slot::tail`), so a reverb's tail isn't cut when its transport stops. The time is the
   audio's, so an offline render hears the same tails.
+- `HostedPlugin` asks every format, in process or through the helper, for text to values
+  (`text_to_param`), its tail (`tail`, `tail_is_estimate`), CLAP remote-control pages,
+  note names and voice info, tells it its track (CLAP track-info, VST3 `IInfoListener`),
+  and saves and deletes presets the plugin keeps (`can_save_presets`, `save_preset`,
+  `delete_preset`). An out-of-process plugin's tail is cached like its value texts.
+- A plugin that can't report its tail (LV2) has a 2-second one as an estimate
+  (`default_tail`), and `TailWatch` ends an estimated tail once the output has stayed
+  silent for half a second, the same on every platform.
+- LV2: automation takes effect at its frame (a block runs in pieces between automation
+  events); NaN or infinite output is silenced, a write past a buffer stops the plugin
+  being called and a stalled `run` is reported, as for the other formats; a
+  `state:StateChanged` from the plugin marks its state changed (`HostRequest::StateDirty`).
+- LV2 parameters: grouped by their port groups (`pg:group`), automatable unless
+  `pprops:notAutomatic`, patch parameters with the labels and units the plugin gives; typed
+  text becomes a value through those labels and units (`text_to_param`).
+- Every format says at scan which note dialects it takes and sends, so the rack translates
+  MIDI 2.0 and per-note expressions for VST3 (CLAP-style notes and MIDI), Audio Units
+  (MIDI, MPE when the unit supports it, MIDI 2.0 when it is the unit's protocol) and LV2
+  (MIDI). An Audio Unit takes MIDI 2.0 packets (`MusicDeviceMIDIEventList`, macOS 12+) and
+  lists its MIDI outputs. A plugin list saved before this rescans its VST3, AU and LV2
+  plugins.
+- Hosted editors size the same way in every format: a VST3 editor takes the display scale
+  (`IPlugViewContentScaleSupport`, guarded against re-entry) and is sized within the
+  constraints `checkSizeConstraint` sets (`adjust_editor_size`); an Audio Unit's view
+  resizes along the ways its autoresizing mask allows, and a size it takes by itself
+  comes back as `HostRequest::GuiResize`; an LV2 UI that takes sizes (`ui:resize`) resizes
+  freely unless it says it has one size (`ui:noUserResize`, `ui:fixedSize`).
+- An Audio Unit that announces a `ClassInfo` change (its own editor changed its state)
+  marks its state changed, as VST3's `setDirty` and CLAP's `mark_dirty` do.
+- A VST3 plugin's `projectTimeSamples` is the song position, not the frames rendered.
+- Presets the user saves through the plugin: an Audio Unit v3's user presets are listed,
+  loaded, saved and deleted (`PresetRef::AuUser`), and an LV2 preset is saved as other
+  LV2 hosts save one, a preset bundle in the user's LV2 folder (`~/.lv2`,
+  `%APPDATA%\LV2`) with the control values and the plugin's state.
+- An out-of-process plugin's parameter values are read on the host's side after the first
+  time: the host's changes and the plugin's are there at once, and after automation or a
+  state change the helper's next poll brings the values back, so reading one doesn't
+  wait on a busy helper.
+- `HostedPlugin::note_ports`: a plugin's note ports and their dialects as they are now, in
+  every format and through the helper (after a note-port rescan, say).
+- On Windows the helper embeds an out-of-process editor in the host's window
+  (`RemotePlugin::embed_editor` with an HWND), in a window of its own that takes the
+  keyboard when clicked. The two processes' input is then handled together: a plugin
+  that stops answering stalls the host's window until the hang timeout ends the helper.
+- `EditorWindow::set_hides_on_deactivate` (macOS): a floating editor window hides while
+  the host is in the background.
 
 [Unreleased]: https://github.com/FreqlabHQ/freqlab-nova/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/FreqlabHQ/freqlab-nova/releases/tag/v0.1.0

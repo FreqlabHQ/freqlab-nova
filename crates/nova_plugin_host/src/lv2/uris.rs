@@ -43,6 +43,7 @@ pub(crate) mod lv2 {
     pub(crate) const CONTROL_PORT: &str = "http://lv2plug.in/ns/lv2core#ControlPort";
     pub(crate) const CV_PORT: &str = "http://lv2plug.in/ns/lv2core#CVPort";
     pub(crate) const REQUIRED_FEATURE: &str = "http://lv2plug.in/ns/lv2core#requiredFeature";
+    pub(crate) const OPTIONAL_FEATURE: &str = "http://lv2plug.in/ns/lv2core#optionalFeature";
     pub(crate) const MINOR_VERSION: &str = "http://lv2plug.in/ns/lv2core#minorVersion";
     pub(crate) const MICRO_VERSION: &str = "http://lv2plug.in/ns/lv2core#microVersion";
     pub(crate) const LATENCY: &str = "http://lv2plug.in/ns/lv2core#latency";
@@ -54,6 +55,12 @@ pub(crate) mod lv2 {
 pub(crate) mod props {
     pub(crate) const LOGARITHMIC: &str = "http://lv2plug.in/ns/ext/port-props#logarithmic";
     pub(crate) const NOT_ON_GUI: &str = "http://lv2plug.in/ns/ext/port-props#notOnGUI";
+    pub(crate) const NOT_AUTOMATIC: &str = "http://lv2plug.in/ns/ext/port-props#notAutomatic";
+}
+
+pub(crate) mod pg {
+    /// The group a port (or a parameter) belongs to.
+    pub(crate) const GROUP: &str = "http://lv2plug.in/ns/ext/port-groups#group";
 }
 
 pub(crate) mod atom {
@@ -73,6 +80,9 @@ pub(crate) mod ui {
     pub(crate) const EXTERNAL_WIDGET: &str = "http://kxstudio.sf.net/ns/lv2ext/external-ui#Widget";
     /// The same, under the URI it was first given.
     pub(crate) const EXTERNAL: &str = "http://lv2plug.in/ns/extensions/ui#external";
+    /// A UI the user isn't to resize; one that never resizes itself either.
+    pub(crate) const NO_USER_RESIZE: &str = "http://lv2plug.in/ns/extensions/ui#noUserResize";
+    pub(crate) const FIXED_SIZE: &str = "http://lv2plug.in/ns/extensions/ui#fixedSize";
     #[cfg(target_os = "linux")]
     pub(crate) const GTK: &str = "http://lv2plug.in/ns/extensions/ui#GtkUI";
     #[cfg(target_os = "linux")]

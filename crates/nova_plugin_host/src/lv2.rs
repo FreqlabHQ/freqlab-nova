@@ -12,6 +12,7 @@ mod logging;
 mod node;
 mod patch;
 mod paths;
+mod preset_save;
 mod presets;
 mod state;
 mod store;
@@ -80,17 +81,18 @@ fn describe(plugin: &world::Plugin, index: u32, modified: Option<u64>) -> Plugin
             .map(|bus| bus.ports.len() as u32)
             .collect::<Vec<_>>()
     };
-    let midi = |kind: &PortKind| matches!(kind, PortKind::Atom { midi: true, .. });
     let control = |kind: &PortKind| *kind == PortKind::Control;
+    let notes = note_ports(plugin);
     let ports = PortSummary {
         audio_inputs: buses(Direction::Input),
         audio_outputs: buses(Direction::Output),
-        note_inputs: count(midi, Direction::Input),
-        note_outputs: count(midi, Direction::Output),
+        note_inputs: notes.inputs,
+        note_outputs: notes.outputs,
+        note_dialects_in: notes.dialects_in,
+        note_dialects_out: notes.dialects_out,
         params: count(control, Direction::Input),
         has_gui: ui::any(plugin),
         has_state: true,
-        ..PortSummary::default()
     };
     PluginDescription {
         format: PluginFormat::Lv2,
@@ -109,6 +111,22 @@ fn describe(plugin: &world::Plugin, index: u32, modified: Option<u64>) -> Plugin
         modified,
         ports: Some(ports),
     }
+}
+
+/// The atom ports that carry MIDI, each way: LV2 carries MIDI 1.0 only (the host
+/// translates other notes into it).
+fn note_ports(plugin: &world::Plugin) -> crate::NotePorts {
+    let count = |direction| {
+        plugin
+            .ports
+            .iter()
+            .filter(|port| {
+                matches!(port.kind, PortKind::Atom { midi: true, .. })
+                    && port.direction == direction
+            })
+            .count() as u32
+    };
+    crate::NotePorts::midi(count(Direction::Input), count(Direction::Output))
 }
 
 /// The plugin's kind in CLAP's feature words, from its LV2 classes and ports (its audio
@@ -197,6 +215,9 @@ impl HostedPlugin for Lv2Instance {
     fn param_to_text(&self, id: u32, value: f64) -> Option<String> {
         Lv2Instance::param_to_text(self, id, value)
     }
+    fn text_to_param(&self, id: u32, text: &str) -> Option<f64> {
+        Lv2Instance::text_to_param(self, id, text)
+    }
     fn save_state(&self) -> Result<Vec<u8>, HostError> {
         Lv2Instance::save_state(self)
     }
@@ -223,6 +244,9 @@ impl HostedPlugin for Lv2Instance {
     fn port_shapes(&self) -> PortShapes {
         Lv2Instance::port_shapes(self)
     }
+    fn note_ports(&self) -> crate::NotePorts {
+        note_ports(self.plugin())
+    }
     fn set_offline(&mut self, offline: bool) -> Result<(), HostError> {
         Lv2Instance::set_offline(self, offline)
     }
@@ -234,6 +258,25 @@ impl HostedPlugin for Lv2Instance {
             crate::PresetRef::Lv2 { uri } => Lv2Instance::load_preset(self, uri),
             _ => Err(HostError::Unsupported("a preset of another format")),
         }
+    }
+    fn can_save_presets(&self) -> bool {
+        self.preset_folder().is_some()
+    }
+    fn save_preset(&mut self, name: &str) -> Result<crate::PluginPreset, HostError> {
+        Lv2Instance::save_preset(self, name)
+    }
+    fn delete_preset(&mut self, preset: &crate::PresetRef) -> Result<(), HostError> {
+        match preset {
+            crate::PresetRef::Lv2 { uri } => Lv2Instance::delete_preset(self, uri),
+            _ => Err(HostError::Unsupported("a preset of another format")),
+        }
+    }
+    /// LV2 has no way to report a tail: the default, as an estimate.
+    fn tail(&self, sample_rate: f64) -> Option<crate::Tail> {
+        Some(crate::default_tail(sample_rate))
+    }
+    fn tail_is_estimate(&self) -> bool {
+        true
     }
 }
 

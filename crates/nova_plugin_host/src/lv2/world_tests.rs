@@ -120,6 +120,7 @@ fn a_bundle_describes_its_plugin_ports_and_ui() {
             kind: "http://lv2plug.in/ns/extensions/ui#X11UI".into(),
             binary: amp.join("amp_ui.so"),
             required_features: vec!["http://lv2plug.in/ns/ext/instance-access".into()],
+            fixed_size: false,
         }]
     );
 }
@@ -237,11 +238,62 @@ fn a_port_names_values_and_gives_its_unit() {
     assert_eq!(gain.unit.as_deref(), Some("dB"));
     assert_eq!(gain.scale_points, [(0.0, "Unity".to_owned())]);
     assert_eq!(
-        super::super::units::text(gain, 0.0).as_deref(),
+        super::super::units::text(super::super::units::Values::of_port(gain), 0.0).as_deref(),
         Some("Unity")
     );
     assert_eq!(
-        super::super::units::text(gain, -6.0).as_deref(),
+        super::super::units::text(super::super::units::Values::of_port(gain), -6.0).as_deref(),
         Some("-6.00 dB")
     );
+}
+
+#[test]
+fn a_ports_group_and_whether_it_is_automated_are_read() {
+    let dir = PrivateTempDir::new("nova-lv2-groups").unwrap();
+    let description = amp_ttl(1)
+        .replace(
+            "lv2:portProperty pprops:logarithmic",
+            "lv2:portProperty pprops:logarithmic, pprops:notAutomatic ;
+            <http://lv2plug.in/ns/ext/port-groups#group> <urn:nova:test:amp#input>",
+        )
+        .replace(
+            "<urn:nova:test:amp#ui> a ui:X11UI",
+            "<urn:nova:test:amp#input> a <http://lv2plug.in/ns/ext/port-groups#Group> ;
+                lv2:symbol \"input\" ; lv2:name \"Input Stage\" .
+            <urn:nova:test:amp#ui> a ui:X11UI",
+        );
+    let amp = bundle(dir.path(), "amp.lv2", MANIFEST, &description);
+    let plugins = bundle_plugins(&amp);
+    let gain = &plugins[0].ports[2];
+    assert_eq!(gain.group.as_deref(), Some("Input Stage"));
+    assert!(gain.not_automatic);
+    let out = &plugins[0].ports[1];
+    assert_eq!((out.group.as_deref(), out.not_automatic), (None, false));
+}
+
+#[test]
+fn a_plugin_with_a_midi_input_takes_midi_1_only() {
+    let dir = PrivateTempDir::new("nova-lv2-dialects").unwrap();
+    let amp = bundle(dir.path(), "amp.lv2", MANIFEST, &amp_ttl(1));
+    let plugins = bundle_plugins(&amp);
+    let ports = super::super::describe(&plugins[0], 0, None).ports.unwrap();
+    assert_eq!((ports.note_inputs, ports.note_outputs), (1, 0));
+    assert_eq!(
+        (ports.note_dialects_in, ports.note_dialects_out),
+        (clap_sys::ext::note_ports::CLAP_NOTE_DIALECT_MIDI, 0)
+    );
+}
+
+#[test]
+fn a_ui_that_says_it_has_one_size_is_known_by_it() {
+    let dir = PrivateTempDir::new("nova-lv2-fixed-ui").unwrap();
+    let description = amp_ttl(1).replace(
+        "lv2:requiredFeature <http://lv2plug.in/ns/ext/instance-access> .",
+        "lv2:requiredFeature <http://lv2plug.in/ns/ext/instance-access> ;
+        lv2:optionalFeature <http://lv2plug.in/ns/extensions/ui#noUserResize> .",
+    );
+    let amp = bundle(dir.path(), "amp.lv2", MANIFEST, &description);
+    assert!(bundle_plugins(&amp)[0].uis[0].fixed_size);
+    let plain = bundle(dir.path(), "plain.lv2", MANIFEST, &amp_ttl(1));
+    assert!(!bundle_plugins(&plain)[0].uis[0].fixed_size);
 }

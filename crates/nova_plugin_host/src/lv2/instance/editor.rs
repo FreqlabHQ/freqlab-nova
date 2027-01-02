@@ -160,6 +160,24 @@ impl Lv2Instance {
         self.editor.as_ref().and_then(|(editor, _)| editor.size())
     }
 
+    /// How the open UI resizes; `None` when it has one size or none is open.
+    pub fn editor_resize_hints(&self) -> Option<crate::GuiResizeHints> {
+        self.editor
+            .as_ref()
+            .and_then(|(editor, _)| editor.resize_hints())
+    }
+
+    /// The size nearest to `width` × `height` the open UI takes: that size when it
+    /// resizes, its own otherwise; `None` when none is open.
+    pub fn adjust_editor_size(&self, width: u32, height: u32) -> Option<(u32, u32)> {
+        let (editor, _) = self.editor.as_ref()?;
+        if editor.resize_hints().is_some() {
+            Some((width, height))
+        } else {
+            editor.size()
+        }
+    }
+
     /// Gives the open UI a size.
     ///
     /// # Errors

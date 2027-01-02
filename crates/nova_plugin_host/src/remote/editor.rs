@@ -47,9 +47,11 @@ impl RemotePlugin {
         inner.call(Request::CloseEditor, &[]).map(drop)
     }
 
-    /// Embeds the editor in the host's X11 window `parent` (Linux: an X11 window can be
-    /// the child of another process's); returns its size. An editor already open is
-    /// closed first.
+    /// Embeds the editor in the host's window `parent` (an X11 window on Linux, an HWND
+    /// on Windows: either can be the parent of another process's window); returns its size.
+    /// On Windows the helper's window in the host's takes the keyboard when clicked, and
+    /// the two processes' input is handled together (see the module). An editor already
+    /// open is closed first.
     ///
     /// # Errors
     ///
@@ -143,6 +145,22 @@ impl RemotePlugin {
             },
         )
         .unwrap_or((width, height))
+    }
+
+    /// Passes the host's display scale to the editor in the helper, as
+    /// [`InProcessPlugin::set_editor_scale`](crate::InProcessPlugin::set_editor_scale)
+    /// does in process; kept for a restarted helper. False when the editor doesn't take
+    /// one or the helper doesn't answer.
+    pub fn set_editor_scale(&mut self, scale: f64) -> bool {
+        if !(scale.is_finite() && scale > 0.0) {
+            return false;
+        }
+        self.inner.get_mut().editor_scale = Some(scale);
+        self.ask(Request::SetEditorScale(scale), |reply| match reply {
+            Reply::Flag(taken) => Some(taken),
+            _ => None,
+        })
+        .unwrap_or(false)
     }
 
     /// Moves the editor's window (see [`open_editor`](Self::open_editor)) so its top-left

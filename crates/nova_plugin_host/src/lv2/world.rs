@@ -4,7 +4,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use super::store::{Node, Store, file_uri_to_path};
-use super::uris::{atom, doap, foaf, lv2, midi, patch, props, rdf, rdfs, rdfs_label, ui};
+use super::uris::{atom, doap, foaf, lv2, midi, patch, pg, props, rdf, rdfs, rdfs_label, ui};
 use crate::extensions::{PortLayout, PortShape};
 
 /// Which way a port goes.
@@ -46,6 +46,8 @@ pub(crate) struct Port {
     pub(crate) enumeration: bool,
     pub(crate) logarithmic: bool,
     pub(crate) hidden: bool,
+    /// Not meant to be automated (`pprops:notAutomatic`).
+    pub(crate) not_automatic: bool,
     /// It may be left unconnected.
     pub(crate) optional: bool,
     /// Its minimum, maximum and default are fractions of the sample rate
@@ -60,6 +62,8 @@ pub(crate) struct Port {
     pub(crate) scale_points: Vec<(f32, String)>,
     /// Its unit's symbol (`units:unit`), such as `dB`.
     pub(crate) unit: Option<String>,
+    /// The name of the group it is in (`pg:group`).
+    pub(crate) group: Option<String>,
 }
 
 /// Audio or CV ports the host takes as one bus, a channel each.
@@ -95,6 +99,9 @@ pub(crate) struct Ui {
     pub(crate) binary: PathBuf,
     /// The features it can't work without.
     pub(crate) required_features: Vec<String>,
+    /// It says it has one size (`ui:noUserResize` or `ui:fixedSize`, as a required or an
+    /// optional feature).
+    pub(crate) fixed_size: bool,
 }
 
 /// A parameter a plugin takes and reports as patch messages on its atom ports
@@ -110,6 +117,10 @@ pub(crate) struct Parameter {
     pub(crate) maximum: Option<f64>,
     /// The host may set it (else it only reads it).
     pub(crate) writable: bool,
+    /// Values it names, its unit and its group, as a port's.
+    pub(crate) scale_points: Vec<(f32, String)>,
+    pub(crate) unit: Option<String>,
+    pub(crate) group: Option<String>,
 }
 
 /// A plugin as its bundle describes it.
@@ -317,16 +328,26 @@ fn describe(store: &Store, subject: &Node, bundle: &Path) -> Option<Plugin> {
                 .or_else(|| store.object(node, lv2::BINARY))
                 .and_then(Node::uri)
                 .and_then(|uri| binary_inside(bundle, uri))?;
-            let required_features = store
+            let required_features: Vec<String> = store
                 .objects(node, lv2::REQUIRED_FEATURE)
                 .filter_map(Node::uri)
                 .map(str::to_owned)
                 .collect();
+            let fixed_size = required_features
+                .iter()
+                .map(String::as_str)
+                .chain(
+                    store
+                        .objects(node, lv2::OPTIONAL_FEATURE)
+                        .filter_map(Node::uri),
+                )
+                .any(|feature| feature == ui::NO_USER_RESIZE || feature == ui::FIXED_SIZE);
             Some(Ui {
                 uri: node.uri()?.to_owned(),
                 kind,
                 binary,
                 required_features,
+                fixed_size,
             })
         })
         .collect();
@@ -382,6 +403,9 @@ fn parameters(store: &Store, plugin: &Node) -> Vec<Parameter> {
                 minimum: number(lv2::MINIMUM),
                 maximum: number(lv2::MAXIMUM),
                 writable,
+                scale_points: scale_points(store, node),
+                unit: unit(store, node),
+                group: group(store, node),
             });
         }
     }
@@ -443,6 +467,7 @@ fn describe_port(store: &Store, port: &Node) -> Option<Port> {
         enumeration: has(lv2::ENUMERATION),
         logarithmic: has(props::LOGARITHMIC),
         hidden: has(props::NOT_ON_GUI),
+        not_automatic: has(props::NOT_AUTOMATIC),
         optional: has(lv2::CONNECTION_OPTIONAL),
         rate_relative: has(lv2::SAMPLE_RATE),
         sidechain: has(lv2::IS_SIDE_CHAIN),
@@ -457,18 +482,40 @@ fn describe_port(store: &Store, port: &Node) -> Option<Port> {
             .and_then(Node::number)
             .filter(|size| *size > 0.0)
             .map(|size| size.min(f64::from(u32::MAX)) as u32),
-        scale_points: store
-            .objects(port, lv2::SCALE_POINT)
-            .filter_map(|point| {
-                let value = store.object(point, rdf::VALUE)?.number()?;
-                let label = store.object(point, rdfs_label::LABEL)?.literal()?;
-                Some((value as f32, label.to_owned()))
-            })
-            .collect(),
-        unit: store
-            .object(port, super::units::UNIT)
-            .and_then(|unit| super::units::symbol(store, unit)),
+        scale_points: scale_points(store, port),
+        unit: unit(store, port),
+        group: group(store, port),
     })
+}
+
+/// The values a port or parameter names (`lv2:scalePoint`): each value and its label.
+fn scale_points(store: &Store, node: &Node) -> Vec<(f32, String)> {
+    store
+        .objects(node, lv2::SCALE_POINT)
+        .filter_map(|point| {
+            let value = store.object(point, rdf::VALUE)?.number()?;
+            let label = store.object(point, rdfs_label::LABEL)?.literal()?;
+            Some((value as f32, label.to_owned()))
+        })
+        .collect()
+}
+
+/// A port's or parameter's unit symbol (`units:unit`).
+fn unit(store: &Store, node: &Node) -> Option<String> {
+    store
+        .object(node, super::units::UNIT)
+        .and_then(|unit| super::units::symbol(store, unit))
+}
+
+/// The name of the group a port or parameter is in (`pg:group`): the group's `lv2:name`,
+/// else its label, else its symbol (which every group has).
+fn group(store: &Store, node: &Node) -> Option<String> {
+    let group = store.object(node, pg::GROUP)?;
+    [lv2::NAME, rdfs_label::LABEL, lv2::SYMBOL]
+        .into_iter()
+        .find_map(|predicate| store.object(group, predicate).and_then(Node::literal))
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
 }
 
 /// `resize-port:minimumSize`.

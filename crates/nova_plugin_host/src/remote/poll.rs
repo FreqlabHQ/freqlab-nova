@@ -1,7 +1,8 @@
 //! Polling the helper without waiting on it: each poll reads the answer to the one before
 //! (if it has come) and asks again, so the host's main thread never waits while the
-//! helper's is busy (a plugin's editor drawing, say). What the plugin asks of the host
-//! arrives a poll later.
+//! helper's is busy (a plugin's editor drawing, say). What the plugin asks of the host,
+//! and the parameter values kept on the host's side that may have changed, arrive a poll
+//! later.
 //!
 //! Answers come in the order of the requests, so a call that waits for its own answer
 //! first reads the poll's; one still owed after a call's time limit is a hung helper.
@@ -33,6 +34,7 @@ impl Inner {
             .is_some_and(|link| link.automated.swap(false, Ordering::AcqRel))
         {
             self.state_stale = true;
+            self.cache.values_stale();
         }
         // One question at a time: the last poll's answer, or a snapshot's, is read before
         // the next is asked.
@@ -60,7 +62,10 @@ impl Inner {
         let Some(process) = &mut self.process else {
             return;
         };
-        match send(&mut process.channel, &Request::Poll, &[], &[]) {
+        // The values that may have changed where the host can't see (automation, the
+        // plugin's own rounding) are asked again with it.
+        let refresh = self.cache.take_stale_values();
+        match send(&mut process.channel, &Request::Poll(refresh), &[], &[]) {
             Ok(()) => self.poll_owed = Some(Instant::now()),
             // A helper that stopped reading is hung, not gone.
             Err(error) => {
@@ -84,7 +89,10 @@ impl Inner {
             Ok((reply, _)) => {
                 self.poll_owed = None;
                 match reply {
-                    Reply::Requests(requests) => self.heard(requests),
+                    Reply::Polled { requests, values } => {
+                        self.cache.refreshed(&values);
+                        self.heard(requests);
+                    }
                     other => log::warn!(
                         target: "nova_plugin_host::remote",
                         "{}: a poll answered {other:?}",

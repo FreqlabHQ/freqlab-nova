@@ -34,6 +34,7 @@ use ffi::*;
 
 mod buses;
 mod components;
+mod midi;
 mod params;
 mod processor;
 mod render;
@@ -67,6 +68,8 @@ pub struct AuInstance {
     /// The unit's `AUAudioUnit`, when it was created through `AVAudioUnit` (v3 extras:
     /// the full parameter tree, document state, user presets).
     au_audio_unit: Option<v3::ObjcObject>,
+    /// The open editor's view, watched for sizes it takes by itself.
+    editor_watch: std::cell::RefCell<Option<gui::ViewWatch>>,
     _main_thread: std::marker::PhantomData<*const ()>,
 }
 
@@ -239,6 +242,7 @@ impl AuInstance {
             listened: Vec::new(),
             host_midi_protocol: None,
             au_audio_unit,
+            editor_watch: std::cell::RefCell::default(),
             _main_thread: std::marker::PhantomData,
         };
         instance.listen_to_params();
@@ -621,6 +625,9 @@ impl AuInstance {
                 !matches!(request, HostRequest::ParamChanged { value, .. } if !value.is_finite())
             })
             .collect();
+        if bits & changed::STATE != 0 {
+            requests.push(HostRequest::StateDirty);
+        }
         if bits & changed::LATENCY != 0 {
             requests.push(HostRequest::LatencyChanged);
         }
@@ -647,6 +654,7 @@ impl AuInstance {
                     .unwrap_or_default(),
             });
         }
+        requests.extend(self.editor_resized());
         self.unit.faults.report(
             &self.info.vendor_and_name().1,
             DEFAULT_STALL_TIMEOUT,

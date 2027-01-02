@@ -30,6 +30,7 @@ use super::ffi::{Feature, Handle};
 use super::uris::ui as kinds;
 use super::world::{self, Plugin, Ui};
 use crate::error::HostError;
+use crate::gui::GuiResizeHints;
 use given::{Given, Resize, Setup};
 
 /// The native kind of user interface on this platform.
@@ -309,6 +310,8 @@ pub(crate) struct Editor {
     view: View,
     idle: Option<&'static IdleInterface>,
     resize: Option<&'static Resize>,
+    /// The UI doesn't say it has one size.
+    user_resizable: bool,
     /// The values last sent, by port index, so only changes go.
     sent: Vec<Option<f32>>,
     /// Which port indexes are control ports, the only ones sent values.
@@ -447,6 +450,7 @@ impl Editor {
             view: View::Native,
             idle,
             resize,
+            user_resizable: !ui.fixed_size,
             sent: vec![None; ports],
             controls: (0..ports)
                 .map(|index| {
@@ -504,6 +508,21 @@ impl Editor {
     /// The size the UI asked for last.
     pub(crate) fn size(&self) -> Option<(u32, u32)> {
         self.inbox.borrow().size
+    }
+
+    /// How the host may resize the UI: freely when it takes a size (`ui:resize`, or its
+    /// Gtk plug) and doesn't say it has one size; `None` otherwise, and for a UI in a
+    /// window of its own.
+    pub(crate) fn resize_hints(&self) -> Option<GuiResizeHints> {
+        #[cfg(target_os = "linux")]
+        let takes_size = self.resize.is_some() || matches!(self.view, View::Gtk(_));
+        #[cfg(not(target_os = "linux"))]
+        let takes_size = self.resize.is_some();
+        (takes_size && self.user_resizable && !self.has_own_window()).then_some(GuiResizeHints {
+            horizontal: true,
+            vertical: true,
+            aspect: None,
+        })
     }
 
     /// Gives the UI a new size, if it takes one (`ui:resize`, or its Gtk plug).

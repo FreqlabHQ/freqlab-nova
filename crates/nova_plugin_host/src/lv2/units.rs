@@ -56,11 +56,30 @@ pub(crate) fn symbol(store: &Store, unit: &Node) -> Option<String> {
         .filter(|symbol| !symbol.is_empty())
 }
 
-/// `value` of `port` as text: the label of the value it names, else the number with the
-/// port's unit; `None` for a port with neither.
-pub(crate) fn text(port: &Port, value: f32) -> Option<String> {
-    let named = port.scale_points.iter().find(|(point, _)| {
-        if port.integer || port.toggled || port.enumeration {
+/// What a port or a patch parameter says about its values: the ones it names, its unit,
+/// and whether it takes whole values only.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Values<'a> {
+    pub(crate) points: &'a [(f32, String)],
+    pub(crate) unit: Option<&'a str>,
+    pub(crate) stepped: bool,
+}
+
+impl<'a> Values<'a> {
+    pub(crate) fn of_port(port: &'a Port) -> Self {
+        Self {
+            points: &port.scale_points,
+            unit: port.unit.as_deref(),
+            stepped: port.integer || port.toggled || port.enumeration,
+        }
+    }
+}
+
+/// `value` as text: the label of the value it names, else the number with its unit;
+/// `None` with neither.
+pub(crate) fn text(values: Values<'_>, value: f32) -> Option<String> {
+    let named = values.points.iter().find(|(point, _)| {
+        if values.stepped {
             point.round() == value.round()
         } else {
             (point - value).abs() <= f32::EPSILON * point.abs().max(1.0)
@@ -69,8 +88,8 @@ pub(crate) fn text(port: &Port, value: f32) -> Option<String> {
     if let Some((_, label)) = named {
         return Some(label.clone());
     }
-    let unit = port.unit.as_deref()?;
-    let number = if port.integer || port.toggled || port.enumeration {
+    let unit = values.unit?;
+    let number = if values.stepped {
         format!("{value:.0}")
     } else if value.abs() >= 100.0 {
         format!("{value:.1}")
@@ -84,6 +103,30 @@ pub(crate) fn text(port: &Port, value: f32) -> Option<String> {
     } else {
         format!("{number} {unit}")
     })
+}
+
+/// The value `text` names: a label it gives a value (in any case), or a number, with or
+/// without its unit. `None` for anything else (another unit, say).
+pub(crate) fn value(values: Values<'_>, text: &str) -> Option<f32> {
+    let text = text.trim();
+    if let Some((point, _)) = values
+        .points
+        .iter()
+        .find(|(_, label)| label.trim().eq_ignore_ascii_case(text))
+    {
+        return Some(*point);
+    }
+    let number = values
+        .unit
+        .and_then(|unit| strip_suffix_ignoring_case(text, unit))
+        .unwrap_or(text)
+        .trim();
+    number.parse::<f32>().ok().filter(|value| value.is_finite())
+}
+
+fn strip_suffix_ignoring_case<'a>(text: &'a str, suffix: &str) -> Option<&'a str> {
+    let at = text.len().checked_sub(suffix.len())?;
+    (text.is_char_boundary(at) && text[at..].eq_ignore_ascii_case(suffix)).then(|| &text[..at])
 }
 
 #[cfg(test)]
@@ -113,6 +156,8 @@ mod tests {
             minimum_size: None,
             scale_points,
             unit: unit.map(str::to_owned),
+            not_automatic: false,
+            group: None,
         }
     }
 
@@ -123,6 +168,7 @@ mod tests {
             vec![(0.0, "Low pass".into()), (1.0, "High pass".into())],
             true,
         );
+        let text = |port: &Port, value| text(Values::of_port(port), value);
         assert_eq!(text(&mode, 1.0).as_deref(), Some("High pass"));
         assert_eq!(text(&mode, 0.9).as_deref(), Some("High pass"), "stepped");
         assert_eq!(text(&mode, 2.0), None, "neither named nor with a unit");
@@ -132,5 +178,33 @@ mod tests {
         assert_eq!(text(&cutoff, 2.5).as_deref(), Some("2.50 Hz"));
         let mix = port(Some("%"), Vec::new(), false);
         assert_eq!(text(&mix, 50.0).as_deref(), Some("50.00%"));
+    }
+
+    #[test]
+    fn text_reads_back_as_the_value_it_names() {
+        let mode = port(
+            None,
+            vec![(0.0, "Low pass".into()), (1.0, "High pass".into())],
+            true,
+        );
+        let value = |port: &Port, text: &str| value(Values::of_port(port), text);
+        assert_eq!(
+            value(&mode, "high PASS "),
+            Some(1.0),
+            "a label, in any case"
+        );
+        assert_eq!(value(&mode, "1"), Some(1.0), "a bare number");
+        assert_eq!(value(&mode, "band pass"), None);
+        let cutoff = port(Some("Hz"), Vec::new(), false);
+        assert_eq!(value(&cutoff, "440.0 Hz"), Some(440.0));
+        assert_eq!(value(&cutoff, "440hz"), Some(440.0));
+        assert_eq!(value(&cutoff, "2.5"), Some(2.5));
+        assert_eq!(value(&cutoff, "2.5 kHz"), None, "another unit");
+        assert_eq!(value(&cutoff, "inf"), None);
+        let mix = port(Some("%"), Vec::new(), false);
+        for shown in [12.5_f32, 50.0, 100.0] {
+            let text = text(Values::of_port(&mix), shown).unwrap();
+            assert_eq!(value(&mix, &text), Some(shown), "{text}");
+        }
     }
 }

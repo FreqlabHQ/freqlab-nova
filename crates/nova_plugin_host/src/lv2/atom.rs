@@ -12,7 +12,10 @@ use super::features::map;
 
 const ATOM_SEQUENCE: &str = "http://lv2plug.in/ns/ext/atom#Sequence";
 const ATOM_CHUNK: &str = "http://lv2plug.in/ns/ext/atom#Chunk";
+const ATOM_OBJECT: &str = "http://lv2plug.in/ns/ext/atom#Object";
 const MIDI_EVENT: &str = "http://lv2plug.in/ns/ext/midi#MidiEvent";
+/// The object a plugin sends when its state changed in a way the host can't know.
+const STATE_CHANGED: &str = "http://lv2plug.in/ns/ext/state#StateChanged";
 
 /// Bytes of the atom header and the sequence body header before the first event.
 const HEADER: usize = 16;
@@ -24,7 +27,9 @@ const EVENT_HEADER: usize = 16;
 pub(crate) struct AtomTypes {
     sequence: u32,
     chunk: u32,
+    object: u32,
     midi: u32,
+    state_changed: u32,
 }
 
 impl AtomTypes {
@@ -32,8 +37,17 @@ impl AtomTypes {
         Self {
             sequence: map(ATOM_SEQUENCE),
             chunk: map(ATOM_CHUNK),
+            object: map(ATOM_OBJECT),
             midi: map(MIDI_EVENT),
+            state_changed: map(STATE_CHANGED),
         }
+    }
+
+    /// Whether an event (its atom type and body) is a `state:StateChanged` object.
+    pub(crate) fn is_state_changed(&self, kind: u32, body: &[u8]) -> bool {
+        // An object body: its subject, then its type.
+        kind == self.object
+            && body.get(4..8).map(|otype| get_u32(otype, 0)) == Some(self.state_changed)
     }
 }
 
@@ -169,12 +183,19 @@ impl Sequence {
     }
 
     /// The MIDI events the plugin wrote into an output, into `out` (times clamped to the
-    /// block). Doesn't allocate beyond `out`'s capacity.
-    pub(crate) fn read_output(&self, out: &mut EventBuffer, frames: u32, types: AtomTypes) {
+    /// `frames` it ran, then `offset` later: where in the block it ran). Doesn't allocate
+    /// beyond `out`'s capacity.
+    pub(crate) fn read_output(
+        &self,
+        out: &mut EventBuffer,
+        (offset, frames): (u32, u32),
+        types: AtomTypes,
+    ) {
         self.each_output(frames, types, |time, kind, data| {
             if kind != types.midi {
                 return;
             }
+            let time = time + offset;
             match data {
                 [0xF0, ..] => {
                     out.push_sysex(time, 0, data);
@@ -327,7 +348,7 @@ mod tests {
         sequence.write_input(Some(&events), 64, types, std::iter::empty());
         // A plugin that echoes its input writes the same sequence out.
         let mut out = EventBuffer::default();
-        sequence.read_output(&mut out, 64, types);
+        sequence.read_output(&mut out, (0, 64), types);
         let read: Vec<_> = out.iter().map(|event| (event.time, event.kind)).collect();
         assert_eq!(read.len(), 3, "{read:?}");
         assert_eq!(
@@ -357,6 +378,36 @@ mod tests {
     }
 
     #[test]
+    fn a_later_piece_of_a_block_reads_out_later_and_state_changes_are_recognised() {
+        let types = AtomTypes::new();
+        let mut events = EventBuffer::default();
+        events.push(Event {
+            time: 5,
+            kind: EventKind::Midi {
+                port: 0,
+                data: [0x90, 60, 100],
+            },
+        });
+        let changed = [0_u32.to_ne_bytes(), types.state_changed.to_ne_bytes()].concat();
+        let other = [0_u32.to_ne_bytes(), types.midi.to_ne_bytes()].concat();
+        let mut sequence = Sequence::new(1024);
+        sequence.write_input(
+            Some(&events),
+            16,
+            types,
+            [(types.object, &changed[..]), (types.object, &other[..])].into_iter(),
+        );
+        let mut out = EventBuffer::default();
+        sequence.read_output(&mut out, (100, 16), types);
+        assert_eq!(out.as_slice()[0].time, 105);
+        let mut seen = Vec::new();
+        sequence.each_output(16, types, |_, kind, body| {
+            seen.push(types.is_state_changed(kind, body));
+        });
+        assert_eq!(seen, [true, false, false]);
+    }
+
+    #[test]
     fn what_doesnt_fit_is_dropped_and_a_bad_output_reads_as_nothing() {
         let types = AtomTypes::new();
         let mut events = EventBuffer::default();
@@ -372,12 +423,12 @@ mod tests {
         let mut sequence = Sequence::new(HEADER + 3 * 24);
         sequence.write_input(Some(&events), 128, types, std::iter::empty());
         let mut out = EventBuffer::default();
-        sequence.read_output(&mut out, 128, types);
+        sequence.read_output(&mut out, (0, 128), types);
         assert_eq!(out.len(), 3);
         // An output the plugin left as the host prepared it (a chunk) holds nothing.
         sequence.prepare_output(types);
         let mut out = EventBuffer::default();
-        sequence.read_output(&mut out, 128, types);
+        sequence.read_output(&mut out, (0, 128), types);
         assert!(out.is_empty());
     }
 }
