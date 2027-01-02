@@ -1,0 +1,77 @@
+//! What the host asks of a remote plugin's parameters again and again (their list, and
+//! the text for a value, which a DAW asks each time it shows a value), kept on the host's
+//! side so each answer crosses to the helper once: a helper busy on its main thread then
+//! holds the host's only for what it hasn't been asked before. Both go when the plugin
+//! says its parameters changed, and with a new helper.
+
+use std::collections::HashMap;
+
+use crate::{HostRequest, ParamInfo};
+
+/// The most value texts kept; past it they are dropped and asked again.
+const TEXTS: usize = 1024;
+
+#[derive(Debug, Default)]
+pub(super) struct ParamCache {
+    params: Option<Vec<ParamInfo>>,
+    /// Each parameter's text for a value, by the value's bits.
+    texts: HashMap<(u32, u64), Option<String>>,
+}
+
+impl ParamCache {
+    pub(super) fn params(&self) -> Option<Vec<ParamInfo>> {
+        self.params.clone()
+    }
+
+    pub(super) fn keep_params(&mut self, params: &[ParamInfo]) {
+        self.params = Some(params.to_vec());
+    }
+
+    pub(super) fn text(&self, id: u32, value: f64) -> Option<Option<String>> {
+        self.texts.get(&(id, value.to_bits())).cloned()
+    }
+
+    pub(super) fn keep_text(&mut self, id: u32, value: f64, text: Option<String>) {
+        if self.texts.len() >= TEXTS {
+            self.texts.clear();
+        }
+        self.texts.insert((id, value.to_bits()), text);
+    }
+
+    /// Forgets what the plugin's requests make stale: everything, once its parameters
+    /// changed.
+    pub(super) fn heard(&mut self, requests: &[HostRequest]) {
+        if requests
+            .iter()
+            .any(|request| matches!(request, HostRequest::ParamsRescan(_)))
+        {
+            self.clear();
+        }
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.params = None;
+        self.texts.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn texts_are_kept_by_value_and_a_rescan_forgets_everything() {
+        let mut cache = ParamCache::default();
+        cache.keep_text(1, 0.5, Some("50 %".into()));
+        cache.keep_text(1, 0.25, None);
+        assert_eq!(cache.text(1, 0.5), Some(Some("50 %".into())));
+        assert_eq!(cache.text(1, 0.25), Some(None), "no text is an answer too");
+        assert_eq!(cache.text(2, 0.5), None);
+        cache.keep_params(&[]);
+        assert_eq!(cache.params(), Some(Vec::new()));
+        cache.heard(&[HostRequest::ParamChanged { id: 1, value: 0.1 }]);
+        assert!(cache.params().is_some());
+        cache.heard(&[HostRequest::ParamsRescan(1)]);
+        assert_eq!((cache.params(), cache.text(1, 0.5)), (None, None));
+    }
+}

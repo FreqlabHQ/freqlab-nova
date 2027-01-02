@@ -112,6 +112,7 @@ impl Inner {
 
     /// What the plugin asked of the host, for the next poll to hand over.
     fn heard(&mut self, requests: Vec<HostRequest>) {
+        self.cache.heard(&requests);
         if requests.iter().any(|request| {
             matches!(
                 request,

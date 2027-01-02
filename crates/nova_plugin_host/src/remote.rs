@@ -27,6 +27,7 @@
 //!   it embeds in the host's X11 window ([`RemotePlugin::embed_editor`]).
 
 pub(crate) mod block;
+mod cache;
 pub(crate) mod child;
 mod editor;
 mod options;
@@ -113,6 +114,8 @@ struct Inner {
     snapshot_due: Option<DueSnapshot>,
     /// When the poll whose answer hasn't been read was asked ([`poll`](poll)).
     poll_owed: Option<Instant>,
+    /// The parameter list and value texts already asked for.
+    cache: cache::ParamCache,
     restarts: u32,
     crashed: Option<CrashInfo>,
     restarting: bool,
@@ -152,6 +155,7 @@ impl Inner {
             state_read: None,
             snapshot_due: None,
             poll_owed: None,
+            cache: cache::ParamCache::default(),
             restarts: 0,
             crashed: None,
             restarting: false,
@@ -169,8 +173,9 @@ impl Inner {
     }
 
     fn start(&mut self) -> Result<(), HostError> {
-        // A new helper has no editor open, and owes no answer.
+        // A new helper has no editor open, owes no answer, and is asked afresh.
         self.poll_owed = None;
+        self.cache.clear();
         self.embedded = None;
         self.own_window = false;
         self.process = Some(Process::spawn(&self.options)?);
@@ -702,11 +707,17 @@ impl HostedPlugin for RemotePlugin {
     }
 
     fn params(&self) -> Vec<ParamInfo> {
-        self.ask(Request::Params, |reply| match reply {
+        if let Some(params) = self.inner.borrow().cache.params() {
+            return params;
+        }
+        let Some(params) = self.ask(Request::Params, |reply| match reply {
             Reply::Params(params) => Some(params),
             _ => None,
-        })
-        .unwrap_or_default()
+        }) else {
+            return Vec::new();
+        };
+        self.inner.borrow_mut().cache.keep_params(&params);
+        params
     }
 
     fn param_value(&self, id: u32) -> Option<f64> {
@@ -722,11 +733,18 @@ impl HostedPlugin for RemotePlugin {
     }
 
     fn param_to_text(&self, id: u32, value: f64) -> Option<String> {
-        self.ask(Request::ParamToText(id, value), |reply| match reply {
+        if let Some(text) = self.inner.borrow().cache.text(id, value) {
+            return text;
+        }
+        let text = self.ask(Request::ParamToText(id, value), |reply| match reply {
             Reply::Text(text) => Some(text),
             _ => None,
-        })
-        .flatten()
+        })?;
+        self.inner
+            .borrow_mut()
+            .cache
+            .keep_text(id, value, text.clone());
+        text
     }
 
     fn save_state(&self) -> Result<Vec<u8>, HostError> {
@@ -734,7 +752,10 @@ impl HostedPlugin for RemotePlugin {
     }
 
     fn load_state(&mut self, bytes: &[u8]) -> Result<(), HostError> {
-        self.inner.get_mut().load_state(bytes)
+        // A value's text may follow other state (a synced time, say).
+        let inner = self.inner.get_mut();
+        inner.cache.clear();
+        inner.load_state(bytes)
     }
 
     fn is_active(&self) -> bool {
@@ -779,6 +800,7 @@ impl HostedPlugin for RemotePlugin {
     }
     fn load_preset(&mut self, preset: &crate::PresetRef) -> Result<(), HostError> {
         let inner = self.inner.get_mut();
+        inner.cache.clear();
         let timeout = inner.options.load_timeout;
         inner
             .call_with(Request::LoadPreset(preset.clone()), &[], &[], timeout)

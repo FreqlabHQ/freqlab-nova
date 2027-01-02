@@ -938,4 +938,16 @@ fn polling_a_helper_busy_on_its_main_thread_costs_the_host_nothing() {
         worst < Duration::from_millis(5),
         "a poll waited {worst:?} on the helper"
     );
+    // The parameter list and a value's text cross once; asked again, they don't wait.
+    let params = plugin.params();
+    let first = params.first().expect("the fixture has a parameter");
+    let text = plugin.param_to_text(first.id, first.default);
+    let again = Instant::now();
+    assert_eq!(plugin.params().len(), params.len());
+    assert_eq!(plugin.param_to_text(first.id, first.default), text);
+    assert!(
+        again.elapsed() < Duration::from_millis(2),
+        "asked again, the list and the text waited {:?}",
+        again.elapsed()
+    );
 }
