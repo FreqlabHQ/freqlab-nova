@@ -322,16 +322,21 @@ unsafe extern "system" fn get_parameter_default_normalized_value(
 unsafe extern "system" fn set_parameter_default_normalized_value(
     this: *mut c_void,
     id: AAX_CParamID,
-    _value: f64,
+    value: f64,
 ) -> AAX_Result {
-    // The default is the plug-in's, from plugin.toml; the host can't move it.
+    // This instance's default from now on (what a reset to default goes to), as the SDK's
+    // parameter manager keeps one; plugin.toml's stays the plug-in's.
     // SAFETY: the vtable contract (module docs).
     unsafe {
-        with_param(
+        with_param_value(
             "aax SetParameterDefaultNormalizedValue",
             this,
             id,
-            |_, _| AAX_ERROR_UNIMPLEMENTED,
+            value,
+            |_, param| {
+                param.set_default_normalized(value);
+                AAX_SUCCESS
+            },
         )
     }
 }

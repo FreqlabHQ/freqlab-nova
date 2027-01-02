@@ -280,6 +280,23 @@ fn a_value_that_is_not_a_number_is_refused() {
 }
 
 #[test]
+fn a_default_set_through_the_data_model_is_the_one_read_back() {
+    let (_plugin, instance) = stub(usize::MAX);
+    let host = MainThread::of(&instance);
+    assert_eq!(host.level_default(), 0.5, "the plug-in's");
+    assert_eq!(host.set_level_default(0.25), AAX_SUCCESS);
+    assert_eq!(host.level_default(), 0.25);
+    assert_eq!(host.set_level_default(4.0), AAX_SUCCESS);
+    assert_eq!(host.level_default(), 1.0, "kept in range");
+    assert_eq!(
+        host.set_level_default(f64::NAN),
+        AAX_ERROR_INVALID_ARGUMENT as AAX_Result
+    );
+    assert_eq!(host.level_default(), 1.0);
+    assert_eq!(instance.param_value(LEVEL), 0.5, "the value stays");
+}
+
+#[test]
 fn initialize_fails_when_the_host_gives_no_sample_rate() {
     let plugin = Plugin::in_process(
         &ENTRY,
@@ -721,6 +738,27 @@ impl MainThread {
         unsafe {
             (self.vtbl.UpdateParameterNormalizedRelative)(self.model, c"00000001".as_ptr(), delta)
         }
+    }
+
+    fn set_level_default(&self, value: f64) -> AAX_Result {
+        // SAFETY: as `update_level`.
+        unsafe {
+            (self.vtbl.SetParameterDefaultNormalizedValue)(self.model, c"00000001".as_ptr(), value)
+        }
+    }
+
+    fn level_default(&self) -> f64 {
+        let mut value = -1.0;
+        // SAFETY: as `update_level`, with a local out value.
+        let result = unsafe {
+            (self.vtbl.GetParameterDefaultNormalizedValue)(
+                self.model,
+                c"00000001".as_ptr(),
+                &mut value,
+            )
+        };
+        assert_eq!(result, AAX_SUCCESS);
+        value
     }
 
     fn set_level_through_the_model(&self, value: f64) -> AAX_Result {
