@@ -82,15 +82,28 @@ fn describe(plugin: &world::Plugin, index: u32, modified: Option<u64>) -> Plugin
     };
     let midi = |kind: &PortKind| matches!(kind, PortKind::Atom { midi: true, .. });
     let control = |kind: &PortKind| *kind == PortKind::Control;
+    // LV2 carries MIDI 1.0 only: the host translates other notes into it.
+    let dialects = |ports: u32| {
+        if ports > 0 {
+            clap_sys::ext::note_ports::CLAP_NOTE_DIALECT_MIDI
+        } else {
+            0
+        }
+    };
+    let (note_inputs, note_outputs) = (
+        count(midi, Direction::Input),
+        count(midi, Direction::Output),
+    );
     let ports = PortSummary {
         audio_inputs: buses(Direction::Input),
         audio_outputs: buses(Direction::Output),
-        note_inputs: count(midi, Direction::Input),
-        note_outputs: count(midi, Direction::Output),
+        note_inputs,
+        note_outputs,
+        note_dialects_in: dialects(note_inputs),
+        note_dialects_out: dialects(note_outputs),
         params: count(control, Direction::Input),
         has_gui: ui::any(plugin),
         has_state: true,
-        ..PortSummary::default()
     };
     PluginDescription {
         format: PluginFormat::Lv2,

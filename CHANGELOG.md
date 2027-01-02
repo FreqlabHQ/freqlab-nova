@@ -299,6 +299,12 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
 - LV2 parameters: grouped by their port groups (`pg:group`), automatable unless
   `pprops:notAutomatic`, patch parameters with the labels and units the plugin gives; typed
   text becomes a value through those labels and units (`text_to_param`).
+- Every format says at scan which note dialects it takes and sends, so the rack translates
+  MIDI 2.0 and per-note expressions for VST3 (CLAP-style notes and MIDI), Audio Units
+  (MIDI, MPE when the unit supports it, MIDI 2.0 when it is the unit's protocol) and LV2
+  (MIDI). An Audio Unit takes MIDI 2.0 packets (`MusicDeviceMIDIEventList`, macOS 12+) and
+  lists its MIDI outputs. A plugin list saved before this rescans its VST3, AU and LV2
+  plugins.
 
 [Unreleased]: https://github.com/FreqlabHQ/freqlab-nova/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/FreqlabHQ/freqlab-nova/releases/tag/v0.1.0

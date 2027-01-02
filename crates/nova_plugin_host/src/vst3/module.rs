@@ -217,18 +217,36 @@ pub fn scan_bundle(path: &Path, instantiate: bool) -> Result<Vec<PluginDescripti
                     crate::scan::created_for_ports(path, &class.name, created)
                 })
                 .flatten()
-                .map(|instance| PortSummary {
-                    audio_inputs: instance.bus_channels(true),
-                    audio_outputs: instance.bus_channels(false),
-                    note_inputs: instance.event_buses(true).len() as u32,
-                    note_outputs: instance.event_buses(false).len() as u32,
-                    note_dialects_in: 0,
-                    note_dialects_out: 0,
-                    params: instance.params().len() as u32,
-                    has_gui: instance.has_gui(),
-                    has_state: true,
+                .map(|instance| {
+                    let (note_inputs, note_outputs) = (
+                        instance.event_buses(true).len() as u32,
+                        instance.event_buses(false).len() as u32,
+                    );
+                    PortSummary {
+                        audio_inputs: instance.bus_channels(true),
+                        audio_outputs: instance.bus_channels(false),
+                        note_inputs,
+                        note_outputs,
+                        note_dialects_in: dialects(note_inputs),
+                        note_dialects_out: dialects(note_outputs),
+                        params: instance.params().len() as u32,
+                        has_gui: instance.has_gui(),
+                        has_state: true,
+                    }
                 });
             class.to_description(path, index as u32, ports)
         })
         .collect())
+}
+
+/// The note dialects of a plugin with `buses` event buses one way: VST3's notes are CLAP's
+/// (note IDs and per-note expressions), and MIDI 1.0 reaches it too (controllers through
+/// `IMidiMapping`). MIDI 2.0 is the host's to translate.
+fn dialects(buses: u32) -> u32 {
+    use clap_sys::ext::note_ports::{CLAP_NOTE_DIALECT_CLAP, CLAP_NOTE_DIALECT_MIDI};
+    if buses > 0 {
+        CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI
+    } else {
+        0
+    }
 }

@@ -33,6 +33,8 @@ pub struct AuProcessor {
     pub(super) midi_block: Option<MidiBlock>,
     /// Whether the legacy packet-list MIDI output callback was installed.
     pub(super) midi_callback: bool,
+    /// How MIDI 2.0 packets reach the unit, where this macOS has it.
+    event_list: Option<midi::EventListFn>,
 }
 
 /// `AUMIDIEventListBlock`: `OSStatus (^)(AUEventSampleTime, uint8_t cable, const
@@ -92,6 +94,7 @@ impl AuProcessor {
             name: info.vendor_and_name().1,
             midi_block: None,
             midi_callback: false,
+            event_list: midi::event_list_fn(),
         }
     }
 
@@ -187,6 +190,15 @@ impl AuProcessor {
                 EventKind::NoteOff { note: n, velocity } => note(note_off_unit, n, velocity),
                 EventKind::NoteChoke { note: n } => note(note_off_unit, n, 0.0),
                 EventKind::Midi { data, .. } => send(data),
+                // The unit gets it in its own protocol (the system converts).
+                EventKind::Midi2 { data, .. } if midi => {
+                    if let Some(send_list) = self.event_list {
+                        let list = midi::OneEventList::midi2(data);
+                        // SAFETY: the live, initialised unit this processor renders, on
+                        // its render thread; the list outlives the call.
+                        unsafe { send_list(unit, offset, &list) };
+                    }
+                }
                 EventKind::SysEx { .. } if midi => {
                     if let Some(bytes) = self.chunk_events.sysex(event) {
                         // SAFETY: valid bytes for the call.

@@ -269,3 +269,16 @@ fn a_ports_group_and_whether_it_is_automated_are_read() {
     let out = &plugins[0].ports[1];
     assert_eq!((out.group.as_deref(), out.not_automatic), (None, false));
 }
+
+#[test]
+fn a_plugin_with_a_midi_input_takes_midi_1_only() {
+    let dir = PrivateTempDir::new("nova-lv2-dialects").unwrap();
+    let amp = bundle(dir.path(), "amp.lv2", MANIFEST, &amp_ttl(1));
+    let plugins = bundle_plugins(&amp);
+    let ports = super::super::describe(&plugins[0], 0, None).ports.unwrap();
+    assert_eq!((ports.note_inputs, ports.note_outputs), (1, 0));
+    assert_eq!(
+        (ports.note_dialects_in, ports.note_dialects_out),
+        (clap_sys::ext::note_ports::CLAP_NOTE_DIALECT_MIDI, 0)
+    );
+}

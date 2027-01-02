@@ -34,6 +34,7 @@ use ffi::*;
 
 mod buses;
 mod components;
+mod midi;
 mod params;
 mod processor;
 mod render;
