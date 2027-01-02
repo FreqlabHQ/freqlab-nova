@@ -35,6 +35,8 @@ struct ViewState {
     /// The editor exists: `create` succeeded and `destroy` hasn't run since.
     created: bool,
     attached: bool,
+    /// The host has called `removed` since the last `attached`.
+    removed: bool,
     sizing: HostSizing,
 }
 
@@ -87,6 +89,7 @@ pub(crate) fn create(instance: &Arc<Instance>) -> Option<*mut IPlugView> {
             rect: EMPTY_RECT,
             created: false,
             attached: false,
+            removed: false,
             sizing: HostSizing::default(),
         }),
         plug_view: AtomicPtr::new(std::ptr::null_mut()),
@@ -115,6 +118,15 @@ impl ViewShared {
         }
         self.state.lock().created = true;
         true
+    }
+
+    /// Creates the editor for a size query, unless the host removed the view
+    /// (`quirks::size_query_creates_editor`).
+    fn ensure_created_for_size(&self) {
+        let removed = self.state.lock().removed;
+        if crate::quirks::size_query_creates_editor(removed) {
+            self.ensure_created();
+        }
     }
 
     /// Destroys the editor, if there is one, and ends the attachment.
@@ -226,6 +238,7 @@ impl IPlugViewTrait for View {
             let Some(window) = window else {
                 return kInvalidArgument;
             };
+            shared.state.lock().removed = false;
             if !shared.ensure_created() {
                 return kResultFalse;
             }
@@ -248,6 +261,7 @@ impl IPlugViewTrait for View {
         guard("vst3 IPlugView::removed", kResultFalse, || {
             // The host's parent goes after this call: the editor leaves it first.
             self.0.close();
+            self.0.state.lock().removed = true;
             kResultOk
         })
     }
@@ -270,7 +284,7 @@ impl IPlugViewTrait for View {
     unsafe fn getSize(&self, size: *mut ViewRect) -> tresult {
         guard("vst3 IPlugView::getSize", kResultFalse, || {
             let shared = &self.0;
-            shared.ensure_created();
+            shared.ensure_created_for_size();
             // SAFETY: the host's rectangle for the call.
             let Some(size) = (unsafe { size.as_mut() }) else {
                 return kInvalidArgument;
@@ -343,7 +357,7 @@ impl IPlugViewTrait for View {
 
     unsafe fn canResize(&self) -> tresult {
         guard("vst3 IPlugView::canResize", kResultFalse, || {
-            self.0.ensure_created();
+            self.0.ensure_created_for_size();
             if self.0.gui.query().can_resize() {
                 kResultOk
             } else {
@@ -354,7 +368,7 @@ impl IPlugViewTrait for View {
 
     unsafe fn checkSizeConstraint(&self, rect: *mut ViewRect) -> tresult {
         guard("vst3 IPlugView::checkSizeConstraint", kResultFalse, || {
-            self.0.ensure_created();
+            self.0.ensure_created_for_size();
             // SAFETY: the host's rectangle for the call.
             let Some(rect) = (unsafe { rect.as_mut() }) else {
                 return kInvalidArgument;
@@ -440,6 +454,7 @@ mod tests {
                 rect: EMPTY_RECT,
                 created: false,
                 attached: false,
+                removed: false,
                 sizing: HostSizing::default(),
             }),
             plug_view: AtomicPtr::new(std::ptr::null_mut()),
@@ -502,6 +517,33 @@ mod tests {
             EditorCall::Destroy,
         ];
         assert_eq!(editor.calls(), opened_and_closed.repeat(2));
+    }
+
+    #[test]
+    fn size_queries_after_removed_create_no_editor() {
+        let editor = Arc::new(FakeEditor::default());
+        let view = view(&editor);
+        assert_eq!(attach(&view), kResultOk);
+        let mut rect = EMPTY_RECT;
+        // SAFETY: a live view and rectangle; Studio One's calls after `removed`.
+        unsafe {
+            assert_eq!(view.removed(), kResultOk);
+            view.getSize(&mut rect);
+            view.canResize();
+            view.checkSizeConstraint(&mut rect);
+        }
+        assert_eq!(
+            editor.calls(),
+            [
+                EditorCall::Create,
+                EditorCall::SetParent,
+                EditorCall::Show,
+                EditorCall::Destroy
+            ],
+            "no editor after the one the host removed"
+        );
+        assert_eq!(attach(&view), kResultOk, "until the host attaches again");
+        assert_eq!(editor.calls()[4], EditorCall::Create);
     }
 
     #[test]

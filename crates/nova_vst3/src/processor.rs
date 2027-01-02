@@ -72,6 +72,12 @@ impl Processor {
         let mut proc = instance.proc.try_lock().ok_or(Skipped::Busy)?;
         let state = &mut *proc;
         state.follow_host(&instance.requests, &instance.fault);
+        if !state.processing
+            && state.active.is_some()
+            && crate::quirks::process_implies_set_processing(&instance.requests)
+        {
+            state.processing = true;
+        }
         if !state.processing {
             return Err(Skipped::NotReady);
         }

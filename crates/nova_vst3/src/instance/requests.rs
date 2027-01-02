@@ -118,6 +118,26 @@ impl Instance {
         }
     }
 
+    /// Fires the fds the host's run loop doesn't watch that are ready
+    /// (`quirks::host_watches_fd`). `[main-thread]`
+    #[cfg(target_os = "linux")]
+    pub(crate) fn poll_unwatched_fds(&self) {
+        let unwatched: Vec<(i32, PosixFdFlags)> = self
+            .ui
+            .lock()
+            .fds
+            .iter()
+            .filter(|entry| !crate::quirks::host_watches_fd(entry.handler.is_some(), entry.fd))
+            .map(|entry| (entry.fd, entry.flags))
+            .collect();
+        if unwatched.is_empty() {
+            return;
+        }
+        for (fd, ready) in crate::quirks::ready_fds(&unwatched) {
+            self.fire_fd(fd, ready);
+        }
+    }
+
     #[cfg(target_os = "linux")]
     pub(crate) fn fire_fd(&self, fd: i32, flags: PosixFdFlags) {
         if let Some(fds) = self.caps.posix_fd_support.as_ref() {

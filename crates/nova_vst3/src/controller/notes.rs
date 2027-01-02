@@ -184,7 +184,7 @@ impl ExpressionType {
     }
 }
 
-impl<S> ControllerObject<S> {
+impl<const O: u8> ControllerObject<O> {
     /// The expressions listed for an event input bus and channel: every type for an MPE
     /// plugin's buses, on every channel (MPE spreads notes over them).
     fn expressions(&self, bus: int32, channel: int16) -> &'static [ExpressionType] {
@@ -197,7 +197,7 @@ impl<S> ControllerObject<S> {
     }
 }
 
-impl<S> INoteExpressionControllerTrait for ControllerObject<S> {
+impl<const O: u8> INoteExpressionControllerTrait for ControllerObject<O> {
     unsafe fn getNoteExpressionCount(&self, bus: int32, channel: int16) -> int32 {
         guard(
             "vst3 INoteExpressionController::getNoteExpressionCount",
@@ -293,7 +293,7 @@ impl<S> INoteExpressionControllerTrait for ControllerObject<S> {
     }
 }
 
-impl<S> INoteExpressionPhysicalUIMappingTrait for ControllerObject<S> {
+impl<const O: u8> INoteExpressionPhysicalUIMappingTrait for ControllerObject<O> {
     unsafe fn getPhysicalUIMapping(
         &self,
         bus: int32,
@@ -329,7 +329,7 @@ impl<S> INoteExpressionPhysicalUIMappingTrait for ControllerObject<S> {
     }
 }
 
-impl<S> ControllerObject<S> {
+impl<const O: u8> ControllerObject<O> {
     /// The key switches on the first event bus (on every channel): plugin.toml
     /// `[[keyswitch]]`.
     fn keyswitches(&self, bus: int32, channel: int16) -> &'static [nova_plugin_api::Keyswitch] {
@@ -342,7 +342,7 @@ impl<S> ControllerObject<S> {
     }
 }
 
-impl<S> IKeyswitchControllerTrait for ControllerObject<S> {
+impl<const O: u8> IKeyswitchControllerTrait for ControllerObject<O> {
     unsafe fn getKeyswitchCount(&self, bus: int32, channel: int16) -> int32 {
         guard("vst3 IKeyswitchController::getKeyswitchCount", 0, || {
             self.keyswitches(bus, channel).len() as int32

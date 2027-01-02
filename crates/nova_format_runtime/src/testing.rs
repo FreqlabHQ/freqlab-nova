@@ -22,8 +22,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use nova_plugin_api::{
     ActivateContext, ActivateResult, ActiveProcessor, AudioPortChannels, AudioPortFlags,
     AudioPortInfo, AudioPortType, AudioPortsRescanFlags, Auv2Descriptor, HostAudioPorts,
-    HostLifecycle, InactiveProcessor, LogConfig, MidiSysexEvent, NoteDialects, NotePortInfo,
-    OutputEvent, ParamFlags, ParamFlushContext, ParamInfo, ParamValueEvent,
+    HostLifecycle, InactiveProcessor, InputEvent, LogConfig, MidiSysexEvent, NoteDialects,
+    NotePortInfo, OutputEvent, ParamFlags, ParamFlushContext, ParamInfo, ParamValueEvent,
     PluginAudioPortsExtension, PluginDescriptor, PluginEntry, PluginError, PluginFactory,
     PluginFeature, PluginGuiExtension, PluginInstance, PluginInstanceContext,
     PluginLatencyExtension, PluginNotePortsExtension, PluginParamsQuery, PluginResult,
@@ -44,6 +44,9 @@ pub const MAX_PARAMS: usize = 4;
 
 /// The plugin's ID in every format's terms.
 pub const PLUGIN_ID: &str = "com.freqlab.nova.fault-test";
+
+/// The gain reduction the plugin meters when [`Faults::gain_reduction`] is set.
+pub const GAIN_REDUCTION_DB: f64 = -3.0;
 
 /// Where the plugin panics next, and how often the backend has called it.
 #[derive(Debug, Default)]
@@ -105,6 +108,15 @@ pub struct Faults {
     pub sysex_out: AtomicBool,
     /// Parameter values the host has sent the processor in its blocks.
     pub values_received: AtomicU32,
+    /// The parameter events of the last block that had any, in order: `'b'` a gesture's
+    /// beginning, `'v'` a value, `'e'` a gesture's end.
+    pub param_events: Mutex<Vec<char>>,
+    /// The plugin's instances have one MIDI input port (one channel). Read when an
+    /// instance is created.
+    pub midi_in: AtomicBool,
+    /// The plugin meters its gain reduction, at [`GAIN_REDUCTION_DB`]. Read when an
+    /// instance is created.
+    pub gain_reduction: AtomicBool,
     /// `restore_state` calls, counting ones that panicked.
     pub restores: AtomicU32,
     /// The plugin's state: the bytes last restored, which a save answers.
@@ -316,6 +328,7 @@ struct StereoPorts {
 /// [`Faults::param_count`] parameters.
 struct Params {
     faults: Arc<Faults>,
+    gain_reduction: bool,
 }
 
 impl PluginInstance for Instance {
@@ -367,14 +380,16 @@ impl PluginInstance for Instance {
     }
 
     fn note_ports(&self) -> Option<Arc<dyn PluginNotePortsExtension>> {
-        self.faults
-            .sysex_out
-            .load(Ordering::Relaxed)
-            .then(|| Arc::new(MidiOut) as Arc<dyn PluginNotePortsExtension>)
+        let ports = MidiPorts {
+            input: self.faults.midi_in.load(Ordering::Relaxed),
+            output: self.faults.sysex_out.load(Ordering::Relaxed),
+        };
+        (ports.input || ports.output).then(|| Arc::new(ports) as Arc<dyn PluginNotePortsExtension>)
     }
 
     fn params(&self) -> Arc<dyn PluginParamsQuery> {
         Arc::new(Params {
+            gain_reduction: self.faults.gain_reduction.load(Ordering::Relaxed),
             faults: self.faults.clone(),
         })
     }
@@ -397,12 +412,15 @@ impl PluginInstance for Instance {
     }
 }
 
-/// One MIDI output port.
-struct MidiOut;
+/// A MIDI input port, a MIDI output port, or both.
+struct MidiPorts {
+    input: bool,
+    output: bool,
+}
 
-impl PluginNotePortsExtension for MidiOut {
+impl PluginNotePortsExtension for MidiPorts {
     fn note_port_count(&self, is_input: bool) -> u32 {
-        u32::from(!is_input)
+        u32::from(if is_input { self.input } else { self.output })
     }
 
     fn note_port_info(&self, index: u32, is_input: bool) -> Option<NotePortInfo> {
@@ -410,8 +428,8 @@ impl PluginNotePortsExtension for MidiOut {
             id: 1,
             supported_dialects: NoteDialects::MIDI,
             preferred_dialect: NoteDialects::MIDI,
-            name: "MIDI Out".to_owned(),
-            midi_channels: 16,
+            name: if is_input { "MIDI In" } else { "MIDI Out" }.to_owned(),
+            midi_channels: if is_input { 1 } else { 16 },
         })
     }
 }
@@ -484,6 +502,20 @@ impl ActiveProcessor for Processor {
         faults
             .values_received
             .fetch_add(received, Ordering::Relaxed);
+        let param_events: Vec<char> = context
+            .events
+            .input
+            .iter()
+            .filter_map(|event| match event {
+                InputEvent::ParamGestureBegin(_) => Some('b'),
+                InputEvent::ParamValue(_) => Some('v'),
+                InputEvent::ParamGestureEnd(_) => Some('e'),
+                _ => None,
+            })
+            .collect();
+        if !param_events.is_empty() {
+            *faults.param_events.lock() = param_events;
+        }
         if faults.sysex_out.load(Ordering::Relaxed) {
             let block = (faults.process_calls() & 0x7f) as u8;
             context
@@ -614,5 +646,9 @@ impl PluginParamsQuery for Params {
 
     fn text_to_value(&self, _param_id: u32, _text: &str) -> PluginResult<f64> {
         Err(PluginError::InvalidParameter)
+    }
+
+    fn gain_adjustment_db(&self) -> Option<f64> {
+        self.gain_reduction.then_some(GAIN_REDUCTION_DB)
     }
 }
