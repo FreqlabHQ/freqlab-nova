@@ -20,12 +20,14 @@
 //! Handlers run on the reader thread with the open ports locked: one must not open or close
 //! a port of this backend.
 //!
-//! Sending encodes MIDI 1.0 bytes (or a UMP's MIDI 1.0 form) to events delivered directly.
+//! Sending encodes MIDI 1.0 bytes to events delivered directly.
 //! For hardware ports, SysEx goes in chunks paced to the MIDI cable's rate, or the kernel
 //! buffer would overflow. The time asked for is ignored: events go out now.
 //!
-//! Not here: ALSA's UMP sequencer (kernel 6.5 and alsa-lib 1.2.10), so input is MIDI 1.0
-//! only, and UMP SysEx7 and Flex Data aren't sent.
+//! Where alsa-lib (1.2.10) and the kernel (6.5, with the UMP sequencer) carry UMP, found at
+//! run time, the client is a MIDI 2.0 one: MIDI 2.0 packets, SysEx7 and Flex Data go out as
+//! packets (the kernel converts them for MIDI 1.0 destinations), and packets from UMP
+//! sources come in as packets. Elsewhere packets go out in their MIDI 1.0 form.
 
 mod client;
 mod event;
@@ -126,6 +128,10 @@ impl AlsaSeqBackend {
 impl MidiBackend for AlsaSeqBackend {
     fn api(&self) -> MidiApi {
         MidiApi::AlsaSeq
+    }
+
+    fn sends_ump(&self) -> bool {
+        self.client().sends_ump()
     }
 
     fn inputs(&self) -> MidiResult<Vec<MidiPortInfo>> {
@@ -295,6 +301,10 @@ impl MidiOutputPort for AlsaSeqPort {
         let mut deadline = Instant::now() + SEND_PATIENCE;
         match message {
             MidiOutputMessage::Midi1(bytes) => self.send_midi1(bytes, &mut deadline),
+            MidiOutputMessage::Ump(words) if self.reader.client.sends_ump() => self
+                .reader
+                .client
+                .output_ump(self.own_port, words, deadline),
             MidiOutputMessage::Ump(words) => {
                 send_ump_as_midi1(words, |bytes| self.send_midi1(bytes, &mut deadline))
             }

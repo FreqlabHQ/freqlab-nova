@@ -57,6 +57,15 @@ impl Event {
     }
 }
 
+/// Whether `words` is one or more whole Universal MIDI Packets, none cut short.
+pub(super) fn whole_packets(words: &[u32]) -> bool {
+    let mut at = 0;
+    while at < words.len() {
+        at += nova_midi::ump::MessageType::of(words[at]).words();
+    }
+    at == words.len() && !words.is_empty()
+}
+
 /// The MIDI 1.0 bytes of a short event (not SysEx), appended to `out`. Unknown events add
 /// nothing; a 14-bit controller adds two messages, an (N)RPN four.
 pub(super) fn decode(event: &Event, out: &mut Vec<u8>) {
@@ -212,6 +221,14 @@ mod tests {
             let event = encode(message).unwrap_or_else(|| panic!("{message:02x?} didn't encode"));
             assert_eq!(decoded(&event), message, "{message:02x?}");
         }
+    }
+
+    #[test]
+    fn only_whole_packets_are_sent() {
+        assert!(whole_packets(&[0x2090_3c40]));
+        assert!(whole_packets(&[0x4090_3c00, 0xffff_0000, 0x2080_3c00]));
+        assert!(!whole_packets(&[0x4090_3c00]));
+        assert!(!whole_packets(&[]));
     }
 
     #[test]

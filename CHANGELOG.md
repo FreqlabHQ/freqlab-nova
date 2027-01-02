@@ -112,6 +112,9 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   plugin's latency.
 - The Windows standalone app tells the plugin's editor its new scale when the window moves
   to a screen of another DPI.
+- The standalone app sends MIDI 2.0 as MIDI 2.0 on Linux, and takes packets from MIDI 2.0
+  devices as they come, where alsa-lib (1.2.10) and the kernel (6.5) carry UMP, found at
+  run time; MIDI 1.0 elsewhere.
 - Every Windows binary Nova builds carries version information (product, company,
   version and copyright, in Explorer's Properties > Details), with both backends.
 - `nova bundle --symbols` keeps the release binaries' debug symbols (`.dSYM`, `.debug` or

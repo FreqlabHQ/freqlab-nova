@@ -1,5 +1,11 @@
 //! The sequencer client: listing ports with stable IDs, our private ports and their
 //! subscriptions, sending, and the reader thread.
+//!
+//! Where alsa-lib and the kernel carry UMP (alsa-lib 1.2.10, a 6.5 kernel with UMP
+//! sequencer support), the client is a UMP MIDI 2.0 one: it sends MIDI 2.0 packets, which
+//! the kernel converts for a MIDI 1.0 destination. It takes what it receives unconverted,
+//! so events from MIDI 1.0 sources stay MIDI 1.0 events and packets from UMP sources stay
+//! packets.
 
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_int, c_uint};
@@ -9,13 +15,14 @@ use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 
-use super::event::decode;
+use super::event::{decode, whole_packets};
 use super::ffi::*;
 use super::os_error;
 use crate::{
     Midi1Parser, MidiApi, MidiError, MidiInputEvent, MidiInputHandler, MidiPortInfo, MidiResult,
     Watchers,
 };
+use nova_midi::ump::MessageType;
 
 /// How long a send waits before trying again when the sequencer has no room for it.
 const OUTPUT_RETRY: Duration = Duration::from_millis(2);
@@ -111,6 +118,8 @@ pub(super) struct Client {
     seq: Mutex<Seq>,
     own_client: c_int,
     announce_port: c_int,
+    /// The sequencer's UMP functions, when the client is a UMP one.
+    ump: Option<&'static AsoundUmp>,
     pub(super) inputs: Mutex<Vec<InputEntry>>,
     pub(super) outputs: Mutex<Vec<Opened>>,
     pub(super) watchers: Watchers,
@@ -135,11 +144,19 @@ impl Client {
             (alsa.snd_seq_set_client_name)(seq.as_ptr(), name.as_ptr());
             (alsa.snd_seq_client_id)(seq.as_ptr())
         };
+        let ump = AsoundUmp::get().ok().filter(|ump| {
+            // SAFETY: the open sequencer, used by nothing else yet.
+            unsafe { enable_ump(alsa, ump, seq.as_ptr(), own_client) }
+        });
+        if ump.is_none() {
+            log::info!("the ALSA sequencer carries no MIDI 2.0 here; MIDI out is MIDI 1.0");
+        }
         let mut client = Client {
             alsa,
             seq: Mutex::new(Seq(seq)),
             own_client,
             announce_port: -1,
+            ump,
             inputs: Mutex::new(Vec::new()),
             outputs: Mutex::new(Vec::new()),
             watchers: Watchers::default(),
@@ -156,6 +173,11 @@ impl Client {
             log::warn!("no ALSA port announcements, so no MIDI hot-plug: {error}");
         }
         Ok(client)
+    }
+
+    /// Whether the client sends MIDI 2.0 packets as such.
+    pub(super) fn sends_ump(&self) -> bool {
+        self.ump.is_some()
     }
 
     pub(super) fn list(&self, input: bool) -> Vec<Listed> {
@@ -343,6 +365,136 @@ impl Client {
             std::thread::sleep(OUTPUT_RETRY);
         }
     }
+
+    /// Sends `words`, whole packets, from our port to its subscribers now, one event a
+    /// packet, waiting for room until `deadline`. A UMP client's only.
+    pub(super) fn output_ump(
+        &self,
+        own_port: c_int,
+        words: &[u32],
+        deadline: Instant,
+    ) -> MidiResult<()> {
+        let Some(ump) = self.ump else {
+            return Err(MidiError::InvalidMessage);
+        };
+        if !whole_packets(words) {
+            return Err(MidiError::InvalidMessage);
+        }
+        for packet in nova_midi::ump::packets(words) {
+            let mut event = UmpEvent {
+                flags: EVENT_UMP,
+                queue: QUEUE_DIRECT,
+                source: Addr {
+                    client: self.own_client as u8,
+                    port: own_port as u8,
+                },
+                dest: Addr {
+                    client: ADDRESS_SUBSCRIBERS,
+                    port: ADDRESS_UNKNOWN,
+                },
+                ..UmpEvent::default()
+            };
+            event.ump[..packet.len()].copy_from_slice(packet);
+            loop {
+                let result = {
+                    let seq = self.seq.lock();
+                    // SAFETY: the open UMP sequencer under its lock and a complete event.
+                    unsafe { (ump.snd_seq_ump_event_output_direct)(seq.0.as_ptr(), &mut event) }
+                };
+                if result >= 0 {
+                    break;
+                }
+                if !(result == -libc::EAGAIN || result == -libc::ENOMEM)
+                    || Instant::now() >= deadline
+                {
+                    return Err(os_error("sending a MIDI 2.0 packet", result));
+                }
+                std::thread::sleep(OUTPUT_RETRY);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Makes the client a UMP MIDI 2.0 one that takes events unconverted. True when the
+/// kernel carries UMP; otherwise the client is left (or put back) as a MIDI 1.0 one.
+///
+/// # Safety
+///
+/// `seq` is an open sequencer nothing else uses during the call.
+unsafe fn enable_ump(alsa: &Asound, ump: &AsoundUmp, seq: *mut Opaque, own_client: c_int) -> bool {
+    let mut info = std::ptr::null_mut();
+    // SAFETY: an out pointer, freed below.
+    unsafe { (alsa.snd_seq_client_info_malloc)(&mut info) };
+    if info.is_null() {
+        return false;
+    }
+    // SAFETY: the caller's sequencer and the info struct allocated above; the probe's
+    // buffer has room for the endpoint info the kernel would copy.
+    let enabled = unsafe {
+        let set = |version: c_int| {
+            (ump.snd_seq_get_client_info)(seq, info) >= 0 && {
+                (ump.snd_seq_client_info_set_midi_version)(info, version);
+                (ump.snd_seq_client_info_set_ump_conversion)(
+                    info,
+                    c_int::from(version == CLIENT_LEGACY_MIDI),
+                );
+                (ump.snd_seq_set_client_info)(seq, info) >= 0
+            }
+        };
+        let taken = set(CLIENT_UMP_MIDI_2_0)
+            && (ump.snd_seq_get_client_info)(seq, info) >= 0
+            && (ump.snd_seq_client_info_get_midi_version)(info) == CLIENT_UMP_MIDI_2_0;
+        let mut endpoint = [0u8; UMP_ENDPOINT_INFO_BYTES];
+        let carried = taken
+            && kernel_carries_ump((ump.snd_seq_get_ump_endpoint_info)(
+                seq,
+                own_client,
+                endpoint.as_mut_ptr().cast(),
+            ));
+        if taken && !carried {
+            // The kernel took the version but has no UMP sequencer: it would read and
+            // drop events in the wrong size.
+            set(CLIENT_LEGACY_MIDI);
+        }
+        carried
+    };
+    // SAFETY: allocated above.
+    unsafe { (alsa.snd_seq_client_info_free)(info) };
+    enabled
+}
+
+/// What asking for our own client's UMP endpoint answers: nothing to tell (`ENODEV`) from
+/// a kernel with the UMP sequencer, an unknown request (`ENOTTY`) from one without.
+fn kernel_carries_ump(probe: c_int) -> bool {
+    probe >= 0 || probe == -libc::ENODEV
+}
+
+/// One event as read, copied out of alsa-lib's buffer.
+enum Received {
+    Legacy(Event),
+    Ump(UmpEvent),
+}
+
+impl Received {
+    fn dest(&self) -> Addr {
+        match self {
+            Self::Legacy(event) => event.dest,
+            Self::Ump(event) => event.dest,
+        }
+    }
+
+    fn source(&self) -> Addr {
+        match self {
+            Self::Legacy(event) => event.source,
+            Self::Ump(event) => event.source,
+        }
+    }
+}
+
+/// The words of the packet a UMP event carries, as its message type sizes it.
+fn packet_words(event: &UmpEvent) -> &[u32] {
+    &event.ump[..MessageType::of(event.ump[0]).words()]
 }
 
 impl Drop for Client {
@@ -422,35 +574,50 @@ pub(super) fn read(client: &Client, wake: OwnedFd) {
                         break;
                     };
                     bytes.clear();
-                    if event.kind == kind::SYSEX {
-                        bytes.extend_from_slice(event.ext());
+                    if event.flags & EVENT_UMP != 0 {
+                        // Only a UMP client is given packets, and it reads in cells of a
+                        // UMP event's size.
+                        Received::Ump(*std::ptr::from_ref(event).cast::<UmpEvent>())
                     } else {
-                        decode(event, &mut bytes);
+                        if event.kind == kind::SYSEX {
+                            bytes.extend_from_slice(event.ext());
+                        } else {
+                            decode(event, &mut bytes);
+                        }
+                        Received::Legacy(*event)
                     }
-                    *event
                 }
             };
-            if c_int::from(event.dest.port) == client.announce_port {
+            if let Received::Legacy(event) = &event
+                && c_int::from(event.dest.port) == client.announce_port
+            {
                 let about_us = c_int::from(event.byte(0)) == client.own_client;
                 let port_event = (kind::CLIENT_START..=kind::PORT_CHANGE).contains(&event.kind);
                 ports_changed |= port_event && !about_us;
                 own_ports_changed |= port_event && about_us;
                 continue;
             }
-            if bytes.is_empty() {
+            if matches!(event, Received::Legacy(_)) && bytes.is_empty() {
                 continue;
             }
             let time_ns = nova_format_runtime::clock::now_ns();
             let mut inputs = client.inputs.lock();
             let Some(entry) = inputs
                 .iter_mut()
-                .find(|entry| c_int::from(event.dest.port) == entry.opened.own_port)
+                .find(|entry| c_int::from(event.dest().port) == entry.opened.own_port)
             else {
                 continue;
             };
+            if let Received::Ump(packet) = &event {
+                (entry.handler)(MidiInputEvent::Ump {
+                    time_ns,
+                    words: packet_words(packet),
+                });
+                continue;
+            }
             // One parser per subscription: a source two of our ports listen to delivers
             // each event once per port, and each delivery is a byte stream of its own.
-            let parser = parsers.entry((event.source, event.dest)).or_default();
+            let parser = parsers.entry((event.source(), event.dest())).or_default();
             parser.feed(&bytes, |message| {
                 (entry.handler)(MidiInputEvent::Midi1 {
                     time_ns,
@@ -490,6 +657,27 @@ fn keep_open_subscriptions<P>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ump_is_used_only_where_the_kernel_has_the_ump_sequencer() {
+        assert!(kernel_carries_ump(0));
+        assert!(kernel_carries_ump(-libc::ENODEV));
+        assert!(!kernel_carries_ump(-libc::ENOTTY));
+        assert!(!kernel_carries_ump(-libc::EBADFD));
+    }
+
+    #[test]
+    fn a_received_packet_is_as_long_as_its_type() {
+        let event = |word0: u32| UmpEvent {
+            flags: EVENT_UMP,
+            ump: [word0, 2, 3, 4],
+            ..UmpEvent::default()
+        };
+        // A MIDI 1.0 channel voice message, a MIDI 2.0 one, and flex data.
+        assert_eq!(packet_words(&event(0x2090_3c40)), [0x2090_3c40]);
+        assert_eq!(packet_words(&event(0x4090_3c00)), [0x4090_3c00, 2]);
+        assert_eq!(packet_words(&event(0xd010_0000)), [0xd010_0000, 2, 3, 4]);
+    }
 
     #[test]
     fn parsers_go_with_their_subscriptions() {
