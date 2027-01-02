@@ -3,8 +3,10 @@
 //! Every member of a context block is pointer-sized, and a member's field index is its
 //! position. The host fills each block per instance. The algorithm reaches the instance
 //! through a private-data field that the data model's `ResetFieldData` points at it, which
-//! a Native plug-in may do because its data model and algorithm share memory. Parameters,
-//! the master bypass among them, therefore never travel as packets.
+//! a Native plug-in may do because its data model and algorithm share memory. Parameter
+//! values, the master bypass among them, reach it through the instance too; only the
+//! packet that says when they may do so travels through a data-in port
+//! ([`crate::instance::ReleasePacket`]).
 //!
 //! The callback is real-time safe: no allocation, no lock it can wait on (the processing
 //! state is `try_lock`ed), no system call. Whenever a block is not processed (the state
@@ -17,12 +19,14 @@ use std::sync::atomic::Ordering;
 
 use nova_format_runtime::Outcome;
 use nova_plugin_api::{
-    AudioPortBuffer, AudioProcessBuffer, EventLists, InputEvent, InputEvents, OutputEvent,
-    OutputEvents, ProcessContext, TransportEvent, TransportFlags,
+    AudioPortBuffer, AudioProcessBuffer, EventLists, InputEvents, OutputEvent, OutputEvents,
+    ProcessContext,
 };
 
-use crate::instance::{Instance, MAX_FRAMES, Proc, Sink, Source, param_event, queue_edits};
-use crate::sys::{AAX_CFieldIndex, AAX_CMidiPacket, AAX_IMIDINode, AAX_SUCCESS};
+use crate::instance::{
+    Instance, MAX_FRAMES, Proc, ReleasePacket, Sink, Source, param_event, queue_edits,
+};
+use crate::sys::{AAX_CFieldIndex, AAX_CMidiPacket, AAX_IMIDINode};
 
 /// Nova's algorithm context. Field order is the field indices the describe phase
 /// registers; AAX allows no gaps, so a field a component doesn't use is registered as
@@ -40,6 +44,8 @@ pub(crate) struct Context {
     meters: *const *mut f32,
     /// The side-chain's position among the inputs; 0 when nothing is connected.
     sidechain: *const i32,
+    /// The data-in port of the packet that releases the host's values.
+    release: *const ReleasePacket,
 }
 
 /// The private data block of [`Context::instance`].
@@ -64,6 +70,7 @@ pub(crate) mod field {
     pub(crate) const INSTANCE: AAX_CFieldIndex = index(offset_of!(Context, instance));
     pub(crate) const METERS: AAX_CFieldIndex = index(offset_of!(Context, meters));
     pub(crate) const SIDECHAIN: AAX_CFieldIndex = index(offset_of!(Context, sidechain));
+    pub(crate) const RELEASE: AAX_CFieldIndex = index(offset_of!(Context, release));
 }
 
 /// Size of the private data registered for the fields a component doesn't use.
@@ -242,7 +249,7 @@ unsafe fn process_block(
     {
         // The plug-in still takes the values the host sets: left queued, they would
         // stall every state save and in time overflow the queue.
-        if !instance.to_audio.is_empty() {
+        if instance.to_audio.has_pending() {
             // A flush the plug-in refuses can't be reported from this thread, and the
             // bypass doesn't depend on it.
             let _ = instance.flush_queued(proc);
@@ -254,10 +261,15 @@ unsafe fn process_block(
         return true;
     }
 
+    // SAFETY: the component registered this field as a data-in port of one packet, so it
+    // points at the port's latest packet (zeroed until the first), or is null.
+    let packet = unsafe { context.release.as_ref() }.copied();
     let mut block = proc.queue.begin();
-    let taken = instance.to_audio.drain(|change| {
-        block.push(param_event(change));
-    });
+    let taken = instance
+        .to_audio
+        .drain_released(&mut proc.gate, packet, frames, |change| {
+            block.push(param_event(change));
+        });
     // The MIDI input node, in a component that takes MIDI (otherwise the field is unused
     // private data).
     let midi_in = if instance.aax.midi_input {
@@ -278,19 +290,22 @@ unsafe fn process_block(
             // SAFETY: the stream holds `mBufferSize` packets at `mBuffer`.
             let packets =
                 unsafe { std::slice::from_raw_parts(stream.mBuffer, stream.mBufferSize as usize) };
-            for packet in packets {
-                if (1..=3).contains(&packet.mLength) {
-                    let time = packet.mTimestamp.min(frames.saturating_sub(1));
-                    let data = [packet.mData[0], packet.mData[1], packet.mData[2]];
-                    block.push(InputEvent::from_midi1(time, 0, data));
-                }
+            let dropped = crate::midi::read_input(packets, frames, &mut proc.sysex_in, &mut block);
+            if dropped > 0 {
+                nova_log::rtwarn!("aax: {dropped} SysEx messages dropped");
             }
         }
     }
     if block.dropped() > 0 {
         nova_log::rtwarn!("aax: {} input events dropped", block.dropped());
     }
-    let transport = read_transport(instance);
+    let transport = instance.transport.as_ref().map(|host| {
+        crate::transport::transport_event(
+            host,
+            instance.sample_rate,
+            instance.recording.load(Ordering::Relaxed),
+        )
+    });
     let ports = |pointers: &mut Vec<Vec<*mut f32>>| -> PortArrays {
         let mut arrays = PortArrays::default();
         for (index, port) in pointers.iter_mut().enumerate() {
@@ -454,12 +469,37 @@ unsafe fn write_meters(instance: &Instance, context: &Context) {
     }
 }
 
+/// Posts one of the plug-in's output events to the host's MIDI output node: a channel
+/// message or a note as one packet, SysEx as a run of them.
+///
 /// # Safety
 ///
 /// `node` is the host's live MIDI output node.
 unsafe fn post_midi(node: *mut AAX_IMIDINode, event: &OutputEvent<'_>) {
-    let (time, data, length) = match event {
-        OutputEvent::Midi(event) => (event.time, event.data, midi_length(event.data[0])),
+    // A refused packet (the host's queue is full) is lost: the audio thread can't wait
+    // for room.
+    let post = |time: u32, data: [u8; 4], length: u32| {
+        let mut packet = AAX_CMidiPacket {
+            mTimestamp: time,
+            mLength: length,
+            mData: data,
+            mIsImmediate: 0,
+        };
+        // SAFETY: the node is live (the caller's guarantee) and starts with its vtable
+        // pointer; the packet is copied during the call.
+        unsafe { ((*(*node).vtbl).PostMIDIPacket)(node.cast(), &mut packet) };
+    };
+    match event {
+        OutputEvent::Midi(event) => {
+            let length = crate::midi::channel_message_length(event.data[0]);
+            if length > 0 {
+                post(
+                    event.time,
+                    [event.data[0], event.data[1], event.data[2], 0],
+                    length,
+                );
+            }
+        }
         OutputEvent::NoteOn(note) | OutputEvent::NoteOff(note) => {
             let channel = note.channel.clamp(0, 15) as u8;
             let key = note.key.clamp(0, 127) as u8;
@@ -468,93 +508,13 @@ unsafe fn post_midi(node: *mut AAX_IMIDINode, event: &OutputEvent<'_>) {
             } else {
                 nova_midi::message::note_off_unit(channel, key, note.velocity)
             };
-            (note.time, data, 3)
+            post(note.time, [data[0], data[1], data[2], 0], 3);
         }
-        _ => return,
-    };
-    if length == 0 {
-        return;
-    }
-    let mut packet = AAX_CMidiPacket {
-        mTimestamp: time,
-        mLength: length,
-        mData: [data[0], data[1], data[2], 0],
-        mIsImmediate: 0,
-    };
-    // A refused packet (the host's queue is full) is lost: the audio thread can't wait
-    // for room.
-    // SAFETY: the node is live (the caller's guarantee) and starts with its vtable
-    // pointer; the packet is copied during the call.
-    unsafe { ((*(*node).vtbl).PostMIDIPacket)(node.cast(), &mut packet) };
-}
-
-/// Bytes in a MIDI 1.0 channel message; 0 for anything else.
-fn midi_length(status: u8) -> u32 {
-    match status & 0xF0 {
-        0x80 | 0x90 | 0xA0 | 0xB0 | 0xE0 => 3,
-        0xC0 | 0xD0 => 2,
-        _ => 0,
-    }
-}
-
-/// The host's transport at the block's start.
-fn read_transport(instance: &Instance) -> Option<TransportEvent> {
-    let transport = instance.transport.as_ref()?;
-    let vtbl = transport.vtbl();
-    let this = transport.as_ptr();
-    let mut event = TransportEvent::default();
-    let mut tempo = 0.0;
-    // SAFETY: `this` is the transport `instance.transport` keeps alive, each out pointer
-    // is a local valid for its call, and AAX transports answer these from the algorithm's
-    // thread.
-    unsafe {
-        if (vtbl.GetCurrentTempo)(this, &mut tempo) == AAX_SUCCESS && tempo > 0.0 {
-            event.tempo = tempo;
-            event.flags |= TransportFlags::HAS_TEMPO;
-        }
-        let (mut numerator, mut denominator) = (0, 0);
-        if (vtbl.GetCurrentMeter)(this, &mut numerator, &mut denominator) == AAX_SUCCESS
-            && numerator > 0
-            && denominator > 0
-        {
-            event.tsig_num = numerator as u16;
-            event.tsig_denom = denominator as u16;
-            event.flags |= TransportFlags::HAS_TIME_SIGNATURE;
-        }
-        let mut playing = false;
-        if (vtbl.IsTransportPlaying)(this, &mut playing) == AAX_SUCCESS && playing {
-            event.flags |= TransportFlags::IS_PLAYING;
-        }
-        // The transport interface doesn't say; the host's notifications do.
-        if instance.recording.load(Ordering::Relaxed) {
-            event.flags |= TransportFlags::IS_RECORDING;
-        }
-        let mut ticks_per_quarter = 0u32;
-        let mut ticks = 0i64;
-        if (vtbl.GetTicksPerQuarter)(this, &mut ticks_per_quarter) == AAX_SUCCESS
-            && ticks_per_quarter > 0
-            && (vtbl.GetCurrentTickPosition)(this, &mut ticks) == AAX_SUCCESS
-        {
-            let per_quarter = f64::from(ticks_per_quarter);
-            event.song_position_beats = ticks as f64 / per_quarter;
-            event.flags |= TransportFlags::HAS_BEATS_TIMELINE;
-            let (mut looping, mut start, mut end) = (false, 0i64, 0i64);
-            if (vtbl.GetCurrentLoopPosition)(this, &mut looping, &mut start, &mut end)
-                == AAX_SUCCESS
-                && looping
-            {
-                event.loop_start_beats = start as f64 / per_quarter;
-                event.loop_end_beats = end as f64 / per_quarter;
-                event.flags |= TransportFlags::IS_LOOP_ACTIVE;
+        OutputEvent::MidiSysex(sysex) => {
+            for (data, length) in crate::midi::sysex_packets(sysex.data) {
+                post(sysex.time, data, length);
             }
         }
-        let mut sample = 0i64;
-        if (vtbl.GetCurrentNativeSampleLocation)(this, &mut sample) == AAX_SUCCESS
-            && instance.sample_rate > 0.0
-        {
-            event.song_position_seconds = sample as f64 / instance.sample_rate;
-            event.flags |= TransportFlags::HAS_SECONDS_TIMELINE;
-        }
+        _ => {}
     }
-    Some(event)
 }

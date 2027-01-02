@@ -2,7 +2,11 @@
 //! for a chunk twice or without its size, renders while it saves, automates a bypassed
 //! plug-in, sends values that aren't numbers, initialises twice, and runs a plug-in whose
 //! processor or meter panics. The plug-in is the stub in this test binary, so these
-//! tests need the AAX SDK but no built bundle.
+//! tests need the AAX SDK but no built bundle. `timing` covers when the host's values
+//! reach the plug-in; `plugin_to_host` what the plug-in tells the host.
+
+mod plugin_to_host;
+mod timing;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -19,7 +23,16 @@ const LEVEL: &str = "00000001";
 /// The stub described to a host that accepts `aux_stems_accepted` aux output stems, and
 /// one instance of its stereo component.
 fn stub(aux_stems_accepted: usize) -> (Plugin, Instance) {
-    let plugin = Plugin::in_process(&ENTRY, HostConfig { aux_stems_accepted });
+    stub_in(HostConfig {
+        aux_stems_accepted,
+        ..HostConfig::default()
+    })
+}
+
+/// The stub described to a host configured as `config`, and one instance of its stereo
+/// component.
+fn stub_in(config: HostConfig) -> (Plugin, Instance) {
+    let plugin = Plugin::in_process(&ENTRY, config);
     // Under the plug-in's lock, so the stub's counters are this test's alone.
     CONTROL.reset();
     let instance = plugin.instantiate(ID, plugin.stereo(ID), Options::default());
@@ -272,6 +285,7 @@ fn initialize_fails_when_the_host_gives_no_sample_rate() {
         &ENTRY,
         HostConfig {
             aux_stems_accepted: 0,
+            ..HostConfig::default()
         },
     );
     CONTROL.reset();
@@ -310,6 +324,7 @@ fn an_audiosuite_instance_writes_the_main_stem_only() {
         &ENTRY,
         HostConfig {
             aux_stems_accepted: usize::MAX,
+            ..HostConfig::default()
         },
     );
     CONTROL.reset();
@@ -504,6 +519,7 @@ fn the_backend_bypass_delays_the_input_by_the_reported_latency() {
         &ENTRY,
         HostConfig {
             aux_stems_accepted: 0,
+            ..HostConfig::default()
         },
     );
     CONTROL.reset();

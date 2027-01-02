@@ -383,6 +383,15 @@ fn describe_component(
             (vtbl.AddMeters)(this, field::METERS, ids.as_ptr(), ids.len() as u32)
         })?;
     }
+    // SAFETY: the live component descriptor, with value arguments.
+    check("AddDataInPort (release)", unsafe {
+        (vtbl.AddDataInPort)(
+            this,
+            field::RELEASE,
+            std::mem::size_of::<crate::instance::ReleasePacket>() as u32,
+            crate::quirks::RELEASE_PORT_TYPE,
+        )
+    })?;
     if aax.sidechain_port.is_some() {
         // SAFETY: the live component descriptor, with a value argument.
         check("AddSideChainIn", unsafe {

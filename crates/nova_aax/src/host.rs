@@ -10,9 +10,10 @@ use std::ffi::{CString, c_void};
 use crate::com::{HostPtr, query};
 use crate::string::NovaString;
 use crate::sys::{
-    AAX_CBoolean, AAX_CSampleRate, AAX_EStemFormat, AAX_IACFAutomationDelegateVtbl,
-    AAX_IACFController_V2Vtbl, AAX_IACFController_V3Vtbl, AAX_IACFControllerVtbl,
-    AAX_IACFTransportVtbl, AAX_IACFViewContainerVtbl, AAX_Point, AAX_SUCCESS,
+    AAX_CBoolean, AAX_CFieldIndex, AAX_CSampleRate, AAX_CTypeID, AAX_EStemFormat,
+    AAX_IACFAutomationDelegateVtbl, AAX_IACFController_V2Vtbl, AAX_IACFController_V3Vtbl,
+    AAX_IACFControllerVtbl, AAX_IACFTransportVtbl, AAX_IACFViewContainerVtbl, AAX_Point,
+    AAX_SUCCESS,
 };
 
 /// The instance's controller (`AAX_IACFController`), with the later versions when the
@@ -81,6 +82,34 @@ impl Controller {
         unsafe { (self.v1.vtbl().SetSignalLatency)(self.v1.as_ptr(), samples) == AAX_SUCCESS }
     }
 
+    /// Posts `packet` to the data-in port at field `field`; the host delivers it to the
+    /// algorithm with the block it belongs to.
+    pub(crate) fn post_packet<T: Copy>(&self, field: AAX_CFieldIndex, packet: &T) -> bool {
+        // SAFETY: a live host object; the packet is `size_of::<T>()` readable bytes, which
+        // the host copies during the call.
+        unsafe {
+            (self.v1.vtbl().PostPacket)(
+                self.v1.as_ptr(),
+                field,
+                (packet as *const T).cast(),
+                std::mem::size_of::<T>() as u32,
+            ) == AAX_SUCCESS
+        }
+    }
+
+    /// Sends the host a notification with `data` as its payload; false when the host
+    /// refuses it or has no controller that takes notifications.
+    pub(crate) fn send_notification(&self, kind: AAX_CTypeID, data: &[u8]) -> bool {
+        let (Some(v2), Ok(size)) = (&self.v2, u32::try_from(data.len())) else {
+            return false;
+        };
+        // SAFETY: a live host object; `data` is `size` readable bytes for the call.
+        unsafe {
+            (v2.vtbl().SendNotification)(v2.as_ptr(), kind, data.as_ptr().cast(), size)
+                == AAX_SUCCESS
+        }
+    }
+
     pub(crate) fn is_audiosuite(&self) -> bool {
         let Some(v3) = &self.v3 else {
             return false;
@@ -92,8 +121,9 @@ impl Controller {
     }
 
     /// The host's transport, which the algorithm reads each block.
-    pub(crate) fn transport(&self) -> Option<HostPtr<AAX_IACFTransportVtbl>> {
-        self.v1.query()
+    pub(crate) fn transport(&self) -> Option<crate::transport::HostTransport> {
+        let v1: HostPtr<AAX_IACFTransportVtbl> = self.v1.query()?;
+        Some(crate::transport::HostTransport { v2: v1.query(), v1 })
     }
 
     pub(crate) fn automation(&self) -> Option<Automation> {

@@ -28,17 +28,20 @@ use nova_plugin_api::{
     AaxDescriptor, ActivateContext, ActiveProcessor, AudioPortConfigRequest, AudioPortType,
     AudioPortsRescanFlags, EventBuffer, EventLists, GuiSize, HostAudioPorts, HostGui,
     HostLifecycle, HostNotePorts, HostParams, HostRunLoop, HostState, InputEvent, InputEventQueue,
-    InputEvents, LoadedFormat, NotePortsRescanFlags, OutputEvent, OutputEvents, ParamClearFlags,
+    InputEvents, LoadedFormat, NotePortsRescanFlags, OutputEvents, ParamClearFlags,
     ParamFlushContext, ParamInfo, ParamRescanFlags, ParamValueEvent, PluginAudioPortsExtension,
     PluginConfigurableAudioPortsExtension, PluginDescriptor, PluginError, PluginGuiExtension,
     PluginInstance, PluginInstanceContext, PluginLatencyExtension, PluginParamIndicationExtension,
-    PluginParamsQuery, PluginRenderExtension, PluginRenderMode, PluginResult, PluginStateExtension,
+    PluginParamsQuery, PluginRenderExtension, PluginResult, PluginStateExtension,
     PluginTrackInfoExtension, ProcessMode, SampleFormat, TrackInfo,
 };
 use nova_sync::SpscRing;
 use parking_lot::{Mutex, ReentrantMutex};
 
+mod changes;
 mod editor;
+mod edits;
+mod render;
 mod state;
 
 use crate::bypass::{Bypass, DryDelay};
@@ -46,9 +49,11 @@ use crate::entry::AaxEntry;
 use crate::host::{Automation, Controller};
 use crate::params::{Param, ParamTable};
 pub(crate) use crate::routing::{Routing, Sink, Source, stem_channels};
-use crate::sys::{AAX_IACFTransportVtbl, AAX_eAudioBufferLength_Max};
+use crate::sys::AAX_eAudioBufferLength_Max;
+pub(crate) use changes::{Change, Gate, HostChanges, ReleasePacket};
 use editor::EditorSlot;
-pub(crate) use state::HostChanges;
+pub(crate) use edits::{Edit, queue_edits};
+use render::Offline;
 
 /// Host changes queued for the audio thread, and plug-in edits for the main thread.
 const RING_CAPACITY: usize = 4096;
@@ -94,30 +99,6 @@ impl Caps {
     }
 }
 
-/// An edit the plug-in made (its editor, or the DSP), on its way to the host.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum Edit {
-    Begin(u32),
-    Value(u32, f64),
-    End(u32),
-}
-
-impl Edit {
-    /// The core's ID of the parameter edited.
-    fn param_id(self) -> u32 {
-        match self {
-            Self::Begin(id) | Self::Value(id, _) | Self::End(id) => id,
-        }
-    }
-}
-
-/// A value the host set, on its way to the plug-in: the core's ID and plain value.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Change {
-    pub(crate) param_id: u32,
-    pub(crate) value: f64,
-}
-
 /// The processing side; the audio thread only ever `try_lock`s it.
 pub(crate) struct Proc {
     pub(crate) active: Option<Box<dyn ActiveProcessor>>,
@@ -134,6 +115,10 @@ pub(crate) struct Proc {
     pub(crate) output_pointers: Vec<Vec<*mut f32>>,
     /// The backend's bypass, when the plug-in has no bypass parameter of its own.
     pub(crate) bypass: Option<Bypass>,
+    /// Which of the host's queued values its packets have released.
+    pub(crate) gate: Gate,
+    /// SysEx arriving in the MIDI node's packets.
+    pub(crate) sysex_in: crate::midi::SysexIn,
 }
 
 // SAFETY: the raw channel pointers are the only fields that aren't `Send`. They point
@@ -147,6 +132,9 @@ pub(crate) struct HostProxy {
     pub(crate) flush: AtomicBool,
     pub(crate) callback: AtomicBool,
     pub(crate) restart: AtomicBool,
+    /// The `ParamRescanFlags` bits of the rescans the plug-in asked for since the last
+    /// timer tick.
+    pub(crate) rescan: AtomicU32,
 }
 
 impl HostProxy {
@@ -161,9 +149,8 @@ impl HostParams for HostProxy {
     }
 
     fn rescan(&self, flags: ParamRescanFlags) {
-        // AAX has no way to add or remove parameters while an instance lives; values reach
-        // the host through the automation delegate as they change.
-        log::debug!("aax: parameter rescan {flags:?} isn't supported");
+        // Told to the host at the next timer tick (`Instance::apply_rescan`).
+        self.rescan.fetch_or(flags.bits(), Ordering::AcqRel);
     }
 
     fn clear(&self, _param_id: u32, _flags: ParamClearFlags) {}
@@ -255,10 +242,12 @@ pub(crate) struct Instance {
     pub(crate) host: Arc<HostProxy>,
     pub(crate) to_audio: HostChanges,
     pub(crate) edits: SpscRing<Edit>,
+    /// The plug-in's gestures the host has been told of, by core ID. `[main-thread]`
+    touched: Mutex<Vec<u32>>,
     pub(crate) controller: Controller,
     pub(crate) automation: Option<Automation>,
     /// Read by the algorithm each block.
-    pub(crate) transport: Option<crate::com::HostPtr<AAX_IACFTransportVtbl>>,
+    pub(crate) transport: Option<crate::transport::HostTransport>,
     pub(crate) sample_rate: f64,
     /// Tripped when a block or a parameter flush panics; the processor is never called
     /// again.
@@ -280,6 +269,8 @@ pub(crate) struct Instance {
     pub(crate) track_name: Mutex<Option<String>>,
     /// The host is recording, as its last transport notification said.
     pub(crate) recording: AtomicBool,
+    /// What has the host rendering offline. `[main-thread]`
+    offline: Mutex<Offline>,
     editor: Mutex<EditorSlot>,
     entry: &'static AaxEntry,
 }
@@ -338,6 +329,7 @@ impl Instance {
             flush: AtomicBool::new(false),
             callback: AtomicBool::new(false),
             restart: AtomicBool::new(false),
+            rescan: AtomicU32::new(0),
         });
         let fault = FaultLatch::new();
         let context = PluginInstanceContext {
@@ -459,6 +451,7 @@ impl Instance {
             host,
             to_audio: HostChanges::new(),
             edits: SpscRing::new(RING_CAPACITY),
+            touched: Mutex::new(Vec::new()),
             controller,
             automation,
             transport,
@@ -473,6 +466,7 @@ impl Instance {
             reported_chunk: Mutex::new(None),
             track_name: Mutex::new(None),
             recording: AtomicBool::new(false),
+            offline: Mutex::new(Offline::default()),
             editor: Mutex::new(EditorSlot::default()),
             entry,
         });
@@ -580,20 +574,27 @@ impl Instance {
         // A processor that panicked takes no more values; nothing would drain them.
         if let Some(param_id) = param.core_id
             && !self.fault.is_tripped()
+            && !self.to_audio.push(param_id, param.to_plain(normalized))
         {
-            let change = Change {
-                param_id,
-                value: param.to_plain(normalized),
-            };
-            if !self.to_audio.push(change) {
-                log::warn!("aax: parameter queue full; a change from the host was dropped");
-            }
+            log::warn!("aax: parameter queue full; a change from the host was dropped");
         }
         if changed {
             self.state_changed();
         }
         if let Some(automation) = &self.automation {
             automation.post_current(&param.aax_id, normalized);
+        }
+    }
+
+    /// Posts the packet that releases the values the host has set so far to the algorithm
+    /// (`GenerateCoefficients`, which the host calls after setting them). `[main-thread]`
+    pub(crate) fn post_release(&self) {
+        if let Some(packet) = self.to_audio.next_packet()
+            && !self
+                .controller
+                .post_packet(crate::algorithm::field::RELEASE, &packet)
+        {
+            log::debug!("aax: the host refused a release packet");
         }
     }
 
@@ -615,7 +616,10 @@ impl Instance {
                 automation.request_value(&param.aax_id, normalized);
                 automation.release(&param.aax_id);
             }
-            None => self.update_from_host(param, normalized),
+            None => {
+                self.update_from_host(param, normalized);
+                self.post_release();
+            }
         }
     }
 
@@ -633,10 +637,13 @@ impl Instance {
         let blocks = self.blocks.load(Ordering::Acquire);
         let idle_since_last = self.blocks_at_idle.swap(blocks, Ordering::AcqRel) == blocks;
         let flush = self.host.flush.swap(false, Ordering::AcqRel);
-        if flush || (idle_since_last && !self.to_audio.is_empty()) {
+        if flush || (idle_since_last && self.to_audio.has_pending()) {
             self.flush_params();
         }
         self.forward_edits();
+        if self.host.rescan.load(Ordering::Acquire) != 0 {
+            self.apply_rescan();
+        }
         if self.host.callback.swap(false, Ordering::AcqRel) {
             self.with_core(|core| core.on_main_thread());
         }
@@ -712,7 +719,7 @@ impl Instance {
     /// `[realtime-safe]`
     pub(crate) fn flush_queued(&self, proc: &mut Proc) -> PluginResult<()> {
         let mut block = proc.queue.begin();
-        let taken = self.to_audio.drain(|change| {
+        let taken = self.to_audio.drain_all(&mut proc.gate, |change| {
             block.push(param_event(change));
         });
         proc.output.clear();
@@ -732,46 +739,6 @@ impl Instance {
     /// Whether the algorithm has run since the last timer tick.
     fn is_processing(&self) -> bool {
         self.blocks.load(Ordering::Acquire) != self.blocks_at_idle.load(Ordering::Acquire)
-    }
-
-    /// The plug-in's edits, through the automation handshake. `[main-thread]`
-    pub(crate) fn forward_edits(&self) {
-        while let Some(edit) = self.edits.pop() {
-            let Some(param) = self.params.by_core_id(edit.param_id()) else {
-                continue;
-            };
-            match (&self.automation, edit) {
-                (Some(automation), Edit::Begin(_)) => {
-                    automation.touch(&param.aax_id);
-                }
-                (Some(automation), Edit::End(_)) => {
-                    automation.release(&param.aax_id);
-                }
-                (Some(automation), Edit::Value(_, value)) => {
-                    automation.request_value(&param.aax_id, param.to_normalized(value));
-                }
-                (None, Edit::Value(_, value)) => {
-                    // No host to own the value: it is the plug-in's.
-                    param.store(param.to_normalized(value));
-                    self.state_changed();
-                }
-                (None, _) => {}
-            }
-        }
-    }
-
-    /// Offline bounces and AudioSuite passes (the host's offline notifications).
-    pub(crate) fn set_offline(&self, offline: bool) {
-        if let Some(render) = &self.caps.render {
-            let mode = if offline {
-                PluginRenderMode::Offline
-            } else {
-                PluginRenderMode::Realtime
-            };
-            if let Err(error) = render.set_render_mode(mode) {
-                log::debug!("aax: the plug-in kept its render mode: {error}");
-            }
-        }
     }
 
     pub(crate) fn set_track_name(&self, name: String) {
@@ -842,6 +809,8 @@ impl Proc {
             input_buffers,
             output_scratch,
             bypass,
+            gate: Gate::default(),
+            sysex_in: crate::midi::SysexIn::new(),
         }
     }
 }
@@ -869,35 +838,6 @@ pub(crate) fn param_event(change: Change) -> InputEvent<'static> {
         channel: -1,
         key: -1,
     })
-}
-
-/// Queues the plug-in's parameter edits among a block's or a flush's output events for
-/// the main thread, after any gesture ends that an earlier call still owes the host.
-///
-/// The ring can be full. `gestures` keeps each gesture's two ends paired then (a begin
-/// that doesn't fit takes its end with it; an end that doesn't fit is sent with a later
-/// call), so the host's touch on a control is always released. A value that doesn't fit
-/// is lost; the next one carries the parameter's value again. `[realtime-safe]`
-pub(crate) fn queue_edits(
-    edits: &SpscRing<Edit>,
-    gestures: &mut OpenGestures,
-    output: &EventBuffer,
-) {
-    gestures.retry_owed_ends(|id| edits.push(Edit::End(id)));
-    for event in output.iter() {
-        match event {
-            OutputEvent::ParamGestureBegin(event) => {
-                gestures.begin(event.param_id, || edits.push(Edit::Begin(event.param_id)));
-            }
-            OutputEvent::ParamGestureEnd(event) => {
-                gestures.end(event.param_id, || edits.push(Edit::End(event.param_id)));
-            }
-            OutputEvent::ParamValue(event) => {
-                edits.push(Edit::Value(event.param_id, event.value));
-            }
-            _ => {}
-        }
-    }
 }
 
 /// Requests for the plug-in's main ports in the stem formats: the channel count, and for a

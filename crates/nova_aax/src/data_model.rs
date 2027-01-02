@@ -20,7 +20,6 @@
 
 use std::ffi::c_void;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use parking_lot::Mutex;
 
@@ -36,12 +35,14 @@ use crate::sys::*;
 
 mod chunks;
 mod curves;
+mod notifications;
 
 use chunks::{
     compare_active_chunk, get_chunk, get_chunk_id_from_index, get_chunk_size, get_number_of_chunks,
     set_chunk,
 };
 use curves::{get_curve_data, get_curve_data_display_range, get_curve_data_meter_ids};
+use notifications::notification_received;
 
 /// The chunk holding the core's state bytes. Sessions saved by the wrapper backend's AAX
 /// builds carry this ID, so it must not change.
@@ -217,54 +218,6 @@ unsafe extern "system" fn uninitialize(this: *mut c_void) -> AAX_Result {
             AAX_SUCCESS
         })
     }
-}
-
-unsafe extern "system" fn notification_received(
-    this: *mut c_void,
-    kind: AAX_CTypeID,
-    data: *const c_void,
-    size: u32,
-) -> AAX_Result {
-    // SAFETY: the vtable contract (module docs): `data` is null or `size` bytes of the
-    // notification's own type.
-    unsafe {
-        with_instance("aax NotificationReceived", this, |instance| {
-            match kind {
-                // Sent because the describe phase asks to observe the transport.
-                AAX_eNotificationEvent_TransportStateChanged => {
-                    if let Some(recording) = transport_recording(data, size) {
-                        instance.recording.store(recording, Ordering::Relaxed);
-                    }
-                }
-                AAX_eNotificationEvent_EnteringOfflineMode => instance.set_offline(true),
-                AAX_eNotificationEvent_ExitingOfflineMode => instance.set_offline(false),
-                AAX_eNotificationEvent_TrackNameChanged => {
-                    // This notification's data is the name, as an `AAX_IString`.
-                    if let Some(name) = string::read(data.cast()) {
-                        instance.set_track_name(name);
-                    }
-                }
-                _ => {}
-            }
-            AAX_SUCCESS
-        })
-    }
-}
-
-/// Whether the host is recording, from a transport notification's payload; `None` for a
-/// payload too short to say.
-///
-/// # Safety
-///
-/// `data` is null or readable for `size` bytes.
-unsafe fn transport_recording(data: *const c_void, size: u32) -> Option<bool> {
-    if data.is_null() || (size as usize) < size_of::<AAX_TransportStateInfo_V1>() {
-        return None;
-    }
-    // SAFETY: not null and long enough (checked above); the host's alignment is not
-    // relied on.
-    let info = unsafe { data.cast::<AAX_TransportStateInfo_V1>().read_unaligned() };
-    Some(info.mIsRecording != 0)
 }
 
 unsafe extern "system" fn get_number_of_parameters(this: *mut c_void, out: *mut i32) -> AAX_Result {
@@ -694,9 +647,14 @@ unsafe extern "system" fn update_parameter_normalized_relative(
     }
 }
 
-unsafe extern "system" fn generate_coefficients(_this: *mut c_void) -> AAX_Result {
-    // The algorithm reads everything from the instance: there are no packets to post.
-    AAX_SUCCESS
+unsafe extern "system" fn generate_coefficients(this: *mut c_void) -> AAX_Result {
+    // SAFETY: the vtable contract (module docs).
+    unsafe {
+        with_instance("aax GenerateCoefficients", this, |instance| {
+            instance.post_release();
+            AAX_SUCCESS
+        })
+    }
 }
 
 unsafe extern "system" fn reset_field_data(
@@ -862,29 +820,3 @@ static VTBL: AAX_IACFEffectParameters_V4Vtbl = AAX_IACFEffectParameters_V4Vtbl {
     UpdateParameterNormalizedValue: update_parameter_normalized_value,
     UpdateParameterTouch: update_parameter_touch,
 };
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_transport_notification_says_whether_the_host_records() {
-        let mut info = AAX_TransportStateInfo_V1 {
-            mIsRecording: 1,
-            ..Default::default()
-        };
-        let data = (&raw const info).cast::<c_void>();
-        let size = size_of::<AAX_TransportStateInfo_V1>() as u32;
-        // SAFETY: `data` is the live struct above, `size` bytes long, or null.
-        unsafe {
-            assert_eq!(transport_recording(data, size), Some(true));
-            assert_eq!(transport_recording(data, size - 1), None, "cut short");
-            assert_eq!(transport_recording(std::ptr::null(), size), None);
-            info.mIsRecording = 0;
-            assert_eq!(
-                transport_recording((&raw const info).cast(), size),
-                Some(false)
-            );
-        }
-    }
-}

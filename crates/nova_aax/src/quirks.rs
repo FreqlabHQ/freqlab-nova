@@ -6,6 +6,99 @@
 
 use nova_plugin_api::{AaxAuxOutput, GuiSize};
 
+use crate::sys::{
+    AAX_CTypeID, AAX_EDataInPortType, AAX_eDataInPortType_Buffered,
+    AAX_eNotificationEvent_ASProcessingState,
+};
+
+/// **Pro Tools sets automated values a buffer or two before their audio.** It calls
+/// `UpdateParameterNormalizedValue` on the main thread ahead of the block the value belongs
+/// to (reports measure 1–2 host buffers, up to ~2800 samples at a 32-sample buffer), so a
+/// value applied when it arrives is early, and offline and real-time renders differ. The
+/// backend numbers each value as it arrives and has `GenerateCoefficients` post the latest
+/// number to a data-in port of this type; the host delivers the packet in time with the
+/// audio, and the algorithm only takes values the packet it sees has released
+/// (`instance::changes`). A buffered port delivers the latest packet timed at or before
+/// the block, which a number that only grows needs.
+///
+/// Source: `AAX_EDataInPortType` and `GenerateCoefficients` in the SDK
+/// (`Interfaces/AAX_Enums.h`, `Interfaces/AAX_IACFEffectParameters.h`); the SDK's
+/// "Fixing timing issues due to shared data"; developer reports of the early values. Not
+/// yet measured in Pro Tools here. Stays while Pro Tools sends values ahead. Tests:
+/// `instance::changes::tests`, `automation_reaches_the_plugin_with_the_block_its_packet_comes_with`
+/// (tests/hostile_host/timing.rs).
+pub(crate) const RELEASE_PORT_TYPE: AAX_EDataInPortType = AAX_eDataInPortType_Buffered;
+
+/// **A host that never delivers the release packet** (none is known; a host that doesn't
+/// call `GenerateCoefficients`, or ignores data-in ports) would otherwise hold the plug-in's
+/// values back for good. A value waits at most this many frames for its packet (about a
+/// third of a second at 48 kHz, longer than any early value measured in Pro Tools) and is
+/// then taken. While nothing processes, the main thread flushes values as before.
+///
+/// Source: defensive; the SDK says the host calls `GenerateCoefficients` after parameter
+/// updates. Stays: it costs nothing while packets arrive. Tests:
+/// `instance::changes::tests::a_change_no_packet_releases_goes_after_the_wait_limit`,
+/// `a_host_that_delivers_no_packet_still_gets_its_values_through`
+/// (tests/hostile_host/timing.rs).
+pub(crate) const PACKET_WAIT_LIMIT: u32 = 16_384;
+
+/// Whether a value has waited for its packet past [`PACKET_WAIT_LIMIT`].
+pub(crate) fn release_overdue(waited_frames: u32) -> bool {
+    waited_frames >= PACKET_WAIT_LIMIT
+}
+
+/// **Pro Tools' playhead position isn't delay-compensated.** `GetCurrentTickPosition`
+/// runs ahead of what the plug-in's output is heard with by the plug-in's and the track's
+/// compensation, so tempo-synced LFOs and arpeggiators run early; and while stopped it
+/// jumps about rather than sitting where playback will start. The position is read at the
+/// block's timeline sample instead (`GetCustomTickPosition` of
+/// `GetCurrentNativeSampleLocation`) while playing, and at the edit selection's start
+/// (`GetTimelineSelectionStartPosition`) while stopped, falling back to the block's sample
+/// when the host has no selection to give.
+///
+/// Source: developer reports, and another AAX implementation's fix for them; the calls
+/// are `AAX_IACFTransport` (`Interfaces/AAX_IACFTransport.h` in the SDK). Not yet measured
+/// in Pro Tools here. Stays while the playhead position is uncompensated. Tests:
+/// `transport::tests`.
+pub(crate) fn timeline_sample(
+    playing: bool,
+    block_sample: impl FnOnce() -> Option<i64>,
+    selection_start: impl FnOnce() -> Option<i64>,
+) -> Option<i64> {
+    if playing {
+        block_sample()
+    } else {
+        selection_start().or_else(block_sample)
+    }
+}
+
+/// **Pro Tools doesn't report an AudioSuite render as offline mode.** The offline-mode
+/// notifications cover bounces only; an AudioSuite render is announced as processing-state
+/// changes (passes, inside pass groups), which the backend turns into the offline render
+/// mode too, so a plug-in with a higher-quality offline path uses it for AudioSuite.
+/// Media Composer sends neither for AudioSuite, per the SDK.
+///
+/// Source: `AAX_eNotificationEvent_ASProcessingState` and `AAX_EProcessingState`
+/// (`Interfaces/AAX_Enums.h` in the SDK). Not yet seen in Pro Tools here. Stays while
+/// AudioSuite is reported this way. Tests: `instance::render::tests`,
+/// `an_audiosuite_pass_renders_offline` (tests/hostile_host/plugin_to_host.rs).
+pub(crate) const AUDIOSUITE_PROCESSING_STATE: AAX_CTypeID =
+    AAX_eNotificationEvent_ASProcessingState;
+
+/// **Pro Tools writes automation only for a control that is touched.** A value the plug-in
+/// sets outside a gesture of its own (from its DSP, a MIDI mapping, a preset morph) would
+/// otherwise be dropped while recording, or fight playback. Such a value gets a touch and a
+/// release of its own around its set request, as the AAX Library's parameters do for every
+/// value; a value inside the plug-in's gesture is requested alone.
+///
+/// Source: the automation delegate's touch, set request and release sequence
+/// (`Interfaces/AAX_IAutomationDelegate.h` in the SDK). Not yet seen in Pro Tools here.
+/// Stays. Tests: `a_value_the_plugin_sets_outside_a_gesture_is_touched_and_released`,
+/// `a_value_inside_a_gesture_is_not_touched_again` (tests/hostile_host/plugin_to_host.rs).
+pub(crate) fn needs_own_touch(in_plugin_gesture: bool) -> bool {
+    !in_plugin_gesture
+}
+
 /// **A host may refuse `AddAuxOutputStem`** (which hosts do is not recorded). The refusal
 /// doesn't fail the component: the stems before the first refusal are the ones the host has
 /// output channels for, and the instance routes to those only. A stem after a refused one is
@@ -37,16 +130,17 @@ pub(crate) fn aux_stems_in_use(audiosuite: bool, accepted: usize) -> usize {
     if audiosuite { 0 } else { accepted }
 }
 
-/// **Older control surfaces can't cope with many parameter steps** (EUCON with Pro Tools
-/// 12.4, and Avid S6 before version 2.1), and AAX wants a positive step count even for a
-/// continuous parameter. Continuous parameters report this count; stepped ones report
-/// their own.
+/// **The AAX Validator fails a parameter with more than 2048 steps** ("Number of parameter
+/// steps exceeds limit"; 2049 fails), and older control surfaces can't cope with more
+/// (EUCON with Pro Tools 12.4, Avid S6 before version 2.1). AAX also wants a positive step
+/// count for a continuous parameter. Continuous parameters report this count; stepped ones
+/// report their own, capped at it (an integer 0..10000 reports 2048, not 10001).
 ///
-/// Source: another AAX implementation caps every parameter's step count at 2048 for these
-/// surfaces. Unverified in Pro Tools here. Remove once those surfaces are out of use; a continuous
-/// parameter still needs some count then. Test:
-/// `params::tests::ids_values_and_the_backend_bypass`.
-pub(crate) const CONTINUOUS_STEPS: i32 = 2048;
+/// Source: developer reports of the Validator's limit; another AAX implementation caps
+/// every parameter at 2048. Not yet run through the Validator here. Stays while the
+/// Validator has the limit. Tests: `params::tests::ids_values_and_the_backend_bypass`,
+/// `params::tests::a_stepped_range_reports_at_most_the_validators_limit`.
+pub(crate) const MAX_STEPS: i32 = 2048;
 
 /// **A host may ask for the view's size before it gives the view a container**, to size
 /// the window it then attaches. An editor only knows its size once it exists, so it is

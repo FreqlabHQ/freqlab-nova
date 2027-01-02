@@ -1,78 +1,16 @@
 //! The plug-in's state through chunks, and the host's values it must have taken first.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use nova_plugin_api::State;
-use nova_sync::SpscRing;
 
-use super::{Change, Instance, RING_CAPACITY};
+use super::Instance;
 
 /// How long a state save waits for a running algorithm to take the values the host has
 /// just set: more than the longest block lasts at the lowest sample rate.
 const SETTLE_TIMEOUT: Duration = Duration::from_millis(200);
-
-/// The host's values on their way to the plug-in, counted at both ends, so the main
-/// thread knows how far the plug-in has taken them without watching the ring.
-pub(crate) struct HostChanges {
-    ring: SpscRing<Change>,
-    /// Changes queued, by the main thread.
-    sent: AtomicU64,
-    /// Changes the plug-in has taken: published once the block or flush that handed
-    /// them over has returned.
-    taken: AtomicU64,
-}
-
-impl HostChanges {
-    pub(super) fn new() -> Self {
-        Self {
-            ring: SpscRing::new(RING_CAPACITY),
-            sent: AtomicU64::new(0),
-            taken: AtomicU64::new(0),
-        }
-    }
-
-    /// Queues a change; false when the ring is full. `[main-thread]`
-    pub(super) fn push(&self, change: Change) -> bool {
-        let pushed = self.ring.push(change);
-        if pushed {
-            self.sent.fetch_add(1, Ordering::AcqRel);
-        }
-        pushed
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.ring.is_empty()
-    }
-
-    /// Hands every queued change to `take` and returns how many, for
-    /// [`taken`](Self::taken) once the plug-in has them. `[realtime-safe]`
-    pub(crate) fn drain(&self, mut take: impl FnMut(Change)) -> u64 {
-        let mut count = 0;
-        while let Some(change) = self.ring.pop() {
-            take(change);
-            count += 1;
-        }
-        count
-    }
-
-    /// The plug-in has taken `count` more changes. `[realtime-safe]`
-    pub(crate) fn taken(&self, count: u64) {
-        if count > 0 {
-            self.taken.fetch_add(count, Ordering::AcqRel);
-        }
-    }
-
-    fn sent(&self) -> u64 {
-        self.sent.load(Ordering::Acquire)
-    }
-
-    /// Whether the plug-in has taken the first `sent` changes.
-    fn has_taken(&self, sent: u64) -> bool {
-        self.taken.load(Ordering::Acquire) >= sent
-    }
-}
 
 impl Instance {
     /// Makes the plug-in take every value the host has set before its state is read, and
@@ -170,6 +108,13 @@ impl Instance {
             return false;
         }
         self.state_revision.fetch_add(1, Ordering::AcqRel);
+        self.sync_values_from_plugin();
+        true
+    }
+
+    /// Reads every parameter's value back from the plug-in and tells the host the ones
+    /// that changed. `[main-thread]`
+    pub(super) fn sync_values_from_plugin(&self) {
         for param in self.params.iter() {
             let Some(core_id) = param.core_id else {
                 continue;
@@ -185,6 +130,5 @@ impl Instance {
                 }
             }
         }
-        true
     }
 }

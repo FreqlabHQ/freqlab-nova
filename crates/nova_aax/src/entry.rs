@@ -11,7 +11,7 @@ use parking_lot::Mutex;
 use crate::com::{ComObject, guard};
 use crate::sys::{
     AAX_SDK_CURRENT_REVISION, AAX_SDK_VERSION, AAX_SUCCESS, ACF_E_NOTIMPL, ACF_E_POINTER,
-    ACF_E_UNEXPECTED, ACF_OK, ACFRESULT, acfUInt32, acfUInt64,
+    ACF_E_UNEXPECTED, ACF_FALSE, ACF_OK, ACFRESULT, acfUInt32, acfUInt64,
 };
 
 /// A create procedure the host calls with no arguments.
@@ -26,6 +26,12 @@ pub struct AaxEntry {
     /// Per component the describe phase registered: how many of its aux output stems the
     /// host accepted.
     accepted_aux: Mutex<Vec<AcceptedAux>>,
+}
+
+impl std::fmt::Debug for AaxEntry {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("AaxEntry").finish_non_exhaustive()
+    }
 }
 
 /// The aux output stems a host accepted for one component.
@@ -181,10 +187,14 @@ pub unsafe fn get_class_factory(
     ACF_E_NOTIMPL
 }
 
-/// `ACFCanUnloadNow`: the count of live objects, which is what AAX plug-ins answer here
-/// (0, the success code, lets the host unload).
+/// `ACFCanUnloadNow`: `ACF_OK` when no object of this binary is alive, so the host may
+/// unload it, `ACF_FALSE` while any is.
 pub fn can_unload_now(_host: *mut c_void) -> ACFRESULT {
-    crate::com::live_objects() as ACFRESULT
+    unload_answer(crate::com::live_objects())
+}
+
+fn unload_answer(live: u32) -> ACFRESULT {
+    if live == 0 { ACF_OK } else { ACF_FALSE }
 }
 
 /// `ACFStartup`.
@@ -243,4 +253,17 @@ pub fn create_gui(entry: &'static AaxEntry) -> *mut c_void {
         }
         ComObject::create(crate::gui::Gui::new())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_host_may_unload_only_when_nothing_is_alive() {
+        assert_eq!(unload_answer(0), ACF_OK);
+        // A count is neither answer: a host reading it strictly would unload too early.
+        assert_eq!(unload_answer(1), ACF_FALSE);
+        assert_eq!(unload_answer(3), ACF_FALSE);
+    }
 }

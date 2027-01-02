@@ -12,6 +12,7 @@
 //! outlive the call. The `SAFETY` comments say "the host's side of the contract" for
 //! exactly that and add anything a call needs beyond it.
 
+mod chunk;
 mod controller;
 mod objects;
 
@@ -23,6 +24,7 @@ use std::sync::Arc;
 use nova_aax::sys::*;
 use parking_lot::Mutex;
 
+pub(crate) use chunk::Chunk;
 use controller::{Controller, ControllerData};
 use objects::release_any;
 pub(crate) use objects::{Collection, Component, Effect, Field, HostString};
@@ -152,12 +154,17 @@ impl Binary {
 pub(crate) struct HostConfig {
     /// Aux output stems a component may add before the host refuses the next.
     pub(crate) aux_stems_accepted: usize,
+    /// How many blocks after it is posted a data-in packet reaches the algorithm: Pro
+    /// Tools posts values ahead of their audio and delivers the packets in time with it.
+    /// `None`: packets are never delivered.
+    pub(crate) packet_delay: Option<usize>,
 }
 
 impl Default for HostConfig {
     fn default() -> Self {
         Self {
             aux_stems_accepted: usize::MAX,
+            packet_delay: Some(0),
         }
     }
 }
@@ -166,6 +173,7 @@ impl Default for HostConfig {
 pub(crate) struct Plugin {
     binary: Binary,
     host: *mut c_void,
+    config: HostConfig,
     pub(crate) collection: Collection,
     _loaded: parking_lot::MutexGuard<'static, ()>,
 }
@@ -205,6 +213,7 @@ impl Plugin {
         Self {
             binary,
             host,
+            config,
             collection,
             _loaded: loaded,
         }
@@ -216,7 +225,8 @@ impl Plugin {
         version
     }
 
-    pub(crate) fn live_objects(&self) -> i32 {
+    /// What `ACFCanUnloadNow` answers: `ACF_OK` once nothing of the binary is alive.
+    pub(crate) fn can_unload_now(&self) -> ACFRESULT {
         self.binary.host_call(b"ACFCanUnloadNow", self.host)
     }
 
@@ -276,7 +286,10 @@ impl Plugin {
         };
         assert!(!parameters.is_null(), "the data model answers V4");
         release_any(model);
-        let state = Arc::new(Mutex::new(HostState::default()));
+        let state = Arc::new(Mutex::new(HostState {
+            packet_delay: self.config.packet_delay,
+            ..HostState::default()
+        }));
         let controller = Controller::create(ControllerData {
             effect_id: id.to_string(),
             sample_rate: options.sample_rate,
@@ -350,6 +363,14 @@ pub(crate) enum Automation {
     Current(String, f64),
 }
 
+/// A data-in packet the plug-in posted, and the block it reaches the algorithm with.
+#[derive(Debug, Clone)]
+pub(crate) struct Packet {
+    pub(crate) field: AAX_CFieldIndex,
+    pub(crate) payload: Vec<u8>,
+    due: Option<usize>,
+}
+
 /// What the host's controller and automation delegate recorded.
 #[derive(Debug, Default)]
 pub(crate) struct HostState {
@@ -357,6 +378,36 @@ pub(crate) struct HostState {
     /// Set requests the host still has to answer.
     pending: VecDeque<(String, f64)>,
     pub(crate) latency: Option<i32>,
+    /// Every packet posted, in order.
+    pub(crate) packets: Vec<Packet>,
+    /// Blocks rendered so far.
+    blocks: usize,
+    packet_delay: Option<usize>,
+    /// Notifications the plug-in sent: their type and payload.
+    pub(crate) notifications: Vec<(AAX_CTypeID, Vec<u8>)>,
+}
+
+impl HostState {
+    /// Records a packet posted now.
+    pub(crate) fn post(&mut self, field: AAX_CFieldIndex, payload: Vec<u8>) {
+        let due = self.packet_delay.map(|delay| self.blocks + delay);
+        self.packets.push(Packet {
+            field,
+            payload,
+            due,
+        });
+    }
+
+    /// The latest packet of `field` due by the current block: what a buffered port holds.
+    fn delivered(&self, field: AAX_CFieldIndex) -> Option<&[u8]> {
+        self.packets
+            .iter()
+            .rev()
+            .find(|packet| {
+                packet.field == field && packet.due.is_some_and(|due| due <= self.blocks)
+            })
+            .map(|packet| packet.payload.as_slice())
+    }
 }
 
 /// One parameter as the data model describes it.
@@ -591,6 +642,26 @@ impl Instance {
         unsafe { (self.vtbl().GenerateCoefficients)(self.model) };
     }
 
+    /// `GenerateCoefficients` alone, as the host calls it after a batch of updates.
+    pub(crate) fn generate_coefficients(&mut self) {
+        // SAFETY: the host's side of the contract.
+        let result = unsafe { (self.vtbl().GenerateCoefficients)(self.model) };
+        assert_eq!(result, AAX_SUCCESS, "GenerateCoefficients");
+    }
+
+    /// A notification from the host, with `payload` as its data.
+    pub(crate) fn notify(&mut self, kind: AAX_CTypeID, payload: &[u8]) -> AAX_Result {
+        // SAFETY: the host's side of the contract: `payload` is readable for the call.
+        unsafe {
+            (self.vtbl().NotificationReceived)(
+                self.model,
+                kind,
+                payload.as_ptr().cast(),
+                payload.len() as u32,
+            )
+        }
+    }
+
     pub(crate) fn param_value(&self, id: &str) -> f64 {
         let c_id = CString::new(id).unwrap();
         let mut value = 0.0;
@@ -784,9 +855,19 @@ impl Instance {
                 Field::SideChain => *slot = &self.sidechain_index as *const i32 as usize,
                 Field::Meters { .. } => *slot = meters_slot as usize,
                 Field::MidiNode { .. } => *slot = 0,
-                // Private data keeps the block `build_context` gave it; nothing posts to
-                // a data port.
-                Field::Private { .. } | Field::DataIn { .. } => {}
+                // Private data keeps the block `build_context` gave it.
+                Field::Private { .. } => {}
+                // A buffered port: the latest packet due by this block, if any.
+                Field::DataIn { size } => {
+                    let state = self.state.lock();
+                    if let Some(payload) = state.delivered(index) {
+                        let block = *slot as *mut u8;
+                        let length = payload.len().min(size as usize);
+                        // SAFETY: the slot points at this field's block, at least `size`
+                        // bytes long (`build_context`).
+                        unsafe { std::ptr::copy_nonoverlapping(payload.as_ptr(), block, length) };
+                    }
+                }
             }
         }
         let context = self.slots.as_ptr() as *mut c_void;
@@ -796,6 +877,7 @@ impl Instance {
         // the component described it, every buffer `frames` long and alive until the
         // call returns.
         unsafe { process(contexts.as_ptr(), contexts.as_ptr().add(1).cast::<c_void>()) };
+        self.state.lock().blocks += 1;
         assert!(
             canaries.iter().flatten().all(|&sample| sample == CANARY),
             "the plug-in wrote past the output channels the host gave it"
@@ -878,81 +960,5 @@ impl Drop for Gui {
         // SAFETY: the host's side of the contract.
         unsafe { (self.vtbl().Uninitialize)(self.0) };
         release_any(self.0);
-    }
-}
-
-/// A chunk as the host allocates it: the header, then the data, then a canary no
-/// plug-in may touch.
-pub(crate) struct Chunk {
-    words: Vec<u64>,
-    /// Where the canary starts, in bytes.
-    end: usize,
-}
-
-const CHUNK_CANARY: u8 = 0xC5;
-const CHUNK_CANARY_BYTES: usize = 64;
-
-impl Chunk {
-    fn new(id: AAX_CTypeID, size: usize) -> Self {
-        let end = Self::data_offset() + size;
-        let mut chunk = Self {
-            words: vec![0; (end + CHUNK_CANARY_BYTES).div_ceil(8)],
-            end,
-        };
-        chunk.bytes_mut()[end..].fill(CHUNK_CANARY);
-        let header = chunk.header_mut();
-        header.fChunkID = id;
-        header.fSize = size as i32;
-        chunk
-    }
-
-    fn bytes(&self) -> &[u8] {
-        // SAFETY: the words are initialised, and any byte pattern is a `u8`.
-        unsafe { std::slice::from_raw_parts(self.words.as_ptr().cast(), self.words.len() * 8) }
-    }
-
-    fn bytes_mut(&mut self) -> &mut [u8] {
-        // SAFETY: as `bytes`, through the exclusive borrow.
-        unsafe {
-            std::slice::from_raw_parts_mut(self.words.as_mut_ptr().cast(), self.words.len() * 8)
-        }
-    }
-
-    fn canary_is_intact(&self) -> bool {
-        self.bytes()[self.end..]
-            .iter()
-            .all(|&byte| byte == CHUNK_CANARY)
-    }
-
-    pub(crate) fn as_mut_ptr(&mut self) -> *mut AAX_SPlugInChunk {
-        self.words.as_mut_ptr().cast()
-    }
-
-    fn header(&self) -> &AAX_SPlugInChunk {
-        // SAFETY: the buffer is at least a header long, aligned for it (the struct's
-        // alignment is at most a word's), and zero is valid for every field.
-        unsafe { &*self.words.as_ptr().cast() }
-    }
-
-    fn header_mut(&mut self) -> &mut AAX_SPlugInChunk {
-        // SAFETY: as `header`, through the exclusive borrow.
-        unsafe { &mut *self.words.as_mut_ptr().cast() }
-    }
-
-    fn data_offset() -> usize {
-        std::mem::offset_of!(AAX_SPlugInChunk, fData)
-    }
-
-    fn data(&self) -> &[u8] {
-        let start = Self::data_offset();
-        &self.bytes()[start..start + self.header().fSize as usize]
-    }
-
-    /// A chunk holding `data`, as the host passes one to the plug-in.
-    pub(crate) fn holding(id: AAX_CTypeID, data: &[u8]) -> Self {
-        let mut chunk = Self::new(id, data.len());
-        let start = Self::data_offset();
-        chunk.bytes_mut()[start..start + data.len()].copy_from_slice(data);
-        chunk
     }
 }

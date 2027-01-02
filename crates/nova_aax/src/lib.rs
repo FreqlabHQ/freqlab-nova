@@ -25,8 +25,9 @@
 //! asks for that). The algorithm callback runs on the host's audio threads; it reaches the
 //! instance through a private-data field of its context, takes no lock it can wait on,
 //! and allocates nothing. Parameter changes cross to it through a lock-free ring and
-//! reach the plug-in at the start of the next block (AAX Native gives no sample offsets
-//! for them); MIDI keeps its sample offsets.
+//! reach the plug-in at the start of the block whose data-in packet releases them, the
+//! block the host timed them for (AAX Native gives no sample offsets within it); MIDI
+//! keeps its sample offsets.
 //!
 //! # Faults
 //!
@@ -69,6 +70,8 @@ mod host;
 #[cfg(nova_aax_sdk)]
 mod instance;
 #[cfg(nova_aax_sdk)]
+mod midi;
+#[cfg(nova_aax_sdk)]
 mod params;
 #[cfg(nova_aax_sdk)]
 mod quirks;
@@ -76,6 +79,8 @@ mod quirks;
 mod routing;
 #[cfg(nova_aax_sdk)]
 mod string;
+#[cfg(nova_aax_sdk)]
+mod transport;
 
 /// The bindings generated from the developer's AAX SDK (`OUT_DIR/aax_sys.rs`). Public for
 /// the fake host in this crate's tests; not an API.
@@ -86,6 +91,7 @@ mod string;
     non_snake_case,
     non_upper_case_globals,
     dead_code,
+    missing_debug_implementations,
     unreachable_pub,
     unsafe_op_in_unsafe_fn,
     clippy::all,
