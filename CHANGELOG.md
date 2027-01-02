@@ -291,6 +291,10 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
 - A hosted plugin that changes its buses or note ports is wired again without a reload,
   keeping its state and the user's routing where the new buses still have the channels. A
   preset the plugin loads from its own browser is named in the strip (`SlotEvent::PresetLoaded`).
+- The rack's own parameter actions (map to a macro, learn MIDI, remove the mapping) are
+  offered from the rack's parameter list too (`HostedParams` in the macros drawer,
+  `rack.macros` `paramMenu`, `rack.params.action`), so AU and LV2 plugins, whose editors
+  show no host items, get them as CLAP and VST3 plugins do in their own menus.
 
 [Unreleased]: https://github.com/FreqlabHQ/freqlab-nova/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/FreqlabHQ/freqlab-nova/releases/tag/v0.1.0

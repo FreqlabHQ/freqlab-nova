@@ -31,7 +31,8 @@
 //! | `rack.isolation` | `mode` (`in-process`, `out-of-process`) | `{ ok }`: reloads in that mode |
 //! | `rack.editorWindow` | `mode` (`attached`, `separate`) | `{ ok }`: where an editor that can't embed shows: over the rack, moving with it, or in a window of its own |
 //! | `rack.latency` | `mode` (`{ mode: "exact" }`, `{ mode: "exact-when-stopped" }` or `{ mode: "fixed", samples }`) | `{ ok }` |
-//! | `rack.macros` | | `{ macros: [{ index, name, value, slot, paramId, paramName, present, flag }], params }`; `flag` is `null`, `{ kind: "ambiguous", why, candidates: [{ paramId, name }] }` or `{ kind: "clamped", from, to }` |
+//! | `rack.macros` | | `{ macros: [{ index, name, value, slot, paramId, paramName, present, flag }], params, paramMenu }`; `flag` is `null`, `{ kind: "ambiguous", why, candidates: [{ paramId, name }] }` or `{ kind: "clamped", from, to }`; `paramMenu` is the rack's items for a parameter, as in a plugin's context menu |
+//! | `rack.params.action` | `paramId`, `action` | `{ ok }`: does one of `paramMenu`'s items for the parameter, as picking it in the plugin's own menu would |
 //! | `rack.macros.map` | `index`, `paramId` (`null` unmaps) | `{ ok }` |
 //! | `rack.macros.accept` | `index` | `{ ok }`: settles a flagged macro as suggested (its first candidate, or the clamped value) |
 //! | `rack.macros.auto` | | `{ ok }` |
@@ -65,7 +66,7 @@
 //! `rack.reload`, `rack.unload`, `rack.rollback`, `rack.changes`,
 //! `rack.placeholder.loadPath`, `rack.watch*`, `rack.pin`, `rack.autoFollow`,
 //! `rack.follow`, `rack.stay`, `rack.isolation`, `rack.macros`, `rack.macros.map`,
-//! `rack.macros.auto`, `rack.matrix*`, `rack.diagnostics`, `rack.kill`) take a `slot?`,
+//! `rack.macros.auto`, `rack.params.action`, `rack.matrix*`, `rack.diagnostics`, `rack.kill`) take a `slot?`,
 //! the selected slot when left out. `rack.macros` lists that slot's parameters and each
 //! macro's `slot`.
 //!
@@ -128,6 +129,7 @@ pub const COMMANDS: &[&str] = &[
     "rack.macros.map",
     "rack.macros.accept",
     "rack.macros.auto",
+    "rack.params.action",
     "rack.matrix",
     "rack.matrix.set",
     "rack.diagnostics",
@@ -240,6 +242,7 @@ const CHANGES_SAVED_STATE: &[&str] = &[
     "rack.macros.map",
     "rack.macros.accept",
     "rack.macros.auto",
+    "rack.params.action",
     "rack.matrix.set",
     "rack.chain.add",
     "rack.chain.remove",
@@ -524,7 +527,20 @@ fn dispatch(main: &mut Main, shared: &Shared, name: &str, args: &Value) -> Resul
                 .filter(crate::macros::is_mappable)
                 .map(|p| json!({ "id": p.id, "name": p.name, "module": p.module }))
                 .collect();
-            Ok(json!({ "macros": macros, "params": params }))
+            Ok(json!({
+                "macros": macros,
+                "params": params,
+                "paramMenu": super::shared::param_menu(main.macros.len()),
+            }))
+        }
+        "rack.params.action" => {
+            let id = slot_arg(main, args)?;
+            let param: u32 = arg(args, "paramId")?;
+            let action: u32 = arg(args, "action")?;
+            match main.param_action(shared, id, param, action)? {
+                true => Ok(ok()),
+                false => Err(format!("the rack has no action {action}")),
+            }
         }
         "rack.macros.map" => {
             let index: usize = arg(args, "index")?;

@@ -49,6 +49,7 @@ mod tests;
 mod watch;
 
 pub(crate) use macro_cell::MacroCell;
+pub(crate) use menus::items as param_menu;
 pub(crate) use rack_slot::{RackSlot, RackWide, SlotRole, SlotTemplate};
 pub(crate) use slots::NO_SLOT;
 

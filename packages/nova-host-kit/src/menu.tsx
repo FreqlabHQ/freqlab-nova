@@ -6,12 +6,15 @@ import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useLayoutEf
 import { useRack, useRackStatus } from "./context";
 import type { MenuChoice, MenuItem, PopupMenuStatus } from "./types";
 
+/** What a menu shows: the rack's items, the plugin's, and where it was asked for. */
+export type ShownMenu = Pick<PopupMenuStatus, "host" | "plugin" | "x">;
+
 /** Whose item it is: the rack's or the plugin's. */
 type Origin = "Host" | "Plugin";
 type Item = { origin: Origin; item: MenuItem };
 
 /** The top menu: the rack's items, a separator, then the plugin's. */
-function topItems(menu: PopupMenuStatus): Item[] {
+function topItems(menu: ShownMenu): Item[] {
   const host = menu.host.map((item): Item => ({ origin: "Host", item }));
   const plugin = menu.plugin.map((item): Item => ({ origin: "Plugin", item }));
   const between: Item[] = host.length && plugin.length ? [{ origin: "Host", item: "Separator" }] : [];
@@ -63,7 +66,7 @@ function clickedAt(x: number | null | undefined): number | null {
  * or Space open a submenu, Left or Escape close it; Enter or Space choose an item. Escape
  * in the top column, Tab, or a click outside close the menu without a choice.
  */
-export function ContextMenu({ menu, onChoose }: { menu: PopupMenuStatus; onChoose: (choice: MenuChoice) => void }) {
+export function ContextMenu({ menu, onChoose }: { menu: ShownMenu; onChoose: (choice: MenuChoice) => void }) {
   const top = topItems(menu);
   // The submenu opened in each column, from the top.
   const [open, setOpen] = useState<number[]>([]);

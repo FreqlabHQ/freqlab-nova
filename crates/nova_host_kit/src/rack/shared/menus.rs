@@ -124,10 +124,35 @@ impl Main {
             // Every item is about a parameter.
             return;
         };
+        match self.param_action(shared, id, param, action) {
+            Ok(true) => shared.host_state.mark_dirty(),
+            Ok(false) => {}
+            Err(error) => {
+                if let Some(slot) = self.slots.get_mut(&id) {
+                    slot.error = Some(error);
+                }
+            }
+        }
+    }
+
+    /// Does one of the rack's items ([`items`]) for parameter `param` of slot `id`'s
+    /// plugin, whether picked from the plugin's menu or from the rack's parameter list (for
+    /// plugins whose editors show no host items). False for an action the rack doesn't have.
+    ///
+    /// # Errors
+    ///
+    /// When there is no such plugin or parameter, or no macro left to learn with.
+    pub(crate) fn param_action(
+        &mut self,
+        shared: &Shared,
+        id: SlotId,
+        param: u32,
+        action: u32,
+    ) -> Result<bool, String> {
         let macros = self.macros.len() as u32;
-        let done = match action {
+        match action {
             _ if (MAP_TO_MACRO..MAP_TO_MACRO + macros).contains(&action) => {
-                self.map_macro(shared, (action - MAP_TO_MACRO) as usize, id, param)
+                self.map_macro(shared, (action - MAP_TO_MACRO) as usize, id, param)?;
             }
             LEARN_MIDI => {
                 // The macro the parameter has, else the first free one, learns.
@@ -138,17 +163,13 @@ impl Main {
                         .iter()
                         .position(|slot| slot.target.is_none())
                 };
-                match mapped.or_else(free) {
-                    Some(index) => {
-                        let mapped_now = if mapped.is_none() {
-                            self.map_macro(shared, index, id, param)
-                        } else {
-                            Ok(())
-                        };
-                        mapped_now.map(|()| shared.midi_learn.learn(index))
-                    }
-                    None => Err("every macro is mapped: remove one first".to_owned()),
+                let index = mapped
+                    .or_else(free)
+                    .ok_or("every macro is mapped: remove one first")?;
+                if mapped.is_none() {
+                    self.map_macro(shared, index, id, param)?;
                 }
+                shared.midi_learn.learn(index);
             }
             REMOVE_MAPPING => {
                 for index in self.macros_of(id, param) {
@@ -156,18 +177,10 @@ impl Main {
                     shared.midi_learn.unbind(index);
                 }
                 self.sync_macros(shared);
-                Ok(())
             }
-            _ => return,
-        };
-        match done {
-            Ok(()) => shared.host_state.mark_dirty(),
-            Err(error) => {
-                if let Some(slot) = self.slots.get_mut(&id) {
-                    slot.error = Some(error);
-                }
-            }
+            _ => return Ok(false),
         }
+        Ok(true)
     }
 
     /// Slot `id`'s plugin asks for its context menu: the strip shows it.
@@ -238,6 +251,21 @@ mod tests {
                     MAP_TO_MACRO,
                 );
                 assert!(main.macros_of(SlotId::FIRST, GAIN_DB).is_empty());
+                // From the rack's parameter list, the same items do the same.
+                assert_eq!(
+                    main.param_action(shared, SlotId::FIRST, GAIN_DB, MAP_TO_MACRO + 1),
+                    Ok(true)
+                );
+                assert_eq!(main.macros_of(SlotId::FIRST, GAIN_DB), [1]);
+                assert_eq!(
+                    main.param_action(shared, SlotId::FIRST, GAIN_DB, 7),
+                    Ok(false)
+                );
+                assert!(
+                    main.param_action(shared, SlotId::FIRST, 0xdead, MAP_TO_MACRO)
+                        .is_err(),
+                    "no such parameter"
+                );
             })
             .unwrap();
         let labels: Vec<_> = items(8)

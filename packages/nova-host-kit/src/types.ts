@@ -532,6 +532,15 @@ export type MappableParam = {
   module: string;
 };
 
+/** The macros, the hosted parameters they can drive, and the rack's own items for a
+ * parameter (map to a macro, learn MIDI, remove the mapping), as a plugin's context menu
+ * has them; run one with `client.paramAction`. */
+export type MacroList = {
+  macros: MacroInfo[];
+  params: MappableParam[];
+  paramMenu?: MenuItem[];
+};
+
 /** Gains from `inputs` channels to `outputs` channels: output `o` is the sum over `i` of
  * input `i` times its gain. */
 export type ChannelMatrix = {

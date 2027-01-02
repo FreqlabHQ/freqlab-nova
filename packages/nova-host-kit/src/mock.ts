@@ -18,6 +18,7 @@ import type {
   MatrixInfo,
   MidiBinding,
   PluginPreset,
+  MenuItem,
   PopupMenuStatus,
   RackStatus,
   SlotFields,
@@ -197,6 +198,21 @@ const MAP_ACTION = 0;
 const LEARN_ACTION = 1000;
 const UNMAP_ACTION = 1001;
 
+/** The rack's items for any parameter (`rack.macros`' `paramMenu`), for `count` macros. */
+const paramMenu = (count: number): MenuItem[] => [
+  {
+    Submenu: {
+      label: "Map to Macro",
+      enabled: count > 0,
+      items: Array.from({ length: count }, (_, index) => ({
+        Entry: { label: `Macro ${index + 1}`, enabled: true, action: MAP_ACTION + index },
+      })),
+    },
+  },
+  { Entry: { label: "Learn MIDI", enabled: count > 0, action: LEARN_ACTION } },
+  { Entry: { label: "Remove Mapping", enabled: true, action: UNMAP_ACTION } },
+];
+
 /** An empty slot's fields. */
 const emptySlot = (): SlotFields => ({
   state: "empty",
@@ -346,6 +362,18 @@ export function createMockRackClient(
   let chainError: string | null = null;
   let menu: PopupMenuStatus | null = null;
   let learning: number | null = null;
+  // The rack's items for a parameter, from its menu or its row.
+  const paramAction = (paramId: number, action: number) => {
+    const param = status.plugin ? params.find((each) => each.id === paramId) : undefined;
+    if (!param) return refuse(`the plugin has no parameter ${paramId}`);
+    const mapped = macros.find((macro) => macro.paramId === param.id);
+    if (action === LEARN_ACTION) learning = mapped?.index ?? 0;
+    else if (action === UNMAP_ACTION) {
+      if (mapped) withMacro(mapped.index, unmapped(mapped.index));
+    } else if (macros[action - MAP_ACTION]) withMacro(action - MAP_ACTION, mappedTo(action - MAP_ACTION, param));
+    else return refuse(`the rack has no action ${action}`);
+    return ok();
+  };
   let midi: MidiBinding[] = [];
 
   /** Keeps the selected slot's fields with it, from the status. */
@@ -658,7 +686,12 @@ export function createMockRackClient(
       status = { ...status, latencyMode: mode };
       return ok();
     },
-    macros: () => Promise.resolve({ macros: structuredClone(macros), params: status.plugin ? params : [] }),
+    macros: () =>
+      Promise.resolve({
+        macros: structuredClone(macros),
+        params: status.plugin ? params : [],
+        paramMenu: paramMenu(macros.length),
+      }),
     mapMacro: (index, paramId) => {
       const param = params.find((candidate) => candidate.id === paramId);
       withMacro(index, param ? mappedTo(index, param) : unmapped(index));
@@ -769,15 +802,10 @@ export function createMockRackClient(
       if (!menu) return refuse("no menu is open");
       const { target } = menu;
       menu = null;
-      const param = target === "Global" ? undefined : params.find((each) => each.id === target.Param);
-      if (choice === "Dismissed" || !("Host" in choice) || !param) return ok();
-      const mapped = macros.find((macro) => macro.paramId === param.id);
-      if (choice.Host === LEARN_ACTION) learning = mapped?.index ?? 0;
-      else if (choice.Host === UNMAP_ACTION) {
-        if (mapped) withMacro(mapped.index, unmapped(mapped.index));
-      } else withMacro(choice.Host - MAP_ACTION, mappedTo(choice.Host - MAP_ACTION, param));
-      return ok();
+      if (choice === "Dismissed" || !("Host" in choice) || target === "Global") return ok();
+      return paramAction(target.Param, choice.Host);
     },
+    paramAction: (paramId, action) => paramAction(paramId, action),
     learnMidi: (index) => {
       if (!macros[index]) return refuse(`no macro ${index + 1}`);
       learning = index;

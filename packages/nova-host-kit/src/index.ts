@@ -32,7 +32,8 @@ export {
   ScanStatus,
 } from "./browser";
 export { type AddToChain, ChainView } from "./chain";
-export { ContextMenu, RackMenu } from "./menu";
+export { ContextMenu, RackMenu, type ShownMenu } from "./menu";
+export { HostedParams, paramLabel } from "./params";
 export {
   BuildChanges,
   busChannelLabels,
@@ -80,6 +81,7 @@ export type {
   LogEntry,
   MacroFlag,
   MacroInfo,
+  MacroList,
   MappableParam,
   MatrixInfo,
   MenuChoice,

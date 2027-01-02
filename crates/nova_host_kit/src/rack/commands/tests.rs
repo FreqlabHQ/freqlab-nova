@@ -165,6 +165,21 @@ fn a_macro_maps_only_to_a_parameter_the_hosted_plugin_has() {
     assert_eq!(macros["macros"].as_array().map(Vec::len), Some(2));
     assert_eq!(macros["macros"][1]["paramId"], Value::Null);
     assert_eq!(macros["params"], json!([]));
+    // The rack's items for a parameter, as a plugin's context menu has them.
+    let menu = macros["paramMenu"].as_array().cloned().unwrap_or_default();
+    assert_eq!(menu.len(), 3, "{menu:?}");
+    assert_eq!(menu[0]["Submenu"]["label"], "Map to Macro");
+    let action = |args: Value| run_on(&shared, "rack.params.action", args);
+    let map_to_first = menu[0]["Submenu"]["items"][0]["Entry"]["action"].clone();
+    assert!(
+        action(json!({ "paramId": 3, "action": map_to_first }))
+            .is_err_and(|error| error.contains("no plugin loaded")),
+        "nothing to map"
+    );
+    assert_eq!(
+        action(json!({ "paramId": 3, "action": 7 })),
+        Err("the rack has no action 7".into())
+    );
 }
 
 #[test]
