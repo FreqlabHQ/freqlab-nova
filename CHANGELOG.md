@@ -6,8 +6,107 @@ Notable changes to Freqlab Nova, in the format of
 
 ## [Unreleased]
 
+## [0.1.0] - 2027-01-01
+
+The first release. The crates aren't on crates.io: build from a checkout of the `v0.1.0`
+tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a preview.
+
 ### Added
 
+- **Plugin runtime** (`nova_plugin`): the `Dsp` trait, sample-accurate parameter and event
+  handling, versioned state, presets, polyphony, MIDI 1.0 and 2.0, MPE, side-chains and
+  surround layouts, with generated parameter code for Rust and TypeScript from
+  `plugin.toml`.
+- **One dependency:** the `nova` crate re-exports the others as modules, each behind a
+  feature; the templates and examples depend on it alone (`examples/widener` names the
+  crates instead, to show that way).
+- **Formats:** CLAP, and VST3, AU v2, AUv3, AAX and a standalone app, each with a backend
+  written in Rust over one format-neutral core (`nova_plugin_api`). VST3, AU v2 and the
+  standalone are built with their native backends by default (`[build] backends` or
+  `--backend vst3=wrapper` picks clap-wrapper instead); AAX is built with clap-wrapper.
+- **Editors:** a WebView editor (DOM, React Three Fiber with DOM controls, or full-canvas
+  R3F) with the `@freqlab/nova-*` packages, a plugin's own native view, or none.
+- **Building blocks:** `nova_dsp`, `nova_midi`, `nova_osc`, `nova_audio_io`,
+  `nova_params`, `nova_signal` and `nova_sync`, each usable without the plugin runtime.
+- **Hosting:** `nova_plugin_host` (CLAP, VST3, AU and LV2, in or out of process),
+  `nova_graph` (a processor graph) and `nova_host_kit` (catalog, macros, hot-swapping
+  slots), with Nova Rack and the Dev Rack built on them.
+- **Tools:** the `nova` command (`new`, `dev`, `check`, `build`, `validate`, `install`,
+  `render`, `record`, `replay`, `export`, `web`, `bundle`, `doctor`), project templates,
+  DAW exporters, and a web build that runs a plugin's DSP in an AudioWorklet.
+- **Platforms:** macOS and Windows; Linux as a beta (X11, the editor in a helper process).
+- `cargo xtask ci`, which runs CI's checks locally.
+- `[ui] keep_alive` in plugin.toml (off by default): a closed web editor keeps running,
+  hidden, and reopens at once. macOS only.
+- `nova_editor_handle` in nova_editor.h: a C editor's parameter and message calls for any
+  thread, reference-counted and safe after the editor closes (`host->new_handle`).
+- A DSP that panicked is muted and reported in its editor, with a Reload that asks the
+  host for a restart: `FaultBanner` (over every `mountNovaEditor` editor), `useFault` and
+  `client.reload` in the web packages; `EditorContext::fault` and `request_reload` for
+  native editors, also in `nova_editor_host`. Debug builds show the panic's text.
+- `nova::plugin::testing::EditorTestHost`: a native editor's context with no host or
+  window, for unit tests of its logic in Rust or through `nova_editor_host`, with a
+  processor the test stops and restarts and a count of the editor's Reloads.
+- Every public item in every Nova crate is documented, with `# Errors` and `# Panics`
+  sections, and every public type implements `Debug`.
+- The documentation site's search finds Rust and TypeScript API items in an "API
+  reference" tab, each linking to its rustdoc or TypeDoc entry.
+- Release builds keep the build machine's folders and user name out of the binaries they
+  ship: source paths in panic messages and debug info are relative (`trim-paths` in the
+  workspace's and new projects' release profiles), and CI checks every Linux release
+  bundle for paths under the build user's home folder.
+- A plugin can take its version and repository from its Cargo workspace
+  (`version.workspace = true`), so the plugins of one workspace can share a version.
+- `nova bundle --export` puts the exported VST3 and AU presets in the installer, which
+  places them in the system's preset folders (`/Library/Audio/Presets`,
+  `%PROGRAMDATA%\VST3 Presets`, `~/.vst3/presets`) without touching users' own presets.
+- The macOS installer builds on macOS 26, whose `pkgbuild` no longer writes whether a
+  bundle may be relocated: Nova now sets it to false for every bundle.
+- Hosting: a hosted plugin can be told to render offline in every format
+  (`HostedPlugin::set_offline`), and the rack passes the host's render mode on, so an
+  offline bounce waits for an out-of-process plugin's every block.
+- New projects' editor pages show a loading indicator, plain HTML and CSS in
+  `index.html`, from the first frame until the editor's first render replaces it.
+- An editor that can't open (an OpenGL editor on a machine without the graphics it needs,
+  say) shows a short notice in its place in VST3 and AU hosts, which have no way to be
+  told, instead of an empty window. CLAP hosts are told and close the window.
+- `[resources]` in plugin.toml: `bundled` files go into every format's bundle (beside
+  the CLAP and standalone on Windows and Linux), and `shared` content is installed once
+  for every format, into `/Library/Application Support`, `%PROGRAMDATA%` or
+  `~/.local/share`. The plugin finds both through `nova_generated::RESOURCES`. Debug
+  builds also look in the project's folders.
+- `StreamingReader` is a `Source` and `Positionable`, so a file streamed from disk feeds
+  the same chains as one in memory.
+- `[build] macos_minimum` in plugin.toml sets the oldest macOS a plugin runs on (12.0 by
+  default, or `MACOSX_DEPLOYMENT_TARGET`). Every bundle's `Info.plist` now states it as
+  `LSMinimumSystemVersion`, the plugin bundles as well as the standalone app.
+- `ship_standalone = true` in plugin.toml makes `nova bundle` ship each plugin's
+  standalone app: universal and signed on macOS, with the audio-input entitlement when it
+  opens an input, and installed into `/Applications`, Program Files with a Start menu
+  entry, or `/opt` or `~/.local/lib` on Linux with an applications menu entry.
+- `nova bundle` on macOS makes a format built by its native backend universal with that
+  backend.
+- The wrapper backend's macOS bundles take their bundle IDs from the plugin's `id`, as the
+  native backends' do: `<id>.vst3`, `<id>.component`, `<id>.aax`, and `<id>.standalone`
+  for the app. They were `org.wrapper.<name>…`, which two vendors' plugins of one name
+  would share.
+- `icon` in plugin.toml gives the standalone app an icon, from one square PNG: the macOS
+  `.icns`, the Windows program's icon, and the Linux menu entry's.
+- Every Windows binary Nova builds carries version information (product, company,
+  version and copyright, in Explorer's Properties > Details), with both backends.
+- `nova bundle --symbols` keeps the release binaries' debug symbols (`.dSYM`, `.debug` or
+  `.pdb`) in a folder beside the bundle, which the installers leave out.
+- `nova bundle`'s universal CLAP on macOS is stripped like every other release binary.
+  It shipped with its local symbol table.
+- `nova doctor` checks the Nova checkout too: that it is the release `nova` was built
+  from, and that its SDK submodules are there.
+- `[build] macos_info_plist` in plugin.toml adds a plist's keys to every macOS bundle's
+  `Info.plist`: a build number, permission texts, URL schemes. `[build] macos_entitlements`
+  adds entitlements to the standalone app's Developer ID signature.
+- `NOVA_CLAP_DIR`, `NOVA_VST3_DIR`, `NOVA_AU_DIR` and `NOVA_AAX_DIR` (environment or
+  `.env`) send `nova install` to a folder of your own for that format.
+- Needs Rust 1.101 or later. `nova new` pins a project to the Rust release Nova pins, in
+  the project's `rust-toolchain.toml`.
 - `Dsp::param_name`, `Dsp::param_text` and `Dsp::param_parse` name a parameter, format its
   value and read typed text back from the plugin's current state (`ParamState`: every
   parameter's value and the plugin data), for controls whose meaning follows other state,
@@ -72,7 +171,7 @@ Notable changes to Freqlab Nova, in the format of
   whose plugin once the macros drive more than one slot (`3: Cutoff (Serum)`).
 - LV2 hosting: plugins are found from their bundles' Turtle files (read by Nova itself,
   no system libraries) and run in process or out, with their control ports and numeric
-  patch parameters as parameters, MIDI in and out, CV ports as buses of their own after
+  patch parameters as parameters (set and automated), MIDI in and out, CV ports as buses of their own after
   the audio ones, the latency they report, their state (files named through the path
   features), their worker, their log, their presets (their own bundle's and the user's
   preset bundles, with the plugin state they carry) and their own editors: embedded,
@@ -88,37 +187,26 @@ Notable changes to Freqlab Nova, in the format of
 - MIDI learn for macros (`nova_host_kit::midi_learn`, `rack.learn`): the next controller
   that moves drives the macro being learnt, on the audio thread, and the host hears the
   macro move. The bindings are saved with the rack.
-
-### Changed
-
-- Nova's native backends now build VST3, AU and the standalone app by default.
-  `[build] backends = { vst3 = "wrapper", au = "wrapper", standalone = "wrapper" }` or
-  `--backend vst3=wrapper` opts back into clap-wrapper. AAX still defaults to the wrapper.
-
-### Fixed
-
-- Switching the editor's view or zoom no longer marks the project changed, so a host
+- Switching the editor's view or zoom doesn't mark the project changed, so a host
   doesn't ask to save a project that was only looked at. The editor's own state
-  (`setEditorState`, `useEditorState`) and its zoom are still saved with the project, as
-  its size already was; plugin data and parameters mark it changed as before.
+  (`setEditorState`, `useEditorState`) and its zoom are saved with the project, as its
+  size is; plugin data and parameters mark it changed.
 - Plugins built with the wrapper's VST3 tell the host about renamed parameters after a
   state load returns, not during it: Ableton Live ignores a rename sent from inside
-  `setState`, as Nova's native VST3 backend already allowed for.
+  `setState`, as Nova's native VST3 backend allows for too.
 - The rack's plugin browser scans when it opens, for plugins installed or updated since
-  its last scan. On a machine never scanned it listed only Audio Units until Rescan was
-  pressed.
+  its last scan.
 - A running scan shows a progress bar with Stop (keeping what it found; the rest is
   scanned next time), and lists each plugin taking 3 seconds or more with Skip (left out
   until it's retried). `ScanControl` and `KnownPluginList::scan_parallel_with` stop or skip
   from another thread, and `ScanError` has `Skipped` and `Stopped`.
 - Racks sharing a plugin list take turns scanning: one opened while another scans waits
   for it (`ScanProgress::waiting`) and then starts from the list it saved, and every scan
-  reads the saved list first. A second rack, or one opened before the last scan ended, no
-  longer scans every plugin again. A rack closed during a scan saves the plugins it
+  reads the saved list first. A second rack, or one opened before the last scan ended, doesn't
+  scan every plugin again. A rack closed during a scan saves the plugins it
   finished.
 - Closing the rack's window while it hosts a plugin out of process closes the plugin's
-  window too. The helper stopped handling window events once the editor closed, so the
-  plugin's window stayed on screen, frozen, with the busy cursor.
+  window too.
 - Plugins run out of process on Windows too (`RemotePlugin`, the rack's default isolation):
   `nova_ipc` talks over two named pipes with random names that only the user's own processes
   can open, and the host accepts only the helper it started; shared memory is an unnamed
@@ -142,10 +230,10 @@ Notable changes to Freqlab Nova, in the format of
 - In a rack whose editor can reach the network (`RackSpec::network`), plugins run in process
   only where the product's hosting policy says so or the local user allowed them on this
   machine: the editor's script may have asked for the load.
-- Reordering two plugins no longer clicks: a rewire that reverses a connection dips the
+- Reordering two plugins doesn't click: a rewire that reverses a connection dips the
   graph's output out and back in.
 - A placeholder loaded from its saved file runs in process only when the scanned plugin
-  list has that plugin at that path: a project's description of it is no longer enough
+  list has that plugin at that path: a project's description of it isn't enough
   for the in-process setting or a hosting policy to apply.
 - A product decides where its rack runs plugins and shows their editors, or leaves it to
   the user: `RackSetup::hosting` takes a `HostingPolicy` (`FixedHosting` for every plugin,
@@ -159,22 +247,21 @@ Notable changes to Freqlab Nova, in the format of
   editor to show that it loads.
 - The rack's settings choose where an out-of-process plugin's editor shows on macOS and
   Windows (`EditorWindow`, `rack.editorWindow`, saved with the project): over the rack and moving
-  with it (the default, now followed about 60 times a second, during a window drag too),
+  with it (the default, followed about 60 times a second, during a window drag too),
   or in a window of its own, opened beside the rack's and reopened where the user left
   it.
-- Switching the rack to another plugin closes the old plugin's editor at once. It stayed
-  up while the new plugin loaded and, after the switch, until the old plugin had faded
-  out. A load that fails opens the old plugin's editor again.
+- Switching the rack to another plugin closes the old plugin's editor at once. A load that
+  fails opens the old plugin's editor again.
 - The plugins a scan couldn't list each take one row in the browser: the name, the
   format, a few words on what went wrong (`ScanError::summary`, `CatalogFailure::summary`)
-  and Retry, which every failure now has. The path and the whole error open under the
+  and Retry. The path and the whole error open under the
   row.
 - The rack's plugin browser opens on the rack's kind: instruments in an instrument rack,
   effects in an effect rack, MIDI effects in a MIDI effect rack. The filter can be turned
   off.
-- A plugin reloaded with nothing changed no longer offers Changes.
+- A plugin reloaded with nothing changed doesn't offer Changes.
 - When the hosted plugin's editor doesn't open, the rack says why in its editor area, with
-  Try again. Open the editor used to do nothing.
+  Try again.
 - Closing a Linux editor can't hold the host's GUI thread. The editor helper's threads get
   a bounded time to end after its socket closes; the helper is then killed, and a thread
   still busy in its own work is left to end with the plugin's library kept loaded.
@@ -195,108 +282,6 @@ Notable changes to Freqlab Nova, in the format of
   the size of the view it made; and a plugin with more ports than the change queue holds
   takes a whole state while running.
 - A hosted plugin's context menu opens under where it was clicked in an embedded editor.
-
-## [0.1.0] - 2026-12-28
-
-The first release. The crates aren't on crates.io: build from a checkout of the `v0.1.0`
-tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a preview.
-
-### Added
-
-- **Plugin runtime** (`nova_plugin`): the `Dsp` trait, sample-accurate parameter and event
-  handling, versioned state, presets, polyphony, MIDI 1.0 and 2.0, MPE, side-chains and
-  surround layouts, with generated parameter code for Rust and TypeScript from
-  `plugin.toml`.
-- **One dependency:** the `nova` crate re-exports the others as modules, each behind a
-  feature; the templates and examples depend on it alone (`examples/widener` names the
-  crates instead, to show that way).
-- **Formats:** CLAP, and VST3, AU v2, AUv3, AAX and a standalone app, each with a backend
-  written in Rust over one format-neutral core (`nova_plugin_api`). VST3, AU v2, AAX and
-  the standalone are built with clap-wrapper by default; their native backends are opt-in
-  and haven't been tried in a DAW.
-- **Editors:** a WebView editor (DOM, React Three Fiber with DOM controls, or full-canvas
-  R3F) with the `@freqlab/nova-*` packages, a plugin's own native view, or none.
-- **Building blocks:** `nova_dsp`, `nova_midi`, `nova_osc`, `nova_audio_io`,
-  `nova_params`, `nova_signal` and `nova_sync`, each usable without the plugin runtime.
-- **Hosting:** `nova_plugin_host` (CLAP, VST3 and AU, in or out of process),
-  `nova_graph` (a processor graph) and `nova_host_kit` (catalog, macros, hot-swapping
-  slots), with Nova Rack and the Dev Rack built on them.
-- **Tools:** the `nova` command (`new`, `dev`, `check`, `build`, `validate`, `install`,
-  `render`, `record`, `replay`, `export`, `web`, `bundle`, `doctor`), project templates,
-  DAW exporters, and a web build that runs a plugin's DSP in an AudioWorklet.
-- **Platforms:** macOS and Windows; Linux as a beta (X11, the editor in a helper process).
-- `cargo xtask ci`, which runs CI's checks locally.
-- `[ui] keep_alive` in plugin.toml (off by default): a closed web editor keeps running,
-  hidden, and reopens at once. macOS only.
-- `nova_editor_handle` in nova_editor.h: a C editor's parameter and message calls for any
-  thread, reference-counted and safe after the editor closes (`host->new_handle`).
-- A DSP that panicked is muted and reported in its editor, with a Reload that asks the
-  host for a restart: `FaultBanner` (over every `mountNovaEditor` editor), `useFault` and
-  `client.reload` in the web packages; `EditorContext::fault` and `request_reload` for
-  native editors, also in `nova_editor_host`. Debug builds show the panic's text.
-- `nova::plugin::testing::EditorTestHost`: a native editor's context with no host or
-  window, for unit tests of its logic in Rust or through `nova_editor_host`, with a
-  processor the test stops and restarts and a count of the editor's Reloads.
-- Every public item in every Nova crate is documented, with `# Errors` and `# Panics`
-  sections, and every public type implements `Debug`.
-- The documentation site's search finds Rust and TypeScript API items in an "API
-  reference" tab, each linking to its rustdoc or TypeDoc entry.
-- Release builds keep the build machine's folders and user name out of the binaries they
-  ship: source paths in panic messages and debug info are relative (`trim-paths` in the
-  workspace's and new projects' release profiles), and CI checks every Linux release
-  bundle for paths under the build user's home folder.
-- A plugin can take its version and repository from its Cargo workspace
-  (`version.workspace = true`), so the plugins of one workspace can share a version.
-- `nova bundle --export` puts the exported VST3 and AU presets in the installer, which
-  places them in the system's preset folders (`/Library/Audio/Presets`,
-  `%PROGRAMDATA%\VST3 Presets`, `~/.vst3/presets`) without touching users' own presets.
-- The macOS installer builds on macOS 26, whose `pkgbuild` no longer writes whether a
-  bundle may be relocated: Nova now sets it to false for every bundle.
-- Hosting: a hosted plugin can be told to render offline in every format
-  (`HostedPlugin::set_offline`), and the rack passes the host's render mode on, so an
-  offline bounce waits for an out-of-process plugin's every block.
-- New projects' editor pages show a loading indicator, plain HTML and CSS in
-  `index.html`, from the first frame until the editor's first render replaces it.
-- An editor that can't open (an OpenGL editor on a machine without the graphics it needs,
-  say) shows a short notice in its place in VST3 and AU hosts, which have no way to be
-  told, instead of an empty window. CLAP hosts are told and close the window.
-- `[resources]` in plugin.toml: `bundled` files go into every format's bundle (beside
-  the CLAP and standalone on Windows and Linux), and `shared` content is installed once
-  for every format, into `/Library/Application Support`, `%PROGRAMDATA%` or
-  `~/.local/share`. The plugin finds both through `nova_generated::RESOURCES`. Debug
-  builds also look in the project's folders.
-- `StreamingReader` is a `Source` and `Positionable`, so a file streamed from disk feeds
-  the same chains as one in memory.
-- `[build] macos_minimum` in plugin.toml sets the oldest macOS a plugin runs on (12.0 by
-  default, or `MACOSX_DEPLOYMENT_TARGET`). Every bundle's `Info.plist` now states it as
-  `LSMinimumSystemVersion`, the plugin bundles as well as the standalone app.
-- `ship_standalone = true` in plugin.toml makes `nova bundle` ship each plugin's
-  standalone app: universal and signed on macOS, with the audio-input entitlement when it
-  opens an input, and installed into `/Applications`, Program Files with a Start menu
-  entry, or `/opt` or `~/.local/lib` on Linux with an applications menu entry.
-- `nova bundle` on macOS makes a format built by its native backend universal with that
-  backend. It used to rebuild it with the wrapper, and then fail its own check.
-- The wrapper backend's macOS bundles take their bundle IDs from the plugin's `id`, as the
-  native backends' do: `<id>.vst3`, `<id>.component`, `<id>.aax`, and `<id>.standalone`
-  for the app. They were `org.wrapper.<name>…`, which two vendors' plugins of one name
-  would share.
-- `icon` in plugin.toml gives the standalone app an icon, from one square PNG: the macOS
-  `.icns`, the Windows program's icon, and the Linux menu entry's.
-- Every Windows binary Nova builds carries version information (product, company,
-  version and copyright, in Explorer's Properties > Details), with both backends.
-- `nova bundle --symbols` keeps the release binaries' debug symbols (`.dSYM`, `.debug` or
-  `.pdb`) in a folder beside the bundle, which the installers leave out.
-- `nova bundle`'s universal CLAP on macOS is stripped like every other release binary.
-  It shipped with its local symbol table.
-- `nova doctor` checks the Nova checkout too: that it is the release `nova` was built
-  from, and that its SDK submodules are there.
-- `[build] macos_info_plist` in plugin.toml adds a plist's keys to every macOS bundle's
-  `Info.plist`: a build number, permission texts, URL schemes. `[build] macos_entitlements`
-  adds entitlements to the standalone app's Developer ID signature.
-- `NOVA_CLAP_DIR`, `NOVA_VST3_DIR`, `NOVA_AU_DIR` and `NOVA_AAX_DIR` (environment or
-  `.env`) send `nova install` to a folder of your own for that format.
-- Needs Rust 1.101 or later. `nova new` pins a project to the Rust release Nova pins, in
-  the project's `rust-toolchain.toml`.
 
 [Unreleased]: https://github.com/FreqlabHQ/freqlab-nova/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/FreqlabHQ/freqlab-nova/releases/tag/v0.1.0
