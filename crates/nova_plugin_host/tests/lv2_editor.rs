@@ -53,6 +53,22 @@ fn native_gain(dir: &std::path::Path) -> (PathBuf, PluginDescription) {
     (bundle, description)
 }
 
+/// Nova Gain built as LV2: each of its layout variants, as the host scans it, offers the
+/// one UI the bundle describes.
+fn every_variant_has_the_ui(dir: &std::path::Path) {
+    let bundle = common::lv2_example(dir, "gain", "nova_gain", "nova-gain");
+    let found = scan_file(&bundle, false).unwrap();
+    assert!(found.len() > 1, "the layout variants: {found:?}");
+    for description in &found {
+        assert!(
+            description.ports.as_ref().unwrap().has_gui,
+            "{} has the UI",
+            description.id
+        );
+    }
+    println!("test every_lv2_layout_variant_offers_the_editor ... ok");
+}
+
 /// Withholds `instance-access` from the UIs the plugin opens from now on.
 fn withhold_instance(plugin: &mut InProcessPlugin) {
     let FormatInstance::Lv2(lv2) = plugin.instance_mut() else {
@@ -106,22 +122,6 @@ mod macos {
     use nova_plugin_host::HostRequest;
 
     use super::*;
-
-    /// Nova Gain built as LV2: each of its layout variants, as the host scans it, offers the
-    /// one UI the bundle describes.
-    fn every_variant_has_the_ui(dir: &std::path::Path) {
-        let bundle = common::lv2_example(dir, "gain", "nova_gain", "nova-gain");
-        let found = scan_file(&bundle, false).unwrap();
-        assert!(found.len() > 1, "the layout variants: {found:?}");
-        for description in &found {
-            assert!(
-                description.ports.as_ref().unwrap().has_gui,
-                "{} has the UI",
-                description.id
-            );
-        }
-        println!("test every_lv2_layout_variant_offers_the_editor ... ok");
-    }
 
     /// The gain parameter's ID.
     fn gain_id(plugin: &InProcessPlugin) -> u32 {
