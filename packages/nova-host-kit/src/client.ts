@@ -59,6 +59,12 @@ export type RackClient = {
   saveUserPreset(name: string): Promise<void>;
   /** Deletes the user's preset `name`. */
   deleteUserPreset(name: string): Promise<void>;
+  /** Saves the hosted plugin's state as its own preset `name`, where it keeps them
+   * (`PresetList.canSaveToPlugin`), replacing one of the user's of that name. */
+  savePluginPreset(name: string): Promise<void>;
+  /** Deletes one of the plugin's own presets the user saved through it, as `presets`
+   * listed it (not a factory one). */
+  deletePluginPreset(preset: PresetRef): Promise<void>;
   /** Reloads the hosted plugin from its source (a new build, or after a crash), with its
    * state. */
   reload(): Promise<void>;
@@ -177,6 +183,8 @@ export function createRackClient(invoke: Invoke): RackClient {
     loadUserPreset: (name) => done("rack.presets.loadUser", { name }),
     saveUserPreset: (name) => done("rack.presets.save", { name }),
     deleteUserPreset: (name) => done("rack.presets.delete", { name }),
+    savePluginPreset: (name) => done("rack.presets.saveToPlugin", { name }),
+    deletePluginPreset: (preset) => done("rack.presets.deleteFromPlugin", { preset }),
     reload: () => done("rack.reload"),
     rollback: () => done("rack.rollback"),
     changes: () => call("rack.changes"),

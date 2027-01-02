@@ -15,6 +15,10 @@
 //! Audio: the main output is the main input (its first channel for extra outputs) times
 //! Gain; other outputs are silent. Every note and MIDI event in is echoed out, so a test
 //! sees what reached it in which dialect.
+//!
+//! The state `MN` (which no build saves) swaps the note ports of the running instance, its
+//! inputs for its outputs' dialects and the other way round, and asks the host to rescan
+//! them.
 
 #![allow(
     clippy::undocumented_unsafe_blocks,
@@ -42,7 +46,7 @@ use clap_sys::ext::audio_ports::{
 use clap_sys::ext::latency::{CLAP_EXT_LATENCY, clap_plugin_latency};
 use clap_sys::ext::note_ports::{
     CLAP_EXT_NOTE_PORTS, CLAP_NOTE_DIALECT_CLAP, CLAP_NOTE_DIALECT_MIDI, CLAP_NOTE_DIALECT_MIDI2,
-    clap_note_port_info, clap_plugin_note_ports,
+    CLAP_NOTE_PORTS_RESCAN_ALL, clap_host_note_ports, clap_note_port_info, clap_plugin_note_ports,
 };
 use clap_sys::ext::params::{
     CLAP_EXT_PARAMS, CLAP_PARAM_IS_AUTOMATABLE, CLAP_PARAM_IS_ENUM, CLAP_PARAM_IS_STEPPED,
@@ -198,12 +202,40 @@ static DESCRIPTOR: Descriptor = Descriptor(clap_plugin_descriptor {
 
 struct Plugin {
     plugin: clap_plugin,
+    host: *const clap_host,
     build: &'static Build,
+    /// The note ports are swapped (state `MN`).
+    notes_swapped: std::sync::atomic::AtomicBool,
     /// Each parameter's value (`f64` bits), in the build's order.
     values: Vec<AtomicU64>,
 }
 
 impl Plugin {
+    /// The dialects of the note input (`input`) or output, 0 for none.
+    fn notes(&self, input: bool) -> u32 {
+        let swapped = self.notes_swapped.load(Ordering::Relaxed);
+        if input != swapped {
+            self.build.notes_in
+        } else {
+            self.build.notes_out
+        }
+    }
+
+    /// Swaps the note ports and asks the host to rescan them.
+    fn swap_notes(&self) {
+        self.notes_swapped.fetch_xor(true, Ordering::Relaxed);
+        // SAFETY: the host this instance was made for, alive while it is.
+        let host = unsafe { &*self.host };
+        let Some(get_extension) = host.get_extension else {
+            return;
+        };
+        let ports = unsafe { get_extension(self.host, CLAP_EXT_NOTE_PORTS.as_ptr()) }
+            .cast::<clap_host_note_ports>();
+        if let Some(rescan) = unsafe { ports.as_ref() }.and_then(|ports| ports.rescan) {
+            unsafe { rescan(self.host, CLAP_NOTE_PORTS_RESCAN_ALL) };
+        }
+    }
+
     fn index(&self, id: clap_id) -> Option<usize> {
         self.build.params.iter().position(|p| p.id == id)
     }
@@ -482,14 +514,7 @@ static AUDIO_PORTS: clap_plugin_audio_ports = clap_plugin_audio_ports {
 };
 
 unsafe extern "C" fn note_ports_count(plugin: *const clap_plugin, input: bool) -> u32 {
-    let build = unsafe { this(plugin) }.build;
-    u32::from(
-        if input {
-            build.notes_in
-        } else {
-            build.notes_out
-        } != 0,
-    )
+    u32::from(unsafe { this(plugin) }.notes(input) != 0)
 }
 
 unsafe extern "C" fn note_ports_get(
@@ -498,12 +523,7 @@ unsafe extern "C" fn note_ports_get(
     input: bool,
     info: *mut clap_note_port_info,
 ) -> bool {
-    let build = unsafe { this(plugin) }.build;
-    let dialects = if input {
-        build.notes_in
-    } else {
-        build.notes_out
-    };
+    let dialects = unsafe { this(plugin) }.notes(input);
     if index != 0 || dialects == 0 {
         return false;
     }
@@ -588,6 +608,10 @@ unsafe extern "C" fn state_load(plugin: *const clap_plugin, stream: *const clap_
         }
         bytes.extend_from_slice(&chunk[..got as usize]);
     }
+    if bytes == b"MN" {
+        plugin.swap_notes();
+        return true;
+    }
     let Some((tag, values)) = bytes.split_first_chunk::<2>() else {
         return false;
     };
@@ -643,7 +667,7 @@ unsafe extern "C" fn factory_descriptor(
 
 unsafe extern "C" fn create_plugin(
     _: *const clap_plugin_factory,
-    _: *const clap_host,
+    host: *const clap_host,
     id: *const c_char,
 ) -> *const clap_plugin {
     // SAFETY: a NUL-terminated plugin ID.
@@ -666,7 +690,9 @@ unsafe extern "C" fn create_plugin(
             get_extension: Some(get_extension),
             on_main_thread: Some(on_main_thread),
         },
+        host,
         build,
+        notes_swapped: std::sync::atomic::AtomicBool::new(false),
         values: build
             .params
             .iter()

@@ -591,6 +591,40 @@ describe("the rack", () => {
     await waitFor(() => expect(screen.queryByRole("region", { name: "Your presets" })).toBeNull());
   });
 
+  it("saves a preset in the plugin where it keeps them, and deletes only those the user saved", async () => {
+    const client = createMockRackClient({ pluginPresets: true });
+    await client.load("clap:com.freqlab.nova-gain");
+    const savePluginPreset = vi.spyOn(client, "savePluginPreset");
+    const deletePluginPreset = vi.spyOn(client, "deletePluginPreset");
+    renderRack(client);
+    fireEvent.click(await screen.findByRole("button", { name: "Presets" }));
+    await screen.findByRole("region", { name: "pad" });
+    // Factory presets can't be deleted.
+    expect(screen.queryByRole("button", { name: /from the plugin$/ })).toBeNull();
+    fireEvent.change(screen.getByRole("textbox", { name: "Preset name" }), { target: { value: " Lead " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save in plugin" }));
+    await waitFor(() => expect(savePluginPreset).toHaveBeenCalledWith("Lead"));
+    // Listed with the plugin's own, not the rack's.
+    const other = await screen.findByRole("region", { name: "Other" });
+    expect(within(other).getByRole("button", { name: "Lead" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Your presets" })).toBeNull();
+    fireEvent.change(screen.getByRole("textbox", { name: "Preset name" }), { target: { value: "Lead" } });
+    expect(screen.getByRole("button", { name: "Replace in plugin" })).toBeTruthy();
+    fireEvent.click(within(other).getByRole("button", { name: "Delete Lead from the plugin" }));
+    await waitFor(() => expect(deletePluginPreset).toHaveBeenCalledWith({ kind: "au-user", number: -1 }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Lead" })).toBeNull());
+  });
+
+  it("offers no saving in the plugin where it keeps no presets", async () => {
+    const client = createMockRackClient();
+    await client.load("clap:com.freqlab.nova-gain");
+    renderRack(client);
+    fireEvent.click(await screen.findByRole("button", { name: "Presets" }));
+    await screen.findByRole("region", { name: "pad" });
+    expect(screen.queryByRole("button", { name: /in plugin$/ })).toBeNull();
+    await expect(client.savePluginPreset("Lead")).rejects.toThrow("keeps no presets");
+  });
+
   it("re-renders the editor area only when what it shows changes", async () => {
     const client = createMockRackClient();
     await client.load("clap:com.freqlab.nova-gain");

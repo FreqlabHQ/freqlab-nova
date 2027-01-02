@@ -91,6 +91,14 @@ impl Slot {
                     self.log
                         .push(Level::Info, "the plugin's process was restarted");
                 }
+                HostRequest::NotePortsRescan(_) => {
+                    // The chain is wired for what it reports now: its dialects, and
+                    // whether notes go in and come out.
+                    let ports = current.plugin.note_ports();
+                    current.dialects_in = ports.dialects_in;
+                    current.note_ports = Some(ports);
+                    rewire = true;
+                }
                 request if ports_changed(&request) => rewire = true,
                 request => {
                     let embedded = current.plugin.editor_state() == EditorState::Embedded;

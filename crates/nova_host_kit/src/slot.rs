@@ -26,6 +26,7 @@ mod config;
 mod error;
 mod load;
 mod menus;
+mod notes;
 mod report;
 mod requests;
 mod rewire;
@@ -51,7 +52,7 @@ use crate::rematch::MappingHint;
 pub use builds::{LastGood, StateOutcome};
 pub use config::{LatencyMode, SlotConfig};
 pub use error::{SlotError, StartError};
-pub use tails::{DEFAULT_TAIL, OVERRUN, QuietMeter, UNKNOWN_HOLD};
+pub use tails::{OVERRUN, QuietMeter};
 
 use config::{bus_list, channels, counts};
 
@@ -188,11 +189,27 @@ struct Chain {
     mix: Option<MatrixHandle>,
     /// How long the plugin's output has been quiet (see `tails`).
     quiet: Arc<QuietMeter>,
+    /// The gate in front of a plugin that takes events: never bypassed (see `notes`).
+    notes: Option<(NodeId, notes::NoteGateHandle)>,
 }
 
 impl Chain {
     fn plugin(&self) -> NodeId {
         self.nodes[0]
+    }
+
+    /// The note gate's handle, for a plugin that takes events.
+    fn note_gate(&self) -> Option<&notes::NoteGateHandle> {
+        self.notes.as_ref().map(|(_, handle)| handle)
+    }
+
+    /// The nodes a bypass bypasses: all but the output policy's and the note gate's.
+    fn bypassable(&self) -> impl Iterator<Item = NodeId> + '_ {
+        let gate = self.notes.as_ref().map(|(gate, _)| *gate);
+        self.nodes
+            .iter()
+            .copied()
+            .filter(move |&node| Some(node) != self.policy && Some(node) != gate)
     }
 }
 
@@ -281,6 +298,35 @@ struct Current {
     events: bool,
     /// The note dialects it takes (`CLAP_NOTE_DIALECT_*`, 0 when unknown).
     dialects_in: u32,
+    /// Its note ports as it reported them after a rescan; until one, the scan's.
+    note_ports: Option<nova_plugin_host::NotePorts>,
+}
+
+impl Current {
+    /// The note ports: as the plugin last reported them, else as scanned; `None` when
+    /// neither is known.
+    fn note_ports(&self) -> Option<nova_plugin_host::NotePorts> {
+        self.note_ports.or_else(|| {
+            let ports = self.plugin.description().ports.as_ref()?;
+            Some(nova_plugin_host::NotePorts {
+                inputs: ports.note_inputs,
+                outputs: ports.note_outputs,
+                dialects_in: ports.note_dialects_in,
+                dialects_out: ports.note_dialects_out,
+            })
+        })
+    }
+
+    /// Whether notes and MIDI reach the plugin: its node takes events, and it has a note
+    /// input, as far as it says.
+    fn takes_notes(&self) -> bool {
+        self.events && self.note_ports().is_none_or(|ports| ports.inputs > 0)
+    }
+
+    /// Whether the plugin sends notes or MIDI, as far as it says.
+    fn sends_notes(&self) -> bool {
+        self.note_ports().is_some_and(|ports| ports.outputs > 0)
+    }
 }
 
 /// The slot (main thread).
@@ -304,6 +350,8 @@ pub struct Slot {
     loaded_paths: std::collections::HashSet<std::path::PathBuf>,
     /// The host's items for its plugins' context menus, given to each plugin it loads.
     menu_items: Vec<MenuItem>,
+    /// The host's track, told to each plugin it loads.
+    track: Option<nova_plugin_host::TrackInfo>,
     /// The user's matrices; `None` uses the default mix for the plugin's buses.
     input_matrix: Option<ChannelMatrix>,
     output_matrix: Option<ChannelMatrix>,
@@ -383,6 +431,7 @@ impl Slot {
             pending: Vec::new(),
             loaded_paths: std::collections::HashSet::new(),
             menu_items: Vec::new(),
+            track: None,
             input_matrix: None,
             output_matrix: None,
             bypassed: false,
@@ -560,24 +609,23 @@ impl Slot {
             || differs(&self.config.outputs, &current.outputs)
     }
 
-    /// Whether events (notes, MIDI) come out of the slot: its plugin's, when its scan says
-    /// it sends them (a MIDI effect or an arpeggiator does), or its input's while it passes
-    /// that through (nothing hosted, nothing missing, no output policy).
+    /// Whether events (notes, MIDI) come out of the slot: its plugin's, when it says it
+    /// sends them (a MIDI effect or an arpeggiator does; its note ports after a rescan,
+    /// else its scan's), or its input's while it passes that through (nothing hosted,
+    /// nothing missing, no output policy).
     pub fn sends_events(&self) -> bool {
         let passes_through = match &self.active {
             Some(active) => !active.through.is_empty(),
             // As the next activation will.
             None => self.current.is_none() && self.placeholder.is_none() && self.policy.is_none(),
         };
-        passes_through
-            || self.current.as_ref().is_some_and(|current| {
-                current
-                    .plugin
-                    .description()
-                    .ports
-                    .as_ref()
-                    .is_some_and(|ports| ports.note_outputs > 0)
-            })
+        passes_through || self.current.as_ref().is_some_and(Current::sends_notes)
+    }
+
+    /// Whether notes and MIDI reach the hosted plugin: its note inputs after a rescan,
+    /// else its scan's (a plugin that says nothing is taken to).
+    pub fn takes_notes(&self) -> bool {
+        self.current.as_ref().is_some_and(Current::takes_notes)
     }
 
     /// Offline or realtime rendering, from now on: for the plugin loaded now and every one

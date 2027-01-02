@@ -1,5 +1,5 @@
 //! The hosted plugin's context menus: the host's own items in them, and a menu the plugin
-//! asks the host to show.
+//! asks the host to show; and the host's track, which it tells each plugin alike.
 
 use nova_plugin_host::{ContextMenuTarget, HostError, MenuChoice, MenuItem, PopupMenu};
 
@@ -15,6 +15,17 @@ impl Slot {
                 .plugin
                 .hosted_mut()
                 .set_context_menu_items(&self.menu_items);
+        }
+    }
+
+    /// The track the host is on (`None`: it didn't say), told to this plugin and every one
+    /// the slot loads after it (CLAP track-info, VST3 `IInfoListener`).
+    pub fn set_track_info(&mut self, track: Option<nova_plugin_host::TrackInfo>) {
+        self.track = track;
+        if let (Some(track), Some(current)) = (&self.track, &mut self.current)
+            && !current.plugin.set_track_info(track)
+        {
+            log::debug!("slot: {} takes no track info", current.plugin.name());
         }
     }
 

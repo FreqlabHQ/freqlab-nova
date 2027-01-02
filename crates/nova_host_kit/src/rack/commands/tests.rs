@@ -285,6 +285,20 @@ fn presets_are_saved_listed_loaded_and_deleted_and_only_listed_ones_load() {
     assert_eq!(listed["plugin"], json!([]), "{listed}");
     assert_eq!(listed["user"], json!([]));
     assert_eq!(listed["canSave"], true);
+    // A CLAP keeps no presets saved through it: the rack's own are the way.
+    assert_eq!(listed["canSaveToPlugin"], false);
+    let refused = run_on(
+        &shared,
+        "rack.presets.saveToPlugin",
+        json!({ "name": "Warm" }),
+    )
+    .unwrap_err();
+    assert!(refused.contains("keeps no presets"), "{refused}");
+    let unnamed = run_on(&shared, "rack.presets.saveToPlugin", json!({ "name": " " }));
+    assert!(unnamed.unwrap_err().contains("needs a name"));
+    let unlisted = json!({ "preset": { "kind": "au-user", "number": -1 } });
+    let refused = run_on(&shared, "rack.presets.deleteFromPlugin", unlisted).unwrap_err();
+    assert!(refused.contains("isn't one the user saved"), "{refused}");
 
     assert_eq!(
         run_on(&shared, "rack.presets.save", json!({ "name": "Bright" })),

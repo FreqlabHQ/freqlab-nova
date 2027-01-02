@@ -1,8 +1,9 @@
-//! The notes a slot's plugin holds: notes started and not yet released, tracked on the
-//! audio thread as its events go in, so that when the slot stops hearing one of its
-//! sources (the chain rewired) they are released rather than left sounding for good.
-//! Where a note came from isn't tracked: every held note is released, a note still held
-//! through a source the slot keeps included (it sounds again at its next note-on).
+//! The notes a plugin holds: notes started and not yet released, tracked on the audio
+//! thread as its events go in, so that they can be released rather than left sounding for
+//! good: when a slot stops hearing one of its sources (the chain rewired), and when a
+//! chain's plugin is swapped out, unloaded or bypassed (see `slot::notes`). Where a note
+//! came from isn't tracked: every held note is released, a note still held through a
+//! source the slot keeps included (it sounds again at its next note-on).
 //!
 //! Notes are tracked by port (the first four), channel and key, as note events or as raw
 //! MIDI, and released the way they were started. Nothing allocates.
@@ -15,13 +16,13 @@ const KEYS: usize = PORTS * 16 * 128;
 const WORDS: usize = KEYS / 64;
 
 /// Which notes are held, as note events and as raw MIDI.
-pub(super) struct Held {
+pub(crate) struct Held {
     notes: [u64; WORDS],
     midi: [u64; WORDS],
 }
 
 impl Held {
-    pub(super) const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             notes: [0; WORDS],
             midi: [0; WORDS],
@@ -29,7 +30,7 @@ impl Held {
     }
 
     /// Notes what `event` starts or ends.
-    pub(super) fn follow(&mut self, event: &Event) {
+    pub(crate) fn follow(&mut self, event: &Event) {
         match event.kind {
             EventKind::NoteOn { note, velocity } => {
                 if let Some(at) = index(note.port, note.channel, note.key) {
@@ -94,7 +95,7 @@ impl Held {
 
     /// Writes a release for every held note into `out` at time 0, and forgets them all.
     /// Returns how many were released.
-    pub(super) fn release_all(&mut self, out: &mut EventBuffer) -> usize {
+    pub(crate) fn release_all(&mut self, out: &mut EventBuffer) -> usize {
         let mut released = 0;
         for (word, bits) in self.notes.iter_mut().enumerate() {
             while *bits != 0 {

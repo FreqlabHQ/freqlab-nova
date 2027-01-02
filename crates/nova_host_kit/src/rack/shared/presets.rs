@@ -1,6 +1,7 @@
 //! The hosted plugin's presets in the rack (on the main thread): its own and its preset
 //! files, listed once per plugin and loaded only as listed, and the user's, saved as the
-//! plugin's state in the rack's data folder.
+//! plugin's state in the rack's data folder, or through the plugin where it keeps them
+//! (an Audio Unit v3's user presets, an LV2's preset bundles).
 
 use std::path::Path;
 
@@ -138,11 +139,15 @@ impl Main {
             .as_ref()
             .map(|user| user.list(&plugin))
             .unwrap_or_default();
+        let to_plugin = slot
+            .plugin()
+            .is_some_and(crate::plugin::LoadedPlugin::can_save_presets);
         Ok(json!({
             "plugin": own,
             "user": user,
             "current": presets.current,
             "canSave": presets.user.is_some(),
+            "canSaveToPlugin": to_plugin,
         }))
     }
 
@@ -211,6 +216,66 @@ impl Main {
         user.save(&plugin, name, &state)
             .map_err(|error| format!("{name}: {error}"))?;
         self.presets_mut(id)?.current = Some(name.to_owned());
+        Ok(())
+    }
+
+    /// Saves slot `id`'s plugin's state as its own preset `name` (replacing one of the
+    /// user's of that name), where the plugin keeps them; it is listed afresh.
+    pub(crate) fn save_plugin_preset(&mut self, id: SlotId, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("a preset needs a name".into());
+        }
+        let hosted = self
+            .graph
+            .slot_mut(id)
+            .and_then(Slot::plugin_mut)
+            .ok_or("no plugin is hosted")?;
+        if !hosted.can_save_presets() {
+            return Err(format!("{} keeps no presets of its own", hosted.name()));
+        }
+        let saved = hosted
+            .save_preset(name)
+            .map_err(|error| format!("{name}: {error}"))?;
+        let presets = self.presets_mut(id)?;
+        presets.listed = None;
+        presets.current = Some(saved.name);
+        Ok(())
+    }
+
+    /// Deletes one of slot `id`'s plugin's own presets the user saved through it, as
+    /// listed: a factory preset, or one the list didn't give, isn't touched.
+    pub(crate) fn delete_plugin_preset(
+        &mut self,
+        id: SlotId,
+        preset: &PresetRef,
+    ) -> Result<(), String> {
+        let plugin = self.preset_plugin(id)?;
+        let name = self
+            .presets_mut(id)?
+            .listed
+            .as_ref()
+            .filter(|(of, _)| *of == plugin)
+            .and_then(|(_, listed)| {
+                listed
+                    .iter()
+                    .find(|each| each.preset == *preset && !each.factory)
+            })
+            .map(|found| found.name.clone())
+            .ok_or("that preset isn't one the user saved in this plugin")?;
+        let hosted = self
+            .graph
+            .slot_mut(id)
+            .and_then(Slot::plugin_mut)
+            .ok_or("no plugin is hosted")?;
+        hosted
+            .delete_preset(preset)
+            .map_err(|error| format!("{name}: {error}"))?;
+        let presets = self.presets_mut(id)?;
+        presets.listed = None;
+        if presets.current.as_deref() == Some(name.as_str()) {
+            presets.current = None;
+        }
         Ok(())
     }
 

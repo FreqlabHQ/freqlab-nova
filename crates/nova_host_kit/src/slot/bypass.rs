@@ -1,12 +1,13 @@
 //! Bypass, standby and the dry/wet mix.
 //!
-//! Bypassing a plugin that rings on (see `tails`) hears its tail out first: its input is
-//! cut and the dry signal passes through the mix at full level, beside what the plugin
-//! still plays, and once the ring is over the chain is bypassed as any other. An
-//! instrument, or a plugin with no tail, is bypassed at once.
+//! Bypassing a plugin releases the notes it holds (see `notes`), and one that rings on
+//! (see `tails`) is heard out first: an effect's input is cut and the dry signal passes
+//! through the mix at full level beside what the plugin still plays; an instrument plays
+//! its releases and starts no new note. Once the ring is over the chain is bypassed as any
+//! other. A plugin with no tail, or an effect without a dry mix, is bypassed at once.
 
 use super::Slot;
-use super::tails::{Ring, Ringing};
+use super::tails::{Ringing, ring_of};
 use crate::matrix::ChannelMatrix;
 
 /// A bypassed plugin heard out.
@@ -60,46 +61,74 @@ impl Slot {
                     ringing,
                     over: false,
                 });
+                // No new note while it is heard out.
+                self.with_note_gate(super::notes::NoteGateHandle::close);
                 self.push_matrices();
                 self.push_mix();
                 return;
             }
+            if !self.chain_is_bypassed() {
+                // Heard in the graph's fade-out: no note is left held for when it is back.
+                self.with_note_gate(super::notes::NoteGateHandle::release);
+            }
         } else if self.bypass_ring.take().is_some() {
+            self.with_note_gate(super::notes::NoteGateHandle::open);
             self.push_matrices();
             self.push_mix();
         }
         self.bypass_chain(bypassed);
     }
 
-    /// Bypasses every node of the chain but the output policy's, or none.
+    /// Calls `f` with the running chain's note gate, if it has one.
+    fn with_note_gate(&self, f: impl FnOnce(&super::notes::NoteGateHandle)) {
+        if let Some(gate) = self
+            .active
+            .as_ref()
+            .and_then(|active| active.chain.as_ref())
+            .and_then(super::Chain::note_gate)
+        {
+            f(gate);
+        }
+    }
+
+    /// Whether the running chain's plugin is bypassed already.
+    fn chain_is_bypassed(&self) -> bool {
+        self.active.as_ref().is_some_and(|active| {
+            active
+                .chain
+                .as_ref()
+                .is_some_and(|chain| active.graph.is_bypassed(chain.plugin()))
+        })
+    }
+
+    /// Bypasses every node of the chain but the output policy's and the note gate's, or
+    /// none.
     fn bypass_chain(&self, bypassed: bool) {
         if let Some(active) = &self.active
             && let Some(chain) = &active.chain
         {
-            for &node in chain
-                .nodes
-                .iter()
-                .filter(|&&node| Some(node) != chain.policy)
-            {
+            for node in chain.bypassable() {
                 active.graph.set_bypassed(node, bypassed);
             }
         }
     }
 
-    /// How a plugin being bypassed is heard out: an effect (its chain cuts its input and
-    /// has the dry mix) that rings on, not bypassed already; `None` to bypass it at once.
+    /// How a plugin being bypassed is heard out, when it rings on and isn't bypassed
+    /// already: an effect (its chain cuts its input and has the dry mix), or an instrument
+    /// (no main input: its releases play as the ring); `None` to bypass it at once.
     fn bypass_ring_for(&self) -> Option<Ringing> {
         let active = self.active.as_ref()?;
         let chain = active.chain.as_ref()?;
         let current = self.current.as_ref()?;
-        if chain.input.is_none()
-            || chain.mix.is_none()
+        let effect = chain.input.is_some() && chain.mix.is_some();
+        let instrument = chain.input.is_none() && chain.notes.is_some();
+        if !(effect || instrument)
             || self.crash.is_some()
             || active.graph.is_bypassed(chain.plugin())
         {
             return None;
         }
-        let ring = Ring::of(current.plugin.tail(active.sample_rate), active.sample_rate)?;
+        let ring = ring_of(&current.plugin, active.sample_rate)?;
         Some(Ringing::start(ring, &chain.quiet))
     }
 
@@ -115,6 +144,10 @@ impl Slot {
             return;
         };
         if ring.ringing.is_over(&chain.quiet, active.sample_rate) {
+            // Bypassed, the plugin passes its events through as any bypassed one does.
+            if let Some(gate) = chain.note_gate() {
+                gate.open();
+            }
             self.bypass_chain(true);
             if let Some(ring) = &mut self.bypass_ring {
                 ring.over = true;

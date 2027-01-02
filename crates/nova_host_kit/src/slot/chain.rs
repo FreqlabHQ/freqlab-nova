@@ -1,11 +1,12 @@
-//! Building a plugin's chain: its node between the matrices, the latency pad, the output
-//! policy and the sink.
+//! Building a plugin's chain: its node between the matrices, behind its note gate, the
+//! latency pad, the output policy and the sink.
 
 use std::sync::Arc;
 
 use nova_graph::nodes::Delay;
 use nova_graph::{Connection, Graph, NodeId};
 
+use super::notes::{NoteGate, NoteGateHandle};
 use super::{
     Active, Chain, Current, FailedChain, LatencyMode, QuietMeter, Slot, StartError, bus_list,
 };
@@ -30,6 +31,7 @@ impl Slot {
                 mix,
                 policy,
                 quiet,
+                notes,
             }) => Ok(Chain {
                 nodes,
                 policy,
@@ -37,6 +39,7 @@ impl Slot {
                 output: Some(output),
                 mix,
                 quiet,
+                notes,
             }),
             Err(error) => {
                 // The plugin's node is the chain's first.
@@ -88,15 +91,21 @@ impl Slot {
             wire(graph, id, plugin, layout.audio_inputs)?;
             input = Some(handle);
         }
+        let mut notes = None;
         if layout.event_input {
-            // Notes reach the plugin in a dialect it takes.
+            // Notes reach the plugin through its gate, in a dialect it takes.
+            let (gate, handle) = NoteGate::new();
+            let gate = graph.add_node(gate);
+            nodes.push(gate);
+            graph.connect(Connection::events(NodeId::INPUT, gate))?;
+            notes = Some((gate, handle));
             let from = if needs_adapter(current.dialects_in) {
                 let adapter = graph.add_node(DialectAdapter::new(current.dialects_in));
                 nodes.push(adapter);
-                graph.connect(Connection::events(NodeId::INPUT, adapter))?;
+                graph.connect(Connection::events(gate, adapter))?;
                 adapter
             } else {
-                NodeId::INPUT
+                gate
             };
             graph.connect(Connection::events(from, plugin))?;
         }
@@ -148,7 +157,8 @@ impl Slot {
             .policy
             .as_ref()
             .and_then(|policy| policy.node(channels, current.plugin.description()));
-        for &node in nodes.iter() {
+        let gate = notes.as_ref().map(|(gate, _)| *gate);
+        for &node in nodes.iter().filter(|&&node| Some(node) != gate) {
             graph.set_bypassed(node, self.chain_bypassed());
         }
         let policy_takes_events = policy
@@ -183,6 +193,7 @@ impl Slot {
             mix,
             policy,
             quiet,
+            notes,
         })
     }
 }
@@ -194,4 +205,5 @@ struct Wired {
     mix: Option<MatrixHandle>,
     policy: Option<NodeId>,
     quiet: Arc<QuietMeter>,
+    notes: Option<(NodeId, NoteGateHandle)>,
 }

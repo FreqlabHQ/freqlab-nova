@@ -19,7 +19,6 @@
 //! own [`LatencyMode`] decides what the host hears.
 
 mod bypassing;
-mod held;
 mod node;
 #[cfg(test)]
 mod tests;

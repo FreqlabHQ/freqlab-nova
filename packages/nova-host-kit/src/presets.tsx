@@ -1,8 +1,10 @@
 // The hosted plugin's presets: the user's first, then the plugin's own and its preset
-// files by category, with search, and a form that saves the plugin's state as a preset.
+// files by category, with search, and a form that saves the plugin's state as a preset:
+// the rack's, or the plugin's own where it keeps them.
 import { type FormEvent, type ReactNode, useState } from "react";
 
 import { hostedBuild, useRack, useRackData } from "./context";
+import type { RackClient } from "./client";
 import type { PluginPreset, PresetList } from "./types";
 
 /** A preset's category, for grouping ("Other" when it has none). */
@@ -24,18 +26,25 @@ function grouped(presets: PluginPreset[], text: string): [string, PluginPreset[]
   return [...groups];
 }
 
-/** Saves the plugin's state as the user's preset, under a name the user types. */
+/** Saves the plugin's state as the user's preset, under a name the user types: the rack
+ * keeps it, or (where it keeps presets) the plugin. */
 function SavePreset({ list }: { list: PresetList }) {
   const { run } = useRack();
   const [name, setName] = useState("");
-  const replaces = list.user.includes(name.trim());
+  const chosen = name.trim();
+  const replaces = list.user.includes(chosen);
+  const inPlugin = list.plugin.some((preset) => !preset.factory && preset.name === chosen);
+  const saveWith = (save: (client: RackClient) => Promise<void>) => {
+    if (!chosen) return;
+    void run(save).then((saved) => saved && setName(""));
+  };
   const save = (event: FormEvent) => {
     event.preventDefault();
-    const chosen = name.trim();
-    if (!chosen) return;
-    void run((client) => client.saveUserPreset(chosen)).then((saved) => saved && setName(""));
+    if (list.canSave) saveWith((client) => client.saveUserPreset(chosen));
+    else if (list.canSaveToPlugin) saveWith((client) => client.savePluginPreset(chosen));
   };
-  if (!list.canSave) return <p className="nhk-muted">This rack has no folder to keep presets in.</p>;
+  if (!list.canSave && !list.canSaveToPlugin)
+    return <p className="nhk-muted">This rack has no folder to keep presets in.</p>;
   return (
     <form className="nhk-preset-save" onSubmit={save}>
       <input
@@ -46,9 +55,22 @@ function SavePreset({ list }: { list: PresetList }) {
         value={name}
         onChange={(event) => setName(event.target.value)}
       />
-      <button type="submit" className="nhk-button nhk-primary" disabled={!name.trim()}>
-        {replaces ? "Replace" : "Save"}
-      </button>
+      {list.canSave ? (
+        <button type="submit" className="nhk-button nhk-primary" disabled={!chosen}>
+          {replaces ? "Replace" : "Save"}
+        </button>
+      ) : null}
+      {list.canSaveToPlugin ? (
+        <button
+          type={list.canSave ? "button" : "submit"}
+          className={list.canSave ? "nhk-button" : "nhk-button nhk-primary"}
+          title="Save it among the plugin's own presets, where other hosts find it too"
+          disabled={!chosen}
+          onClick={list.canSave ? () => saveWith((client) => client.savePluginPreset(chosen)) : undefined}
+        >
+          {inPlugin ? "Replace in plugin" : "Save in plugin"}
+        </button>
+      ) : null}
     </form>
   );
 }
@@ -114,7 +136,20 @@ export function PresetBrowser() {
                   preset.name,
                   list.current === preset.name,
                   () => void run((client) => client.loadPreset(preset.preset)),
-                  preset.creator ? <span className="nhk-muted">{preset.creator}</span> : undefined,
+                  <>
+                    {preset.creator ? <span className="nhk-muted">{preset.creator}</span> : null}
+                    {list.canSaveToPlugin && !preset.factory ? (
+                      <button
+                        type="button"
+                        className="nhk-icon-button"
+                        aria-label={`Delete ${preset.name} from the plugin`}
+                        title="Delete this preset from the plugin"
+                        onClick={() => void run((client) => client.deletePluginPreset(preset.preset))}
+                      >
+                        ×
+                      </button>
+                    ) : null}
+                  </>,
                 ),
               )}
             </ul>

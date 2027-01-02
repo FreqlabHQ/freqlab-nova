@@ -1,5 +1,5 @@
 //! A replaced, unloaded or bypassed plugin that rings on is heard out; one without a tail
-//! goes at once.
+//! goes at once. An instrument's held notes are released first, and their releases ring.
 
 use super::*;
 use crate::testing::mutant;
@@ -105,4 +105,129 @@ fn a_plugin_without_a_tail_is_bypassed_at_once_and_the_host_hears_a_default_for_
     assert_eq!(slot.tail(48_000.0), 0, "Gain reports none");
     slot.set_bypassed(true);
     assert!(!slot.is_ringing_out());
+}
+
+fn instrument_slot() -> Slot {
+    Slot::new(
+        SlotConfig {
+            inputs: shapes(&[]),
+            outputs: shapes(&[2]),
+            crossfade: Duration::from_millis(5),
+            latency: LatencyMode::Exact,
+        },
+        LoadOptions {
+            isolation: Isolation::InProcess,
+            ..LoadOptions::default()
+        },
+    )
+}
+
+fn note_on(key: i16) -> EventBuffer {
+    let mut notes = EventBuffer::default();
+    notes.push(Event {
+        time: 0,
+        kind: EventKind::NoteOn {
+            note: NoteTarget::key(key),
+            velocity: 0.8,
+        },
+    });
+    notes
+}
+
+fn peak(samples: &[f32]) -> f32 {
+    samples
+        .iter()
+        .fold(0.0, |peak, sample| peak.max(sample.abs()))
+}
+
+/// Runs silent blocks and polls `slot` until `done`, for at most about three seconds of
+/// audio; the output until then, or `None` if it never was.
+fn play_until(
+    slot: &mut Slot,
+    processor: &mut GraphProcessor,
+    done: impl Fn(&Slot) -> bool,
+) -> Option<Vec<f32>> {
+    let mut heard = Vec::new();
+    for _ in 0..600 {
+        heard.extend(run_instrument(processor, &quiet()));
+        slot.poll();
+        if done(slot) {
+            return Some(heard);
+        }
+    }
+    None
+}
+
+/// Nova Synth, holding a note, in an active instrument slot.
+fn holding_a_note(dir: &std::path::Path) -> (Slot, GraphProcessor, PluginDescription) {
+    let synth = example(dir, &SYNTH);
+    let mut slot = instrument_slot();
+    slot.load(&resolved(&synth), "test", StartState::Fresh)
+        .unwrap();
+    let (mut processor, _) = slot.activate(48_000.0, BLOCK as u32);
+    run_instrument(&mut processor, &note_on(60));
+    let mut held = Vec::new();
+    for _ in 0..16 {
+        held.extend(run_instrument(&mut processor, &quiet()));
+    }
+    assert!(peak(&held[held.len() - BLOCK..]) > 1e-3, "the note sounds");
+    (slot, processor, synth)
+}
+
+#[test]
+fn an_instrument_swapped_out_or_unloaded_releases_its_notes_and_rings_them_out() {
+    let dir = scratch("tails-held-swap");
+    let (mut slot, mut processor, synth) = holding_a_note(&dir);
+    // Swapped for another: the outgoing synth hears a note-off, and its release fades
+    // out before its tail ends, rather than the note sounding until the tail is cut.
+    slot.load(&resolved(&synth), "test", StartState::Fresh)
+        .unwrap();
+    assert!(slot.is_tailing());
+    let heard =
+        play_until(&mut slot, &mut processor, |slot| !slot.is_tailing()).expect("the ring ends");
+    assert!(peak(&heard[..BLOCK]) > 1e-3, "the release rings: {heard:?}");
+    assert!(
+        peak(&heard[heard.len() - BLOCK..]) < 1e-4,
+        "silent before the ring ends"
+    );
+    // The new synth never heard the note.
+    let after = run_instrument(&mut processor, &quiet());
+    assert!(peak(&after) < 1e-6, "{}", peak(&after));
+
+    // Unloaded: the same.
+    run_instrument(&mut processor, &note_on(64));
+    run_instrument(&mut processor, &quiet());
+    slot.unload();
+    assert!(slot.is_tailing());
+    let heard =
+        play_until(&mut slot, &mut processor, |slot| !slot.is_tailing()).expect("the ring ends");
+    assert!(peak(&heard[heard.len() - BLOCK..]) < 1e-4);
+}
+
+#[test]
+fn a_bypassed_instrument_releases_its_notes_and_rings_them_out_with_no_new_note() {
+    let dir = scratch("tails-held-bypass");
+    let (mut slot, mut processor, _) = holding_a_note(&dir);
+    slot.set_bypassed(true);
+    assert!(slot.is_ringing_out(), "the synth reports a tail");
+    // A note played while it rings out doesn't start.
+    let mut heard = run_instrument(&mut processor, &note_on(72));
+    heard.extend(
+        play_until(&mut slot, &mut processor, |slot| !slot.is_ringing_out())
+            .expect("the ring ends"),
+    );
+    assert!(peak(&heard[..BLOCK]) > 1e-3, "the release rings");
+    assert!(peak(&heard[heard.len() - BLOCK..]) < 1e-4, "then fades out");
+
+    // Back on: no note was left held in the synth, not even the one played while bypassed.
+    slot.set_bypassed(false);
+    let mut back = Vec::new();
+    for _ in 0..8 {
+        back.extend(run_instrument(&mut processor, &quiet()));
+    }
+    assert!(peak(&back) < 1e-6, "no stuck note: {}", peak(&back));
+    // And it plays again.
+    let mut again = run_instrument(&mut processor, &note_on(60));
+    again.extend(run_instrument(&mut processor, &quiet()));
+    assert!(peak(&again) > 1e-3);
 }

@@ -151,6 +151,8 @@ pub(crate) struct SlotTemplate {
     pub(super) crossfade: Duration,
     /// The rack's items in the plugins' context menus.
     pub(super) menu_items: Vec<nova_plugin_host::MenuItem>,
+    /// The track the rack is on, when the host said (see `track`).
+    pub(super) track: Option<nova_plugin_host::TrackInfo>,
 }
 
 impl SlotTemplate {
@@ -169,6 +171,7 @@ impl SlotTemplate {
         slot.set_gate(self.gate.clone());
         slot.set_policy(self.policy.clone());
         slot.set_context_menu_items(self.menu_items.clone());
+        slot.set_track_info(self.track.clone());
         slot
     }
 }

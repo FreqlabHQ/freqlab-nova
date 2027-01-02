@@ -436,13 +436,28 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   in process: the helper's editor window on macOS and Windows, an X11 window on Linux;
   `can_float_editor`). Out of process on Windows the rack embeds the editor where the
   helper does, and floats it while the helper refuses.
-- Tails are heard out, in every format. A plugin swapped out, reloaded, unloaded or bypassed
-  keeps ringing with its input cut (bypassed, the dry signal passes beside it) until its
-  reported tail has passed and its output is quiet; one that reports no tail (an LV2, one
-  out of process) until its output has been quiet for half a second, two seconds and a
-  little more at most. The host is told a two-second tail for it (`slot::DEFAULT_TAIL`,
-  `Slot::tail`), so a reverb's tail isn't cut when its transport stops. The time is the
-  audio's, so an offline render hears the same tails.
+- Tails are heard out, in every format, in process or out. A plugin swapped out, reloaded,
+  unloaded or bypassed keeps ringing with its input cut (bypassed, the dry signal passes
+  beside it) until its reported tail has passed and its output is silent; one whose tail
+  is an estimate (it reports none, or its format can't: an LV2) or endless ends as
+  `TailWatch` says, once its output has been silent for half a second or after the
+  two-second estimate. The host is told the estimate for a plugin that reports no tail
+  (`default_tail`, `Slot::tail`), so a reverb's tail isn't cut when its transport stops.
+  The time is the audio's, so an offline render hears the same tails.
+- The notes a plugin holds are released when it is swapped out, reloaded, unloaded or
+  bypassed, and its releases ring out as its tail: a bypassed instrument is heard out too,
+  and starts no new note meanwhile. No note is left held in a plugin bypassed and back.
+- After a note-port rescan, the slot reads the plugin's note ports to know whether notes
+  still go in and come out (`Slot::takes_notes`, `Slot::sends_events`), and their dialects.
+- The rack reads a typed macro value with the hosted plugin's own parser
+  (`text_to_param`) before taking it as a plain number; tells every hosted plugin the
+  host's track (CLAP track-info, VST3 `IInfoListener`); passes the display scale to an
+  out-of-process editor too; keeps a floating in-process editor on macOS from staying over
+  other applications while the host is in the background; and, on Windows, floats an
+  out-of-process editor only when the helper refuses to embed it, not after a timeout.
+- The Presets drawer saves a preset among the plugin's own where it keeps them (an Audio
+  Unit v3, an LV2), and deletes those the user saved (`rack.presets.saveToPlugin`,
+  `rack.presets.deleteFromPlugin`, `PresetList.canSaveToPlugin`).
 - `HostedPlugin` asks every format, in process or through the helper, for text to values
   (`text_to_param`), its tail (`tail`, `tail_is_estimate`), CLAP remote-control pages,
   note names and voice info, tells it its track (CLAP track-info, VST3 `IInfoListener`),

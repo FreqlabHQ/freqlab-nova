@@ -219,6 +219,9 @@ impl Slot {
         if !self.menu_items.is_empty() {
             plugin.hosted_mut().set_context_menu_items(&self.menu_items);
         }
+        if let Some(track) = &self.track {
+            plugin.set_track_info(track);
+        }
         if self.offline
             && let Err(error) = plugin.set_offline(true)
         {
@@ -260,6 +263,7 @@ impl Slot {
             outputs,
             events: true,
             dialects_in: description.ports.as_ref().map_or(0, |p| p.note_dialects_in),
+            note_ports: None,
         };
         self.configure_plugin(&mut current);
         let old = self.current.as_ref().map(|old| {

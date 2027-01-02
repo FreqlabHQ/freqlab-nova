@@ -10,7 +10,7 @@ use nova_graph::{
 use nova_sync::SpscRing;
 
 use super::SlotId;
-use super::held::Held;
+use crate::held::Held;
 
 /// Parameter changes one block can carry to one slot; more are dropped.
 const LANE_CAPACITY: usize = 256;

@@ -32,7 +32,7 @@ impl Slot {
             diagnostics.process_id = plugin.process_id();
             diagnostics.inputs = counts(&current.inputs);
             diagnostics.outputs = counts(&current.outputs);
-            diagnostics.midi_input = current.events;
+            diagnostics.midi_input = current.takes_notes();
             diagnostics.params = plugin.params().len();
             diagnostics.thread_violations = plugin.thread_violations();
             diagnostics.dropouts = plugin.dropouts();
@@ -58,16 +58,16 @@ impl Slot {
         let current = self.current.as_ref()?;
         let plugin = &current.plugin;
         let sample_rate = self.sample_rate().unwrap_or(ASSUMED_SAMPLE_RATE);
-        let ports = plugin.description().ports.as_ref();
+        let ports = current.note_ports();
         Some(BuildProfile {
             version: current.version.clone(),
             params: plugin.params().iter().map(ParamShape::of).collect(),
             inputs: counts(&current.inputs),
             outputs: counts(&current.outputs),
-            note_inputs: ports.map_or(u32::from(current.events), |p| p.note_inputs),
-            note_outputs: ports.map_or(0, |p| p.note_outputs),
+            note_inputs: ports.map_or(u32::from(current.events), |p| p.inputs),
+            note_outputs: ports.map_or(0, |p| p.outputs),
             dialects_in: current.dialects_in,
-            dialects_out: ports.map_or(0, |p| p.note_dialects_out),
+            dialects_out: ports.map_or(0, |p| p.dialects_out),
             latency: self.plugin_latency(),
             tail: plugin.tail(sample_rate).map(crate::changes::tail_samples),
             editor: plugin.editor_size().map(|size| [size.width, size.height]),

@@ -69,7 +69,7 @@ pub struct MeteredNode {
     inner: Box<dyn Node>,
     meter: Arc<LoadMeter>,
     sample_rate: f64,
-    /// How long its output has been quiet, when watched.
+    /// How long its output has been silent, when watched.
     quiet: Option<Arc<QuietMeter>>,
 }
 
@@ -93,7 +93,7 @@ impl MeteredNode {
         }
     }
 
-    /// Also measures how long `inner`'s output has been quiet into `quiet`.
+    /// Also measures how long `inner`'s output has been silent into `quiet`.
     #[must_use]
     pub fn with_quiet(mut self, quiet: Arc<QuietMeter>) -> Self {
         self.quiet = Some(quiet);
@@ -128,12 +128,13 @@ impl Node for MeteredNode {
         self.meter.record(start.elapsed(), audio);
         if let Some(quiet) = &self.quiet {
             let frames = context.frames();
-            let peak = context
-                .outputs()
-                .iter()
-                .flat_map(|channel| &channel[..frames.min(channel.len())])
-                .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
-            quiet.record(frames, peak);
+            let silent = nova_plugin_host::is_silent(
+                context
+                    .outputs()
+                    .iter()
+                    .map(|channel| &channel[..frames.min(channel.len())]),
+            );
+            quiet.record(frames, silent);
         }
     }
 
