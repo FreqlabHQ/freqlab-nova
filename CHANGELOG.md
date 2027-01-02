@@ -295,6 +295,9 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   offered from the rack's parameter list too (`HostedParams` in the macros drawer,
   `rack.macros` `paramMenu`, `rack.params.action`), so AU and LV2 plugins, whose editors
   show no host items, get them as CLAP and VST3 plugins do in their own menus.
+- An embedded plugin editor is told the display scale (`set_editor_scale`): the host's when
+  it gives the rack one, else that of the display the rack's window is on (the window's DPI
+  on Windows, `Xft.dpi` on X11), and again when the window moves to another display.
 
 [Unreleased]: https://github.com/FreqlabHQ/freqlab-nova/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/FreqlabHQ/freqlab-nova/releases/tag/v0.1.0

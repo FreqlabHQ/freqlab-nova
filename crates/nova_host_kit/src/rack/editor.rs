@@ -25,6 +25,8 @@ use super::shared::Shared;
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 pub(crate) use gui::Editor;
 
+#[cfg(any(target_os = "macos", windows, target_os = "linux", test))]
+mod scale;
 #[cfg(target_os = "macos")]
 #[path = "editor/views_mac.rs"]
 mod views;
@@ -96,6 +98,7 @@ mod gui {
     use super::super::commands::{self, COMMANDS};
     use super::super::follow;
     use super::super::shared::{Main, Shared};
+    use super::scale::EditorScale;
     use super::views::Views;
     use crate::plugin::{EditorState, EditorWindow, Isolation};
     use crate::sizing::{self, Chrome, ResizeHints, Size};
@@ -148,6 +151,8 @@ mod gui {
         /// An editor in a window the plugin made itself was closed with the rack's
         /// window: it opens again when the rack's does.
         reopen_own_window: bool,
+        /// The display scale the hosted editor was told.
+        scale: EditorScale,
         /// The GUI thread's run loop, held while the WebView lives (dropped after it:
         /// fields drop in order).
         run_loop: Option<novonotes_run_loop::RunLoopGuard>,
@@ -169,6 +174,7 @@ mod gui {
                 following: false,
                 error: None,
                 reopen_own_window: false,
+                scale: EditorScale::default(),
                 run_loop: None,
             }
         }
@@ -307,6 +313,7 @@ mod gui {
             self.child = None;
             self.floating_at = None;
             self.error = None;
+            self.scale.editor_opened();
             let Some(plugin) = slot.plugin_mut() else {
                 self.relayout();
                 return;
@@ -344,7 +351,28 @@ mod gui {
                     Err(error) => self.error = Some(error.to_string()),
                 }
             }
+            self.tell_scale(slot, shared);
             self.relayout();
+        }
+
+        /// Tells the open hosted editor the display scale when it changed (see
+        /// [`scale`](super::scale)).
+        pub(crate) fn tell_scale(&mut self, slot: &mut Slot, shared: &Shared) {
+            let Some(plugin) = slot.plugin_mut() else {
+                return;
+            };
+            if !matches!(
+                plugin.editor_state(),
+                EditorState::Embedded | EditorState::Floating
+            ) {
+                return;
+            }
+            let window = self.views.as_ref().and_then(Views::scale);
+            if let Some(scale) = self.scale.changed(shared.host_scale(), window)
+                && !plugin.set_editor_scale(scale)
+            {
+                log::debug!("rack: the hosted editor keeps its own scale ({scale} given)");
+            }
         }
 
         /// Opens a separate editor window where the user left the last one, or beside the
@@ -545,6 +573,8 @@ mod gui {
             if let Some(slot) = main.slot_mut() {
                 self.follow(slot);
                 self.sync_following(slot);
+                // The window may have moved to another display.
+                self.tell_scale(slot, shared);
             }
         }
 
@@ -775,8 +805,17 @@ mod gui {
             self.0.close_editor();
         }
 
-        fn set_scale(&self, _scale: f64) -> PluginResult<()> {
-            // macOS editors work in points; the backing scale comes from the window.
+        fn set_scale(&self, scale: f64) -> PluginResult<()> {
+            self.0.set_host_scale(scale);
+            // Inside a call of the rack's the editor is told at the next tick.
+            self.0.with_main(|main, shared| {
+                if let Some(mut editor) = main.editor.take() {
+                    if let Some(slot) = main.slot_mut() {
+                        editor.tell_scale(slot, shared);
+                    }
+                    main.editor = Some(editor);
+                }
+            });
             Ok(())
         }
 

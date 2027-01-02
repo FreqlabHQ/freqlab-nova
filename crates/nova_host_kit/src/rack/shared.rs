@@ -118,6 +118,8 @@ pub(crate) struct Shared {
     pub(crate) playing: AtomicBool,
     /// The editor's size for queries off the main thread, `width << 32 | height`.
     pub(crate) gui_size: AtomicU64,
+    /// The display scale the host gave the editor (`f64` bits; 0 until it gives one).
+    gui_scale: AtomicU64,
     /// The layout the host chose for each bus: the declared one until it asks.
     pub(crate) layout: Mutex<RackLayout>,
     /// How many buses each side has (inputs, outputs), whatever their layouts.
@@ -212,6 +214,7 @@ impl Shared {
             active: AtomicBool::new(false),
             playing: AtomicBool::new(false),
             gui_size: AtomicU64::new(0),
+            gui_scale: AtomicU64::new(0),
             layout: Mutex::new(layout),
             bus_counts,
             bus_active: [AtomicU64::new(u64::MAX), AtomicU64::new(u64::MAX)],
@@ -341,6 +344,17 @@ impl Shared {
         if self.with_main(Main::on_main_thread).is_none() {
             self.request_callback();
         }
+    }
+
+    /// The host gave the editor a display scale.
+    pub(crate) fn set_host_scale(&self, scale: f64) {
+        self.gui_scale.store(scale.to_bits(), Ordering::Release);
+    }
+
+    /// The display scale the host gave the editor, if it gave one.
+    pub(crate) fn host_scale(&self) -> Option<f64> {
+        let bits = self.gui_scale.load(Ordering::Acquire);
+        (bits != 0).then(|| f64::from_bits(bits))
     }
 
     pub(crate) fn macro_index(&self, host_id: u32) -> Option<usize> {
