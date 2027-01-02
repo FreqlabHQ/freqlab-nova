@@ -19,9 +19,11 @@ pub(crate) enum Direction {
 pub(crate) enum PortKind {
     Audio,
     Control,
-    /// Atom sequences; `midi` when they carry MIDI events.
+    /// Atom sequences; `midi` when they carry MIDI events, `position` when they take the
+    /// host's transport (`time:Position`).
     Atom {
         midi: bool,
+        position: bool,
     },
     Cv,
     /// A port type this host doesn't know: a plugin that needs it isn't loaded.
@@ -399,6 +401,11 @@ fn describe_port(store: &Store, port: &Node) -> Option<Port> {
     } else if is(atom::ATOM_PORT) {
         PortKind::Atom {
             midi: store.says(port, atom::SUPPORTS, &Node::Uri(midi::MIDI_EVENT.into())),
+            position: store.says(
+                port,
+                atom::SUPPORTS,
+                &Node::Uri(super::time::POSITION.into()),
+            ),
         }
     } else if is(lv2::CV_PORT) {
         PortKind::Cv

@@ -462,7 +462,10 @@ mod tests {
             symbol: format!("p{index}"),
             name: String::new(),
             direction,
-            kind: PortKind::Atom { midi: false },
+            kind: PortKind::Atom {
+                midi: false,
+                position: false,
+            },
             default: None,
             minimum: None,
             maximum: None,

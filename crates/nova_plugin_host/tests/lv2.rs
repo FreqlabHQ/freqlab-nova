@@ -322,6 +322,60 @@ fn automation_sets_ports_and_patch_parameters_and_the_host_keeps_their_values() 
 }
 
 #[test]
+fn the_host_tells_the_plugin_where_its_transport_is_when_it_does_more_than_play_on() {
+    use nova_graph::Transport;
+
+    let dir = common::scratch("lv2-transport");
+    let (bundle, binary) = common::lv2_gain(&dir, "");
+    let description = scan_file(&bundle, false).unwrap().remove(0);
+    let mut plugin = create_instance(&description, &Default::default()).unwrap();
+    let mut node = plugin.activate(48_000.0, BLOCK as u32).unwrap();
+    // SAFETY: the fixture's test hook, from the library the host already loaded.
+    let library = unsafe { libloading::Library::new(&binary) }.unwrap();
+    let heard: libloading::Symbol<unsafe extern "C" fn(*mut f32, *mut f32) -> u32> =
+        unsafe { library.get(b"nova_fixture_positions\0") }.unwrap();
+    let heard = || {
+        let (mut tempo, mut speed) = (0.0, 0.0);
+        let count = unsafe { heard(&mut tempo, &mut speed) };
+        (count, tempo, speed)
+    };
+    let mut block = |transport: &Transport| {
+        let inputs = vec![impulse()];
+        let mut outputs = vec![vec![0.0; BLOCK]];
+        let (events_in, mut events_out) = (EventBuffer::default(), EventBuffer::default());
+        let mut context = ProcessContext::new(
+            BLOCK,
+            &inputs,
+            &mut outputs,
+            &events_in,
+            &mut events_out,
+            Some(transport),
+        );
+        node.process(&mut context);
+    };
+    let at = |frame: usize, playing| {
+        let seconds = frame as f64 / 48_000.0;
+        Transport {
+            playing,
+            tempo: Some(120.0),
+            position_seconds: Some(seconds),
+            position_beats: Some(seconds * 2.0),
+            time_signature: Some((4, 4)),
+            ..Transport::default()
+        }
+    };
+    // Playing on for three blocks: told once, at the start.
+    for index in 0..3 {
+        block(&at(index * BLOCK, true));
+    }
+    assert_eq!(heard(), (1, 120.0, 1.0));
+    // Stopped: told again.
+    block(&at(3 * BLOCK, false));
+    block(&at(3 * BLOCK, false));
+    assert_eq!(heard(), (2, 120.0, 0.0));
+}
+
+#[test]
 fn work_a_plugin_schedules_is_done_and_its_answer_comes_back() {
     let dir = common::scratch("lv2-worker");
     let (bundle, binary) = common::lv2_gain(&dir, "");

@@ -101,7 +101,13 @@ fn a_bundle_describes_its_plugin_ports_and_ui() {
     assert_eq!(plugin.ports[0].name, "in", "the symbol without a name");
     let latency = plugin.designated(lv2::LATENCY, Direction::Output).unwrap();
     assert!(latency.integer && latency.hidden);
-    assert_eq!(plugin.ports[4].kind, PortKind::Atom { midi: true });
+    assert_eq!(
+        plugin.ports[4].kind,
+        PortKind::Atom {
+            midi: true,
+            position: false
+        }
+    );
     assert_eq!(
         plugin.sequence_bytes(),
         524_288,

@@ -6,7 +6,8 @@
 //! (frames), 4 control out `latency`, 5 atom in `control`, 6 atom out `notify` (every
 //! event in `control` comes back out of `notify`). A patch parameter, `#trim`, scales the
 //! output; a `patch:Set` of it on `control` sets it. Its state interface stores how many blocks it ran,
-//! and its first block schedules work whose answer a test hook reports.
+//! and its first block schedules work whose answer a test hook reports. It takes the
+//! host's transport on `control` (`time:Position`), and a test hook reports what it heard.
 
 #![allow(clippy::missing_safety_doc)]
 
@@ -57,6 +58,8 @@ struct Gain {
     trim: f32,
     /// `atom:Object`, `patch:Set`, `patch:property`, `patch:value`, `atom:Float`, `#trim`.
     patch: [u32; 6],
+    /// `time:Position`, `time:beatsPerMinute`, `time:speed`.
+    time: [u32; 3],
     line: Vec<f32>,
     write: usize,
     runs: i32,
@@ -197,6 +200,12 @@ unsafe extern "C" fn instantiate(
             c"urn:nova:test:lv2-gain#trim",
         ]
         .map(|uri| ((*map).map)((*map).handle, uri.as_ptr())),
+        time: [
+            c"http://lv2plug.in/ns/ext/time#Position",
+            c"http://lv2plug.in/ns/ext/time#beatsPerMinute",
+            c"http://lv2plug.in/ns/ext/time#speed",
+        ]
+        .map(|uri| ((*map).map)((*map).handle, uri.as_ptr())),
         line: vec![0.0; MAX_DELAY],
         write: 0,
         runs: 0,
@@ -228,6 +237,7 @@ unsafe extern "C" fn run(handle: *mut c_void, frames: u32) {
         if let Some(trim) = set_trim(&gain.patch, control.cast()) {
             gain.trim = trim;
         }
+        hear_positions(gain.patch[0], &gain.time, control.cast());
         echo(gain.sequence, control.cast(), notify.cast());
     }
     gain.runs += 1;
@@ -279,6 +289,50 @@ unsafe fn set_trim(urids: &[u32; 6], input: *const u8) -> Option<f32> {
         at = (at + 16 + size + 7) & !7;
     }
     found
+}
+
+/// Counts the `time:Position` objects in the sequence at `input`, keeping the last one's
+/// tempo and speed.
+unsafe fn hear_positions(object: u32, urids: &[u32; 3], input: *const u8) {
+    let [position, tempo, speed] = *urids;
+    let word = |at: *const u8| (at as *const u32).read_unaligned();
+    let end = 8 + word(input) as usize;
+    let mut at = 16;
+    while at + 16 <= end {
+        let size = word(input.add(at + 8)) as usize;
+        let event = input.add(at + 16);
+        if word(input.add(at + 12)) == object && size >= 8 && word(event.add(4)) == position {
+            POSITIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let mut property_at = 8;
+            while property_at + 16 <= size {
+                let name = word(event.add(property_at));
+                let length = word(event.add(property_at + 8)) as usize;
+                let value = word(event.add(property_at + 16));
+                if name == tempo {
+                    LAST_TEMPO.store(value, std::sync::atomic::Ordering::Relaxed);
+                } else if name == speed {
+                    LAST_SPEED.store(value, std::sync::atomic::Ordering::Relaxed);
+                }
+                property_at = (property_at + 16 + length + 7) & !7;
+            }
+        }
+        at = (at + 16 + size + 7) & !7;
+    }
+}
+
+static POSITIONS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static LAST_TEMPO: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static LAST_SPEED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Test hook: how many positions the host sent, and the last one's tempo and speed.
+#[no_mangle]
+pub extern "C" fn nova_fixture_positions(tempo: *mut f32, speed: *mut f32) -> u32 {
+    // SAFETY: the test's own out-values.
+    unsafe {
+        *tempo = f32::from_bits(LAST_TEMPO.load(std::sync::atomic::Ordering::Relaxed));
+        *speed = f32::from_bits(LAST_SPEED.load(std::sync::atomic::Ordering::Relaxed));
+    }
+    POSITIONS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Copies the events of the sequence at `input` into the one at `output`, as they fit.

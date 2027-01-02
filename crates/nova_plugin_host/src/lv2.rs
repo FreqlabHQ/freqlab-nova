@@ -15,6 +15,7 @@ mod paths;
 mod presets;
 mod state;
 mod store;
+mod time;
 mod ui;
 mod uris;
 mod worker;
@@ -78,7 +79,7 @@ fn describe(plugin: &world::Plugin, index: u32, modified: Option<u64>) -> Plugin
             .map(|bus| bus.ports.len() as u32)
             .collect::<Vec<_>>()
     };
-    let midi = |kind: &PortKind| matches!(kind, PortKind::Atom { midi: true });
+    let midi = |kind: &PortKind| matches!(kind, PortKind::Atom { midi: true, .. });
     let control = |kind: &PortKind| *kind == PortKind::Control;
     let ports = PortSummary {
         audio_inputs: buses(Direction::Input),

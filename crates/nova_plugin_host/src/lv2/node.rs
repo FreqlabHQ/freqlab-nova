@@ -8,6 +8,7 @@ use nova_graph::{EventKind, Node, NodeLayout, ProcessContext};
 use super::atom::AtomTypes;
 use super::instance::{Shared, is_parameter, range, stepped};
 use super::patch::{Automation, FIRST_ID};
+use super::time::Clock;
 use super::uris::lv2;
 use super::world::{Direction, Plugin, PortKind};
 
@@ -17,8 +18,11 @@ pub struct Lv2Node {
     /// The audio and CV ports by direction, bus after bus: the node's channels.
     audio_in: Vec<u32>,
     audio_out: Vec<u32>,
-    /// Atom ports: index, direction and whether they carry MIDI.
-    atoms: Vec<(u32, Direction, bool)>,
+    /// Atom ports: index, direction, whether they carry MIDI and whether they take the
+    /// host's transport.
+    atoms: Vec<(u32, Direction, bool, bool)>,
+    /// When to tell the plugin where the host's transport is.
+    clock: Clock,
     /// The control ports the plugin writes, whose values the host reads.
     control_outputs: Vec<u32>,
     /// What automation may give each port, by index: the range of a parameter, and
@@ -95,7 +99,9 @@ impl Lv2Node {
                 .ports
                 .iter()
                 .filter_map(|port| match port.kind {
-                    PortKind::Atom { midi } => Some((port.index, port.direction, midi)),
+                    PortKind::Atom { midi, position } => {
+                        Some((port.index, port.direction, midi, position))
+                    }
                     _ => None,
                 })
                 .collect(),
@@ -109,6 +115,7 @@ impl Lv2Node {
                 .collect(),
             automatable,
             patch,
+            clock: Clock::new(sample_rate),
             latency_port: plugin
                 .designated(lv2::LATENCY, Direction::Output)
                 .map(|port| port.index),
@@ -124,7 +131,7 @@ impl Lv2Node {
     fn takes_midi(&self, direction: Direction) -> bool {
         self.atoms
             .iter()
-            .any(|(_, atom_direction, midi)| *atom_direction == direction && *midi)
+            .any(|(_, atom_direction, midi, _)| *atom_direction == direction && *midi)
     }
 }
 
@@ -235,8 +242,11 @@ impl Node for Lv2Node {
                 shared.store(control.to_bits(), Ordering::Release);
             }
         }
+        // Where the transport is, first on each port that takes it, when it did more than
+        // play on.
+        let position = self.clock.tell(parts.transport, frames as u32);
         let (bytes, messages) = (&self.message_bytes, &self.messages);
-        for (port, direction, midi) in &self.atoms {
+        for (port, direction, midi, takes_position) in &self.atoms {
             let Some(sequence) = core
                 .sequences
                 .get_mut(*port as usize)
@@ -244,10 +254,12 @@ impl Node for Lv2Node {
             else {
                 continue;
             };
-            let for_port = messages
-                .iter()
-                .filter(|(to, ..)| to == port)
-                .map(|&(_, kind, start, len)| (kind, &bytes[start..start + len]));
+            let for_port = position.filter(|_| *takes_position).into_iter().chain(
+                messages
+                    .iter()
+                    .filter(|(to, ..)| to == port)
+                    .map(|&(_, kind, start, len)| (kind, &bytes[start..start + len])),
+            );
             match direction {
                 Direction::Input => sequence.write_input(
                     midi.then_some(parts.events_in),
@@ -260,7 +272,7 @@ impl Node for Lv2Node {
         }
         core.run(frames as u32);
         let listening = self.shared.listening.load(Ordering::Acquire);
-        for (port, direction, midi) in &self.atoms {
+        for (port, direction, midi, _) in &self.atoms {
             if *direction != Direction::Output {
                 continue;
             }

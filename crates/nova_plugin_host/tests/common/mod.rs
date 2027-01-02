@@ -297,7 +297,7 @@ pub(crate) fn lv2_gain_with_ui(
         [ a lv2:OutputPort, lv2:ControlPort ; lv2:index 4 ; lv2:symbol "latency" ;
           lv2:designation lv2:latency ] ,
         [ a lv2:InputPort, atom:AtomPort ; atom:bufferType atom:Sequence ; lv2:index 5 ;
-          lv2:symbol "control" ] ,
+          lv2:symbol "control" ; atom:supports <http://lv2plug.in/ns/ext/time#Position> ] ,
         [ a lv2:OutputPort, atom:AtomPort ; atom:bufferType atom:Sequence ; lv2:index 6 ;
           lv2:symbol "notify" ] .
 <urn:nova:test:lv2-gain#{fragment}> {kind} ; ui:binary <{ui_name}> .
