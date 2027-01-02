@@ -249,9 +249,31 @@ impl MacroBank {
 
     /// The name hosts show: `"3: Cutoff"` when mapped, `"Macro 3"` when not.
     pub fn name(&self, index: usize) -> String {
-        match self.slots.get(index).and_then(|slot| slot.target.as_ref()) {
-            Some(target) if target.present => format!("{}: {}", index + 1, target.name()),
-            _ => format!("Macro {}", index + 1),
+        self.name_with(index, |_| None)
+    }
+
+    /// [`name`](Self::name), with whose plugin it is when the macros drive the parameters
+    /// of more than one slot: `"3: Cutoff (Serum)"`. `label` names a slot.
+    pub fn name_with(&self, index: usize, label: impl Fn(SlotId) -> Option<String>) -> String {
+        let Some(target) = self
+            .slots
+            .get(index)
+            .and_then(|slot| slot.target.as_ref())
+            .filter(|target| target.present)
+        else {
+            return format!("Macro {}", index + 1);
+        };
+        let mut slots = self
+            .slots
+            .iter()
+            .filter_map(|slot| slot.target.as_ref())
+            .filter(|target| target.present)
+            .map(|target| target.slot);
+        let first = slots.next();
+        let several = slots.any(|slot| Some(slot) != first);
+        match label(target.slot).filter(|_| several) {
+            Some(label) => format!("{}: {} ({label})", index + 1, target.name()),
+            None => format!("{}: {}", index + 1, target.name()),
         }
     }
 

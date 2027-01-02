@@ -493,6 +493,7 @@ fn dispatch(main: &mut Main, shared: &Shared, name: &str, args: &Value) -> Resul
         }
         "rack.macros" => {
             let values: Vec<f64> = shared.macros.iter().map(|cell| cell.value.get()).collect();
+            let labels = main.slot_labels();
             let macros: Vec<Value> = main
                 .macros
                 .slots()
@@ -502,7 +503,7 @@ fn dispatch(main: &mut Main, shared: &Shared, name: &str, args: &Value) -> Resul
                     let target = slot.target.as_ref();
                     json!({
                         "index": index,
-                        "name": main.macros.name(index),
+                        "name": main.macros.name_with(index, |slot| labels.get(&slot).cloned()),
                         "value": values.get(index).copied().unwrap_or(slot.value),
                         "slot": target.map(|t| t.slot),
                         "paramId": target.map(|t| t.param_id()),

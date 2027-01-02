@@ -37,6 +37,19 @@ fn shapes(params: &[ParamInfo]) -> Vec<ParamShape> {
 }
 
 #[test]
+fn names_say_whose_plugin_once_the_macros_drive_more_than_one_slot() {
+    let mut bank = MacroBank::new(&[100, 101]);
+    let params = synth();
+    let label = |slot: SlotId| Some(format!("Plugin {}", slot.0));
+    bank.map(0, S, &params[0], None);
+    assert_eq!(bank.name_with(0, label), "1: Cutoff", "one slot: no need");
+    bank.map(1, SlotId(2), &params[3], None);
+    assert_eq!(bank.name_with(0, label), "1: Cutoff (Plugin 1)");
+    assert_eq!(bank.name_with(1, label), "2: Voices (Plugin 2)");
+    assert_eq!(bank.name(1), "2: Voices");
+}
+
+#[test]
 fn host_ids_are_fixed_and_names_follow_the_mapping() {
     let mut bank = MacroBank::new(&[100, 101, 102]);
     assert_eq!(bank.index_of(101), Some(1));
