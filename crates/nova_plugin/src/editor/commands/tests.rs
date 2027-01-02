@@ -3,6 +3,9 @@ use std::sync::atomic::Ordering;
 
 use super::*;
 
+/// Nova's own parameter menu and bus-set requests.
+mod menu;
+
 struct NoHost;
 impl nova_plugin_api::HostParams for NoHost {
     fn request_flush(&self) {}

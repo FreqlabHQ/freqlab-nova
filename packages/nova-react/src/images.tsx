@@ -237,7 +237,7 @@ export type ImageControlProps = ImageBox & {
   wantsKeys?: WantsKeys;
 };
 
-/** The host's own parameter menu (automation, MIDI learn) on right-click. */
+/** The parameter's menu on right-click: the host's own where it has one, Nova's otherwise. */
 function useParamMenu(key: string) {
   const client = useNova();
   return (event: MouseEvent) => {
@@ -249,7 +249,7 @@ function useParamMenu(key: string) {
 /**
  * A knob drawn from a filmstrip (KnobMan, a 3D render, Figma frames): the frame follows
  * the parameter's position along its travel, taper included. Drag, Shift for fine steps,
- * wheel, arrow/Page/Home/End keys, double-click to reset, right-click for the host's menu.
+ * wheel, arrow/Page/Home/End keys, double-click to reset, right-click for the parameter's menu.
  */
 export function FilmstripKnob({
   param: key,

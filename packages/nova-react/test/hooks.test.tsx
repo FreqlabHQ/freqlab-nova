@@ -28,6 +28,7 @@ import {
   ParamPanel,
   useABCompare,
   useAnimationFrame,
+  useBusConfig,
   useBytes,
   useEvent,
   useFileDrop,
@@ -422,6 +423,29 @@ async function connectWithPushes(bindings: GeneratedBindings) {
   await client.ready;
   return { client, push: (message: PushMessage) => channel?.onmessage?.(message) };
 }
+
+describe("useBusConfig", () => {
+  it("shows the bus set the plugin pushes and asks for another", async () => {
+    const { client, push } = await connectWithPushes(bindings);
+    const sent: unknown[] = [];
+    const invoke = client.runtime.invoke.bind(client.runtime);
+    (client.runtime as { invoke: typeof invoke }).invoke = (command: string, args?: Record<string, unknown>) => {
+      if (command === "nova.busConfig.request") sent.push(args);
+      return invoke(command, args as never);
+    };
+    const { result } = renderHook(() => useBusConfig(), {
+      wrapper: ({ children }: { children: ReactNode }) => <NovaProvider client={client}>{children}</NovaProvider>,
+    });
+    expect(result.current.index).toBe(0);
+    expect(result.current.names).toEqual([]);
+    act(() => push({ type: "busConfig", busConfig: { index: 1, names: ["Stereo", "With side-chain"] } }));
+    expect(result.current.index).toBe(1);
+    expect(result.current.names).toEqual(["Stereo", "With side-chain"]);
+    expect(await result.current.request(0)).toBe(true);
+    expect(sent).toEqual([{ index: 0 }]);
+    client.dispose();
+  });
+});
 
 describe("re-render discipline", () => {
   it("a change to one parameter re-renders only that parameter's control", async () => {

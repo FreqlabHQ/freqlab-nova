@@ -617,6 +617,39 @@ useMidiInput(([status, controller]) => {
 });
 ```
 
+## Add items to the parameter menu
+
+Right-clicking a `Knob` or an image control opens the parameter's menu
+(`client.showParamMenu`): the host's own where it has one, and Nova's where it has none
+(AU and LV2 hosts, the standalone). Nova's menu is the same in every format and on every
+platform: Enter Value…, Reset to Default, then the MIDI learn items and your own. Add
+your own from the main-thread side, and they show in host menus too:
+
+```rust
+impl MainThread for Main {
+    fn context_menu(&mut self, target: ContextMenuTarget, items: &mut Vec<ContextMenuItem>) {
+        if target == ContextMenuTarget::Param(nova_generated::param::CUTOFF) {
+            items.push(ContextMenuItem::Entry {
+                label: "Copy Curve".into(),
+                action_id: 1,
+                enabled: true,
+                checked: false,
+            });
+        }
+    }
+
+    fn context_menu_action(&mut self, _: ContextMenuTarget, action_id: u32, _: &mut MainContext<'_>) {
+        if action_id == 1 {
+            self.copy_curve();
+        }
+    }
+}
+```
+
+To draw the menu yourself, pass `{ own: false }` to `showParamMenu` and show
+`client.paramMenu(key)` when it resolves false. A native editor gets the same items from
+`EditorContext::param_menu` (`param_menu` in `nova_editor_host`).
+
 ## Test your plugin
 
 Test the DSP alone with `OfflineRunner`, or through the real CLAP entry with

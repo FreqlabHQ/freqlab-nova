@@ -222,7 +222,7 @@ impl Shared {
         set_nova_editor_setting(&mut self.editor.state.lock(), MIDI_MAP_KEY, table);
         self.editor.state_generation.fetch_add(1, Ordering::AcqRel);
         self.gestures.host_params.midi_mappings_changed();
-        self.host.state.mark_dirty();
+        self.host.mark_dirty();
     }
 
     /// `[main-thread]` The session's MIDI map, or plugin.toml's defaults without one.
@@ -282,7 +282,7 @@ impl Shared {
             self.gestures
                 .host_params
                 .rescan(nova_plugin_api::ParamRescanFlags::VALUES);
-            self.host.state.mark_dirty();
+            self.host.mark_dirty();
         }
     }
 

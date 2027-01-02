@@ -174,6 +174,24 @@ tag ([setup](docs/setup.md)). The API may change in later 0.x releases. AAX is a
   (`NOVA_PACE_SIGNID`, for tokens, HSMs and cloud signing), passes
   `NOVA_PACE_EXTRA_SIGNING_OPTIONS` to wraptool, and signs the code inside the AAX with
   `NOVA_WINDOWS_SIGN_COMMAND` before wrapping it.
+- Editors come out at the right size in hosts that send no scale: on Windows (Live with
+  "Auto-Scale Plug-In Window" off, FL Studio, Renoise) they take the parent window's DPI
+  and follow it to another monitor; on Linux (Ardour, REAPER, Carla, Qtractor) the
+  desktop's scale (`Xft.dpi`, `GDK_SCALE`, `QT_SCALE_FACTOR`). A scale the host sends
+  replaces it, and a window Windows stretches itself keeps its own scale, so nothing is
+  scaled twice.
+- A run of changes the host can't see (an editor drag that edits plugin data) reaches the
+  host as one state change at most four times a second, rather than one per move, so hosts
+  that save or add an undo point on each (REAPER, Bitwig) don't stutter.
+- Nova's own parameter menu where the host has none (AU and LV2 hosts, the standalone, a
+  host that refuses): Enter Value…, Reset to Default, the MIDI learn items and the plugin's
+  own (`MainThread::context_menu`), the same items in the same order in every format and on
+  every platform. `client.showParamMenu` draws it in the page (`{ own: false }` leaves it
+  to the editor, with `client.paramMenu` and `performParamMenuAction`); native editors get
+  it from `EditorContext::param_menu` and `perform_param_menu`, also in `nova_editor_host`.
+- The editor asks for one of plugin.toml's `[audio] bus_configs`:
+  `client.requestBusConfig(index)`, `useBusConfig` in React, as
+  `MainContext::request_bus_config` does, with the set in use in the store (`busConfig`).
 - The editor calls the plugin's main-thread side (`client.callMain(name, args)`, answered
   by `MainThread::call`) and hears its events (`MainContext::emit`, `client.onEvent`):
   for work that mustn't run on the audio thread, such as licence checks. Native editors

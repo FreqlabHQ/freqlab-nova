@@ -35,7 +35,9 @@ pub(crate) struct HostHandles {
 }
 
 pub(crate) struct HostServices {
+    /// Tell it through [`mark_dirty`](Self::mark_dirty), which holds back runs of marks.
     pub(crate) state: Arc<dyn HostState>,
+    dirty: super::dirty::DirtyMarks,
     pub(crate) lifecycle: Arc<dyn HostLifecycle>,
     pub(crate) gui: Option<Arc<dyn HostGui>>,
     pub(crate) audio_ports: Option<Arc<dyn HostAudioPorts>>,
@@ -81,6 +83,7 @@ impl HostServices {
     pub(crate) fn new(handles: HostHandles, param_count: usize) -> (Self, Arc<dyn HostParams>) {
         let services = Self {
             state: handles.state,
+            dirty: super::dirty::DirtyMarks::default(),
             lifecycle: handles.lifecycle,
             gui: handles.gui,
             audio_ports: handles.audio_ports,
@@ -104,6 +107,28 @@ impl HostServices {
             transport_requests: nova_sync::SpscRing::new(TRANSPORT_REQUEST_CAPACITY),
         };
         (services, handles.params)
+    }
+
+    /// `[main-thread]` The plugin's state changed in a way the host can't see. The host
+    /// hears of it now, or, within [`MIN_INTERVAL`](super::dirty::MIN_INTERVAL) of the last
+    /// time it heard, at the next [`flush_dirty`](Self::flush_dirty) after that.
+    pub(crate) fn mark_dirty(&self) {
+        if self.dirty.mark(std::time::Instant::now()) {
+            self.state.mark_dirty();
+        } else {
+            // A main-thread callback to flush it in, with or without an editor ticking.
+            self.lifecycle.request_callback();
+        }
+    }
+
+    /// `[main-thread]` Tells the host of a held mark once its interval is over; asks for
+    /// another callback while one is still held.
+    pub(crate) fn flush_dirty(&self) {
+        if self.dirty.flush(std::time::Instant::now()) {
+            self.state.mark_dirty();
+        } else if self.dirty.is_held() {
+            self.lifecycle.request_callback();
+        }
     }
 
     /// The host's automation mode, as the backend last reported it or, in CLAP, as the
@@ -211,4 +236,77 @@ pub(crate) fn indicated_automation<'a>(
             ParamAutomation::Recording => bits | 2,
             ParamAutomation::None | ParamAutomation::Present => bits,
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicUsize;
+
+    use super::*;
+
+    /// Counts the marks and callback requests the host gets.
+    #[derive(Default)]
+    struct Counting {
+        marks: AtomicUsize,
+        callbacks: AtomicUsize,
+    }
+
+    impl HostParams for Counting {
+        fn request_flush(&self) {}
+    }
+
+    impl HostState for Counting {
+        fn mark_dirty(&self) {
+            self.marks.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    impl HostLifecycle for Counting {
+        fn request_restart(&self) {}
+        fn request_process(&self) {}
+        fn request_callback(&self) {
+            self.callbacks.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    fn services(host: &Arc<Counting>) -> HostServices {
+        HostServices::new(
+            HostHandles {
+                params: host.clone(),
+                state: host.clone(),
+                lifecycle: host.clone(),
+                gui: None,
+                audio_ports: None,
+                note_ports: None,
+                #[cfg(any(feature = "editor", feature = "native-editor"))]
+                fault: Arc::new(ProcessorFault::new()),
+            },
+            0,
+        )
+        .0
+    }
+
+    #[test]
+    fn a_run_of_dirty_marks_reaches_the_host_as_one_later() {
+        let host = Arc::new(Counting::default());
+        let services = services(&host);
+        for _ in 0..50 {
+            services.mark_dirty();
+        }
+        assert_eq!(host.marks.load(Ordering::Relaxed), 1, "the first, at once");
+        assert!(
+            host.callbacks.load(Ordering::Relaxed) > 0,
+            "a callback to tell the rest in"
+        );
+        services.flush_dirty();
+        assert_eq!(
+            host.marks.load(Ordering::Relaxed),
+            1,
+            "held until the interval is over"
+        );
+        std::thread::sleep(super::super::dirty::MIN_INTERVAL);
+        services.flush_dirty();
+        services.flush_dirty();
+        assert_eq!(host.marks.load(Ordering::Relaxed), 2, "the rest, once");
+    }
 }

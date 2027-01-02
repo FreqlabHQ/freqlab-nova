@@ -16,6 +16,7 @@ use crate::info::PluginInfo;
 mod activation;
 mod constants;
 mod controls;
+mod dirty;
 mod editor_link;
 mod extensions;
 mod gestures;
@@ -299,7 +300,7 @@ impl Shared {
         // Data the callback set, once it no longer holds the context.
         if let Some(data) = self.main_thread.pending_data.lock().take() {
             self.set_data(data, true);
-            self.host.state.mark_dirty();
+            self.host.mark_dirty();
         }
         result
     }
@@ -431,6 +432,6 @@ impl crate::midi_ci::CiState for Shared {
 
     fn set_data(&self, data: DataMap) {
         Shared::set_data(self, data, true);
-        self.host.state.mark_dirty();
+        self.host.mark_dirty();
     }
 }

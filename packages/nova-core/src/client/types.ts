@@ -4,11 +4,13 @@ import type { StoreApi } from "zustand/vanilla";
 import type { ParamSpec } from "../params";
 import type { SignalBuffer, SignalRegistry } from "../signals";
 import type {
+  BusConfigState,
   CpuLoad,
   GeneratedBindings,
   HelloResponse,
   KeyboardMode,
   ParamIndication,
+  ParamMenuItem,
   PresetDecl,
   ProcessorFault,
   SignalStats,
@@ -69,6 +71,9 @@ export type NovaState = {
    * the host restarts it (`reload`); `null` while it runs. `FaultBanner` in nova-react
    * shows it. */
   fault: ProcessorFault | null;
+  /** plugin.toml's `[audio] bus_configs`: the set in use and every set's name
+   * (`requestBusConfig`). */
+  busConfig: BusConfigState;
   /** How the editor shares the keyboard with the host (`setKeyboardMode`). */
   keyboardMode: KeyboardMode;
   /** The host takes some clicks on a parameter's control for itself (Pro Tools'
@@ -296,11 +301,27 @@ export type NovaClient<B extends GeneratedBindings = GeneratedBindings> = {
    */
   dragFiles(paths: readonly string[]): Promise<void>;
   /**
-   * Shows the host's own menu for a parameter (automation, MIDI learn...) at a point in
-   * the editor (CSS pixels, e.g. a contextmenu event's clientX/Y). Resolves false when the
-   * host has none: show your own menu then.
+   * Shows a parameter's menu at a point in the editor (CSS pixels, e.g. a contextmenu
+   * event's clientX/Y): the host's own where it has one (automation, MIDI learn...), and
+   * Nova's own otherwise (AU and LV2 hosts, the standalone), drawn in the page with the
+   * same items in every format: Enter Value…, Reset to Default, MIDI learn and the
+   * plugin's own items (`MainThread::context_menu`). Resolves true once a menu shows.
+   * With `{ own: false }` Nova's menu isn't drawn: resolves false when the host has none,
+   * for an editor that draws `paramMenu` itself.
    */
-  showParamMenu(key: ParamKey<B>, x: number, y: number): Promise<boolean>;
+  showParamMenu(key: ParamKey<B>, x: number, y: number, options?: { own?: boolean }): Promise<boolean>;
+  /** The items of Nova's own menu for a parameter, for an editor that draws it itself. */
+  paramMenu(key: ParamKey<B>): Promise<ParamMenuItem[]>;
+  /** Performs a numeric `action` of a `paramMenu` item; resolves false for one the menu
+   * doesn't have. */
+  performParamMenuAction(key: ParamKey<B>, action: number): Promise<boolean>;
+  /**
+   * Asks for plugin.toml's `[audio] bus_configs` entry `index`, as
+   * `MainContext::request_bus_config` does: the plugin changes its own buses (the host
+   * may restart it first). Resolves false for an index out of range. `busConfig` in the
+   * store follows once the host has taken it.
+   */
+  requestBusConfig(index: number): Promise<boolean>;
   /** The factory presets from the generated bindings. */
   readonly presets: readonly PresetDecl[];
   /**

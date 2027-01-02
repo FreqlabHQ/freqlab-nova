@@ -10,7 +10,7 @@ import { keyReachesPage, type KeyRouting } from "./keys";
 import { clampPlain, formatValue, parseText, type ParamSpec } from "./params";
 import { playRecording, type Recording } from "./recording";
 import { SIGNAL_KIND_CODES, base64ToBuffer, encodeBatch, type EncodableFrame, type SignalKind } from "./signals";
-import type { GeneratedBindings, KeyboardMode, PushMessage } from "./types";
+import type { GeneratedBindings, KeyboardMode, ParamMenuItem, PushMessage } from "./types";
 import type { BrowserEngine } from "./web";
 
 /** What the browser transport plays: a recording, the plugin's DSP, or synthetic signals. */
@@ -213,6 +213,22 @@ export function createBrowserTransport(
   let learning: number | null = null;
   const midiMap = (): MidiMapPayload => ({ learn: true, learning, assignments: [] });
 
+  // Nova's own parameter menu, as the plugin builds it with `[midi] learn` on (no host in
+  // a browser has a menu of its own), with the plugin's action IDs.
+  const LEARN = 0x8000_0001;
+  const CANCEL_LEARN = 0x8000_0002;
+  const paramMenu = (spec: ParamSpec): ParamMenuItem[] => {
+    const entry = (label: string, action: "enterValue" | "reset" | number, enabled = true, checked = false) =>
+      ({ type: "entry", label, action, enabled, checked }) as const;
+    const waiting = learning === spec.id;
+    return [
+      entry("Enter Value…", "enterValue"),
+      entry("Reset to Default", "reset", (values.get(spec.id) ?? spec.default) !== spec.default),
+      { type: "separator" },
+      waiting ? entry("Cancel MIDI Learn", CANCEL_LEARN, true, true) : entry("MIDI Learn", LEARN),
+    ];
+  };
+
   const commands: Record<string, (args: Record<string, unknown>) => unknown> = {
     "nova.hello": () => ({
       plugin: {
@@ -279,8 +295,19 @@ export function createBrowserTransport(
     // A browser has no native dialogs or file paths: dialogs return nothing.
     "nova.dialog.open": () => ({ paths: [] }),
     "nova.dialog.save": () => ({ path: null }),
-    // Nor a host: no parameter menu, control clicks, layout or renaming.
-    "nova.param.contextMenu": () => ({ shown: false }),
+    // Nor a host: no host parameter menu (Nova's own instead), control clicks, layout or
+    // renaming.
+    "nova.param.contextMenu": (args) => ({ shown: false, items: paramMenu(specFor(args)) }),
+    "nova.param.menu": (args) => ({ items: paramMenu(specFor(args)) }),
+    "nova.param.menuAction": (args) => {
+      const { id } = specFor(args);
+      if (args.action === LEARN) learning = id;
+      else if (args.action === CANCEL_LEARN && learning === id) learning = null;
+      else return { ok: false };
+      return { ok: true };
+    },
+    // No buses to choose: the one set there is.
+    "nova.busConfig.request": (args) => ({ ok: args.index === 0 }),
     "nova.param.controlClick": () => ({ handled: false }),
     "nova.param.layout": () => ({ ok: true }),
     "nova.param.rename": () => ({ ok: true }),

@@ -134,6 +134,8 @@ export type HelloResponse = {
   modulation?: Record<string, number>;
   /** The processor's fault (see `NovaState.fault`); absent in the browser mode. */
   fault?: ProcessorFault | null;
+  /** The bus set in use (see `NovaState.busConfig`); absent in the browser mode. */
+  busConfig?: BusConfigState;
   /** The keyboard mode in force (the saved one, else plugin.toml's). */
   keyboardMode: KeyboardMode;
   /** The host takes some clicks on a parameter's control (see `NovaState.controlClicks`). */
@@ -175,7 +177,29 @@ export type PushMessage =
   | { type: "track"; track: TrackInfo | null }
   | { type: "indications"; indications: Record<string, ParamIndication> }
   | { type: "modulation"; modulation: Record<string, number> }
-  | { type: "fault"; fault: ProcessorFault | null };
+  | { type: "fault"; fault: ProcessorFault | null }
+  | { type: "busConfig"; busConfig: BusConfigState };
+
+/**
+ * plugin.toml's `[audio] bus_configs`: the set of extra buses in use, and every set's name
+ * (none when the plugin declares none). `client.requestBusConfig` asks for another.
+ */
+export type BusConfigState = {
+  /** The set in use, an index into `names`. */
+  index: number;
+  names: string[];
+};
+
+/**
+ * One item of Nova's own parameter menu, shown where the host has none (AU and LV2 hosts,
+ * the standalone): the same items, in the same order, in every format. An entry's
+ * `action` is `"enterValue"` (the editor asks for text), `"reset"` (back to the default)
+ * or a number for `client.performParamMenuAction` (MIDI learn, the plugin's own items).
+ */
+export type ParamMenuItem =
+  | { type: "entry"; label: string; action: "enterValue" | "reset" | number; enabled: boolean; checked: boolean }
+  | { type: "separator" }
+  | { type: "submenu"; label: string; items: ParamMenuItem[] };
 
 /**
  * The plugin's processor stopped after an internal error (a panic): the plugin outputs

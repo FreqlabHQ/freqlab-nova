@@ -354,6 +354,7 @@ impl<D: Dsp> PluginInstance for NovaInstance<D> {
         self.shared.apply_ci_property_set();
         self.shared.save_midi_map_changes();
         self.apply_bus_config_request();
+        self.shared.host.flush_dirty();
     }
 
     fn initialize_processor(&mut self) -> PluginResult<Box<dyn InactiveProcessor>> {

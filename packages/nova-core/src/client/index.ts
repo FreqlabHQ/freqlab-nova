@@ -17,6 +17,7 @@ import { createKeyboard } from "./keyboard";
 import { createFileDrops } from "./file-drop";
 import { createMessaging } from "./messages";
 import { initialData, listenToPlugin } from "./page-hooks";
+import { createParamMenus } from "./param-menu";
 import { createParamSync, defaultParamStates } from "./params";
 import { createPresets } from "./presets";
 import { createSessionState } from "./session";
@@ -112,6 +113,7 @@ export function createClient<B extends GeneratedBindings>(bindings: B, link: Cli
     indications: {},
     modulation: {},
     fault: null,
+    busConfig: { index: 0, names: [] },
     userScale: 1,
     keyboardMode: bindings.plugin.ui.keyboard ?? "host",
     controlClicks: false,
@@ -160,7 +162,9 @@ export function createClient<B extends GeneratedBindings>(bindings: B, link: Cli
   // A push carries the whole value, freshly parsed. Only what differs from the store gets
   // a new identity, so a selector of one key doesn't see every other key's changes (or the
   // echo of the editor's own write).
-  const showPushed = <K extends "editorState" | "data" | "track" | "indications" | "modulation" | "fault">(
+  const showPushed = <
+    K extends "editorState" | "data" | "track" | "indications" | "modulation" | "fault" | "busConfig",
+  >(
     key: K,
     pushed: NovaState[K],
   ) => {
@@ -195,6 +199,9 @@ export function createClient<B extends GeneratedBindings>(bindings: B, link: Cli
       case "fault":
         showPushed("fault", message.fault);
         break;
+      case "busConfig":
+        showPushed("busConfig", message.busConfig);
+        break;
       case "messages":
       case "midi":
       case "sysex":
@@ -221,6 +228,7 @@ export function createClient<B extends GeneratedBindings>(bindings: B, link: Cli
       indications: hello.indications ?? {},
       modulation: hello.modulation ?? {},
       fault: hello.fault ?? null,
+      busConfig: hello.busConfig ?? { index: 0, names: [] },
       keyboardMode: hello.keyboardMode,
       controlClicks: hello.controlClicks ?? false,
       // The plugin forgets a page's editor keys when it says hello.
@@ -275,7 +283,14 @@ export function createClient<B extends GeneratedBindings>(bindings: B, link: Cli
     setText: params.setText,
     reset: params.reset,
     renameParam: params.rename,
-    showParamMenu: params.showParamMenu,
+    ...createParamMenus({
+      runtime,
+      params,
+      text: (key) => store.getState().params[key]?.text ?? "",
+      setTextFocus: keyboard.api.setTextFocus,
+    }),
+    requestBusConfig: (index) =>
+      runtime.invoke<{ ok: boolean }>("nova.busConfig.request", { index }).then((response) => response.ok),
     reportControls: params.reportControls,
     controlClick: params.controlClick,
     learnMidi: params.learnMidi,
