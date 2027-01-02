@@ -31,7 +31,7 @@ objc2-app-kit = { version = "0.2.2", features = [
     "NSGraphicsContext",
 ] }
 
-# [Freqlab Nova] The Linux backend is host-driven (eventfd + poll), with no GLib or GTK.
+# [Freqlab Nova] The Linux backend is host-driven (socket pair + poll), with no GLib or GTK.
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
 

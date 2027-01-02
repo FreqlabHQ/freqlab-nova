@@ -101,8 +101,8 @@ impl RunLoopDriver {
         let host = &self.host_run_loop;
         // Read only: VST3's `IRunLoop` has no event flags, so clap-wrapper and the native
         // backend hand back the registered flags each time the fd fires, and an ERROR
-        // asked for here would come back with every wake. An eventfd has no errors to
-        // report anyway.
+        // asked for here would come back with every wake. The wake socket's other end lives
+        // as long as it does, so it has no errors to report anyway.
         let drive = if host.has_posix_fd_support()
             && host.has_timer_support()
             && host.register_fd(wake_fd, PosixFdFlags::READ)

@@ -93,7 +93,7 @@ fn main() {
 | --------- | --------------------- | -------------------------------------------------------- |
 | iOS/macOS | CFRunLoop             | Core Foundation based, uses a custom RunLoopMode         |
 | Android   | ALooper               | NDK ALooper, timer implemented with timerfd              |
-| Linux     | GMainContext          | GLib/GTK integration, timer via g_timeout_source         |
+| Linux     | Host-driven poll      | [Freqlab Nova] no GLib; a socket-pair wake fd the host watches (some hosts watch only sockets) |
 | Windows   | Win32 Message Loop    | Message processing via a hidden window                   |
 
 ## Execution Model
