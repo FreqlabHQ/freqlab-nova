@@ -234,12 +234,15 @@ pub(crate) fn restore_properties(
             .filter(|property| plain(property.flags))
             .filter_map(|property| {
                 let mut bytes = STANDARD.decode(&property.value).ok()?;
-                // A file elsewhere than this machine isn't handed over.
-                if property.kind == ATOM_PATH {
-                    let text = std::str::from_utf8(&bytes).ok()?;
-                    if !super::paths::is_local(text.trim_end_matches('\0')) {
-                        return None;
-                    }
+                // Nothing naming another machine or a device is handed over, whatever its
+                // type; a path must name a file here.
+                let text = std::str::from_utf8(&bytes)
+                    .ok()
+                    .map(|text| text.trim_end_matches('\0'));
+                if text.is_some_and(super::paths::names_elsewhere)
+                    || (property.kind == ATOM_PATH && !text.is_some_and(super::paths::is_local))
+                {
+                    return None;
                 }
                 if property.kind == ATOM_URID {
                     bytes = map(std::str::from_utf8(&bytes).ok()?)

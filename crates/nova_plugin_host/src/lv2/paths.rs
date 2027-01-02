@@ -122,23 +122,48 @@ pub(crate) fn folder_for(plugin_uri: &str) -> PathBuf {
         .join(name)
 }
 
-/// Whether `path` names a file on this machine: not a network share (`//server/share`,
-/// `\\server\share`, which would have the system reach out to another machine) nor, on
-/// Windows, a device. Paths from a state or a preset are checked before a plugin is
-/// handed them.
+/// Whether `path` names a file on this machine: not [`names_elsewhere`], and on Windows
+/// either a path on a drive (`C:\...`, `\\?\C:\...`) or a relative one. Paths from a
+/// state or a preset are checked before a plugin is handed them.
 pub(crate) fn is_local(path: &str) -> bool {
-    if path.contains('\0') {
-        return false;
-    }
-    let bytes = path.as_bytes();
-    let separator = |byte: u8| byte == b'/' || byte == b'\\';
-    let network = bytes.len() >= 2 && separator(bytes[0]) && separator(bytes[1]);
+    let here = !path.contains('\0') && !names_elsewhere(path);
     #[cfg(windows)]
-    if !network && let Some(Component::Prefix(prefix)) = Path::new(path).components().next() {
+    {
         use std::path::Prefix;
-        return matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_));
+        let on_a_drive = match Path::new(path).components().next() {
+            Some(Component::Prefix(prefix)) => {
+                matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+            }
+            Some(Component::RootDir) => false,
+            _ => true,
+        };
+        here && on_a_drive
     }
-    !network
+    #[cfg(not(windows))]
+    here
+}
+
+/// Whether text reads as a path or file URI that would have the system reach out to
+/// another machine or a device: a network share (`//server/share`, `\\server\share`), an
+/// NT path (`\??\UNC\...`), or a `file:` URI naming a host. Checked on every value a
+/// state or a preset gives a plugin, whatever its type: a plugin may take a string for a
+/// path.
+pub(crate) fn names_elsewhere(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let separator = |byte: u8| byte == b'/' || byte == b'\\';
+    if bytes.len() >= 2 && separator(bytes[0]) && separator(bytes[1]) {
+        return true;
+    }
+    if text.starts_with("\\??\\") || text.starts_with("/??/") {
+        return true;
+    }
+    let lower = text.get(..7).map(str::to_ascii_lowercase);
+    if lower.as_deref() == Some("file://") {
+        let host = &text[7..];
+        let local = host.starts_with('/') || host.to_ascii_lowercase().starts_with("localhost/");
+        return !local;
+    }
+    false
 }
 
 /// A copy of `text` from the C allocator, for the plugin to free; null for text with a NUL.
@@ -283,6 +308,7 @@ mod tests {
             assert!(make_path(handle, c"/etc/passwd".as_ptr()).is_null());
             assert!(absolute_path(handle, c"../escape.wav".as_ptr()).is_null());
             assert!(absolute_path(handle, c"//server/share/kick.wav".as_ptr()).is_null());
+            assert!(absolute_path(handle, c"\\??\\UNC\\server\\share\\x".as_ptr()).is_null());
             assert!(absolute_path(handle, c"\\\\server\\share\\kick.wav".as_ptr()).is_null());
         }
         assert_eq!(paths.features().count(), 3);
@@ -292,5 +318,38 @@ mod tests {
     fn a_plugins_folder_is_named_for_it_in_plain_characters() {
         let folder = folder_for("http://example.com/plugins#Amp 2");
         assert!(folder.ends_with("LV2 State/http___example.com_plugins_Amp_2"));
+    }
+
+    #[test]
+    fn text_naming_another_machine_or_a_device_is_told_apart() {
+        for elsewhere in [
+            "//server/share/kick.wav",
+            "\\\\server\\share\\kick.wav",
+            "\\??\\UNC\\server\\share\\x",
+            "\\??\\pipe\\x",
+            "file://server/share/kick.wav",
+            "FILE://server/x",
+        ] {
+            assert!(names_elsewhere(elsewhere), "{elsewhere}");
+            assert!(!is_local(elsewhere), "{elsewhere}");
+        }
+        for here in [
+            "file:///samples/kick.wav",
+            "file://localhost/samples/x",
+            "take/one.wav",
+            "hello",
+        ] {
+            assert!(!names_elsewhere(here), "{here}");
+        }
+        assert!(is_local("take/one.wav"));
+        #[cfg(windows)]
+        {
+            assert!(is_local("C:\\Samples\\kick.wav"));
+            assert!(is_local("\\\\?\\C:\\Samples\\kick.wav"));
+            assert!(!is_local("\\\\.\\pipe\\x"));
+            assert!(!is_local("\\Samples\\kick.wav"), "rooted without a drive");
+        }
+        #[cfg(not(windows))]
+        assert!(is_local("/samples/kick.wav"));
     }
 }
