@@ -546,7 +546,10 @@ fn a_restart_the_plugin_asks_for_reactivates_it_from_the_main_thread() {
     faults.panic_in_process.store(false, Ordering::Relaxed);
     let activations = faults.activations.load(Ordering::Relaxed);
     faults.request_restart();
-    probe::wait_for_main_thread(|| faults.activations.load(Ordering::Relaxed) > activations);
+    // Counted as `activate` starts; active once the new processor is in place.
+    probe::wait_for_main_thread(|| {
+        faults.activations.load(Ordering::Relaxed) > activations && host.instance().is_active()
+    });
     host.run(FRAMES as u32);
     assert!(all(&host.outputs[0], MARK), "the new processor plays");
 }

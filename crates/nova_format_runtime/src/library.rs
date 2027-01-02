@@ -55,11 +55,33 @@ fn pin_this_library() -> bool {
         {
             return false;
         }
+        // Code linked into the program itself (a test, the standalone app) is never
+        // unloaded; Linux's loader won't open the program by its path to say so.
+        #[cfg(target_os = "linux")]
+        if is_the_program(info.dli_fbase) {
+            return true;
+        }
         let handle = libc::dlopen(
             info.dli_fname,
             libc::RTLD_LAZY | libc::RTLD_NOLOAD | libc::RTLD_NODELETE,
         );
         !handle.is_null()
+    }
+}
+
+/// Whether the object loaded at `base` is the program itself: the one its program headers
+/// (`AT_PHDR`) are in.
+#[cfg(target_os = "linux")]
+fn is_the_program(base: *mut libc::c_void) -> bool {
+    // SAFETY: `getauxval` only reads the auxiliary vector; `dladdr` fills `program` for an
+    // address the loader mapped (the program's headers), or answers 0.
+    unsafe {
+        let headers = libc::getauxval(libc::AT_PHDR) as *const libc::c_void;
+        let mut program: libc::Dl_info = std::mem::zeroed();
+        !headers.is_null()
+            && libc::dladdr(headers, &mut program) != 0
+            && !base.is_null()
+            && program.dli_fbase == base
     }
 }
 
@@ -76,8 +98,8 @@ mod tests {
     fn keeping_the_library_loaded_answers_the_same_each_time() {
         let first = keep_library_loaded();
         assert_eq!(keep_library_loaded(), first);
-        // In a test the code is in the test executable, which the loader can always pin.
-        #[cfg(any(target_os = "macos", windows))]
+        // In a test the code is in the test executable, which is never unloaded.
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         assert!(first);
     }
 }
