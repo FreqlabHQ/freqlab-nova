@@ -448,17 +448,9 @@ fn without_the_instance_the_editor_opens_through_the_event_ports() {
     assert_eq!(open.scale, 2.0);
     assert_eq!(open.title.as_str(), "Fault (Track 1)");
 
-    // The host passes what the UI wrote to the plugin's control port.
-    let pass = |plugin: &mut Host, messages: Vec<(u32, Vec<u8>)>| {
-        let sent: Vec<(i64, u32, Vec<u8>)> = messages
-            .into_iter()
-            .map(|(kind, body)| (0, kind, body))
-            .collect();
-        plugin.send(&sent);
-        plugin.run(64);
-        plugin.send(&[]);
-    };
-    pass(&mut plugin, messages);
+    // The host passes what the UI wrote to the plugin's control port, and what the plugin
+    // sends on notify to the UI, block by block.
+    pass_to_plugin(&mut plugin, &ui, messages);
     until(&plugin, "the editor opened", || {
         faults.editor.calls().contains(&EditorCall::Show)
     });
@@ -486,7 +478,7 @@ fn without_the_instance_the_editor_opens_through_the_event_ports() {
     // The host sizes the UI: the size goes to the editor.
     ui.resize(720, 480);
     let resized = ui.take_messages();
-    pass(&mut plugin, resized);
+    pass_to_plugin(&mut plugin, &ui, resized);
     let asked = GuiSize {
         width: 720,
         height: 480,
@@ -514,7 +506,7 @@ fn without_the_instance_the_editor_opens_through_the_event_ports() {
     let handle = std::mem::replace(&mut ui.handle, std::ptr::null_mut());
     unsafe { ui.descriptor.cleanup.unwrap()(handle) };
     let closed = ui.take_messages();
-    pass(&mut plugin, closed);
+    pass_to_plugin(&mut plugin, &ui, closed);
     until(&plugin, "the editor closed", || {
         faults.editor.calls().last() == Some(&EditorCall::Destroy)
     });
@@ -543,4 +535,105 @@ fn another_binarys_instance_is_not_taken_for_this_ones() {
         faults.editor.calls().is_empty(),
         "no editor opened directly"
     );
+}
+
+/// Passes what a UI wrote to the plugin's control port in one block, and what the plugin
+/// sent on notify in that block to the UI, as a host does: the answer to a message can
+/// come in the block that carried it (the main thread can answer while it runs).
+fn pass_to_plugin(plugin: &mut Host, ui: &UiHost, messages: Vec<(u32, Vec<u8>)>) {
+    let sent: Vec<(i64, u32, Vec<u8>)> = messages
+        .into_iter()
+        .map(|(kind, body)| (0, kind, body))
+        .collect();
+    plugin.send(&sent);
+    plugin.run(64);
+    plugin.send(&[]);
+    for (_, kind, body) in plugin.notified() {
+        ui.deliver(kind, &body);
+    }
+}
+
+/// Runs each plugin's main-thread work and a block, and passes what it sent on `notify` to
+/// its own UI, until `done`; fails after five seconds.
+fn exchange(
+    pairs: &mut [(&mut Host, &UiHost)],
+    what: &str,
+    done: impl Fn(&[(&mut Host, &UiHost)]) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !done(pairs) {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        for (plugin, ui) in pairs.iter_mut() {
+            plugin.instance().idle();
+            plugin.run(64);
+            for (_, kind, body) in plugin.notified() {
+                ui.deliver(kind, &body);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Two instances' editors, each reached through its own plugin's ports, open at once: each
+/// hears only its own plugin, in size and edits.
+#[test]
+fn two_bridged_editors_each_get_their_own_size_and_edits() {
+    let (mut first, first_faults) = with_editor();
+    let (mut second, second_faults) = with_editor();
+    let mut first_ui = UiHost::open(&first, None);
+    let first_window = fake::last().unwrap();
+    let mut second_ui = UiHost::open(&second, None);
+    let second_window = fake::last().unwrap();
+    assert!(!Arc::ptr_eq(&first_window, &second_window));
+    let messages = first_ui.take_messages();
+    pass_to_plugin(&mut first, &first_ui, messages);
+    let messages = second_ui.take_messages();
+    pass_to_plugin(&mut second, &second_ui, messages);
+    exchange(
+        &mut [(&mut first, &first_ui), (&mut second, &second_ui)],
+        "both editors' sizes",
+        |pairs| pairs.iter().all(|(_, ui)| !ui.calls.resizes.is_empty()),
+    );
+    let size = (SIZE.width as i32, SIZE.height as i32);
+    assert_eq!(first_ui.calls.resizes, [size]);
+    assert_eq!(second_ui.calls.resizes, [size]);
+    for faults in [&first_faults, &second_faults] {
+        let opened = faults.editor.calls();
+        assert_eq!(
+            opened
+                .iter()
+                .filter(|call| **call == EditorCall::Show)
+                .count(),
+            1,
+            "each editor opened once: {opened:?}"
+        );
+    }
+
+    // Each UI's size goes to its own editor.
+    first_ui.resize(720, 480);
+    second_ui.resize(500, 300);
+    let messages = first_ui.take_messages();
+    pass_to_plugin(&mut first, &first_ui, messages);
+    let messages = second_ui.take_messages();
+    pass_to_plugin(&mut second, &second_ui, messages);
+    let sized = |faults: &Faults, width, height| {
+        faults.editor.calls().last() == Some(&EditorCall::SetSize(GuiSize { width, height }))
+    };
+    exchange(
+        &mut [(&mut first, &first_ui), (&mut second, &second_ui)],
+        "each editor at its own UI's size",
+        |_| sized(&first_faults, 720, 480) && sized(&second_faults, 500, 300),
+    );
+
+    // Each plugin's edit reaches its own UI only.
+    first_faults.edit_param.store(1, Ordering::Relaxed);
+    second_faults.edit_param.store(2, Ordering::Relaxed);
+    exchange(
+        &mut [(&mut first, &first_ui), (&mut second, &second_ui)],
+        "each plugin's edit",
+        |pairs| pairs.iter().all(|(_, ui)| !ui.values().is_empty()),
+    );
+    let edited = EDITED as f32;
+    assert_eq!(first_ui.values(), [(FIRST_PARAM, edited)]);
+    assert_eq!(second_ui.values(), [(FIRST_PARAM + 1, edited)]);
 }
