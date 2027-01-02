@@ -17,7 +17,7 @@
 @prefix urid: <http://lv2plug.in/ns/ext/urid#> .
 
 <https://freqlab.com/plugins/nova-synth>
-    a lv2:Plugin , lv2:InstrumentPlugin ;
+    a lv2:Plugin , lv2:InstrumentPlugin , doap:Project ;
     doap:name "Nova Synth" ;
     doap:maintainer [ foaf:name "Freqlab" ; foaf:homepage <https://github.com/FreqlabHQ/freqlab-nova> ] ;
     rdfs:comment "Freqlab Nova example: polyphonic synth with a dom editor" ;

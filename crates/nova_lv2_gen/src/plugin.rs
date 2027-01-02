@@ -69,7 +69,8 @@ pub(crate) fn describe(
     if let Some(class) = class(nova.plugin.kind, &plugin.product.clap_features) {
         let _ = write!(plugin_node, " , lv2:{class}");
     }
-    plugin_node.push_str(" ;\n");
+    // A DOAP project too, which `doap:name` and `doap:maintainer` describe.
+    plugin_node.push_str(" , doap:Project ;\n");
     let _ = writeln!(
         plugin_node,
         "    doap:name {} ;",
