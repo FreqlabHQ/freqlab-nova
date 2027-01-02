@@ -26,8 +26,8 @@ format backends         nova_clap_adapter, nova_vst3, nova_auv2, nova_auv3, nova
 - Editors run in `nova_gui_host`. `nova_webview_editor` is the WebView editor; a
   plugin's own native view uses the host alone. The TypeScript side is
   [the packages](#the-packages).
-- Hosting is separate from the plugin runtime: `nova_plugin_host` loads CLAP, VST3 and
-  AU plugins, `nova_graph` connects processors, and `nova_host_kit` builds on both. A
+- Hosting is separate from the plugin runtime: `nova_plugin_host` loads CLAP, VST3, AU
+  and LV2 plugins, `nova_graph` connects processors, and `nova_host_kit` builds on both. A
   plugin that hosts other plugins links them (`examples/rack`, `examples/dev-rack`).
   `nova_graph` knows nothing of the plugin runtime: a plugin's DSP becomes a node through
   `nova_plugin`'s `graph` feature.
@@ -95,7 +95,7 @@ Hosting:
 
 | Crate | Role |
 | --- | --- |
-| `nova_plugin_host` | Hosting CLAP, VST3 and AU plugins: scanning, instances, editors, processing |
+| `nova_plugin_host` | Hosting CLAP, VST3, AU and LV2 plugins: scanning, instances, editors, processing |
 | `nova_graph` | A processor graph |
 | `nova_host_kit` | Building blocks for plugins and apps that host plugins: a catalog, macros, hot-swapping slots, the Dev Rack's runtime |
 
