@@ -162,9 +162,9 @@ impl NovaManifest {
         };
         let four =
             |value: &str, key: &str| crate::check_four_ascii(format_args!("ids.{key}"), value);
-        four(
+        crate::check_au_manufacturer(
+            "ids.au_manufacturer",
             &required(&ids.au_manufacturer, "au_manufacturer")?,
-            "au_manufacturer",
         )?;
         four(&required(&ids.au_subtype, "au_subtype")?, "au_subtype")?;
         let component = required(&ids.vst3_component, "vst3_component")?;
