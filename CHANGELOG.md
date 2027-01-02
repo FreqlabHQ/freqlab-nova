@@ -62,10 +62,18 @@ Notable changes to Freqlab Nova, in the format of
   selected slot's editor, and saves every slot (`RackSnapshot`, state version 2; a state
   saved with one plugin reads as the first slot). Macros name the slot whose plugin they
   drive. A slot mixes its plugin with its dry input, in time with it (`Slot::set_mix`).
+  The rack's chain drawer shows, adds, orders, bypasses, solos, mixes and removes slots:
+  a slot drags by its grip before, after or beside another, and a slot still loading can
+  be cancelled (`client.cancelLoad(slot)`).
 - LV2 hosting: plugins are found from their bundles' Turtle files (read by Nova itself, no
-  system libraries) and run in process or out, with their control ports as parameters, MIDI
-  in and out, the latency they report, their state, their worker, their presets (their own
-  bundle's and the user's preset bundles) and their own editors embedded.
+  system libraries) and run in process or out, with their control ports and numeric patch
+  parameters as parameters, MIDI in and out, the latency they report, their state (files
+  named through the path features), their worker, their log, their presets (their own
+  bundle's and the user's preset bundles, with the plugin state they carry) and their own
+  editors: embedded, with atom messages both ways, port lookup, touch and the scale
+  factor; on Linux a Gtk editor opens through the plugin helper; an editor with a window
+  of its own is shown and closed with the rack's (`EditorState::OwnWindow`, status
+  `editor: "own"`).
 - The host's own items in a hosted plugin's context menus, the same way in every format
   (`HostedPlugin::set_context_menu_items`, `popup_menu`, `choose_context_menu_item`), in
   process or through the helper. The rack's items map the parameter to a macro, learn a
