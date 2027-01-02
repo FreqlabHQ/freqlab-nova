@@ -1,5 +1,5 @@
-/// A MIDI 1.0 controller as hosts map them to parameters: VST3 `ControllerNumbers`, the
-/// messages AU and the standalone route through MIDI learn.
+/// A MIDI controller as hosts map them to parameters: VST3 `ControllerNumbers` and
+/// `Midi2Controller`, the messages AU and the standalone route through MIDI learn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MidiController {
     /// Control change 0..=127.
@@ -12,6 +12,30 @@ pub enum MidiController {
     ProgramChange,
     /// Polyphonic aftertouch, of any key.
     PolyPressure,
+    /// A MIDI 2.0 registered controller (MIDI 1.0's RPN): bank and index 0..=127, with a
+    /// 32-bit value.
+    Registered {
+        /// The bank (RPN MSB).
+        bank: u8,
+        /// The index within the bank (RPN LSB).
+        index: u8,
+    },
+    /// A MIDI 2.0 assignable controller (MIDI 1.0's NRPN): bank and index 0..=127, with a
+    /// 32-bit value.
+    Assignable {
+        /// The bank (NRPN MSB).
+        bank: u8,
+        /// The index within the bank (NRPN LSB).
+        index: u8,
+    },
+}
+
+impl MidiController {
+    /// Whether it is a MIDI 2.0 registered or assignable controller, which MIDI 1.0 hosts
+    /// can't map (AU, VST3's `IMidiMapping`).
+    pub const fn is_midi2(self) -> bool {
+        matches!(self, Self::Registered { .. } | Self::Assignable { .. })
+    }
 }
 
 /// The plugin maps MIDI controllers to its own parameters, so hosts that turn controller

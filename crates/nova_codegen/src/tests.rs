@@ -555,7 +555,7 @@ fn a_bundle_gets_a_module_per_plugin_and_files_beside_each() {
 #[test]
 fn midi_maps_and_learn_are_generated_with_parameter_indices() {
     let text = format!(
-        "{MANIFEST}\n[midi]\ninput = true\nlearn = true\n\n[[midi_map]]\nparam = \"mode\"\ncontroller = \"cc71\"\nchannel = 2\n\n[[midi_map]]\nparam = \"time\"\ncontroller = \"pitch-bend\"\n"
+        "{MANIFEST}\n[midi]\ninput = true\nlearn = true\n\n[[midi_map]]\nparam = \"mode\"\ncontroller = \"cc71\"\nchannel = 2\n\n[[midi_map]]\nparam = \"time\"\ncontroller = \"pitch-bend\"\n\n[[midi_map]]\nparam = \"mode\"\ncontroller = \"assignable-1-20\"\n"
     );
     let manifest = NovaManifest::parse(&text).unwrap();
     let params = manifest.resolved_params().unwrap();
@@ -568,6 +568,10 @@ fn midi_maps_and_learn_are_generated_with_parameter_indices() {
     assert!(rust.contains(&format!(
         "MidiMapEntry {{ param: {}, channel: None, controller: crate::__nova_plugin::MidiController::PitchBend }}",
         index("time")
+    )));
+    assert!(rust.contains(&format!(
+        "MidiMapEntry {{ param: {}, channel: None, controller: crate::__nova_plugin::MidiController::Assignable {{ bank: 1, index: 20 }} }}",
+        index("mode")
     )));
     assert!(rust.contains("midi_learn: true,"));
     assert!(rust.contains("midi_map: MIDI_MAP,"));

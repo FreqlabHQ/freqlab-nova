@@ -565,6 +565,12 @@ fn write_midi_map(
             Some(MidiControllerDecl::Cc(number)) => format!("Cc({number})"),
             Some(MidiControllerDecl::PitchBend) => "PitchBend".to_string(),
             Some(MidiControllerDecl::ChannelPressure) => "ChannelPressure".to_string(),
+            Some(MidiControllerDecl::Registered { bank, index }) => {
+                format!("Registered {{ bank: {bank}, index: {index} }}")
+            }
+            Some(MidiControllerDecl::Assignable { bank, index }) => {
+                format!("Assignable {{ bank: {bank}, index: {index} }}")
+            }
             None => {
                 return Err(Error::Bindings(format!(
                     "midi_map {:?}: unknown controller",

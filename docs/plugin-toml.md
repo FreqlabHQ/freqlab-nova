@@ -351,7 +351,7 @@ on. A mapped controller doesn't reach the DSP as MIDI.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `param` | required | A parameter key. Not a read-only one |
-| `controller` | required | `"cc0"` to `"cc127"`, `"pitch-bend"` or `"channel-pressure"` |
+| `controller` | required | `"cc0"` to `"cc127"`, `"pitch-bend"`, `"channel-pressure"`, or a MIDI 2.0 registered or assignable controller by bank and index, `"registered-0-5"` or `"assignable-1-20"` (each 0 to 127; at most 128 of these) |
 | `channel` | every channel | 0 to 15. A mapping for one channel wins over an all-channel one |
 
 ## `[[note_name]]`

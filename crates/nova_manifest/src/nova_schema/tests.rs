@@ -843,6 +843,10 @@ fn midi_maps_and_learn_need_a_note_input_and_a_known_controller() {
     };
     assert!(NovaManifest::parse(&map("cc74", "channel = 9")).is_ok());
     assert!(NovaManifest::parse(&map("pitch-bend", "")).is_ok());
+    assert!(NovaManifest::parse(&map("registered-0-5", "")).is_ok());
+    assert!(NovaManifest::parse(&map("assignable-127-127", "channel = 1")).is_ok());
+    assert!(NovaManifest::parse(&map("assignable-128-0", "")).is_err());
+    assert!(NovaManifest::parse(&map("registered-5", "")).is_err());
     assert!(NovaManifest::parse(&map("cc128", "")).is_err(), "no CC 128");
     assert!(NovaManifest::parse(&map("aftertouch", "")).is_err());
     assert!(NovaManifest::parse(&map("cc1", "channel = 16")).is_err());
