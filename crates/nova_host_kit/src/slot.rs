@@ -87,8 +87,14 @@ pub enum SlotEvent {
     /// The user closed its floating editor.
     EditorClosed,
     /// The plugin asks the host to show its context menu for `target`
-    /// ([`Slot::popup_menu`]).
-    ContextMenu(ContextMenuTarget),
+    /// ([`Slot::popup_menu`]), clicked `x` from the left of its embedded editor (in the
+    /// editor's units: points on macOS, pixels elsewhere); `None` for a floating one.
+    ContextMenu {
+        /// What the menu is for.
+        target: ContextMenuTarget,
+        /// Where it was asked for, across an embedded editor.
+        x: Option<i32>,
+    },
     /// One of the host's items ([`Slot::set_context_menu_items`]) was picked from a context
     /// menu of the plugin's.
     ContextMenuAction {
@@ -854,8 +860,13 @@ impl Slot {
                         current.plugin.editor_closed();
                         events.push(SlotEvent::EditorClosed);
                     }
-                    HostRequest::ContextMenu { target, .. } => {
-                        events.push(SlotEvent::ContextMenu(target))
+                    HostRequest::ContextMenu { target, x, .. } => {
+                        let embedded =
+                            current.plugin.editor_state() == crate::plugin::EditorState::Embedded;
+                        events.push(SlotEvent::ContextMenu {
+                            target,
+                            x: embedded.then_some(x),
+                        })
                     }
                     HostRequest::ContextMenuAction { target, action } => {
                         events.push(SlotEvent::ContextMenuAction { target, action })

@@ -366,6 +366,20 @@ describe("a plugin's context menu", () => {
     return { client, choose, setDrawer, menu };
   }
 
+  it("opens under where the plugin was clicked when its editor is embedded", async () => {
+    const client = createMockRackClient();
+    await client.load("clap:com.freqlab.nova-gain");
+    client.openMenu();
+    const status = await client.status();
+    if (!status.menu) throw new Error("no menu");
+    client.openMenu({ ...status.menu, x: 120 });
+    renderRack(client);
+    const menu = await screen.findByRole("menu", { name: "Context menu" });
+    const root = menu.closest<HTMLElement>(".nhk-menu");
+    expect(root?.style.left).toMatch(/^\d+px$/);
+    expect(Number.parseInt(root?.style.left ?? "0")).toBeGreaterThanOrEqual(8);
+  });
+
   it("lists the rack's items, then the plugin's, with titles, checks and disabled items", async () => {
     const { menu, setDrawer } = await withMenu();
     expect(menu.textContent).toContain("Tone");

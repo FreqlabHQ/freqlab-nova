@@ -897,7 +897,7 @@ impl Main {
                 }
             }
             SlotEvent::EditorClosed => {}
-            SlotEvent::ContextMenu(target) => self.open_menu(id, target),
+            SlotEvent::ContextMenu { target, x } => self.open_menu(id, target, x),
             SlotEvent::ContextMenuAction { target, action } => {
                 self.menu_action(shared, id, target, action)
             }

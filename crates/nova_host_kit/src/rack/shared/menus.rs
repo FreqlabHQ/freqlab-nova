@@ -47,11 +47,21 @@ pub(crate) fn items(macros: usize) -> Vec<MenuItem> {
 pub(crate) struct OpenMenu {
     pub(crate) slot: SlotId,
     pub(crate) menu: PopupMenu,
+    /// Where across the embedded editor it was asked for (see [`SlotEvent::ContextMenu`]).
+    ///
+    /// [`SlotEvent::ContextMenu`]: crate::slot::SlotEvent::ContextMenu
+    pub(crate) x: Option<i32>,
 }
 
 impl OpenMenu {
     pub(crate) fn status(&self) -> Value {
-        json!({ "slot": self.slot, "target": self.menu.target, "host": self.menu.host, "plugin": self.menu.plugin })
+        json!({
+            "slot": self.slot,
+            "target": self.menu.target,
+            "host": self.menu.host,
+            "plugin": self.menu.plugin,
+            "x": self.x,
+        })
     }
 }
 
@@ -161,12 +171,12 @@ impl Main {
     }
 
     /// Slot `id`'s plugin asks for its context menu: the strip shows it.
-    pub(super) fn open_menu(&mut self, id: SlotId, target: ContextMenuTarget) {
+    pub(super) fn open_menu(&mut self, id: SlotId, target: ContextMenuTarget, x: Option<i32>) {
         self.menu = self
             .graph
             .slot_mut(id)
             .and_then(|slot| slot.popup_menu(target))
-            .map(|menu| OpenMenu { slot: id, menu });
+            .map(|menu| OpenMenu { slot: id, menu, x });
     }
 
     /// What the user did with the menu the strip shows.

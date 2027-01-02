@@ -365,6 +365,9 @@ export type PopupMenuStatus = {
   target: ContextMenuTarget;
   host: MenuItem[];
   plugin: MenuItem[];
+  /** Where across the plugin's embedded editor it was asked for, in the editor's units
+   * (points on macOS, pixels elsewhere); `null` when its editor floats. */
+  x?: number | null;
 };
 
 /** What the user did with a context menu: picked a rack item or a plugin item (by the
